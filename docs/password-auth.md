@@ -94,6 +94,8 @@ argon2id（`golang.org/x/crypto/argon2`）。
 
 上游临时停用名单（`server/internal/auth/temporary_disabled_users.go`）里的用户，密码正确时也返回与验证码登录相同的 403，签发不了会话。
 
+设置了上游的 `ACCESS_ALLOWED_EMAILS` 时，名单外的账号密码正确也签发不了会话：返回与 API 中间件相同的 403（`access_not_allowed`），不设 Cookie。名单只在密码核对通过之后才检查，密码错误照旧是 401，未登录的调用方看不出谁在名单里（M-343）。
+
 ## 失败锁定与限流
 
 不依赖 Redis（现网没有 Redis，上游按 IP 的限流在没有 Redis 时关闭，`router.go` 那段不动）。
@@ -116,7 +118,7 @@ argon2id（`golang.org/x/crypto/argon2`）。
 
 - **登录页**（`packages/views/auth/login-page.tsx` 里的薄钩子，逻辑在 `packages/views/auth/password-login.tsx`）：开关打开时，第一步默认是邮箱加密码表单，「改用邮箱验证码」切回上游的验证码流程，Google 登录按钮照旧显示。邮箱框 `autocomplete="username"`、密码框 `type="password"` `autocomplete="current-password"`，密码管理器可自动填充。
 - **错误提示**：`invalid_credentials` 统一显示「邮箱或密码不正确」，`too_many_attempts`（锁定与限流）统一显示「尝试次数过多」，都不显示服务端原文，不区分账号是否存在；临时停用账号（403）沿用验证码登录的提示；其他失败显示通用的「登录失败」。失败后清空密码框。
-- **CLI 授权**（`?cli_callback=`）：密码登录与验证码登录一样，拿到 token 后直接交给 CLI 的本地回调。
+- **CLI 授权**（`?cli_callback=`）：密码登录与验证码登录一样，拿到 token 后先进入上游的确认页（显示回调地址的主机），用户点「授权」后才交给 CLI 的本地回调（M-343 起；上游 MUL-10288 对验证码登录加了这一步）。
 - **设置密码**：设置 → 个人资料页底部的「密码」区块（`packages/views/settings/components/password-section.tsx`），开关关闭时不渲染、也不请求接口。先读 `GET /api/me/password`：没有密码时只填新密码和确认（第一次设置），已有密码时还要填当前密码。新密码在前端先按服务端规则检查（至少 `/api/config` 下发的 `password_min_length` 个字符，没下发或不合法时按 12；按 Unicode 字符计，不超过 1024 字节，两次一致），服务端仍是最终判断。服务端错误码按上文「错误响应」逐一翻译，`password_reset_required` 提示联系管理员重置。表单带一个隐藏的 `autocomplete="username"` 字段（当前邮箱），新密码框为 `new-password`。
 - **状态与接口**：开关状态和最短长度在 `packages/core/passwordauth/config.ts`，由 `AuthInitializer` 读 `/api/config` 时写入；接口调用、查询与校验规则在 `packages/core/passwordauth/`；会话建立在 auth store 的 `loginWithPassword`，与验证码登录相同（Cookie 模式不在本地存 token）。文案在独立的 `passwordauth` 命名空间（`packages/views/locales/*/passwordauth.json`）。
 - **桌面端**与网页共用登录组件，开关打开时同样可用，但不专门适配也不测试；原生 mobile app 不包含。

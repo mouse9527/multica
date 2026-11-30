@@ -58,6 +58,38 @@
 - 上游新的 inbox 类型 `doc_comment`、`doc_mentioned`、`app_tool_calls_quota_exceeded` 不带 issue，Super Agent 的 hold（`agentrouter/hold.go`）从不接；`blockers_done` 带 issue，和已有的 `children_done` 一样按影子模式记录。inbox 规则（`agentrouter/inbox_rules.go`）对未命中的类型判给 owner，新类型不会被误判为「规则处理」。
 - 上游迁移 685–754 与 fork 的 9000 段不冲突，也没有改 fork 的表。
 
+## 2026-11-30 同步（M-343）
+
+合并基 `1fda78b0d`（M-277），上游 `78fb71705`，58 个提交。
+
+**文本冲突 6 个文件**：
+
+| 文件 | 解法 |
+|---|---|
+| `Dockerfile` | fork 的 `reset_password` 与上游新加的 `agent_secrets`、`rekey_secrets` 并存 |
+| `server/internal/events/bus.go` | fork 的 `ActorTaskID` 与上游的 `ToolDetailsRestricted`、`ToolDetailReaders` 并存 |
+| `server/cmd/server/router.go` | 取上游给 owner/admin 组写接口加的 `RequireHumanActor`；fork 的 `/cross-read-grants` 保留（`MountCrossWorkspaceReadGrants` 本来就要求人类操作） |
+| `server/internal/handler/agent.go`、`workspace_mcp_api.go` | fork 的 OAuth 条目校验对明文配置做，然后走上游的加密写入 |
+| `packages/views/auth/login-page.tsx` | 上游的 CLI 授权卡片、`accessNotAllowed` 与 fork 的密码登录钩子并存 |
+
+**文本合并不报、需要单独修的**：
+
+- **OAuth MCP 读加密列**：见上一节 `agent_secrets.go`。不修的话，一旦配置数据密钥，每次保存智能体的 `mcp_config` 都会删光它的 OAuth 连接，列表和 claim 也看不到智能体自己的 OAuth 条目。
+- **密码登录的 CLI 授权**：上游 MUL-10288 要求验证码登录后先确认回调主机再把 token 交给 CLI；`usePasswordLogin` 改为通过 `onCliToken` 把 token 交回登录页，进入同一个确认步骤。
+- **密码登录与 `ACCESS_ALLOWED_EMAILS`**：上游在发码、验码、Google 登录前都检查名单，fork 的 `/auth/password-login` 原来不查。现在密码核对通过后检查，名单外返回 403 `access_not_allowed`。
+- **lean brief**：上游把「`--status todo` 立即开始」改成「等它依赖的阶段和 `--blocked-by` 完成后开始」，`runtime_config_lean.go` 跟着改。
+- **sqlc**：`fork_run_dedup.sql` 的 `RETURNING b.*` 展开后要带上上游迁移 756 给 `agent_task_queue` 加的两列。
+
+**看过、不用改的**：
+
+- **任务令牌按最低角色执行**（MUL-10311，`TaskRun`）：fork 的跨工作区只读钩子在 `mat_` 分支里先于 `TaskRun` 返回。只读身份的 `X-Actor-Source` 是 `cross_ws_reader`、`X-User-ID` 是授权 id，合成成员角色排在最低，`requestIsUser`、`CapMachineRole`、`canViewAgentSecrets` 都不会把它当成某个人或更高角色。
+- **M-237**（401/503 拆分）只在 `middleware/auth.go` 的 `mat_` 和 PAT 分支，上游改名的 `rejectDeniedUser` 不影响它；M-325 的 `WorkflowHandoff` 一行仍在 agent 分支。
+- **运行日志工具详情可见性**（`ToolDetailsRestricted`）：fork 不自己发布或转发 `task:message`；`api_retry` 行是 `error` 类型，不含工具输入输出。
+- **移除成员时停掉其资产**（#11662）：Super Agent 订阅绑定的是智能体，上游会归档该成员拥有的智能体。成员离开后，他在 OAuth MCP 里存的连接令牌不再被用到，但没有删除；这是 fork 原有的空缺，不是这次同步引入的。
+- **迁移**：上游 756–761 都有 down，与 fork 的 9000 段不冲突，也不改 fork 的表。759、760 在还有加密值时拒绝回滚。
+- **路由**：上游只新增 `DELETE /api/tasks/{taskId}/messages`，其余是加 `RequireHumanActor` 的重排，路径不变；跨工作区只读白名单默认拒绝，不受影响。
+- **上游删掉的 291 个 locale key**：fork 前端没有引用。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：
@@ -91,6 +123,7 @@
 - `packages/views/agents/components/tabs/mcp-config-tab.tsx`、`packages/views/settings/components/mcp-tab.tsx`：各一个 `use…McpOAuthClientSecret` 调用和传给对话框的两个 prop。
 - `packages/views/settings/components/mcp-tab.test.tsx`：react-query 的 mock 多了 `useQueryClient`。
 - `server/internal/handler/workspace_delete_manifest_test.go`：`mcp_oauth_client` 登记为随工作区删除。
+- `server/internal/handler/agent_secrets.go`（M-343）：文件末尾两个只做转发的 fork 函数 `workspaceMcpServerEntry`、`agentMcpServerEntry`。上游把智能体的 `mcp_config` 和工作区 MCP 库条目改成可静态加密（见 `docs/agent-secret-encryption.md`），加密后明文列是 NULL；上游的守卫测试 `TestAgentSecretColumnsOnlyAccessedThroughCodec` 只允许这个文件直接读这些列。fork 的 OAuth MCP 代码一律经 codec 读：智能体用 `h.agentMcpConfig`，绑定条目和库条目用这两个函数。读不出来时什么都不改（不删连接、不标重连、claim 不挂载）。`mcp_oauth_sealed_test.go` 在加密打开的情况下覆盖保存配置、列表和 claim。
 
 `oauth_issuer_fork.go` 和上游 `oauth.go` 同包，直接用它的未导出函数和类型（`probeResourceMetadataURL`、`protectedResourceMetadataURL`、`validateOAuthURL`、`getOAuthJSON`、`authorizationMetadataURLs`、`containsString`、`protectedResourceMetadata`、`authorizationServerMetadata`）。上游改名会直接编译失败；上游如果改了 `DiscoverOAuth` 的检查（比如新增对元数据的校验），要对照着同步到 `DiscoverOAuthForIssuer`，文本合并不会提示。
 
