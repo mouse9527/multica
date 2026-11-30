@@ -813,6 +813,29 @@ describe("ChatMessageList auto-scroll", () => {
     expect(scroll.scrollTop).toBe(parked);
   });
 
+  // mouse9527/multica fork (M-360): what a Super Agent chat goes through while
+  // the reader is up in its history — run events streaming, rows arriving, the
+  // header's working panel opening and closing. Row indices across refetches
+  // are covered in chat-message-list.history-anchor.test.tsx.
+  it("leaves a reader in history alone through run events, new rows and a header panel resize", () => {
+    const { scroll, streamChunk, followsAtBottom } = renderStreamingChat();
+
+    scroll.readerScrollsTo(900);
+    gestureSettles();
+    const parked = scroll.scrollTop;
+
+    for (let seq = 1; seq <= 5; seq++) {
+      streamChunk(seq);
+      scroll.grow(200);
+    }
+    scroll.shrinkViewport(48);
+    scroll.growViewport(48);
+
+    expect(followsAtBottom()).toBe("false");
+    expect(scroll.pinCalls()).toHaveLength(0);
+    expect(scroll.scrollTop).toBe(parked);
+  });
+
   // Wheel over a capped code block scrolls the block; the event bubbles to
   // the list without moving it. Unconsumed input must not release the follow.
   it("keeps following through wheel input the list never consumed", () => {
