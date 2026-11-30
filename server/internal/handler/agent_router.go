@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router page settings (M-105), the chat list's Router marker (M-108), Router inbox S3a (M-118), live Super Agent settings (M-147), and the issue coverage and overlap checks (M-194).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router page settings (M-105), the chat list's Router marker (M-108), Router inbox S3a (M-118), live Super Agent settings (M-147), the issue coverage and overlap checks (M-194), and the Super Agent chat's working panel (M-356).
 //
 // HTTP surface of internal/agentrouter. It lives in package handler only to
 // reuse the request helpers (actor, workspace, issue and agent loaders,
@@ -42,6 +42,7 @@ func (h *Handler) MountAgentRouter(r chi.Router) {
 	r.Get("/inbox-resolve", h.GetInboxResolve)
 	r.Put("/inbox-resolve", h.SetInboxResolve)
 	h.mountRouterDispatch(r)
+	h.mountRouterChatWorking(r)
 }
 
 func (h *Handler) requireRouterV1(next http.Handler) http.Handler {

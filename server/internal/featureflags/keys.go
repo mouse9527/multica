@@ -129,6 +129,8 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 	// mouse9527/multica fork (M-105): the Router settings UI shows only when
 	// a chat binding would be accepted and used.
 	out[RouterChat] = RouterChatEnabled(ctx, flags)
+	// mouse9527/multica fork (M-356): the Super Agent chat's working panel.
+	out[RouterChatWorking] = RouterChatWorkingEnabled(ctx, flags)
 	// mouse9527/multica fork (M-135): the Evolution settings entry.
 	out[EvolutionV1] = EvolutionV1Enabled(ctx, flags)
 	// mouse9527/multica fork (M-230): the agent's OAuth MCP settings.

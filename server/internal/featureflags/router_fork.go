@@ -1,5 +1,5 @@
 // Added by the mouse9527/multica fork: the Router flags (M-85, M-86, M-89,
-// M-96, M-97). They live in their own file so keys.go only carries the line
+// M-96, M-97, M-356). They live in their own file so keys.go only carries the line
 // that publishes router_chat to the web client; upstream adds its own flags
 // at the end of keys.go's const block and function list, exactly where these
 // used to sit (M-141).
@@ -33,6 +33,11 @@ const (
 	// with RouterChat on. Off by default; off means no inbox interceptor is
 	// registered.
 	RouterHoldShadow = "router_hold_shadow"
+	// RouterChatWorking shows, in a Super Agent chat, the issues of its
+	// scopes an agent is working on right now (M-356). It only takes effect
+	// with RouterChat on. Off by default; off means the chat header and API
+	// behave as without it.
+	RouterChatWorking = "router_chat_working"
 	// HandoffReplyWake makes a member comment on an issue in a handoff status
 	// also wake the issue's agent assignee, thread replies included (M-89).
 	// Off by default; off means upstream behavior.
@@ -63,4 +68,10 @@ func RouterChatEnabled(ctx context.Context, flags *featureflag.Service) bool {
 // subscription's chat.
 func RouterHoldShadowEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return RouterChatEnabled(ctx, flags) && flags.IsEnabled(ctx, RouterHoldShadow, false)
+}
+
+// RouterChatWorkingEnabled requires RouterChat: the panel lists a Super Agent
+// chat's scopes.
+func RouterChatWorkingEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return RouterChatEnabled(ctx, flags) && flags.IsEnabled(ctx, RouterChatWorking, false)
 }
