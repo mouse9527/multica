@@ -70,6 +70,8 @@ import { ChatWakeupCards, ChatWakeupDivider, useWakeupsBySourceTask } from "./ch
 import { RouterBatchMessage, hideSilentRouterTurns, isRouterBatch } from "./router-batch";
 // mouse9527/multica fork (M-353): a chat iteration's carryover and notice.
 import { isChatIterationMessage } from "@multica/core/chat-iterate";
+// mouse9527/multica fork (M-360): row indices that survive refetches and hidden rows.
+import { useStableFirstItemIndex } from "./stable-first-item-index";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -348,7 +350,10 @@ export function ChatMessageList({
     return () => { revealSourceRef.current = null; };
   }, [revealSourceRef, renderItems, disengage]);
 
-  const firstIndex = renderItems.length > 0 ? firstItemIndex : 0;
+  // mouse9527/multica fork (M-360): index rows by their keys, so a refetch or
+  // hidden rows cannot move the history under a reader who scrolled up.
+  const rowKeys = useMemo(() => renderItems.map((item) => item.key), [renderItems]);
+  const firstIndex = useStableFirstItemIndex(rowKeys, renderItems.length > 0 ? firstItemIndex : 0);
   const tailItem = renderItems[renderItems.length - 1];
   const liveEndKey = tailItem?.key ?? null;
   // Changes when the last row is new or a live reply streamed more output.
