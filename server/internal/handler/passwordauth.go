@@ -139,6 +139,21 @@ func (h *Handler) passwordLogin(w http.ResponseWriter, r *http.Request, svc *pas
 		return
 	}
 
+	// ACCESS_ALLOWED_EMAILS gates this sign-in like the code and Google ones.
+	// It is checked once the password is right, so the answer does not tell
+	// an unauthenticated caller who is on the list.
+	if err := auth.CheckUserAccess(r.Context(), uuidToString(user.ID), user.Email); err != nil {
+		if errors.Is(err, auth.ErrAccessNotAllowed) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(auth.AccessNotAllowedBody))
+			return
+		}
+		slog.Warn("password login: access allowlist check failed", append(logger.RequestAttrs(r), "error", err, "user_id", uuidToString(user.ID))...)
+		writeError(w, http.StatusServiceUnavailable, "failed to verify account access")
+		return
+	}
+
 	tokenString, err := h.issueJWT(user)
 	if err != nil {
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
