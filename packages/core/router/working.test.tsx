@@ -81,11 +81,14 @@ function working(issueId: string, taskIds: string[], over: Partial<RouterWorking
   };
 }
 
-function ctx(over: Partial<Record<keyof RouterWorkingContext, string[]>> = {}): RouterWorkingContext {
+function ctx(
+  over: Partial<Record<"scopeIssueIds" | "projectIds" | "workingIssueIds", string[]>> & { scopeLoaded?: boolean } = {},
+): RouterWorkingContext {
   return {
     scopeIssueIds: new Set(over.scopeIssueIds ?? ["i1", "i2"]),
     projectIds: new Set(over.projectIds ?? ["p1"]),
     workingIssueIds: new Set(over.workingIssueIds ?? ["i1"]),
+    scopeLoaded: over.scopeLoaded ?? true,
   };
 }
 
@@ -98,13 +101,21 @@ describe("routerWorkingAction", () => {
   it("ignores runs outside the scopes and runs with no issue", () => {
     expect(routerWorkingAction("task:dispatch", { issue_id: "other", task_id: "t" }, ctx())).toEqual({ kind: "ignore" });
     expect(routerWorkingAction("task:running", { chat_session_id: "c", task_id: "t" }, ctx())).toEqual({ kind: "ignore" });
-    expect(routerWorkingAction("task:completed", { issue_id: "i2", task_id: "t" }, ctx())).toEqual({ kind: "ignore" });
+    expect(routerWorkingAction("task:completed", { issue_id: "other", task_id: "t" }, ctx())).toEqual({ kind: "ignore" });
   });
 
   it("drops a run that ends, fails, is cancelled or parks", () => {
     for (const type of ["task:completed", "task:failed", "task:cancelled", "task:waiting_local_directory"] as const) {
       expect(routerWorkingAction(type, { issue_id: "i1", task_id: "t1" }, ctx())).toEqual({ kind: "remove-run", taskId: "t1" });
     }
+  });
+
+  it("acts on a run ending on an issue not listed yet, when it may be in the scopes", () => {
+    const remove = { kind: "remove-run", taskId: "t2" };
+    expect(routerWorkingAction("task:completed", { issue_id: "i2", task_id: "t2" }, ctx())).toEqual(remove);
+    expect(
+      routerWorkingAction("task:completed", { issue_id: "other", task_id: "t2" }, ctx({ scopeIssueIds: [], scopeLoaded: false })),
+    ).toEqual(remove);
   });
 
   it("patches a listed issue's column and title in place", () => {
@@ -114,7 +125,12 @@ describe("routerWorkingAction", () => {
       ctx(),
     );
     expect(action).toEqual({ kind: "patch-issue", issueId: "i1", patch: { identifier: "M-1", title: "Renamed", status: "in_review" } });
-    expect(routerWorkingAction("issue:updated", { issue: { id: "i2", status: "done" } }, ctx())).toEqual({ kind: "ignore" });
+    expect(routerWorkingAction("issue:updated", { issue: { id: "i2", status: "done" } }, ctx())).toEqual({
+      kind: "patch-issue",
+      issueId: "i2",
+      patch: { status: "done" },
+    });
+    expect(routerWorkingAction("issue:updated", { issue: { id: "other", status: "done" } }, ctx())).toEqual({ kind: "ignore" });
   });
 
   it("reads the scopes again when an issue joins or leaves them", () => {
@@ -135,7 +151,7 @@ describe("routerWorkingAction", () => {
 
   it("removes a deleted issue", () => {
     expect(routerWorkingAction("issue:deleted", { issue_id: "i1" }, ctx())).toEqual({ kind: "remove-issue", issueId: "i1" });
-    expect(routerWorkingAction("issue:deleted", { issue_id: "i2" }, ctx())).toEqual({ kind: "ignore" });
+    expect(routerWorkingAction("issue:deleted", { issue_id: "other" }, ctx())).toEqual({ kind: "ignore" });
   });
 });
 
@@ -158,16 +174,29 @@ function wrapper(qc: QueryClient) {
   };
 }
 
-function renderWorking(projectIds: string[] = []) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderWorking(projectIds: string[] = [], qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return renderHook(() => useRouterChatWorking("ws-1", "chat-1", { enabled: true, projectIds }), {
     wrapper: wrapper(qc),
   });
 }
 
+/** Holds the next list reads until released, answering each with what the server had when it was read. */
+function holdWorkingReads() {
+  const held: { answer: RouterWorkingIssue[]; release: () => void }[] = [];
+  listWorking.mockImplementation(() => {
+    const answer = server.working;
+    return new Promise((resolve) => {
+      held.push({ answer, release: () => resolve(answer) });
+    });
+  });
+  return held;
+}
+
 describe("useRouterChatWorking", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    listWorking.mockImplementation(async () => server.working);
+    listScope.mockImplementation(async () => server.scope);
     ws.handlers.clear();
     ws.reconnects.clear();
     server.working = [];
@@ -233,5 +262,62 @@ describe("useRouterChatWorking", () => {
     emit("task:dispatch", { issue_id: "i3", task_id: "t3" });
     await waitFor(() => expect(result.current.issues.map((i) => i.issue_id)).toEqual(["i3"]));
     expect(listScope).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads both again when the panel is opened again", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    server.working = [working("i1", ["t1"])];
+    const first = renderWorking([], qc);
+    await waitFor(() => expect(first.result.current.issues.map((i) => i.issue_id)).toEqual(["i1"]));
+    first.unmount();
+
+    // Nothing listens while the chat is closed: t1 ends, i3 joins the scopes
+    // and a run starts on it.
+    server.working = [working("i3", ["t3"])];
+    server.scope = ["i1", "i2", "i3"];
+    const scopeReads = listScope.mock.calls.length;
+    const second = renderWorking([], qc);
+    await waitFor(() => expect(second.result.current.issues.map((i) => i.issue_id)).toEqual(["i3"]));
+    expect(listScope.mock.calls.length).toBeGreaterThan(scopeReads);
+  });
+
+  it("keeps a run that ended off the list when a read started before the end answers after it", async () => {
+    const { result } = renderWorking();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const held = holdWorkingReads();
+
+    // The start's read reaches the server while t1 is running...
+    server.working = [working("i1", ["t1"])];
+    emit("task:running", { issue_id: "i1", task_id: "t1" });
+    await waitFor(() => expect(held).toHaveLength(1));
+
+    // ...t1 ends and its event arrives before that read's answer.
+    server.working = [];
+    emit("task:completed", { issue_id: "i1", task_id: "t1", status: "completed" });
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => {
+      held[0]!.release();
+      held[1]!.release();
+    });
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+    expect(result.current.issues).toEqual([]);
+  });
+
+  it("keeps a run that ended during the first read off the list", async () => {
+    const held = holdWorkingReads();
+    server.working = [working("i1", ["t1"])];
+    const { result } = renderWorking();
+    await waitFor(() => expect(held).toHaveLength(1));
+
+    // i1 is not listed yet; the read in flight would list it.
+    server.working = [];
+    emit("task:completed", { issue_id: "i1", task_id: "t1", status: "completed" });
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => {
+      held[0]!.release();
+      held[1]!.release();
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.issues).toEqual([]);
   });
 });

@@ -100,24 +100,31 @@ export function routerIssueCoveringOptions(wsId: string, issueId: string) {
 }
 
 /**
- * The working panel's list. Run and issue events keep it current
- * (useRouterChatWorking), and a reconnect reads it again, so it never polls.
+ * The working panel's list. While the panel is mounted, run and issue events
+ * keep it current (useRouterChatWorking) and a reconnect reads it again, so
+ * it never polls. Nothing listens while it is unmounted, so every mount reads
+ * it again rather than trusting the cached copy.
  */
 export function routerChatWorkingOptions(wsId: string, chatId: string) {
   return queryOptions({
     queryKey: routerKeys.working(wsId, chatId),
     queryFn: () => listRouterChatWorking(wsId, chatId),
     staleTime: Infinity,
+    refetchOnMount: "always",
     enabled: Boolean(chatId),
   });
 }
 
-/** The issue ids of the chat's scopes, which pick the run events that concern the panel. */
+/**
+ * The issue ids of the chat's scopes, which pick the run events that concern
+ * the panel. Read again on every mount, as the list is.
+ */
 export function routerChatScopeIssuesOptions(wsId: string, chatId: string) {
   return queryOptions({
     queryKey: routerKeys.scopeIssues(wsId, chatId),
     queryFn: () => listRouterChatScopeIssues(wsId, chatId),
     staleTime: Infinity,
+    refetchOnMount: "always",
     enabled: Boolean(chatId),
   });
 }

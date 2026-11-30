@@ -424,17 +424,19 @@ Super Agent chat 的头部，在 Super Agent 标记旁边多一个入口：显�
 - `GET /api/router/chats/{id}/working`：`{chat_session_id, issues: [{issue_id, identifier, title, status, runs: [{task_id, agent_id, agent_name, status, started_at}]}]}`，按开始时间排序，跑得最久的在前。
 - `GET /api/router/chats/{id}/scope-issues`：`{chat_session_id, issue_ids}`，范围里全部 issue 的 id，前端用它挑出和这个 chat 有关的事件。
 
-**实时性**：面板不轮询。打开 chat 时读一次两个接口，之后靠工作区 WebSocket 已有的事件更新（`packages/core/router/working.ts`）：
+**实时性**：面板不轮询。每次打开 chat（面板挂载）都重读两个接口，不用缓存里的旧数据，因为面板没挂载时没有人在听事件；之后靠工作区 WebSocket 已有的事件更新（`packages/core/router/working.ts`）：
 
 | 事件 | 条件 | 动作 |
 |---|---|---|
 | `task:dispatch`、`task:running` | `issue_id` 在范围里 | 重读 `working`（150ms 内到达的多个事件合成一次请求） |
-| `task:completed`、`task:failed`、`task:cancelled`、`task:waiting_local_directory` | `issue_id` 在列表里 | 本地删掉这个运行，issue 没有运行了就移出列表，不发请求 |
-| `issue:updated` | issue 在列表里 | 本地改编号、标题、列 |
+| `task:completed`、`task:failed`、`task:cancelled`、`task:waiting_local_directory` | `issue_id` 在列表或范围里（范围还没读到时一律算） | 本地删掉这个运行，issue 没有运行了就移出列表；没有进行中的读取时不发请求 |
+| `issue:updated` | issue 在列表或范围里 | 本地改编号、标题、列 |
 | `issue:updated`（`parent_changed` / `project_changed`）、`issue:created` | issue 本身、新父 issue 在范围里，或新项目是这个 chat 的项目范围 | 重读 `scope-issues`；范围有变化时再重读 `working` |
-| `issue:deleted` | issue 在列表里 | 本地移出 |
+| `issue:deleted` | issue 在列表或范围里 | 本地移出 |
 | `router:subscription_changed` | 任意 | 与其他 router 查询一起重读 |
 | 重连 | — | 两个接口都重读，之后继续按事件增量更新 |
+
+本地修改时如果 `working` 正有一次读取在路上（例如运行开始触发的那次），这次读取可能在事件之前就被服务器回答了，落地后会把旧状态写回；所以先取消它，再改缓存，再重读一次。
 
 延迟：结束、失败、取消、换列在事件到达时立即反映（本地改缓存，不等请求）；开始要多一次请求，约 150ms 合并窗口加一次查询的往返。换处理人时，上游会取消旧运行、起新运行，面板随这两个运行事件更新。时长在前端每秒本地计算一次，只在浮层打开时计时，不为刷新时长请求后端。
 

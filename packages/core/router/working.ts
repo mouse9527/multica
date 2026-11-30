@@ -42,6 +42,8 @@ export interface RouterWorkingContext {
   projectIds: ReadonlySet<string>;
   /** The issues the panel lists now. */
   workingIssueIds: ReadonlySet<string>;
+  /** Whether scopeIssueIds has been read; until then any issue may be in the scopes. */
+  scopeLoaded: boolean;
 }
 
 export type RouterWorkingAction =
@@ -50,8 +52,10 @@ export type RouterWorkingAction =
   | { kind: "refetch" }
   /** The scopes may have gained or lost issues: read them, then the list. */
   | { kind: "refetch-scope" }
+  /** A run left the working states. A no-op on the list when it is not listed. */
   | { kind: "remove-run"; taskId: string }
   | { kind: "remove-issue"; issueId: string }
+  /** An issue changed; a no-op on the list when it is not listed. */
   | { kind: "patch-issue"; issueId: string; patch: Partial<Pick<RouterWorkingIssue, "identifier" | "title" | "status">> };
 
 const IGNORE: RouterWorkingAction = { kind: "ignore" };
@@ -81,9 +85,13 @@ export function routerWorkingAction(
     case "task:completed":
     case "task:failed":
     case "task:cancelled": {
+      // Also for an issue of the scopes that is not listed yet: a read in
+      // flight may be about to list the run (see useRouterChatWorking).
       const issueId = str(p.issue_id);
       const taskId = str(p.task_id);
-      return taskId && ctx.workingIssueIds.has(issueId) ? { kind: "remove-run", taskId } : IGNORE;
+      const concerns =
+        ctx.workingIssueIds.has(issueId) || (issueId !== "" && (!ctx.scopeLoaded || ctx.scopeIssueIds.has(issueId)));
+      return taskId && concerns ? { kind: "remove-run", taskId } : IGNORE;
     }
     case "issue:created": {
       const issue = record(p.issue);
@@ -106,7 +114,9 @@ export function routerWorkingAction(
           (project && ctx.projectIds.has(project));
         if (touches) return { kind: "refetch-scope" };
       }
-      if (!ctx.workingIssueIds.has(issueId)) return IGNORE;
+      // An issue of the scopes not listed yet is patched too (a no-op on the
+      // list), so a read in flight cannot bring back its old column.
+      if (!ctx.workingIssueIds.has(issueId) && !ctx.scopeIssueIds.has(issueId)) return IGNORE;
       const patch: Extract<RouterWorkingAction, { kind: "patch-issue" }>["patch"] = {};
       for (const key of ["identifier", "title", "status"] as const) {
         if (typeof issue[key] === "string") patch[key] = issue[key] as string;
@@ -115,7 +125,9 @@ export function routerWorkingAction(
     }
     case "issue:deleted": {
       const issueId = str(p.issue_id);
-      return ctx.workingIssueIds.has(issueId) ? { kind: "remove-issue", issueId } : IGNORE;
+      return ctx.workingIssueIds.has(issueId) || ctx.scopeIssueIds.has(issueId)
+        ? { kind: "remove-issue", issueId }
+        : IGNORE;
     }
   }
 }
@@ -161,6 +173,7 @@ export function useRouterChatWorking(
       scopeIssueIds: new Set(scope.data ?? []),
       projectIds: new Set(projectKey ? projectKey.split(",") : []),
       workingIssueIds: new Set((working.data ?? []).map((i) => i.issue_id)),
+      scopeLoaded: scope.data !== undefined,
     }),
     [scope.data, working.data, projectKey],
   );
@@ -201,10 +214,24 @@ export function useRouterChatWorking(
           case "refetch-scope":
             refetchScope();
             return;
-          default:
-            qc.setQueryData<RouterWorkingIssue[]>(workingKey, (old) =>
-              old ? applyRouterWorkingAction(old, action) : old,
-            );
+          default: {
+            // A read in flight may have been answered before this event and
+            // would put the old state back when it lands: drop it, patch
+            // what is cached, and read again.
+            const inFlight = qc.isFetching({ queryKey: workingKey }) > 0;
+            const patch = () =>
+              qc.setQueryData<RouterWorkingIssue[]>(workingKey, (old) =>
+                old ? applyRouterWorkingAction(old, action) : old,
+              );
+            if (!inFlight) {
+              patch();
+              return;
+            }
+            void qc.cancelQueries({ queryKey: workingKey }).then(() => {
+              patch();
+              void qc.invalidateQueries({ queryKey: workingKey });
+            });
+          }
         }
       }),
     );
@@ -232,5 +259,5 @@ export function useRouterChatWorking(
     }
   }, [scope.data, qc, wsId, chatId]);
 
-  return { issues: working.data ?? [], isLoading: working.isLoading };
+  return { issues: working.data ?? [], isLoading: working.isLoading, isFetching: working.isFetching };
 }
