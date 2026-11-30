@@ -13,6 +13,7 @@
 - `router_inbox_rules`（S3b，M-133），默认关闭，`FF_ROUTER_INBOX_RULES=true` 打开，**只在影子钩子注册时生效**（`router_hold_shadow` 及它依赖的开关都打开），启动时读一次。另外只在工作区设置里有 `router_inbox_rules`（规则清单）的工作区生效。任一缺失时影子行照旧写、不带判定，收件箱写入与关闭时完全一样。开关常量放在 `internal/agentrouter/inbox_rules.go`，没有改 `featureflags/keys.go`。
 - `router_chat_quiet`（M-210），默认关闭，`FF_ROUTER_CHAT_QUIET=true` 打开，**只在 `router_chat` 也打开时生效**，启动时读一次。打开后批次轮次可以「静默结束」：回复留在 chat 里，但不弹 chat 回复通知（见后文「通知与显示」）。关闭时批次说明和通知都与上游一致。开关常量放在 `internal/agentrouter/chat_quiet.go`，没有改 `featureflags/keys.go`。
 - `router_batch_slim`（M-240），默认关闭，`FF_ROUTER_BATCH_SLIM=true` 打开，**只在 `router_chat` 也打开时生效**，启动时读一次。打开后 chat 批次不再重复每一轮「## Super Agent」说明里已有的四段规则（见后文「使用说明随 CLI 发布」里的「每次回复的格式」一条）；锚点运行不受影响。关闭时批次说明逐字不变。开关常量放在 `internal/agentrouter/chat_slim.go`，没有改 `featureflags/keys.go`。
+- `router_chat_working`（M-356），默认关闭，`FF_ROUTER_CHAT_WORKING=true` 打开，**只在 `router_chat` 也生效时生效**，每次请求时读。打开后 Super Agent chat 的头部多一个「正在工作」入口（见后文「chat 里的工作状态（M-356）」）。关闭时 `/api/router/chats/{id}/working` 和 `/scope-issues` 返回 404，头部不渲染、不发请求，与上游一致。
 - `MULTICA_ROUTER_RECONCILE_INTERVAL`：对账周期（Go duration，如 `5m`），默认 5 分钟，最小 30 秒。
 
 ## 数据（迁移 9004–9007，只新增表）
@@ -108,6 +109,7 @@ S2 的迁移 9008–9013 只新增 3 张表（`router_subscription` 上 S2 用�
 | `multica router changes <id>` | `GET /api/router/subscriptions/{id}/changes` |
 | `multica router release --chat <current\|会话> [--keep]` | 多次 `DELETE`，或 `pause` 后 `PATCH anchor_chat_session_id=none` |
 | （`--anchor-chat current`、`--chat current` 的解析） | `GET /api/router/chats/current` |
+| （页面：Super Agent chat 的「正在工作」面板，M-356） | `GET /api/router/chats/{id}/working`、`GET /api/router/chats/{id}/scope-issues` |
 | `multica router runs [--subscription]` | `GET /api/router/dispatches` |
 | `multica router state get <id>` | `GET /api/router/subscriptions/{id}/state` |
 | `multica router state set <id> --expect-revision N (--state \| --state-file \| --state-stdin \| --clear)` | `PUT /api/router/subscriptions/{id}/state` |
@@ -408,6 +410,35 @@ Super Agent 的使用说明不再作为 skill 维护（手工导入的 skill 不
 
 - 前端：`packages/core/router/`（API、zod 校验、查询与变更、分组）；`packages/views/router/`（对话框、范围选择、列表页、两个挂载钩子）；文案在 `packages/views/locales/*/router.json`。
 - 上游触点：`packages/core/package.json` 导出 `./router`（API 调用用上游 `cd969f848` 起提供的 `ApiClient.request`，原先 fork 加在 `client.ts` 的 `forkRequest` 已在 M-131 同步时去掉），`chat-session-header.tsx` 与 `settings-page.tsx` 各加一个挂载钩子，8 个语言入口和 `resources-types.ts` 登记 `router` 命名空间，`featureflags/keys.go` 公开 `router_chat`；`packages/core/realtime/use-realtime-sync.ts` 的前缀刷新表加一项 `router`（M-147）。见 [github-issues-upstream-changes.md](github-issues-upstream-changes.md)。
+
+## chat 里的工作状态（M-356）
+
+Super Agent chat 的头部，在 Super Agent 标记旁边多一个入口：显示这个 chat 的范围里有几个 issue 正有智能体在干活，点开是一个浮层，逐条列出 issue（编号、标题、当前列），每条下面是正在跑的智能体和已经跑了多久，点一条跳到 issue。没有时入口显示为灰色，浮层里写「当前没有智能体在这些范围的 issue 上工作」。开关是 `router_chat_working`（见「开关」）。
+
+**范围**：绑定到这个 chat 的全部订阅（项目订阅和 issue 树订阅，暂停的也算：面板看的是谁在干活，不是批次往哪里送）覆盖的 issue，多个订阅覆盖同一个 issue 只算一次。issue 树的展开方式与 `router scope` 相同（最多 32 层）。只有 chat 的创建人能读（别人的 chat 与不存在的 chat 一样返回 404）；创建人看不到的私有项目里的 issue 不返回、也不计入范围。
+
+**「在工作」**：issue 上有 `dispatched`（daemon 已领取）或 `running` 的运行。`queued` 不算，因为还没有智能体在上面；`waiting_local_directory` 也不算。一个 issue 上有多个运行时都列出来；运行时长从 `started_at` 算起，还没开始的从 `dispatched_at` 算起。
+
+**接口**：
+
+- `GET /api/router/chats/{id}/working`：`{chat_session_id, issues: [{issue_id, identifier, title, status, runs: [{task_id, agent_id, agent_name, status, started_at}]}]}`，按开始时间排序，跑得最久的在前。
+- `GET /api/router/chats/{id}/scope-issues`：`{chat_session_id, issue_ids}`，范围里全部 issue 的 id，前端用它挑出和这个 chat 有关的事件。
+
+**实时性**：面板不轮询。打开 chat 时读一次两个接口，之后靠工作区 WebSocket 已有的事件更新（`packages/core/router/working.ts`）：
+
+| 事件 | 条件 | 动作 |
+|---|---|---|
+| `task:dispatch`、`task:running` | `issue_id` 在范围里 | 重读 `working`（150ms 内到达的多个事件合成一次请求） |
+| `task:completed`、`task:failed`、`task:cancelled`、`task:waiting_local_directory` | `issue_id` 在列表里 | 本地删掉这个运行，issue 没有运行了就移出列表，不发请求 |
+| `issue:updated` | issue 在列表里 | 本地改编号、标题、列 |
+| `issue:updated`（`parent_changed` / `project_changed`）、`issue:created` | issue 本身、新父 issue 在范围里，或新项目是这个 chat 的项目范围 | 重读 `scope-issues`；范围有变化时再重读 `working` |
+| `issue:deleted` | issue 在列表里 | 本地移出 |
+| `router:subscription_changed` | 任意 | 与其他 router 查询一起重读 |
+| 重连 | — | 两个接口都重读，之后继续按事件增量更新 |
+
+延迟：结束、失败、取消、换列在事件到达时立即反映（本地改缓存，不等请求）；开始要多一次请求，约 150ms 合并窗口加一次查询的往返。换处理人时，上游会取消旧运行、起新运行，面板随这两个运行事件更新。时长在前端每秒本地计算一次，只在浮层打开时计时，不为刷新时长请求后端。
+
+代码：`server/internal/agentrouter/chat_working.go`、`server/internal/handler/agent_router_chat_working.go` 及测试；`packages/core/router/working.ts` 及测试；`packages/views/router/router-chat-working.tsx` 及测试。上游文件只多了 `featureflags/keys.go` 的一行（发布前端开关）；入口挂在 fork 的 `use-router-chat-menu.tsx` 里，`chat-session-header.tsx` 没有改。
 
 ## 覆盖、建 issue 时的范围检查与重叠提醒（M-194）
 
