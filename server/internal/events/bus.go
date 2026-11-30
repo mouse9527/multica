@@ -45,6 +45,12 @@ type Event struct {
 	// the publisher knows it. The Super Agent capture reads it to tell the
 	// Super Agent's own runs from its agent's other work.
 	ActorTaskID string `json:"-"` // mouse9527/multica fork (M-193)
+	// ToolDetailsRestricted marks a task:message from an agent that restricts
+	// its tool inputs and outputs to ToolDetailReaders (user ids). Every other
+	// recipient, and every consumer that cannot tell recipients apart, must
+	// use protocol.TaskMessagePayload.WithoutToolDetails().
+	ToolDetailsRestricted bool
+	ToolDetailReaders     map[string]bool
 }
 
 // Handler is a function that processes an event.
