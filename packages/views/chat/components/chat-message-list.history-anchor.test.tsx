@@ -114,9 +114,9 @@ function expectSharedRowsKeptTheirIndex(
 }
 
 describe("ChatMessageList row indices while reading history (M-360)", () => {
-  // Without it Virtuoso estimates every unmeasured row at the first row it
-  // measures — the newest message — and scrolling up through rows that turn
-  // out shorter clamps the reader back to the bottom (row-height-estimate.ts).
+  // Without it Virtuoso estimates every unmeasured row at the height of the
+  // first loaded message, and scrolling up through rows that turn out shorter
+  // clamps the reader back to the bottom (row-height-estimate.ts).
   it("gives Virtuoso a small fixed estimate for rows it has not measured", () => {
     const { container } = render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>

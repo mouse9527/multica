@@ -1,11 +1,14 @@
 /**
  * E2E (mouse9527/multica fork, M-360): reading history in a chat keeps the
- * reader where they are.
+ * reader where they are, and a reader at the bottom keeps following.
  *
- * Real Virtuoso in a real browser, which the jsdom suites cannot give. Both
- * cases come down to row height estimates: rows that have not been measured
- * yet are estimated, and a wrong estimate moves the content when the row is
- * finally measured.
+ * Real Virtuoso in a real browser, which the jsdom suites cannot give. The
+ * history cases come down to row height estimates: before it has measured
+ * anything, Virtuoso renders the first loaded message alone and takes its
+ * height as the estimate for every row it has not measured. When that message
+ * is long — an iterated chat's carryover, a long report — every older row is
+ * estimated thousands of pixels tall, and measuring one shrinks the list by
+ * more than a reader near the bottom is from it.
  */
 import "./env";
 import { test, expect, type Locator, type Page } from "@playwright/test";
@@ -15,8 +18,17 @@ import type { TestApiClient } from "./fixtures";
 
 const DATABASE_URL =
   process.env.DATABASE_URL ?? "postgres://multica:multica@localhost:5432/multica?sslmode=disable";
+const API_BASE =
+  process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.PORT || "8080"}`;
 
 const LONG_PARAGRAPH = "A long paragraph that wraps across several lines of the chat column. ";
+/** Several screens of text: 80 paragraphs of about three lines each. */
+const LONG_TEXT = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}. ${LONG_PARAGRAPH.repeat(4)}`).join("\n\n");
+
+interface Seed {
+  content: string;
+  kind?: string;
+}
 
 /** Screen offset of a chat row inside the list's scroller. */
 async function rowOffset(page: Page, key: string): Promise<number | null> {
@@ -34,12 +46,34 @@ function distanceFromBottom(list: Locator): Promise<number> {
   return list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
 }
 
+/**
+ * Wheels up from the bottom until near the top, checking after every step
+ * that the reader was not pulled back toward the bottom. A row measured a few
+ * pixels off its estimate may nudge the distance; being pulled back is a drop
+ * of thousands, all the way to the bottom.
+ */
+async function wheelUpThroughHistory(page: Page, list: Locator) {
+  const box = (await list.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  let farthest = await distanceFromBottom(list);
+  for (let step = 0; step < 80; step++) {
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(80);
+    const distance = await distanceFromBottom(list);
+    expect(distance, `step ${step}: ${distance}px from the bottom, was ${farthest}px`).toBeGreaterThanOrEqual(farthest - 300);
+    farthest = Math.max(farthest, distance);
+    if (await list.evaluate((el) => el.scrollTop < 50)) break;
+  }
+  return farthest;
+}
+
 test.describe("Chat history scrolling", () => {
   let api: TestApiClient;
   let pgClient: pg.Client;
   let sessionId: string | null = null;
   let agentId: string | null = null;
   let runtimeId: string | null = null;
+  let slug = "";
 
   test.beforeEach(async () => {
     api = await createTestApi();
@@ -49,6 +83,7 @@ test.describe("Chat history scrolling", () => {
 
   test.afterEach(async () => {
     try {
+      if (sessionId) await pgClient.query(`DELETE FROM agent_task_queue WHERE chat_session_id = $1`, [sessionId]);
       if (sessionId) await pgClient.query(`DELETE FROM chat_message WHERE chat_session_id = $1`, [sessionId]);
       if (sessionId) await pgClient.query(`DELETE FROM chat_session WHERE id = $1`, [sessionId]);
       if (agentId) await pgClient.query(`DELETE FROM agent WHERE id = $1`, [agentId]);
@@ -63,13 +98,13 @@ test.describe("Chat history scrolling", () => {
   });
 
   /**
-   * Seeds a chat whose messages, oldest first, have the given contents
-   * (alternating user and assistant), opens it, and waits until the list has
-   * landed at the newest message. Returns the scroller and the message ids.
+   * Seeds a chat with these messages, oldest first (alternating assistant and
+   * user unless the kind says otherwise), opens it, and waits until the list
+   * has landed at the newest message. Returns the scroller and the message ids.
    */
-  async function openSeededChat(page: Page, contents: string[]) {
+  async function openSeededChat(page: Page, seeds: Seed[]) {
     await page.setViewportSize({ width: 1280, height: 800 });
-    const slug = await loginAsDefault(page);
+    slug = await loginAsDefault(page);
 
     const ws = (await api.getWorkspaces()).find((w) => w.slug === slug)!;
     const user = await pgClient.query(`SELECT id FROM "user" WHERE email = $1 LIMIT 1`, [api.getEmail()]);
@@ -101,16 +136,17 @@ test.describe("Chat history scrolling", () => {
     // RETURNING only sees chat_message's own columns, so the order comes back
     // through created_at, which is one second apart per message.
     const inserted = await pgClient.query<{ id: string; created_at: Date }>(
-      `INSERT INTO chat_message (chat_session_id, role, content, created_at)
+      `INSERT INTO chat_message (chat_session_id, role, content, message_kind, created_at)
        SELECT $1,
-              CASE WHEN c.n % 2 = 0 THEN 'user' ELSE 'assistant' END,
+              CASE WHEN c.kind <> 'message' OR c.n % 2 = 1 THEN 'assistant' ELSE 'user' END,
               c.content,
+              c.kind,
               now() - ((100000 - c.n) * interval '1 second')
-       FROM unnest($2::text[]) WITH ORDINALITY AS c(content, n)
+       FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS c(content, kind, n)
        RETURNING id::text, created_at`,
-      [sessionId, contents],
+      [sessionId, seeds.map((s) => s.content), seeds.map((s) => s.kind ?? "message")],
     );
-    expect(inserted.rows).toHaveLength(contents.length);
+    expect(inserted.rows).toHaveLength(seeds.length);
     const ids = inserted.rows
       .sort((a, b) => a.created_at.getTime() - b.created_at.getTime())
       .map((r) => r.id);
@@ -122,44 +158,40 @@ test.describe("Chat history scrolling", () => {
       .last();
     await expect(list).toBeVisible({ timeout: 30_000 });
     await expect(list).not.toHaveClass(/\binvisible\b/, { timeout: 15_000 });
+    await page.waitForTimeout(500);
+    expect(await distanceFromBottom(list)).toBeLessThanOrEqual(2);
     return { list, ids };
   }
 
-  test("scrolling up from a long newest message never drops the reader back to the bottom", async ({ page }) => {
-    test.setTimeout(120_000);
-    // The newest message is several screens tall and every older one is a
-    // line. It is the first row the list measures, so an estimate taken from
-    // it makes every older row look thousands of pixels tall; measuring one
-    // then shrinks the list by more than the reader is from the bottom.
-    const older = Array.from({ length: 40 }, (_, i) => `Older message ${i + 1}`);
-    const newest = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}. ${LONG_PARAGRAPH.repeat(3)}`).join("\n\n");
-    const { list } = await openSeededChat(page, [...older, newest]);
+  const shortMessages = (count: number, label: string): Seed[] =>
+    Array.from({ length: count }, (_, i) => ({ content: `${label} ${i + 1}` }));
 
-    const box = (await list.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    let farthest = await distanceFromBottom(list);
-    const scrollHeight = () => list.evaluate((el) => el.scrollHeight);
-    // Wheel up until well past the long message, into the short ones.
-    for (let step = 0; step < 60; step++) {
-      await page.mouse.wheel(0, -300);
-      await page.waitForTimeout(80);
-      const distance = await distanceFromBottom(list);
-      // The reader only moves away from the bottom. A row measured a few
-      // pixels off its estimate may nudge the distance; being pulled back is
-      // a drop of thousands, all the way to the bottom.
-      expect(distance, `step ${step}: ${distance}px from the bottom, was ${farthest}px`).toBeGreaterThanOrEqual(farthest - 300);
-      farthest = Math.max(farthest, distance);
-      if (distance >= (await scrollHeight()) - box.height * 2) break;
-    }
-    expect(farthest).toBeGreaterThan(box.height * 4);
+  test("an iterated chat's carryover does not pull a reader scrolling up back to the bottom", async ({ page }) => {
+    test.setTimeout(120_000);
+    // What an iterated chat looks like: the carryover opens it, the rest is
+    // ordinary conversation.
+    const carryover = `[Carried-over context]\nContinued from an earlier chat.\n\n${LONG_TEXT}`;
+    const { list } = await openSeededChat(page, [
+      { content: carryover, kind: "chat_iteration" },
+      ...shortMessages(40, "Message"),
+    ]);
+    const farthest = await wheelUpThroughHistory(page, list);
+    expect(farthest).toBeGreaterThan(1_000);
+  });
+
+  test("a long oldest message does not pull a reader scrolling up back to the bottom", async ({ page }) => {
+    test.setTimeout(120_000);
+    const { list } = await openSeededChat(page, [{ content: LONG_TEXT }, ...shortMessages(40, "Message")]);
+    const farthest = await wheelUpThroughHistory(page, list);
+    expect(farthest).toBeGreaterThan(3_000);
   });
 
   test("the row being read stays put when an older page loaded at the top settles", async ({ page }) => {
     test.setTimeout(120_000);
-    // Older messages are one line; the newest page's are long, so the older
-    // rows are estimated far taller than they measure.
-    const older = Array.from({ length: 30 }, (_, i) => `Older message ${i + 1}`);
-    const newer = Array.from({ length: 50 }, (_, i) => `Newer message ${i + 1}\n\n${LONG_PARAGRAPH.repeat(12)}`);
+    // The newest page (50 messages) opens with a long one, so on the old code
+    // the older page's one-line rows are estimated far taller than they are.
+    const older = shortMessages(30, "Older message");
+    const newer: Seed[] = [{ content: `Newer message 1\n\n${LONG_TEXT}` }, ...shortMessages(49, "Newer message")];
     const { list, ids } = await openSeededChat(page, [...older, ...newer]);
     const firstNewer = ids[older.length]!;
 
@@ -182,7 +214,29 @@ test.describe("Chat history scrolling", () => {
     await page.waitForTimeout(1_500);
 
     const after = await rowOffset(page, firstNewer);
-    expect(after).not.toBeNull();
-    expect(Math.abs(after! - before!)).toBeLessThanOrEqual(2);
+    expect(after, `the row was at ${before}px and is at ${after}px`).not.toBeNull();
+    expect(Math.abs(after! - before!), `the row was at ${before}px and is at ${after}px`).toBeLessThanOrEqual(2);
+  });
+
+  test("a reader at the bottom keeps following when a message arrives", async ({ page }) => {
+    test.setTimeout(120_000);
+    const { list } = await openSeededChat(page, shortMessages(30, "Message"));
+    const heightBefore = await list.evaluate((el) => el.scrollHeight);
+
+    const res = await fetch(`${API_BASE}/api/chat/sessions/${sessionId}/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${api.getToken()}`,
+        "Content-Type": "application/json",
+        "X-Workspace-Slug": slug,
+      },
+      body: JSON.stringify({ content: `Follow me\n\n${LONG_PARAGRAPH.repeat(6)}` }),
+    });
+    expect(res.status).toBe(201);
+
+    await expect(list.getByText("Follow me")).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(1_000);
+    expect(await list.evaluate((el) => el.scrollHeight)).toBeGreaterThan(heightBefore);
+    expect(await distanceFromBottom(list)).toBeLessThanOrEqual(2);
   });
 });
