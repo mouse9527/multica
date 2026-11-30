@@ -155,3 +155,18 @@
 - 上游如果新增按 `X-User-ID` 查成员、但不经过 `getWorkspaceMember` 的读路径，只读身份在那里会得到 404/403（失败即拒绝，不会越权），按需补钩子。
 - 上游如果改了 secret 脱敏的判断（目前按 owner/admin 角色或资源 owner 判断），要确认合成角色 `cross_ws_reader` 仍然拿不到 secret。
 - 上游如果新增机器凭据类型或改了 `isMachineCredentialActor`，保留这一行。
+
+## 从当前 chat 迭代出新 chat（M-353）
+
+逻辑在 fork 文件里：`server/internal/chatiterate/`、`server/internal/agentrouter/chat_iterate.go`、`server/internal/handler/chat_iterate_fork.go`、`server/internal/featureflags/chat_iterate_fork.go`、`packages/core/chat-iterate/`、`packages/views/chat-iterate/`，说明见 `docs/chat-iterate.md`。没有迁移。上游文件里的钩子：
+
+- `server/internal/handler/daemon.go`：
+  - `CompleteTask` 里 `forkFoldCoveredRuns` 之后、`NotifyTaskFinished` 之前调用 `h.forkAutoIterateChat`；`failTask` 里 `NotifyTaskFinished` 之前也调用一次。必须在终态事务提交之后（读的是已落库的状态和用量），在唤醒 daemon 之前（否则同一 chat 的下一轮可能先被领取，又续接一次超大会话）。
+  - chat 领取分支末尾（设置 `ThreadName` 之后）调用 `h.forkChatIterationCarryover`：没有可续接的会话时把新 chat 的接续上下文放在本轮输入前面。上游如果改了 `resp.ChatMessage` 的组装位置，钩子跟着挪到组装完成之后。
+- `server/cmd/server/router.go`：chat 会话路由里 `r.Post("/iterate", h.IterateChatSession)`。
+- `server/internal/featureflags/keys.go`：`EvaluateFrontendPublicFlags` 里发布 `chat_iterate_v1`。
+- `packages/views/chat/components/chat-session-header.tsx`：`useChatIterateMenu` 的一行导入、一行调用、菜单里的 `{iterate.menuItem}` 和 `{iterate.dialog}`。
+- `packages/views/chat/components/chat-message-list.tsx`：Router 批次卡片那一行判断多了 `isChatIterationMessage`。
+- `packages/core/package.json`：`./chat-iterate` 导出。
+
+同步时要看的语义点：`chatiterate` 手写 SQL 直接读写 `chat_session`（`status`、`session_id`、`work_dir`）、`chat_message`（`message_kind`）、`chat_wakeup`（`status`、`updated_at`）、`agent_task_queue`（非终态取值 `queued`、`deferred`、`dispatched`、`waiting_local_directory`、`running`）、`task_usage`、`task_message.type = 'tool_use'`、`channel_chat_session_binding`、`lark_chat_session_binding`。上游给任务加了新的非终态、改了 wakeup 触发时的加锁顺序（目前是 wakeup 行 → chat 行）或 `fire` 的快照比较字段，要对照 `Iterate` 的加锁顺序和「忙」判断；上游给 chat 加了新的挂载对象（按 `chat_session_id` 指向会话的表），要决定是否随迭代迁移。

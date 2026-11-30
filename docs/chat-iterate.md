@@ -1,0 +1,56 @@
+# 从当前 chat 迭代出新 chat（M-353）
+
+chat 每一轮都续接同一个 provider 会话，上下文只增不减。提示缓存一旦失效，每一轮都要重发全部上下文；上下文足够大时，这个请求本身就会超时，于是每一轮都失败，缓存也建不回来。迭代就是在这之前（或者卡住之后）把对话换到一个新 chat：旧 chat 归档为只读历史，新 chat 用同一个智能体、同一个创建人，第一条消息带上最近的对话，挂在旧 chat 上的东西一起迁过去。
+
+开关 `chat_iterate_v1`（`FF_CHAT_ITERATE_V1`），默认关闭。关闭时接口返回 404、前端不显示入口、不做自动判断，行为与上游一致。
+
+## 一次迭代做什么
+
+一个事务里（`chatiterate.Service.Iterate`）：
+
+1. 旧 chat 上 `status = 'active'` 的 `chat_wakeup` 改到新 chat，并更新 `updated_at`（已经做完判断、正要触发的 wakeup 会因为快照不一致跳过这一次，下一轮在新 chat 触发）。
+2. 绑定到旧 chat 的 Super Agent 订阅（`router_chat_anchor`）改绑到新 chat，每个订阅记一条 `router_subscription_change`（`detail.reason = "chat_iteration"`）。订阅的状态账本在订阅上，不随 chat 走，自动保留。
+3. 锁旧 chat，确认它是 active、不是 IM chat、没有排队或运行中的回合；不满足就整体回滚。
+4. 建新 chat：同工作区、同智能体、同创建人、同项目上下文，`work_dir` 沿用，标题加续号（「Mika」→「Mika（续 2）」→「Mika（续 3）」），标记为显式创建。
+5. 旧 chat 归档，清掉 `session_id`。
+6. 旧 chat 留一条 `chat_iteration_notice`，新 chat 写一条 `chat_iteration`（接续上下文）。两条都是没有任务的 assistant 消息，前端显示成折叠卡片。
+
+IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_binding` 或 `lark_chat_session_binding`）不能迭代，它们用已有的「上下文代」在原 chat 里换会话。
+
+加锁顺序和其它写这些行的路径一致：wakeup 触发先锁 wakeup 行再锁 chat；Router 分发先锁订阅再锁 chat。迭代按 wakeup → 订阅 → chat 的顺序加锁，新 chat 的 id 预先生成，所以 wakeup 和订阅可以在锁 chat 之前就指向它。
+
+## 接续上下文
+
+只从数据库取，不读旧的大会话：
+
+- 来源（旧 chat 标题和 id）、触发原因、迁过来的订阅和 wakeup 数量；
+- 最近的对话，从新到旧取，总量约 30KB，单条超过 4000 字节截断（事件批次 1500 字节），失败的回合注明失败原因；
+- Super Agent chat 另外带：订阅范围内「等人处理」的 issue（状态不是 backlog / done / cancelled / in_progress，并且这个状态在 issue 所属项目的工作流里没有交接处理人，最多 20 个），以及不在最近对话里的最近 5 条对 Owner 的回复。
+
+新 chat 的回合在没有可续接的 provider 会话时（第一轮，或者会话续不上了），领取时把这条接续上下文放在本轮输入前面交给智能体。
+
+## 触发
+
+- **手动**：chat 头部 ⋯ 菜单「在新对话中继续」，确认后调用 `POST /api/chat/sessions/{id}/iterate`，成功后打开新 chat。只有 chat 的创建人能做；智能体运行（即使是创建人发起的）调用会被拒绝，所以 Super Agent 不能迭代自己的 chat。
+- **自动**：每个 chat 回合结束时（`CompleteTask`、`failTask`）判断：
+  - 回合成功，且这一轮估算的上下文超过阈值 → 迭代；
+  - 回合因 `agent_error.provider_server_error` 失败，上一轮也是同样的失败，并且这个 chat 最近一次有用量的回合估算上下文超过阈值 → 迭代。
+  - chat 还有别的回合在排队或运行时不迭代，下一轮结束再判断。
+  - 迭代后新 chat 发一次和回合完成相同的回复提醒（`chat:reply_notification`），通知 chat 创建人。
+
+阈值（估算的上下文 token 数）：
+
+| chat | 默认 | 环境变量 |
+|---|---|---|
+| Super Agent chat（有订阅绑定） | 150000 | `MULTICA_CHAT_ITERATE_SUPER_AGENT_TOKENS` |
+| 普通 chat | 400000 | `MULTICA_CHAT_ITERATE_CHAT_TOKENS` |
+
+### 上下文怎么估算
+
+`task_usage` 记的是一轮里所有模型请求的合计，每个请求都会重发整个上下文，所以 `input + cache_read + cache_write` 大约是「上下文 × 请求数」。估算值 = 合计 ÷（这一轮的 `tool_use` 条数 + 1），即这一轮请求的平均上下文。平均值不超过这一轮结束时的上下文，所以只会偏晚触发，不会因为一轮里工具调用多就误判一个短 chat。子智能体的用量也计在合计里，但它的工具调用不一定计入条数，这种情况下估算偏大、会早一些触发。
+
+## 验证
+
+CI 里的测试：`server/internal/chatiterate/`（阈值、估算、接续上下文的组装；数据库测试覆盖迁移订阅和 wakeup、旧 chat 归档、事务失败时两边都不变、IM chat 和忙的 chat 被拒绝、阈值以下不触发、连续上游错误触发）、`server/internal/featureflags/chat_iterate_fork_test.go`、`packages/core/chat-iterate/`、`packages/views/chat-iterate/`。
+
+端到端（界面上点按钮、Super Agent 下一批次落进新 chat、长 chat 在阈值处自动换到新 chat）CI 覆盖不到，要部署后观察。
