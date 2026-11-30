@@ -1,4 +1,5 @@
 // Added by the mouse9527/multica fork: Router marker in the chat list (M-108).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
 //
 // A radar beside a chat's title says the chat is a Router: it watches its
 // scopes for the member. Brand-coloured while it runs; grey with a pause mark
@@ -15,6 +16,7 @@ import { CirclePause, Radar } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { DeferredTooltip } from "../common/deferred-tooltip";
 import { useT } from "../i18n";
+import { RouterChatListWorking } from "./router-chat-list-working";
 import { usePauseReasonLabel } from "./router-labels";
 
 /** The Router summary of one chat, or null when it is not a Router (or the feature is off). */
@@ -67,7 +69,7 @@ function MarkerIcon({ paused, className }: { paused: boolean; className?: string
   );
 }
 
-/** The marker in a chat list row; nothing for a chat that is not a Router. */
+/** The marker in a chat list row, and who is at work for it; nothing for a chat that is not a Router. */
 export function RouterChatListMarker({ sessionId }: { sessionId: string }) {
   const summary = useRouterChatSummary(sessionId);
   const label = useRouterMarkerLabel();
@@ -75,14 +77,17 @@ export function RouterChatListMarker({ sessionId }: { sessionId: string }) {
   const text = label(summary);
   const paused = summary.paused_reasons.length > 0;
   return (
-    <DeferredTooltip
-      trigger={
-        <span role="img" aria-label={text} data-router-status={paused ? "paused" : "running"} className="inline-flex shrink-0">
-          <MarkerIcon paused={paused} className="size-3.5" />
-        </span>
-      }
-      content={text}
-    />
+    <>
+      <DeferredTooltip
+        trigger={
+          <span role="img" aria-label={text} data-router-status={paused ? "paused" : "running"} className="inline-flex shrink-0">
+            <MarkerIcon paused={paused} className="size-3.5" />
+          </span>
+        }
+        content={text}
+      />
+      <RouterChatListWorking sessionId={sessionId} />
+    </>
   );
 }
 
