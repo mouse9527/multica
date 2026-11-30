@@ -1,5 +1,5 @@
 // Added by the mouse9527/multica fork: a Super Agent chat's working panel (M-356).
-// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363, M-366).
 //
 // The panel lists the issues of a chat's scopes that an agent is working on.
 // It reads the list once and then follows the workspace WebSocket: run events
@@ -9,7 +9,7 @@
 // list follows all the member's Super Agent chats the same way, with one read
 // for all of them (useRouterChatsWorking).
 
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useWS } from "../realtime/provider";
 import type { WSEventType } from "../types";
@@ -141,36 +141,63 @@ export function routerWorkingAction(
   }
 }
 
-/** Applies a local action to the list; an issue whose last run ended leaves it. */
+/**
+ * Applies a local action to the list; an issue whose last run ended leaves it.
+ * What the action does not change keeps its reference, and a list the action
+ * does not change at all is returned as it is, so rows reading it do not
+ * render again.
+ */
 export function applyRouterWorkingAction(
   issues: RouterWorkingIssue[],
   action: RouterWorkingAction,
 ): RouterWorkingIssue[] {
+  let changed = false;
+  let next: RouterWorkingIssue[];
   switch (action.kind) {
     case "remove-run":
-      return issues.flatMap((issue) => {
+      next = issues.flatMap((issue) => {
         if (!issue.runs.some((r) => r.task_id === action.taskId)) return [issue];
+        changed = true;
         const runs = issue.runs.filter((r) => r.task_id !== action.taskId);
         return runs.length > 0 ? [{ ...issue, runs }] : [];
       });
+      break;
     case "remove-issue":
-      return issues.filter((issue) => issue.issue_id !== action.issueId);
+      next = issues.filter((issue) => issue.issue_id !== action.issueId);
+      changed = next.length !== issues.length;
+      break;
     case "patch-issue":
-      return issues.map((issue) => (issue.issue_id === action.issueId ? { ...issue, ...action.patch } : issue));
+      next = issues.map((issue) => {
+        if (issue.issue_id !== action.issueId) return issue;
+        const keys = Object.keys(action.patch) as (keyof typeof action.patch)[];
+        if (keys.every((key) => issue[key] === action.patch[key])) return issue;
+        changed = true;
+        return { ...issue, ...action.patch };
+      });
+      break;
     default:
       return issues;
   }
+  return changed ? next : issues;
 }
 
-/** Applies a local action to every chat's list; a chat left with nothing being worked on leaves it. */
+/**
+ * Applies a local action to every chat's list; a chat left with nothing being
+ * worked on leaves it. A chat the action does not change keeps its reference,
+ * and so does the whole list when no chat changes.
+ */
 export function applyRouterChatsWorkingAction(
   chats: RouterChatWorking[],
   action: RouterWorkingAction,
 ): RouterChatWorking[] {
-  return chats.flatMap((chat) => {
+  let changed = false;
+  const next = chats.flatMap((chat) => {
     const issues = applyRouterWorkingAction(chat.issues, action);
+    if (issues === chat.issues) return [chat];
+    changed = true;
     return issues.length > 0 ? [{ ...chat, issues }] : [];
   });
+  return changed ? next : chats;
 }
 
 /**
@@ -359,10 +386,24 @@ const NO_ISSUES: RouterWorkingIssue[] = [];
  * one request however many Super Agent chats it shows.
  */
 export function useRouterChatWorkingInList(wsId: string, chatId: string): RouterWorkingIssue[] {
-  const { data } = useQuery({
-    ...routerChatsWorkingOptions(wsId),
-    enabled: false,
-    select: (chats: RouterChatWorking[]) => chats.find((c) => c.chat_session_id === chatId)?.issues,
-  });
+  // Stable while the chat is, so the cache is not searched again on every
+  // render of the row.
+  const select = useCallback(
+    (chats: RouterChatWorking[]) => chats.find((c) => c.chat_session_id === chatId)?.issues,
+    [chatId],
+  );
+  const { data } = useQuery({ ...routerChatsWorkingOptions(wsId), enabled: false, select });
   return data ?? NO_ISSUES;
+}
+
+const isRead = () => true;
+
+/**
+ * Whether useRouterChatsWorking has read the list yet. Rows use it to show
+ * the first read's state as it is and animate only what changes after it.
+ * It only reads the cache.
+ */
+export function useRouterChatsWorkingRead(wsId: string): boolean {
+  const { data } = useQuery({ ...routerChatsWorkingOptions(wsId), enabled: false, select: isRead });
+  return data === true;
 }

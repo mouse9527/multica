@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 // Added by the mouse9527/multica fork: the chat list's working indicator (M-363).
+// Modified for the mouse9527/multica fork: references kept and the first read (M-366).
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -14,6 +15,7 @@ import {
   ROUTER_WORKING_COALESCE_MS,
   useRouterChatWorkingInList,
   useRouterChatsWorking,
+  useRouterChatsWorkingRead,
 } from "./working";
 
 const server = vi.hoisted(() => ({
@@ -117,6 +119,46 @@ describe("applyRouterChatsWorkingAction", () => {
     expect(after.map((c) => [c.chat_session_id, ids(c.issues)])).toEqual([["chat-b", ["i2"]]]);
     const patched = applyRouterChatsWorkingAction(chats, { kind: "patch-issue", issueId: "i1", patch: { status: "done" } });
     expect(patched.map((c) => c.issues[0]?.status)).toEqual(["done", "done"]);
+  });
+
+  it("keeps what an action does not change, so rows reading it do not render again", () => {
+    const a = chat("chat-a", [working("i1", ["t1"])]);
+    const b = chat("chat-b", [working("i2", ["t2"]), working("i3", ["t3"])]);
+    const chats = [a, b];
+
+    const removed = applyRouterChatsWorkingAction(chats, { kind: "remove-run", taskId: "t1" });
+    expect(removed).toEqual([b]);
+    expect(removed[0]).toBe(b);
+
+    const patched = applyRouterChatsWorkingAction(chats, { kind: "patch-issue", issueId: "i2", patch: { title: "New" } });
+    expect(patched[0]).toBe(a);
+    expect(patched[1]).not.toBe(b);
+    expect(patched[1]!.issues[1]).toBe(b.issues[1]);
+
+    // Nothing changes: the same list comes back.
+    for (const action of [
+      { kind: "remove-run", taskId: "t9" },
+      { kind: "remove-issue", issueId: "i9" },
+      { kind: "patch-issue", issueId: "i9", patch: { status: "done" } },
+      { kind: "patch-issue", issueId: "i1", patch: { status: b.issues[0]!.status, title: a.issues[0]!.title } },
+      { kind: "refetch" },
+    ] as const) {
+      expect(applyRouterChatsWorkingAction(chats, action)).toBe(chats);
+    }
+  });
+});
+
+describe("useRouterChatsWorkingRead", () => {
+  it("says whether the list has been read, without reading it", async () => {
+    vi.clearAllMocks();
+    const qc = newClient();
+    const { result } = renderHook(() => useRouterChatsWorkingRead("ws-1"), { wrapper: wrapper(qc) });
+    expect(result.current).toBe(false);
+    act(() => {
+      qc.setQueryData(routerKeys.chatsWorking("ws-1"), []);
+    });
+    await waitFor(() => expect(result.current).toBe(true));
+    expect(listChats).not.toHaveBeenCalled();
   });
 });
 
