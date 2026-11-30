@@ -1,8 +1,11 @@
 // Added by the mouse9527/multica fork: the chat list's working indicator (M-363).
+// Modified for the mouse9527/multica fork: motion and one sync per workspace (M-366).
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
+import { useAppearanceStore } from "@multica/core/appearance";
 import { routerKeys, type RouterChatWorking, type RouterWorkingIssue } from "@multica/core/router";
 import { renderWithI18n } from "../test/i18n";
 import { RouterChatListMarker } from "./router-chat-marker";
@@ -12,6 +15,7 @@ const state = vi.hoisted(() => ({
   flags: { router_chat: true, router_chat_working: true } as Record<string, boolean>,
   chats: [] as unknown[],
   syncs: [] as { enabled: boolean; projectIds: readonly string[] }[],
+  following: 0,
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -24,12 +28,22 @@ vi.mock("@multica/core/api", async (original) => ({
 }));
 // The sync's event handling is covered in core (chats-working.test.tsx);
 // here it only records what it is asked to follow.
-vi.mock("@multica/core/router", async (original) => ({
-  ...(await original<typeof import("@multica/core/router")>()),
-  useRouterChatsWorking: (_ws: string, opts: { enabled: boolean; projectIds: readonly string[] }) => {
-    state.syncs.push(opts);
-  },
-}));
+vi.mock("@multica/core/router", async (original) => {
+  const { useEffect } = await import("react");
+  return {
+    ...(await original<typeof import("@multica/core/router")>()),
+    useRouterChatsWorking: (_ws: string, opts: { enabled: boolean; projectIds: readonly string[] }) => {
+      state.syncs.push(opts);
+      // Counts the syncs that follow the events now.
+      useEffect(() => {
+        state.following++;
+        return () => {
+          state.following--;
+        };
+      }, []);
+    },
+  };
+});
 vi.mock("../agents/components/agent-avatar-stack", () => ({
   AgentAvatarStack: ({ agentIds }: { agentIds: string[] }) => <span data-testid="agent-stack">{agentIds.join(",")}</span>,
 }));
@@ -80,6 +94,7 @@ beforeEach(() => {
   state.flags = { router_chat: true, router_chat_working: true };
   state.chats = [];
   state.syncs = [];
+  state.following = 0;
   request.mockImplementation(async (path: string) => {
     if (path === "/api/router/chats") return { chats: state.chats };
     return undefined;
@@ -137,6 +152,56 @@ describe("working indicator in the chat list", () => {
     });
     await waitFor(() => expect(screen.queryByRole("img", { name: /^Agents at work/ })).not.toBeInTheDocument());
   });
+
+  it("shows nothing until the list has been read", async () => {
+    state.chats = [routerChat("chat-1")];
+    const qc = show(<RouterChatListMarker sessionId="chat-1" />);
+    await screen.findByRole("img", { name: /^Super Agent/ });
+    expect(screen.queryByRole("img", { name: /^Agents at work/ })).not.toBeInTheDocument();
+    act(() => {
+      qc.setQueryData(routerKeys.chatsWorking("ws-1"), [{ chat_session_id: "chat-1", issues: [issue("i1", [["a1", "Builder"]])] }]);
+    });
+    expect(await screen.findByRole("img", { name: "Agents at work: Builder · Issues: 1" })).toBeInTheDocument();
+  });
+
+  it("keeps what it showed while it leaves", async () => {
+    state.chats = [routerChat("chat-1")];
+    const qc = show(<RouterChatListMarker sessionId="chat-1" />, [
+      { chat_session_id: "chat-1", issues: [issue("i1", [["a1", "Builder"]]), issue("i2", [["a1", "Builder"]])] },
+    ]);
+    await screen.findByRole("img", { name: "Agents at work: Builder · Issues: 2" });
+    act(() => {
+      qc.setQueryData(routerKeys.chatsWorking("ws-1"), []);
+    });
+    // The leaving indicator still reads as it did, and takes no input.
+    const leaving = screen.getByRole("img", { name: "Agents at work: Builder · Issues: 2" });
+    expect(leaving.closest("[data-router-working-motion]")).toHaveAttribute("inert");
+    await waitFor(() => expect(screen.queryByRole("img", { name: /^Agents at work/ })).not.toBeInTheDocument());
+  });
+
+  it("comes and goes at once with reduced motion", async () => {
+    useAppearanceStore.getState().set({ reduceMotion: true });
+    try {
+      state.chats = [routerChat("chat-1")];
+      const qc = show(<RouterChatListMarker sessionId="chat-1" />, []);
+      await screen.findByRole("img", { name: /^Super Agent/ });
+      act(() => {
+        qc.setQueryData(routerKeys.chatsWorking("ws-1"), [{ chat_session_id: "chat-1", issues: [issue("i1", [["a1", "Builder"]])] }]);
+      });
+      const indicator = screen.getByRole("img", { name: "Agents at work: Builder · Issues: 1" });
+      // No entry: it starts at full opacity rather than fading in.
+      expect(indicator.closest<HTMLElement>("[data-router-working-motion]")?.style.opacity).not.toBe("0");
+      act(() => {
+        qc.setQueryData(routerKeys.chatsWorking("ws-1"), []);
+      });
+      // A duration of 0 lands on Motion's next frame.
+      await waitFor(() => expect(screen.queryByRole("img", { name: /^Agents at work/ })).not.toBeInTheDocument(), {
+        timeout: 100,
+      });
+    } finally {
+      useAppearanceStore.getState().reset();
+    }
+  });
 });
 
 describe("RouterChatListWorkingSync", () => {
@@ -150,6 +215,29 @@ describe("RouterChatListWorkingSync", () => {
     show(<RouterChatListWorkingSync />);
     await waitFor(() => expect(request).toHaveBeenCalledWith("/api/router/chats", expect.anything()));
     expect(state.syncs.every((s) => !s.enabled)).toBe(true);
+  });
+
+  it("follows the events once while two lists are on screen, and hands over when one goes", async () => {
+    state.chats = [routerChat("chat-1")];
+    function TwoLists() {
+      const [first, setFirst] = useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setFirst(false)}>
+            close first
+          </button>
+          {first && <RouterChatListWorkingSync />}
+          <RouterChatListWorkingSync />
+        </>
+      );
+    }
+    show(<TwoLists />);
+    await waitFor(() => expect(state.syncs.at(-1)?.enabled).toBe(true));
+    expect(state.following).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "close first" }));
+    await waitFor(() => expect(state.following).toBe(1));
+    expect(state.syncs.at(-1)).toEqual({ enabled: true, projectIds: ["proj-1"] });
   });
 
   it("is not mounted while either flag is off", () => {
