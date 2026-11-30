@@ -203,29 +203,37 @@ describe("useHoldReadingPosition", () => {
     expect(l.scrollTop).toBe(700);
   });
 
-  it("does not correct while the reader is scrolling", () => {
+  it("waits while the reader is scrolling, then holds where they stopped", () => {
     const l = list(ROWS);
     const h = hold(l.el);
     l.readerScrollsTo(700);
+    const stoppedAt = l.rowTop("c");
 
     l.resize("a", 120, h);
     renderFrames(1);
-
     expect(l.scrollTop).toBe(700);
+
+    // The reader stopped before the row above was measured.
+    renderFrames();
+    expect(l.rowTop("c")).toBe(stoppedAt);
+    expect(l.scrollTop).toBe(520);
   });
 
-  it("does not correct while a button is held on the list (scrollbar drag)", () => {
+  it("waits while a button is held on the list (scrollbar drag), then holds", () => {
     const l = list(ROWS);
     const h = hold(l.el);
     l.readerScrollsTo(700);
     settle();
+    const before = l.rowTop("c");
     l.mouseDown();
-    settle();
 
     l.resize("a", 120, h);
     renderFrames();
-
     expect(l.scrollTop).toBe(700);
+
+    l.mouseUp();
+    renderFrames();
+    expect(l.rowTop("c")).toBe(before);
   });
 
   it("does not correct while following the live end", () => {
@@ -240,7 +248,7 @@ describe("useHoldReadingPosition", () => {
     expect(l.scrollTop).toBe(700);
   });
 
-  it("lets a navigation move the list", () => {
+  it("lets a navigation move the list, then holds where it left it", () => {
     const l = list(ROWS);
     const h = hold(l.el);
     l.readerScrollsTo(700);
@@ -248,10 +256,13 @@ describe("useHoldReadingPosition", () => {
 
     act(() => h.navigated());
     l.moveTo(900);
+    expect(l.rowTop("d")).toBe(0);
     l.resize("a", 120, h);
     renderFrames(1);
-
     expect(l.scrollTop).toBe(900);
+
+    renderFrames();
+    expect(l.rowTop("d")).toBe(0);
   });
 
   it("takes a scroll from elsewhere as the new reading position", () => {

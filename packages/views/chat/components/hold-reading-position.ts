@@ -40,6 +40,9 @@ const NAVIGATION_SETTLE_MS = 500;
 // still for this many frames, up to the cap.
 const STABLE_FRAMES = 4;
 const MAX_CHECK_FRAMES = 30;
+// A size change during reader input or a navigation is checked once that ends,
+// against where its last scroll left the row; this caps how long it waits.
+const MAX_WAIT_FRAMES = 240;
 
 export interface ReadingAnchor {
   key: string;
@@ -115,11 +118,22 @@ export function useHoldReadingPosition(
     if (!activeRef.current || !scrollEl || state.frame !== null) return;
     let frames = 0;
     let stable = 0;
+    let waited = 0;
     const check = () => {
       state.frame = null;
       if (!activeRef.current) return;
+      if (intended(state) && !isFollowingRef.current()) {
+        // The reader (or a navigation) is moving the list; its scrolls keep
+        // the anchor current. Check what changed after they stop.
+        if (++waited >= MAX_WAIT_FRAMES) {
+          save();
+          return;
+        }
+        state.frame = requestAnimationFrame(check);
+        return;
+      }
       const anchor = state.anchor;
-      if (isFollowingRef.current() || intended(state) || !anchor) {
+      if (isFollowingRef.current() || !anchor) {
         save();
         return;
       }
@@ -161,7 +175,8 @@ export function useHoldReadingPosition(
     };
     const onScroll = () => {
       if (intended(state)) {
-        // Momentum and smooth scrolling keep moving after the last input.
+        // Momentum and smooth scrolling keep moving after the last input. The
+        // anchor follows the reader, also while a size change waits to be checked.
         extendIntent(state, INPUT_SETTLE_MS);
         save();
       } else if (state.frame === null) {
