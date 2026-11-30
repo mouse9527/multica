@@ -142,10 +142,9 @@
   },
   "working": {
     "title": "Agents at work",
-    "button": "Issues with an agent at work: {{n}}",
+    "button": "Agents at work: {{agents}} · Issues: {{n}}",
     "button_none": "No agent at work",
     "empty": "No agent is working on an issue in these scopes.",
-    "loading": "Loading...",
-    "run": "{{agent}} · {{elapsed}}"
+    "loading": "Loading..."
   }
 }

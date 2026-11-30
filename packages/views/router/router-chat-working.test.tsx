@@ -4,7 +4,7 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import type { RouterChatSummary, RouterWorkingIssue } from "@multica/core/router";
 import { renderWithI18n } from "../test/i18n";
 import en from "../locales/en/router.json";
-import { formatRunElapsed, RouterChatWorkingButton } from "./router-chat-working";
+import { formatRunElapsed, RouterChatWorkingButton, workingAgents } from "./router-chat-working";
 
 const state = vi.hoisted(() => ({
   flag: true,
@@ -26,6 +26,14 @@ vi.mock("../navigation", () => ({
     <a href={href} className={className}>
       {children}
     </a>
+  ),
+}));
+vi.mock("../agents/components/agent-avatar-stack", () => ({
+  AgentAvatarStack: ({ agentIds }: { agentIds: string[] }) => <span data-testid="agent-stack">{agentIds.join(",")}</span>,
+}));
+vi.mock("../common/actor-avatar", () => ({
+  ActorAvatar: ({ actorId, name }: { actorId: string; name?: string }) => (
+    <span data-testid="agent-avatar" data-agent={actorId} aria-label={name} />
   ),
 }));
 vi.mock("../issues/components/status-icon", () => ({ StatusIcon: () => null }));
@@ -112,24 +120,99 @@ describe("Super Agent working panel", () => {
     expect(screen.getByText(en.working.empty)).toBeInTheDocument();
   });
 
-  it("lists each issue with its column, agents and a locally counted elapsed time", () => {
+  it("names the agents at work on the entry, not only the count", () => {
+    state.issues = [
+      issue(),
+      issue({
+        issue_id: "issue-8",
+        identifier: "M-8",
+        title: "Review it",
+        runs: [{ task_id: "t3", agent_id: "a2", agent_name: "Reviewer", status: "running", started_at: new Date(NOW - 5_000).toISOString() }],
+      }),
+    ];
+    renderWithI18n(<RouterChatWorkingButton summary={summary} />);
+    const label = en.working.button.replace("{{agents}}", "Builder, Reviewer").replace("{{n}}", "2");
+    const trigger = screen.getByRole("button", { name: label });
+    expect(trigger).toHaveAttribute("title", label);
+    expect(trigger).toHaveAttribute("data-router-working", "2");
+    // One head per agent, however many issues it is on.
+    expect(screen.getByTestId("agent-stack")).toHaveTextContent("a1,a2");
+  });
+
+  it("lists each issue with its column and every agent on it, with a locally counted elapsed time", () => {
     state.issues = [issue()];
     renderWithI18n(<RouterChatWorkingButton summary={summary} />);
-    const trigger = screen.getByRole("button", { name: en.working.button.replace("{{n}}", "1") });
-    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: /Builder, Reviewer/ }));
 
     const link = screen.getByRole("link");
     expect(link).toHaveAttribute("href", "/acme/issues/M-7");
     expect(link).toHaveTextContent("M-7");
     expect(link).toHaveTextContent("Ship the panel");
     expect(link).toHaveTextContent("In Progress");
-    expect(screen.getByText("Builder · 1m 5s")).toBeInTheDocument();
-    expect(screen.getByText("Reviewer · 1h 2m")).toBeInTheDocument();
+
+    const runs = link.querySelectorAll("[data-run-agent]");
+    expect(Array.from(runs).map((r) => r.getAttribute("data-run-agent"))).toEqual(["a1", "a2"]);
+    expect(runs[0]).toHaveTextContent("Builder");
+    expect(runs[0]).toHaveTextContent("1m 5s");
+    expect(runs[0]).toHaveAttribute("data-run-status", "running");
+    expect(runs[1]).toHaveTextContent("Reviewer");
+    expect(runs[1]).toHaveTextContent("1h 2m");
+    expect(runs[1]).toHaveAttribute("data-run-status", "dispatched");
+    expect(screen.getAllByTestId("agent-avatar").map((a) => a.getAttribute("data-agent"))).toEqual(["a1", "a2"]);
+    expect(screen.getByLabelText("Builder")).toBeInTheDocument();
 
     // The clock moves on without any request.
     act(() => {
       vi.advanceTimersByTime(10_000);
     });
-    expect(screen.getByText("Builder · 1m 15s")).toBeInTheDocument();
+    expect(runs[0]).toHaveTextContent("1m 15s");
+  });
+
+  it("follows runs starting and ending on the entry and in the open panel", () => {
+    state.issues = [issue({ runs: [issue().runs[0]!] })];
+    const view = renderWithI18n(<RouterChatWorkingButton summary={summary} />);
+    fireEvent.click(screen.getByRole("button", { name: /Builder/ }));
+    expect(screen.getByTestId("agent-stack")).toHaveTextContent("a1");
+
+    // A second agent starts on the issue.
+    state.issues = [issue()];
+    view.rerender(<RouterChatWorkingButton summary={summary} />);
+    expect(screen.getByTestId("agent-stack")).toHaveTextContent("a1,a2");
+    expect(screen.getAllByTestId("agent-avatar").map((a) => a.getAttribute("data-agent"))).toEqual(["a1", "a2"]);
+
+    // The first one finishes.
+    state.issues = [issue({ runs: [issue().runs[1]!] })];
+    view.rerender(<RouterChatWorkingButton summary={summary} />);
+    expect(screen.getByTestId("agent-stack")).toHaveTextContent(/^a2$/);
+    expect(screen.getAllByTestId("agent-avatar").map((a) => a.getAttribute("data-agent"))).toEqual(["a2"]);
+
+    // The last one finishes.
+    state.issues = [];
+    view.rerender(<RouterChatWorkingButton summary={summary} />);
+    expect(screen.queryByTestId("agent-stack")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: en.working.button_none })).toBeInTheDocument();
+  });
+
+  it("names an agent missing from the reply as unknown", () => {
+    state.issues = [issue({ runs: [{ ...issue().runs[0]!, agent_name: "" }] })];
+    renderWithI18n(<RouterChatWorkingButton summary={summary} />);
+    const label = en.working.button.replace("{{agents}}", en.scopes.unknown).replace("{{n}}", "1");
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(screen.getByRole("link").querySelector("[data-run-agent]")).toHaveTextContent(en.scopes.unknown);
+  });
+});
+
+describe("workingAgents", () => {
+  it("lists each agent once, in list order", () => {
+    const list = [
+      issue(),
+      issue({ issue_id: "issue-8", runs: [{ ...issue().runs[1]!, task_id: "t3" }, { ...issue().runs[0]!, task_id: "t4", agent_id: "a3", agent_name: "Fixer" }] }),
+    ];
+    expect(workingAgents(list)).toEqual([
+      { id: "a1", name: "Builder" },
+      { id: "a2", name: "Reviewer" },
+      { id: "a3", name: "Fixer" },
+    ]);
+    expect(workingAgents([])).toEqual([]);
   });
 });

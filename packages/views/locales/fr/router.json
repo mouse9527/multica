@@ -142,10 +142,9 @@
   },
   "working": {
     "title": "Agents au travail",
-    "button": "Tâches avec un agent au travail : {{n}}",
+    "button": "Agents au travail : {{agents}} · Tâches : {{n}}",
     "button_none": "Aucun agent au travail",
     "empty": "Aucun agent ne travaille sur une tâche de ces périmètres.",
-    "loading": "Chargement...",
-    "run": "{{agent}} · {{elapsed}}"
+    "loading": "Chargement..."
   }
 }
