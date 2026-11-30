@@ -1164,9 +1164,10 @@ export const ChatMessageSchema = z.object({
   attachments: z.array(AttachmentSchema).optional(),
   failure_reason: z.string().nullable().optional(),
   elapsed_ms: z.number().nullable().optional(),
-  // "router_batch": mouse9527/multica fork (M-96).
+  // "router_batch": mouse9527/multica fork (M-96). "chat_iteration",
+  // "chat_iteration_notice": the fork's chat iteration (M-353, M-360).
   message_kind: z
-    .enum(["message", "no_response", "onboarding_kickoff", "onboarding_opening", "wakeup", "router_batch"])
+    .enum(["message", "no_response", "onboarding_kickoff", "onboarding_opening", "wakeup", "router_batch", "chat_iteration", "chat_iteration_notice"])
     .catch("message")
     .optional(),
   // Optional additive data degrades independently: a malformed suggestion

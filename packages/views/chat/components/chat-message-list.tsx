@@ -72,6 +72,8 @@ import { RouterBatchMessage, hideSilentRouterTurns, isRouterBatch } from "./rout
 import { isChatIterationMessage } from "@multica/core/chat-iterate";
 // mouse9527/multica fork (M-360): row indices that survive refetches and hidden rows.
 import { useStableFirstItemIndex } from "./stable-first-item-index";
+// mouse9527/multica fork (M-360): a small estimate for rows not measured yet.
+import { CHAT_ROW_ESTIMATED_HEIGHT_PX } from "./row-height-estimate";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -442,6 +444,8 @@ export function ChatMessageList({
         // than the viewport, so switching sessions always shows the latest reply.
         initialTopMostItemIndex={{ index: "LAST", align: "end" }}
         increaseViewportBy={{ top: 400, bottom: 600 }}
+        // mouse9527/multica fork (M-360): see row-height-estimate.ts.
+        defaultItemHeight={CHAT_ROW_ESTIMATED_HEIGHT_PX}
         atBottomThreshold={FOLLOW_EDGE_THRESHOLD}
         // Follow rapid streamed output only while Virtuoso says the reader is
         // at the live end. An in-flight smooth animation temporarily reports

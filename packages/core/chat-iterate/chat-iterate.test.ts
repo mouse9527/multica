@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiClient, setApiInstance } from "../api";
+import { ApiClient, api, setApiInstance } from "../api";
 import { isChatIterationMessage, iterateChatSession } from ".";
 
 let calls: { method: string; url: string; headers: unknown }[] = [];
@@ -19,6 +19,32 @@ function serve(route: () => Response) {
 
 beforeEach(() => setApiInstance(new ApiClient("https://api.example.test")));
 afterEach(() => vi.unstubAllGlobals());
+
+// M-360: the kinds must survive the API schema, or the carryover renders as a
+// full reply at the top of every iterated chat.
+describe("chat iteration messages from the API", () => {
+  it("keep their kinds when a message page is parsed", async () => {
+    const message = (id: string, kind: string) => ({
+      id,
+      chat_session_id: "new-1",
+      role: "assistant",
+      content: "carried over",
+      task_id: null,
+      created_at: "2026-11-30T00:00:00Z",
+      message_kind: kind,
+    });
+    serve(() =>
+      Response.json({
+        messages: [message("m1", "chat_iteration"), message("m2", "chat_iteration_notice"), message("m3", "message")],
+        limit: 50,
+        has_more: false,
+        next_cursor: null,
+      }),
+    );
+    const page = await api.listChatMessagesPage("new-1");
+    expect(page.messages.map((m) => isChatIterationMessage(m))).toEqual([true, true, false]);
+  });
+});
 
 describe("iterateChatSession", () => {
   it("posts to the session and returns both chats", async () => {
