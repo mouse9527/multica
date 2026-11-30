@@ -1,6 +1,7 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), issue
 // coverage and overlaps (M-194), and the Super Agent chat's working panel
 // (M-356).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
 
 export * from "./types";
 export {
@@ -8,6 +9,8 @@ export {
   deleteRouterSubscription,
   listRouterChatScopeIssues,
   listRouterChatWorking,
+  listRouterChatsScopeIssues,
+  listRouterChatsWorking,
   listRouterChats,
   listRouterDispatches,
   listRouterIssueCovering,
@@ -31,6 +34,8 @@ export {
   routerChangesOptions,
   routerChatScopeIssuesOptions,
   routerChatWorkingOptions,
+  routerChatsScopeIssuesOptions,
+  routerChatsWorkingOptions,
   routerChatsOptions,
   routerIssueCoveringOptions,
   routerKeys,
@@ -52,11 +57,14 @@ export {
   useUpdateRouterSettings,
 } from "./mutations";
 export {
+  applyRouterChatsWorkingAction,
   applyRouterWorkingAction,
   ROUTER_WORKING_COALESCE_MS,
   ROUTER_WORKING_EVENTS,
   routerWorkingAction,
   useRouterChatWorking,
+  useRouterChatWorkingInList,
+  useRouterChatsWorking,
 } from "./working";
 export type { RouterWorkingAction, RouterWorkingContext, RouterWorkingEvent } from "./working";
 export type { AddRouterScopesInput, AddRouterScopesResult, RouterReleaseMode } from "./mutations";

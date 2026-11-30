@@ -1,6 +1,7 @@
 // @vitest-environment node
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
 // chat list's Router marker (M-108), and issue coverage and overlaps (M-194).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, setApiInstance } from "../api";
 import {
@@ -11,6 +12,8 @@ import {
   unboundSubscriptions,
   latestDispatch,
   listRouterChats,
+  listRouterChatsScopeIssues,
+  listRouterChatsWorking,
   listRouterDispatches,
   listRouterIssueCovering,
   listRouterSubscriptions,
@@ -399,5 +402,52 @@ describe("listRouterIssueCovering", () => {
   it("falls back to no Super Agents on a malformed response", async () => {
     serve(() => Response.json({ covering: "nope" }));
     expect(await listRouterIssueCovering("ws", "i1")).toEqual([]);
+  });
+});
+
+// M-363: the chat list's working indicator.
+describe("listRouterChatsWorking / listRouterChatsScopeIssues", () => {
+  it("reads every chat's working issues with defaults for missing fields", async () => {
+    serve(() =>
+      Response.json({
+        chats: [
+          { chat_session_id: "c1", issues: [{ issue_id: "i1", runs: [{ task_id: "t1" }] }] },
+          { chat_session_id: "c2" },
+        ],
+      }),
+    );
+    const chats = await listRouterChatsWorking("ws-1");
+    expect(new URL(calls[0]!.url).pathname).toBe("/api/router/chats/working");
+    expect(chats).toEqual([
+      {
+        chat_session_id: "c1",
+        issues: [
+          {
+            issue_id: "i1",
+            identifier: "",
+            title: "",
+            status: "",
+            runs: [{ task_id: "t1", agent_id: "", agent_name: "", status: "", started_at: "" }],
+          },
+        ],
+      },
+      { chat_session_id: "c2", issues: [] },
+    ]);
+  });
+
+  it.each([
+    ["a null body", null],
+    ["a wrong shape", { chats: [{ issues: "nope" }] }],
+  ])("reads %s as no chat at work", async (_name, body) => {
+    serve(() => Response.json(body));
+    await expect(listRouterChatsWorking("ws")).resolves.toEqual([]);
+  });
+
+  it("reads the scope issue ids of all chats, and a malformed answer as none", async () => {
+    serve(() => Response.json({ issue_ids: ["i1", "i2"] }));
+    await expect(listRouterChatsScopeIssues("ws")).resolves.toEqual(["i1", "i2"]);
+    expect(new URL(calls[0]!.url).pathname).toBe("/api/router/chats/scope-issues");
+    serve(() => Response.json({ issue_ids: "nope" }));
+    await expect(listRouterChatsScopeIssues("ws")).resolves.toEqual([]);
   });
 });

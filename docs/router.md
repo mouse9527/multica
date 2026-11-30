@@ -13,7 +13,7 @@
 - `router_inbox_rules`（S3b，M-133），默认关闭，`FF_ROUTER_INBOX_RULES=true` 打开，**只在影子钩子注册时生效**（`router_hold_shadow` 及它依赖的开关都打开），启动时读一次。另外只在工作区设置里有 `router_inbox_rules`（规则清单）的工作区生效。任一缺失时影子行照旧写、不带判定，收件箱写入与关闭时完全一样。开关常量放在 `internal/agentrouter/inbox_rules.go`，没有改 `featureflags/keys.go`。
 - `router_chat_quiet`（M-210），默认关闭，`FF_ROUTER_CHAT_QUIET=true` 打开，**只在 `router_chat` 也打开时生效**，启动时读一次。打开后批次轮次可以「静默结束」：回复留在 chat 里，但不弹 chat 回复通知（见后文「通知与显示」）。关闭时批次说明和通知都与上游一致。开关常量放在 `internal/agentrouter/chat_quiet.go`，没有改 `featureflags/keys.go`。
 - `router_batch_slim`（M-240），默认关闭，`FF_ROUTER_BATCH_SLIM=true` 打开，**只在 `router_chat` 也打开时生效**，启动时读一次。打开后 chat 批次不再重复每一轮「## Super Agent」说明里已有的四段规则（见后文「使用说明随 CLI 发布」里的「每次回复的格式」一条）；锚点运行不受影响。关闭时批次说明逐字不变。开关常量放在 `internal/agentrouter/chat_slim.go`，没有改 `featureflags/keys.go`。
-- `router_chat_working`（M-356），默认关闭，`FF_ROUTER_CHAT_WORKING=true` 打开，**只在 `router_chat` 也生效时生效**，每次请求时读。打开后 Super Agent chat 的头部多一个「正在工作」入口（见后文「chat 里的工作状态（M-356）」）。关闭时 `/api/router/chats/{id}/working` 和 `/scope-issues` 返回 404，头部不渲染、不发请求，与上游一致。
+- `router_chat_working`（M-356），默认关闭，`FF_ROUTER_CHAT_WORKING=true` 打开，**只在 `router_chat` 也生效时生效**，每次请求时读。打开后 Super Agent chat 的头部多一个「正在工作」入口，chat 列表里 Super Agent chat 的条目也显示谁在干活（M-363）（见后文「chat 里的工作状态（M-356）」）。关闭时 `/api/router/chats/{id}/working`、`/scope-issues` 和 `/api/router/chats/working`、`/api/router/chats/scope-issues` 返回 404，头部和列表都不渲染、不发请求，与上游一致。
 - `MULTICA_ROUTER_RECONCILE_INTERVAL`：对账周期（Go duration，如 `5m`），默认 5 分钟，最小 30 秒。
 
 ## 数据（迁移 9004–9007，只新增表）
@@ -110,6 +110,7 @@ S2 的迁移 9008–9013 只新增 3 张表（`router_subscription` 上 S2 用�
 | `multica router release --chat <current\|会话> [--keep]` | 多次 `DELETE`，或 `pause` 后 `PATCH anchor_chat_session_id=none` |
 | （`--anchor-chat current`、`--chat current` 的解析） | `GET /api/router/chats/current` |
 | （页面：Super Agent chat 的「正在工作」面板，M-356） | `GET /api/router/chats/{id}/working`、`GET /api/router/chats/{id}/scope-issues` |
+| （页面：chat 列表的工作状态，M-363） | `GET /api/router/chats/working`、`GET /api/router/chats/scope-issues` |
 | `multica router runs [--subscription]` | `GET /api/router/dispatches` |
 | `multica router state get <id>` | `GET /api/router/subscriptions/{id}/state` |
 | `multica router state set <id> --expect-revision N (--state \| --state-file \| --state-stdin \| --clear)` | `PUT /api/router/subscriptions/{id}/state` |
@@ -441,6 +442,19 @@ Super Agent chat 的头部，在 Super Agent 标记旁边多一个入口：显�
 延迟：结束、失败、取消、换列在事件到达时立即反映（本地改缓存，不等请求）；开始要多一次请求，约 150ms 合并窗口加一次查询的往返。换处理人时，上游会取消旧运行、起新运行，面板随这两个运行事件更新。时长在前端每秒本地计算一次，只在浮层打开时计时，不为刷新时长请求后端。
 
 代码：`server/internal/agentrouter/chat_working.go`、`server/internal/handler/agent_router_chat_working.go` 及测试；`packages/core/router/working.ts` 及测试；`packages/views/router/router-chat-working.tsx` 及测试。上游文件只多了 `featureflags/keys.go` 的一行（发布前端开关）；入口挂在 fork 的 `use-router-chat-menu.tsx` 里，`chat-session-header.tsx` 没有改。
+
+### chat 列表里的工作状态（M-363）
+
+chat 列表里，Super Agent chat 的条目在 Super Agent 标记旁边显示：活动图标、正在干活的智能体头像（最多 3 个，多出的显示 +N）和 issue 数，与头部入口同一套视觉、更紧凑；悬停显示与头部入口相同的说明。没有智能体在干活时不显示，普通 chat 不显示。范围、「在工作」的定义和权限与头部面板相同（同一段 SQL：`chatScopeCTE` 接受一组 chat）。
+
+**接口**（只读，覆盖调用者创建的全部 Super Agent chat，即绑定了订阅的 chat）：
+
+- `GET /api/router/chats/working`：`{chats: [{chat_session_id, issues: [...]}]}`，每个 chat 的 `issues` 与 `GET /api/router/chats/{id}/working` 相同；没有 issue 在干活的 chat 不出现。
+- `GET /api/router/chats/scope-issues`：`{issue_ids}`，这些 chat 范围里全部 issue 的 id（去重），前端用它挑出和列表有关的事件。
+
+**实时性**：整个列表只读这两个接口各一次、只听一次事件（`RouterChatListWorkingSync`，由 `chat-thread-list.tsx` 渲染一次），规则与上表相同（`useRouterChatsWorking`，和头部面板共用 `working.ts` 里同一个事件处理），只是按全部 chat 的范围并集判断，本地修改作用在每个 chat 的列表上。每个条目只从缓存读自己的 chat（`useRouterChatWorkingInList`），不发请求、不轮询。成员没有 Super Agent chat 时两个接口都不读。
+
+代码：上面两个文件里的 `ChatsWorking`、`ChatsScopeIssueIDs`、`CreatorChatIDs`、`ListRouterChatsWorking`、`ListRouterChatsScopeIssues`，测试在 `agent_router_chats_working_test.go`；`packages/core/router/working.ts`（测试 `chats-working.test.tsx`）；`packages/views/router/router-chat-list-working.tsx` 及测试。上游文件 `chat-thread-list.tsx` 多一个 import 和两处 `<RouterChatListWorkingSync />`；条目上的指示挂在 fork 的 `router-chat-marker.tsx` 里。
 
 ## 覆盖、建 issue 时的范围检查与重叠提醒（M-194）
 

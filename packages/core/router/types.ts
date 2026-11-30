@@ -183,3 +183,9 @@ export interface RouterWorkingIssue {
   status: string;
   runs: RouterWorkingRun[];
 }
+
+/** One Super Agent chat and the issues of its scopes an agent is working on (M-363). */
+export interface RouterChatWorking {
+  chat_session_id: string;
+  issues: RouterWorkingIssue[];
+}

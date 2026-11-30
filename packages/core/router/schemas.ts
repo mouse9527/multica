@@ -1,6 +1,7 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
 // chat list's Router marker (M-108), issue coverage and overlaps (M-194), and
 // the Super Agent chat's working panel (M-356).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
 
 import { z } from "zod";
 
@@ -139,24 +140,41 @@ export const RouterOverlapRefusalSchema = z.object({
     .transform((v) => v ?? []),
 });
 
-export const RouterChatWorkingSchema = z.object({
-  issues: z
+const RouterWorkingIssueSchema = z.object({
+  issue_id: z.string(),
+  identifier: z.string().default(""),
+  title: z.string().default(""),
+  status: z.string().default(""),
+  runs: z
     .array(
       z.object({
-        issue_id: z.string(),
-        identifier: z.string().default(""),
-        title: z.string().default(""),
+        task_id: z.string(),
+        agent_id: z.string().default(""),
+        agent_name: z.string().default(""),
         status: z.string().default(""),
-        runs: z
-          .array(
-            z.object({
-              task_id: z.string(),
-              agent_id: z.string().default(""),
-              agent_name: z.string().default(""),
-              status: z.string().default(""),
-              started_at: z.string().default(""),
-            }),
-          )
+        started_at: z.string().default(""),
+      }),
+    )
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
+});
+
+export const RouterChatWorkingSchema = z.object({
+  issues: z
+    .array(RouterWorkingIssueSchema)
+    .nullable()
+    .transform((v) => v ?? []),
+});
+
+/** `GET /api/router/chats/working`: the chats with an issue being worked on. */
+export const RouterChatsWorkingSchema = z.object({
+  chats: z
+    .array(
+      z.object({
+        chat_session_id: z.string(),
+        issues: z
+          .array(RouterWorkingIssueSchema)
           .nullable()
           .optional()
           .transform((v) => v ?? []),
