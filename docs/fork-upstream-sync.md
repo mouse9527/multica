@@ -79,6 +79,7 @@
 - **密码登录与 `ACCESS_ALLOWED_EMAILS`**：上游在发码、验码、Google 登录前都检查名单，fork 的 `/auth/password-login` 原来不查。现在密码核对通过后检查，名单外返回 403 `access_not_allowed`。
 - **lean brief**：上游把「`--status todo` 立即开始」改成「等它依赖的阶段和 `--blocked-by` 完成后开始」，`runtime_config_lean.go` 跟着改。
 - **sqlc**：`fork_run_dedup.sql` 的 `RETURNING b.*` 展开后要带上上游迁移 756 给 `agent_task_queue` 加的两列。
+- **接口签名变化**：`canUseRuntimeForAgent` 改成 Handler 方法 `h.canUseRuntimeForAgent(r, member, runtime)`，智能体运行还要运行背后每个人都同意使用该运行时（Evolution 启用跟着改）；`buildRuntimeMCPOverlay` 多返回一个 error（覆盖层无法加密时），Super Agent 的 chat 入队和上游一样让入队失败。
 
 **看过、不用改的**：
 
