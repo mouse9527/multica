@@ -452,7 +452,9 @@ chat 列表里，Super Agent chat 的条目在 Super Agent 标记旁边显示：
 - `GET /api/router/chats/working`：`{chats: [{chat_session_id, issues: [...]}]}`，每个 chat 的 `issues` 与 `GET /api/router/chats/{id}/working` 相同；没有 issue 在干活的 chat 不出现。
 - `GET /api/router/chats/scope-issues`：`{issue_ids}`，这些 chat 范围里全部 issue 的 id（去重），前端用它挑出和列表有关的事件。
 
-**实时性**：整个列表只读这两个接口各一次、只听一次事件（`RouterChatListWorkingSync`，由 `chat-thread-list.tsx` 渲染一次），规则与上表相同（`useRouterChatsWorking`，和头部面板共用 `working.ts` 里同一个事件处理），只是按全部 chat 的范围并集判断，本地修改作用在每个 chat 的列表上。每个条目只从缓存读自己的 chat（`useRouterChatWorkingInList`），不发请求、不轮询。成员没有 Super Agent chat 时两个接口都不读。
+**实时性**：整个列表只读这两个接口各一次、只听一次事件（`RouterChatListWorkingSync`，由 `chat-thread-list.tsx` 渲染一次；chat 页侧栏和列表空间的 chat peek 同时可见时，只有先挂载的那一份在听，它卸载后另一份接手，M-366），规则与上表相同（`useRouterChatsWorking`，和头部面板共用 `working.ts` 里同一个事件处理），只是按全部 chat 的范围并集判断，本地修改作用在每个 chat 的列表上。每个条目只从缓存读自己的 chat（`useRouterChatWorkingInList`），不发请求、不轮询。成员没有 Super Agent chat 时两个接口都不读。本地修改不改变的 chat 和 issue 保留原引用，没有变化时整个列表保持不变，条目不会因此重渲染（M-366）。
+
+**动效**（M-366，按 `packages/ui/docs/motion.md`）：运行开始、结束时指示的宽度展开、收起（进入 150ms、退出 100ms），智能体或数量变化时缓到新宽度，数字用 `NumberFlow`，标题随之平移而不是跳动。第一次读到的状态直接显示，不做动画；减少动效时一帧内到位。
 
 代码：上面两个文件里的 `ChatsWorking`、`ChatsScopeIssueIDs`、`CreatorChatIDs`、`ListRouterChatsWorking`、`ListRouterChatsScopeIssues`，测试在 `agent_router_chats_working_test.go`；`packages/core/router/working.ts`（测试 `chats-working.test.tsx`）；`packages/views/router/router-chat-list-working.tsx` 及测试。上游文件 `chat-thread-list.tsx` 多一个 import 和两处 `<RouterChatListWorkingSync />`；条目上的指示挂在 fork 的 `router-chat-marker.tsx` 里。
 
