@@ -1,0 +1,409 @@
+// Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353).
+//
+// Package chatiterate continues a long-running chat in a new chat. A chat
+// resumes the same provider session on every turn, so its context only grows;
+// once the prompt cache is lost, every turn has to resend all of it, and past
+// a point no turn finishes. Iterating archives the old chat as read-only
+// history and opens a new one with the same agent and creator whose first
+// message carries the recent conversation from the database, and it moves
+// what was attached to the old chat (Router subscriptions bound to it, active
+// chat wakeups) along. Channel (IM) chats are out of scope: they start a new
+// context generation in place instead.
+package chatiterate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/agentrouter"
+	"github.com/multica-ai/multica/server/internal/issueworkflow"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+)
+
+var (
+	ErrNotFound    = errors.New("chat session not found")
+	ErrArchived    = errors.New("chat session is archived")
+	ErrChannelChat = errors.New("a chat connected to an external channel cannot be iterated; start a new context there instead")
+	ErrBusy        = errors.New("the chat has a turn queued or running; wait for it to finish")
+)
+
+// Querier is the slice of a pgx pool or transaction the package reads with.
+type Querier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// TxStarter begins a transaction.
+type TxStarter interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// Service iterates chats.
+type Service struct {
+	DB         Querier
+	Tx         TxStarter
+	Queries    *db.Queries
+	Thresholds Thresholds
+}
+
+// Input names the chat to iterate and why.
+type Input struct {
+	WorkspaceID   pgtype.UUID
+	ChatSessionID pgtype.UUID
+	Trigger       string
+	// ActorUserID is the member who asked, empty for an automatic trigger.
+	ActorUserID     string
+	EstimatedTokens int64
+	Threshold       int64
+}
+
+// Result is what one iteration changed.
+type Result struct {
+	Old           db.ChatSession
+	New           db.ChatSession
+	Carryover     db.ChatMessage
+	Notice        db.ChatMessage
+	Subscriptions []string
+	Wakeups       []pgtype.UUID
+}
+
+// testHookBeforeCommit lets a test fail the transaction after every write.
+var testHookBeforeCommit func() error
+
+// Iterate continues the chat in a new chat, in one transaction:
+//
+//  1. active chat wakeups of the old chat move to the new chat;
+//  2. Router subscriptions bound to the old chat are rebound to the new chat;
+//  3. the old chat is checked: active, not a channel chat, no turn queued or
+//     running;
+//  4. the new chat is created with the same agent, creator, project and work
+//     directory, titled with a continuation number;
+//  5. the old chat is archived and its provider session pointer cleared;
+//  6. a notice is left in the old chat and the carryover opens the new one.
+//
+// Locks are taken in the order the other writers of these rows use: a firing
+// wakeup locks its row before the chat (ChatWakeupService.fire), and Router
+// dispatch locks the subscription before the chat (Dispatcher.dispatchOne
+// then EnqueueRouterChatRun). The new chat's id is chosen up front so the
+// wakeups and bindings can point at it before the chat row is locked.
+func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
+	newID := dbid.NewV7()
+	if !newID.Valid {
+		return Result{}, errors.New("chat iteration: could not generate an id for the new chat")
+	}
+	workspaceID := util.UUIDToString(in.WorkspaceID)
+	oldID := util.UUIDToString(in.ChatSessionID)
+
+	tx, err := s.Tx.Begin(ctx)
+	if err != nil {
+		return Result{}, fmt.Errorf("begin chat iteration: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	qtx := s.Queries.WithTx(tx)
+	var res Result
+
+	rows, err := tx.Query(ctx, `
+		UPDATE chat_wakeup SET chat_session_id = $3, updated_at = now()
+		WHERE workspace_id = $1 AND chat_session_id = $2 AND status = 'active'
+		RETURNING id`, in.WorkspaceID, in.ChatSessionID, newID)
+	if err != nil {
+		return Result{}, fmt.Errorf("move chat wakeups: %w", err)
+	}
+	if res.Wakeups, err = pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID]); err != nil {
+		return Result{}, fmt.Errorf("move chat wakeups: %w", err)
+	}
+
+	change := agentrouter.Change{ActorType: "system"}
+	if in.ActorUserID != "" {
+		change = agentrouter.Change{ActorType: "member", ActorID: in.ActorUserID, AuthorizedBy: in.ActorUserID}
+	}
+	if res.Subscriptions, err = agentrouter.MoveChatAnchors(ctx, tx, workspaceID, oldID, util.UUIDToString(newID), change); err != nil {
+		return Result{}, err
+	}
+
+	if _, err := qtx.LockChatSessionForRuntimeBind(ctx, in.ChatSessionID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Result{}, ErrNotFound
+		}
+		return Result{}, fmt.Errorf("lock chat session: %w", err)
+	}
+	old, err := qtx.GetChatSession(ctx, in.ChatSessionID)
+	if err != nil {
+		return Result{}, fmt.Errorf("reload chat session: %w", err)
+	}
+	if old.WorkspaceID != in.WorkspaceID {
+		return Result{}, ErrNotFound
+	}
+	if old.Status != "active" {
+		return Result{}, ErrArchived
+	}
+	if channel, err := IsChannelChat(ctx, tx, old.ID); err != nil {
+		return Result{}, err
+	} else if channel {
+		return Result{}, ErrChannelChat
+	}
+	var busy bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM agent_task_queue
+		               WHERE chat_session_id = $1
+		                 AND status IN ('queued', 'deferred', 'dispatched', 'waiting_local_directory', 'running'))`,
+		old.ID).Scan(&busy); err != nil {
+		return Result{}, fmt.Errorf("check chat turns: %w", err)
+	}
+	if busy {
+		return Result{}, ErrBusy
+	}
+
+	material, err := s.loadMaterial(ctx, tx, old, res.Subscriptions)
+	if err != nil {
+		return Result{}, err
+	}
+	material.Trigger, material.EstimatedTokens, material.Threshold = in.Trigger, in.EstimatedTokens, in.Threshold
+	material.Wakeups = len(res.Wakeups)
+
+	if _, err := qtx.LockWorkspaceForChatSessionCreate(ctx, old.WorkspaceID); err != nil {
+		return Result{}, fmt.Errorf("lock workspace: %w", err)
+	}
+	projectID := old.ProjectID
+	if projectID.Valid {
+		if _, err := qtx.LockProjectForChatSessionCreate(ctx, db.LockProjectForChatSessionCreateParams{ID: projectID, WorkspaceID: old.WorkspaceID}); err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return Result{}, fmt.Errorf("lock project: %w", err)
+			}
+			projectID = pgtype.UUID{}
+		}
+	}
+	title := NextTitle(old.Title, material.AgentName)
+	created, err := qtx.CreateChatSession(ctx, db.CreateChatSessionParams{
+		ID:          newID,
+		WorkspaceID: old.WorkspaceID,
+		AgentID:     old.AgentID,
+		CreatorID:   old.CreatorID,
+		Title:       title,
+		ProjectID:   projectID,
+	})
+	if err != nil {
+		return Result{}, fmt.Errorf("create chat session: %w", err)
+	}
+	if _, err := qtx.MarkChatSessionExplicitlyCreated(ctx, created.ID); err != nil {
+		return Result{}, fmt.Errorf("mark chat session explicit: %w", err)
+	}
+	if old.WorkDir.Valid {
+		if _, err := tx.Exec(ctx, `UPDATE chat_session SET work_dir = $2 WHERE id = $1`, created.ID, old.WorkDir); err != nil {
+			return Result{}, fmt.Errorf("carry work dir: %w", err)
+		}
+	}
+
+	if _, err := qtx.SetChatSessionArchived(ctx, db.SetChatSessionArchivedParams{ID: old.ID, Archived: true}); err != nil {
+		return Result{}, fmt.Errorf("archive chat session: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE chat_session SET session_id = NULL WHERE id = $1`, old.ID); err != nil {
+		return Result{}, fmt.Errorf("clear session pointer: %w", err)
+	}
+
+	if res.Carryover, err = qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
+		ID:            dbid.NewV7(),
+		ChatSessionID: created.ID,
+		Role:          "assistant",
+		Content:       BuildCarryover(material),
+		MessageKind:   pgtype.Text{String: KindCarryover, Valid: true},
+	}); err != nil {
+		return Result{}, fmt.Errorf("write carryover: %w", err)
+	}
+	if res.Notice, err = qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
+		ID:            dbid.NewV7(),
+		ChatSessionID: old.ID,
+		Role:          "assistant",
+		Content:       BuildNotice(title, util.UUIDToString(created.ID), material),
+		MessageKind:   pgtype.Text{String: KindNotice, Valid: true},
+	}); err != nil {
+		return Result{}, fmt.Errorf("write notice: %w", err)
+	}
+	if err := qtx.TouchChatSession(ctx, created.ID); err != nil {
+		return Result{}, fmt.Errorf("touch chat session: %w", err)
+	}
+
+	if testHookBeforeCommit != nil {
+		if err := testHookBeforeCommit(); err != nil {
+			return Result{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Result{}, fmt.Errorf("commit chat iteration: %w", err)
+	}
+	if res.Old, err = s.Queries.GetChatSession(ctx, old.ID); err != nil {
+		return Result{}, fmt.Errorf("reload archived chat: %w", err)
+	}
+	if res.New, err = s.Queries.GetChatSession(ctx, created.ID); err != nil {
+		return Result{}, fmt.Errorf("reload new chat: %w", err)
+	}
+	return res, nil
+}
+
+// IsChannelChat reports whether a chat is connected to an external channel.
+func IsChannelChat(ctx context.Context, q Querier, chatSessionID pgtype.UUID) (bool, error) {
+	var bound bool
+	err := q.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM channel_chat_session_binding WHERE chat_session_id = $1)
+		    OR EXISTS (SELECT 1 FROM lark_chat_session_binding WHERE chat_session_id = $1)`, chatSessionID).Scan(&bound)
+	if err != nil {
+		return false, fmt.Errorf("read channel binding: %w", err)
+	}
+	return bound, nil
+}
+
+// IsSuperAgentChat reports whether a Router subscription is bound to a chat.
+func IsSuperAgentChat(ctx context.Context, q Querier, chatSessionID pgtype.UUID) (bool, error) {
+	var bound bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM router_chat_anchor WHERE chat_session_id = $1)`, chatSessionID).Scan(&bound); err != nil {
+		return false, fmt.Errorf("read router binding: %w", err)
+	}
+	return bound, nil
+}
+
+// historyLimit caps how many messages are read for the carryover; the byte
+// budget keeps far fewer.
+const historyLimit = 200
+
+func (s *Service) loadMaterial(ctx context.Context, q Querier, old db.ChatSession, subscriptions []string) (Material, error) {
+	m := Material{
+		OldTitle:      old.Title,
+		OldChatID:     util.UUIDToString(old.ID),
+		SuperAgent:    len(subscriptions) > 0,
+		Subscriptions: len(subscriptions),
+	}
+	if err := q.QueryRow(ctx, `SELECT name FROM agent WHERE id = $1`, old.AgentID).Scan(&m.AgentName); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Material{}, fmt.Errorf("load agent name: %w", err)
+	}
+	rows, err := q.Query(ctx, `
+		SELECT role, left(content, $3), message_kind, COALESCE(failure_reason, ''), created_at
+		FROM chat_message
+		WHERE chat_session_id = $1
+		  AND message_kind NOT IN ('no_response', 'channel_command', 'onboarding_kickoff', $4, $5)
+		ORDER BY created_at DESC, id DESC
+		LIMIT $2`, old.ID, historyLimit, maxMessageBytes, KindCarryover, KindNotice)
+	if err != nil {
+		return Material{}, fmt.Errorf("load chat history: %w", err)
+	}
+	history, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (HistoryMessage, error) {
+		var h HistoryMessage
+		var at time.Time
+		err := r.Scan(&h.Role, &h.Content, &h.Kind, &h.FailureReason, &at)
+		h.CreatedAt = at
+		return h, err
+	})
+	if err != nil {
+		return Material{}, fmt.Errorf("load chat history: %w", err)
+	}
+	for i, j := 0, len(history)-1; i < j; i, j = i+1, j-1 {
+		history[i], history[j] = history[j], history[i]
+	}
+	m.History = history
+	if m.SuperAgent {
+		if m.OpenItems, err = openItems(ctx, q, old.WorkspaceID, subscriptions); err != nil {
+			return Material{}, err
+		}
+	}
+	return m, nil
+}
+
+// openItems lists the issues the subscriptions track that wait on a person:
+// not in backlog, done or cancelled, not in progress, and in a status whose
+// step in the issue's project workflow hands the issue to no one (a project
+// without a workflow uses the workspace default; no workflow at all hands
+// nothing off). Newest change first.
+func openItems(ctx context.Context, q Querier, workspaceID pgtype.UUID, subscriptions []string) ([]OpenItem, error) {
+	rows, err := q.Query(ctx, `
+		SELECT key, title, status, status_name, project_workflow FROM (
+		    SELECT DISTINCT ON (i.id)
+		           w.issue_prefix || '-' || i.number AS key, i.title, i.status,
+		           COALESCE(st.name, i.status) AS status_name,
+		           COALESCE(p.workflow_id::text, '') AS project_workflow, i.updated_at
+		    FROM router_issue_seen seen
+		    JOIN issue i ON i.id = seen.issue_id AND i.workspace_id = seen.workspace_id
+		    JOIN workspace w ON w.id = i.workspace_id
+		    LEFT JOIN issue_status st ON st.workspace_id = i.workspace_id AND st.key = i.status
+		    LEFT JOIN project p ON p.id = i.project_id
+		    WHERE seen.workspace_id = $1 AND seen.subscription_id = ANY($2::uuid[])
+		      AND COALESCE(st.category, i.status) NOT IN ('backlog', 'done', 'cancelled')
+		      AND i.status <> 'in_progress'
+		    ORDER BY i.id
+		) x
+		ORDER BY updated_at DESC
+		LIMIT $3`, workspaceID, subscriptions, maxOpenItems*3)
+	if err != nil {
+		return nil, fmt.Errorf("load open items: %w", err)
+	}
+	type candidate struct {
+		item     OpenItem
+		status   string
+		workflow string
+	}
+	cands, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (candidate, error) {
+		var c candidate
+		err := r.Scan(&c.item.Key, &c.item.Title, &c.status, &c.item.StatusName, &c.workflow)
+		return c, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load open items: %w", err)
+	}
+	if len(cands) == 0 {
+		return nil, nil
+	}
+	workflows, defaultID, err := loadWorkflows(ctx, q, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	var out []OpenItem
+	for _, c := range cands {
+		id := c.workflow
+		if id == "" {
+			id = defaultID
+		}
+		if step, ok := workflows[id][c.status]; ok && step.HandsOff() {
+			continue
+		}
+		out = append(out, c.item)
+	}
+	return out, nil
+}
+
+func loadWorkflows(ctx context.Context, q Querier, workspaceID pgtype.UUID) (map[string]map[string]issueworkflow.Step, string, error) {
+	rows, err := q.Query(ctx, `SELECT id::text, steps, is_default FROM issue_workflow WHERE workspace_id = $1`, workspaceID)
+	if err != nil {
+		return nil, "", fmt.Errorf("load workflows: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]map[string]issueworkflow.Step{}
+	defaultID := ""
+	for rows.Next() {
+		var id string
+		var raw []byte
+		var isDefault bool
+		if err := rows.Scan(&id, &raw, &isDefault); err != nil {
+			return nil, "", fmt.Errorf("load workflows: %w", err)
+		}
+		steps, err := issueworkflow.DecodeSteps(raw)
+		if err != nil {
+			continue
+		}
+		byKey := make(map[string]issueworkflow.Step, len(steps))
+		for _, st := range steps {
+			byKey[st.StatusKey] = st
+		}
+		out[id] = byKey
+		if isDefault {
+			defaultID = id
+		}
+	}
+	return out, defaultID, rows.Err()
+}
