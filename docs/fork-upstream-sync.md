@@ -77,7 +77,7 @@
 - **OAuth MCP 读加密列**：见上一节 `agent_secrets.go`。不修的话，一旦配置数据密钥，每次保存智能体的 `mcp_config` 都会删光它的 OAuth 连接，列表和 claim 也看不到智能体自己的 OAuth 条目。
 - **密码登录的 CLI 授权**：上游 MUL-10288 要求验证码登录后先确认回调主机再把 token 交给 CLI；`usePasswordLogin` 改为通过 `onCliToken` 把 token 交回登录页，进入同一个确认步骤。
 - **密码登录与 `ACCESS_ALLOWED_EMAILS`**：上游在发码、验码、Google 登录前都检查名单，fork 的 `/auth/password-login` 原来不查。现在密码核对通过后检查，名单外返回 403 `access_not_allowed`。
-- **lean brief**：上游把「`--status todo` 立即开始」改成「等它依赖的阶段和 `--blocked-by` 完成后开始」，`runtime_config_lean.go` 跟着改。
+- **lean brief**：上游把「`--status todo` 立即开始」改成「等它依赖的阶段和 `--blocked-by` 完成后开始」，`runtime_config_lean.go` 跟着改。另外上游新加的 `internal/daemon/reply_post_guard_test.go`（`TestNoHandWrittenReplyPost`）禁止 `reply_instructions.go` 以外的文件手写 `&& rm ./reply.md`，lean brief 的 `## Comment Formatting` 改用同包的 `gatedReplyPost` 生成发帖加清理命令（Windows 上同时给 PowerShell 和 Git Bash 两种写法）。以后 lean brief 里凡是给出发帖命令，都走这个函数。
 - **sqlc**：`fork_run_dedup.sql` 的 `RETURNING b.*` 展开后要带上上游迁移 756 给 `agent_task_queue` 加的两列。
 - **接口签名变化**：`canUseRuntimeForAgent` 改成 Handler 方法 `h.canUseRuntimeForAgent(r, member, runtime)`，智能体运行还要运行背后每个人都同意使用该运行时（Evolution 启用跟着改）；`buildRuntimeMCPOverlay` 多返回一个 error（覆盖层无法加密时），Super Agent 的 chat 入队和上游一样让入队失败。
 
@@ -87,6 +87,7 @@
 - **M-237**（401/503 拆分）只在 `middleware/auth.go` 的 `mat_` 和 PAT 分支，上游改名的 `rejectDeniedUser` 不影响它；M-325 的 `WorkflowHandoff` 一行仍在 agent 分支。
 - **运行日志工具详情可见性**（`ToolDetailsRestricted`）：fork 不自己发布或转发 `task:message`；`api_retry` 行是 `error` 类型，不含工具输入输出。
 - **移除成员时停掉其资产**（#11662）：Super Agent 订阅绑定的是智能体，上游会归档该成员拥有的智能体。成员离开后，他在 OAuth MCP 里存的连接令牌不再被用到，但没有删除；这是 fork 原有的空缺，不是这次同步引入的。
+- **部署前提**（交部署任务，不在本任务改）：`APP_ENV` 不是 `development`/`dev`/`local`/`test` 时，`JWT_SECRET` 为空或是已知弱值会让服务**拒绝启动**；Linux 上进程加固（关 core dump、`PR_SET_DUMPABLE`）失败也会拒绝启动，唯一的退路是设 `MULTICA_ALLOW_PROCESS_DUMP=true`，代价是放弃这层保护；上游的 `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` 轮换**不覆盖** fork 的 `MULTICA_MCP_OAUTH_SECRET_KEY`（`mcpOAuthBox` 只读当前密钥，`rekey_secrets` 也不处理它），换这个密钥仍会让已有 OAuth 连接和 client secret 读不出来。
 - **迁移**：上游 756–761 都有 down，与 fork 的 9000 段不冲突，也不改 fork 的表。759、760 在还有加密值时拒绝回滚。
 - **路由**：上游只新增 `DELETE /api/tasks/{taskId}/messages`，其余是加 `RequireHumanActor` 的重排，路径不变；跨工作区只读白名单默认拒绝，不受影响。
 - **上游删掉的 291 个 locale key**：fork 前端没有引用。
