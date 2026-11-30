@@ -298,7 +298,7 @@ func writeWorkflowIssueLean(b *strings.Builder, ctx TaskContextForEnv) {
 // (MUL-8441) and the flag map; the playbook stays in the platform skill.
 func writeSubIssueCreationLean(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Sub-issue Creation\n\n")
-	b.WriteString("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner — and slice by user-visible behavior, never by layer. A PR that is large to review is not a reason to split. `--status todo` starts an agent-assigned child immediately, `--status backlog` parks it, `--stage <N>` orders stages.")
+	b.WriteString("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner — and slice by user-visible behavior, never by layer. A PR that is large to review is not a reason to split. `--status todo` starts an agent-assigned child once nothing it waits on (an earlier stage, a `--blocked-by` issue) is unfinished, `--status backlog` parks it, `--stage <N>` orders stages.")
 	if where, ok := subIssueContractsSkill(modelVisibleSkills(ctx.AgentSkills)); ok {
 		b.WriteString(" Before creating sub-issues, read " + where + ".")
 	}
