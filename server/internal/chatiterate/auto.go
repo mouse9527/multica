@@ -98,8 +98,11 @@ func (s *Service) AtClaim(ctx context.Context, task db.AgentTaskQueue) (ClaimDec
 		return ClaimDecision{}, nil
 	}
 	chat, ok, err := s.activeWebChat(ctx, task.ChatSessionID)
-	if err != nil || !ok {
+	if err != nil {
 		return ClaimDecision{}, err
+	}
+	if !ok {
+		return s.leftBehind(ctx, task.ChatSessionID)
 	}
 	estimate, threshold, err := s.contextOf(ctx, chat.ID, time.Now())
 	if err != nil {
@@ -122,6 +125,34 @@ func (s *Service) AtClaim(ctx context.Context, task db.AgentTaskQueue) (ClaimDec
 	if !isRefusal(err) {
 		return ClaimDecision{}, err
 	}
+	return s.fresh(ctx, chat, TriggerThreshold, estimate, threshold)
+}
+
+// leftBehind handles a turn claimed in a chat that is no longer active. Iterate
+// moves every turn it can and refuses while one is claimed, so a turn of an
+// iterated chat should never be claimed there; if one is, it must not resume
+// the session the iteration left behind. Any other inactive chat (archived by
+// hand, a channel chat) is unchanged.
+func (s *Service) leftBehind(ctx context.Context, chatID pgtype.UUID) (ClaimDecision, error) {
+	var iterated bool
+	if err := s.DB.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM chat_message WHERE chat_session_id = $1 AND message_kind = $2)`,
+		chatID, KindNotice).Scan(&iterated); err != nil {
+		return ClaimDecision{}, fmt.Errorf("check chat iteration: %w", err)
+	}
+	if !iterated {
+		return ClaimDecision{}, nil
+	}
+	chat, err := s.Queries.GetChatSession(ctx, chatID)
+	if err != nil {
+		return ClaimDecision{}, fmt.Errorf("load chat session: %w", err)
+	}
+	return s.fresh(ctx, chat, TriggerLeftBehind, 0, 0)
+}
+
+// fresh is the decision for a turn that stays in its chat but starts a new
+// session there, with a carryover built from the chat.
+func (s *Service) fresh(ctx context.Context, chat db.ChatSession, trigger string, estimate, threshold int64) (ClaimDecision, error) {
 	subscriptions, err := chatSubscriptions(ctx, s.DB, chat.ID)
 	if err != nil {
 		return ClaimDecision{}, err
@@ -130,7 +161,7 @@ func (s *Service) AtClaim(ctx context.Context, task db.AgentTaskQueue) (ClaimDec
 	if err != nil {
 		return ClaimDecision{}, err
 	}
-	material.Trigger, material.EstimatedTokens, material.Threshold = TriggerThreshold, estimate, threshold
+	material.Trigger, material.EstimatedTokens, material.Threshold = trigger, estimate, threshold
 	material.Fresh = true
 	return ClaimDecision{Outcome: ClaimFresh, Carryover: BuildCarryover(material)}, nil
 }

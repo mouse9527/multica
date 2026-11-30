@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -257,23 +258,26 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	return res, nil
 }
 
+// testHookBeforeLockTurns lets a test change the chat's turns from another
+// transaction just before waitingTurns locks them.
+var testHookBeforeLockTurns func()
+
 // waitingTurns locks the old chat's turns that have not been claimed (and the
 // one being claimed) and returns them with the ids that own their input
 // messages. It fails with ErrBusy while another turn is claimed or running:
-// that turn already resumed the old session, and it ends before the chat is
-// checked again. A queued turn whose row is locked is being claimed right
-// now, which counts as claimed.
+// that turn may already have read the old session, and it ends before the chat
+// is checked again.
+//
+// The check runs after the lock, so it sees every claim committed before the
+// lock was taken: a turn claimed in between is no longer queued and shows up
+// as dispatched, and a turn whose claim is still in flight holds its row lock,
+// is skipped by SKIP LOCKED, and shows up as a queued turn that was not
+// locked. A claim that starts after the lock cannot take a locked turn; and no
+// new turn can be queued meanwhile, because enqueueing locks the chat row,
+// which Iterate holds.
 func waitingTurns(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID) ([]pgtype.UUID, []pgtype.UUID, error) {
-	var busy bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM agent_task_queue
-		               WHERE chat_session_id = $1 AND id IS DISTINCT FROM $2
-		                 AND status IN ('dispatched', 'waiting_local_directory', 'running'))`,
-		chatID, claiming).Scan(&busy); err != nil {
-		return nil, nil, fmt.Errorf("check chat turns: %w", err)
-	}
-	if busy {
-		return nil, nil, ErrBusy
+	if testHookBeforeLockTurns != nil {
+		testHookBeforeLockTurns()
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT id, COALESCE(chat_input_task_id, id)
@@ -298,14 +302,23 @@ func waitingTurns(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID) 
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("lock queued chat turns: %w", err)
 	}
-	var skipped bool
+	var busy bool
 	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM agent_task_queue
-		               WHERE chat_session_id = $1 AND status IN ('queued', 'deferred')
-		                 AND NOT (id = ANY(COALESCE($2::uuid[], '{}'::uuid[]))))`, chatID, turns).Scan(&skipped); err != nil {
+		SELECT EXISTS (
+		    SELECT 1 FROM agent_task_queue
+		    WHERE chat_session_id = $1
+		      AND NOT (id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
+		      AND (status IN ('queued', 'deferred')
+		           OR (id IS DISTINCT FROM $2 AND status IN ('dispatched', 'waiting_local_directory', 'running'))))`,
+		chatID, claiming, turns).Scan(&busy); err != nil {
 		return nil, nil, fmt.Errorf("check chat turns: %w", err)
 	}
-	if skipped {
+	if busy {
+		return nil, nil, ErrBusy
+	}
+	if claiming.Valid && !slices.Contains(turns, claiming) {
+		// The turn being claimed is no longer a dispatched turn of this chat
+		// that this transaction holds; it cannot be moved.
 		return nil, nil, ErrBusy
 	}
 	return turns, owners, nil

@@ -14,7 +14,7 @@ chat 每一轮都续接同一个 provider 会话，上下文只增不减。提�
 4. 建新 chat：同工作区、同智能体、同创建人、同项目上下文，`work_dir` 沿用，标题加续号（「Mika」→「Mika（续 2）」→「Mika（续 3）」），标记为显式创建。
 5. 旧 chat 归档，清掉 `session_id`。
 6. 旧 chat 留一条 `chat_iteration_notice`，新 chat 写一条 `chat_iteration`（接续上下文）。两条都是没有任务的 assistant 消息，前端显示成折叠卡片。
-7. 旧 chat 里还没被领取的回合（`queued`、`deferred`，以及领取时迭代的那一轮）移到新 chat，它们的输入消息也移过去、按原顺序排在接续上下文之后。这样越过阈值之后排队的输入不会再续接旧会话。
+7. 旧 chat 里还没被领取的回合（`queued`、`deferred`，以及领取时迭代的那一轮）移到新 chat，它们的输入消息也移过去、按原顺序排在接续上下文之后。这样越过阈值之后排队的输入不会再续接旧会话。先用 `FOR UPDATE SKIP LOCKED` 锁住这些回合，**锁之后**再检查有没有已被领取或运行中的回合：锁之前刚被领取并提交的回合会显示为 `dispatched`，领取还没提交的回合因为持有行锁被跳过、显示为没锁到的排队回合，两种都让迭代拒绝；锁之后开始的领取拿不到已锁的回合；新回合入队要锁 chat 行，迭代期间进不来。
 
 IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_binding` 或 `lark_chat_session_binding`）不能迭代，它们用已有的「上下文代」在原 chat 里换会话。
 
@@ -37,7 +37,7 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
   - 回合成功，且这一轮估算的上下文超过阈值 → 迭代；
   - 回合因 `agent_error.provider_server_error` 失败，上一轮也是同样的失败，并且这个 chat 最近一次有用量的回合估算上下文超过阈值 → 迭代。
   - 排队的回合随迭代一起移到新 chat；只有别的回合已被领取或正在运行时才不迭代，由下面的领取检查兜底。
-- **领取时兜底**：一轮 chat 被领取、准备续接会话时，如果这个 chat 最近一次有用量的回合估算上下文超过阈值，就在领取时迭代，并把这一轮移到新 chat，从新会话开始。迭代不了时（例如还有别的回合在运行），这一轮留在原 chat，但不续接原会话，改为带接续上下文从新会话开始。这一步覆盖回合结束时没能迁走的情况：越过阈值的回合结束时正好被领取的下一轮、上游错误后的重试、开关打开前就已经超阈值的 chat。
+- **领取时兜底**：一轮 chat 被领取、准备续接会话时，如果这个 chat 最近一次有用量的回合估算上下文超过阈值，就在领取时迭代，并把这一轮移到新 chat，从新会话开始。迭代不了时（例如还有别的回合在运行），这一轮留在原 chat，但不续接原会话，改为带接续上下文从新会话开始。这一步覆盖回合结束时没能迁走的情况：越过阈值的回合结束时正好被领取的下一轮、上游错误后的重试、开关打开前就已经超阈值的 chat。如果领取的回合所在的 chat 已经被迭代归档（按上面的加锁规则不应发生），这一轮也不续接原会话，改为带接续上下文从新会话开始；手动归档的 chat 不受影响。
   - 迭代后新 chat 发一次和回合完成相同的回复提醒（`chat:reply_notification`），通知 chat 创建人。
 
 阈值（估算的上下文 token 数）：
@@ -55,6 +55,6 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
 
 ## 验证
 
-CI 里的测试：`server/internal/chatiterate/`（阈值、估算、接续上下文的组装；数据库测试覆盖迁移订阅和 wakeup、旧 chat 归档、事务失败时两边都不变、IM chat 和忙的 chat 被拒绝、阈值以下不触发、一次请求要多个工具不低估、连续上游错误触发、排队的回合随迭代移走、领取时超阈值迭代或从新会话开始）、`server/internal/featureflags/chat_iterate_fork_test.go`、`packages/core/chat-iterate/`、`packages/views/chat-iterate/`。
+CI 里的测试：`server/internal/chatiterate/`（阈值、估算、接续上下文的组装；数据库测试覆盖迁移订阅和 wakeup、旧 chat 归档、事务失败时两边都不变、IM chat 和忙的 chat 被拒绝、阈值以下不触发、一次请求要多个工具不低估、连续上游错误触发、排队的回合随迭代移走、两个事务强制交错时刚被领取或正在领取的回合让迭代拒绝、领取时超阈值迭代或从新会话开始、已迭代 chat 里被领取的回合不续接）、`server/internal/featureflags/chat_iterate_fork_test.go`、`packages/core/chat-iterate/`、`packages/views/chat-iterate/`。
 
 端到端（界面上点按钮、Super Agent 下一批次落进新 chat、长 chat 在阈值处自动换到新 chat）CI 覆盖不到，要部署后观察。

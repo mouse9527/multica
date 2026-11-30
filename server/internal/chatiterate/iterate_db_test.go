@@ -500,3 +500,88 @@ func TestAtClaimKeepsTurnsOffAnOversizedSession(t *testing.T) {
 		t.Fatalf("busy chat: %+v %v carryover %q status %s; want a fresh start in place", d.Outcome, err, d.Carryover, e.status(stuck))
 	}
 }
+
+// A turn claimed by another transaction between the moment Iterate starts and
+// the moment it locks the chat's turns is not left behind: Iterate sees the
+// claim after the lock and refuses.
+func TestIterateRefusesATurnClaimedMeanwhile(t *testing.T) {
+	e := newEnv(t)
+	chat := e.chat()
+	e.message(chat, "user", "hello")
+	queued := e.queuedTurn(chat, "next", "queued")
+
+	testHookBeforeLockTurns = func() {
+		// The claim commits on another connection. The lock timeout turns a
+		// wait on Iterate's own locks into a failure instead of a hang.
+		ctx := context.Background()
+		claim, err := pool.Begin(ctx)
+		if err != nil {
+			t.Errorf("claim: %v", err)
+			return
+		}
+		defer func() { _ = claim.Rollback(ctx) }()
+		if _, err := claim.Exec(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
+			t.Errorf("claim: %v", err)
+			return
+		}
+		if _, err := claim.Exec(ctx, `UPDATE agent_task_queue SET status = 'dispatched' WHERE id = $1`, queued); err != nil {
+			t.Errorf("claim: %v", err)
+			return
+		}
+		if err := claim.Commit(ctx); err != nil {
+			t.Errorf("claim: %v", err)
+		}
+	}
+	t.Cleanup(func() { testHookBeforeLockTurns = nil })
+	if _, err := e.iterate(chat); !errors.Is(err, ErrBusy) {
+		t.Fatalf("iterate: %v, want ErrBusy", err)
+	}
+	if e.status(chat) != "active" || e.taskChat(queued) != chat {
+		t.Fatalf("after the refusal: chat %s, claimed turn in %s; want nothing changed", e.status(chat), e.taskChat(queued))
+	}
+}
+
+// A turn whose claim is still in flight holds its row lock: Iterate skips the
+// row, sees a queued turn it could not lock, and refuses.
+func TestIterateRefusesATurnBeingClaimed(t *testing.T) {
+	e := newEnv(t)
+	chat := e.chat()
+	queued := e.queuedTurn(chat, "next", "queued")
+
+	claim, err := pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = claim.Rollback(context.Background()) }()
+	if _, err := claim.Exec(e.ctx, `SELECT 1 FROM agent_task_queue WHERE id = $1 FOR UPDATE`, queued); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.iterate(chat); !errors.Is(err, ErrBusy) {
+		t.Fatalf("iterate: %v, want ErrBusy", err)
+	}
+	if e.status(chat) != "active" || e.taskChat(queued) != chat {
+		t.Fatalf("after the refusal: chat %s, turn in %s; want nothing changed", e.status(chat), e.taskChat(queued))
+	}
+}
+
+// A turn claimed in a chat that was already iterated does not resume the old
+// session; a chat archived by hand is left as upstream has it.
+func TestAtClaimInAnIteratedChat(t *testing.T) {
+	e := newEnv(t)
+	old := e.chat()
+	e.message(old, "user", "old work")
+	if _, err := e.iterate(old); err != nil {
+		t.Fatal(err)
+	}
+	left := e.run(old, "dispatched", "")
+	d, err := e.svc.AtClaim(e.ctx, e.task(left))
+	if err != nil || d.Outcome != ClaimFresh || !strings.Contains(d.Carryover, "old work") || !strings.Contains(d.Carryover, "这一轮留在了原对话") {
+		t.Fatalf("turn left in an iterated chat: %+v %v %q; want a fresh start", d.Outcome, err, d.Carryover)
+	}
+
+	archived := e.chat(testutil.Cols{"status": "archived"})
+	turn := e.run(archived, "dispatched", "")
+	if d, err := e.svc.AtClaim(e.ctx, e.task(turn)); err != nil || d.Outcome != ClaimUnchanged {
+		t.Fatalf("chat archived by hand: %+v %v; want unchanged", d.Outcome, err)
+	}
+}

@@ -94,6 +94,8 @@ const (
 	TriggerManual        = "manual"
 	TriggerThreshold     = "threshold"
 	TriggerProviderError = "provider_error"
+	// TriggerLeftBehind: a turn claimed in a chat that was already iterated.
+	TriggerLeftBehind = "left_behind"
 )
 
 // Finished is a chat run that just ended, as the automatic trigger sees it.

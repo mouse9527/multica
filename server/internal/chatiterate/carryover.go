@@ -161,6 +161,8 @@ func triggerText(m Material) string {
 		return fmt.Sprintf("上下文约 %d token，超过阈值 %d", m.EstimatedTokens, m.Threshold)
 	case TriggerProviderError:
 		return fmt.Sprintf("连续上游错误，且上下文约 %d token，超过阈值 %d", m.EstimatedTokens, m.Threshold)
+	case TriggerLeftBehind:
+		return "这个对话已迭代到新 chat，这一轮留在了原对话"
 	default:
 		return "手动迭代"
 	}
