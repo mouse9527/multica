@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
 // chat list's Router marker (M-108), and issue coverage and overlaps (M-194).
-// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363, M-366).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, setApiInstance } from "../api";
 import {
@@ -24,6 +24,7 @@ import {
   type RouterDispatch,
   type RouterSubscription,
 } from ".";
+import { RouterChatWorkingSchema, RouterChatsWorkingSchema } from "./schemas";
 
 function sub(over: Partial<RouterSubscription> = {}): RouterSubscription {
   return {
@@ -441,6 +442,15 @@ describe("listRouterChatsWorking / listRouterChatsScopeIssues", () => {
   ])("reads %s as no chat at work", async (_name, body) => {
     serve(() => Response.json(body));
     await expect(listRouterChatsWorking("ws")).resolves.toEqual([]);
+  });
+
+  // M-366: the one chat and every chat read a missing list the same way.
+  it("reads a missing issue list as empty, for one chat as for every chat", () => {
+    expect(RouterChatWorkingSchema.safeParse({}).data).toEqual({ issues: [] });
+    expect(RouterChatWorkingSchema.safeParse({ issues: null }).data).toEqual({ issues: [] });
+    expect(RouterChatsWorkingSchema.safeParse({ chats: [{ chat_session_id: "c1" }] }).data).toEqual({
+      chats: [{ chat_session_id: "c1", issues: [] }],
+    });
   });
 
   it("reads the scope issue ids of all chats, and a malformed answer as none", async () => {

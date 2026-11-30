@@ -1,7 +1,7 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
 // chat list's Router marker (M-108), issue coverage and overlaps (M-194), and
 // the Super Agent chat's working panel (M-356).
-// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363, M-366).
 
 import { z } from "zod";
 
@@ -164,6 +164,7 @@ export const RouterChatWorkingSchema = z.object({
   issues: z
     .array(RouterWorkingIssueSchema)
     .nullable()
+    .optional()
     .transform((v) => v ?? []),
 });
 
