@@ -1,12 +1,15 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
-// chat list's Router marker (M-108), and issue coverage and overlaps (M-194).
+// chat list's Router marker (M-108), issue coverage and overlaps (M-194), and
+// the Super Agent chat's working panel (M-356).
 //
 // Router endpoints (`/api/router/*`, see docs/router.md). They answer 404
 // while `router_v1` is off; the UI only calls them when `router_chat` is on.
 
 import { api, ApiError, parseWithFallback } from "../api";
 import {
+  RouterChatScopeIssuesSchema,
   RouterChatSummaryListSchema,
+  RouterChatWorkingSchema,
   RouterCoveringListSchema,
   RouterDispatchListSchema,
   RouterOverlapRefusalSchema,
@@ -23,6 +26,7 @@ import type {
   RouterSettingsInput,
   RouterSubscription,
   RouterSubscriptionChange,
+  RouterWorkingIssue,
 } from "./types";
 
 function scoped(wsId: string, init: RequestInit = {}): RequestInit {
@@ -82,6 +86,22 @@ export async function listRouterIssueCovering(wsId: string, issueId: string): Pr
   return parseWithFallback(raw, RouterCoveringListSchema, { covering: [] as RouterCovering[] }, {
     endpoint: "GET /api/router/issues/:id/covering",
   }).covering;
+}
+
+/** The issues of a Super Agent chat's scopes an agent is working on; needs router_chat_working. */
+export async function listRouterChatWorking(wsId: string, chatId: string): Promise<RouterWorkingIssue[]> {
+  const raw = await api.request(`/api/router/chats/${encodeURIComponent(chatId)}/working`, scoped(wsId));
+  return parseWithFallback(raw, RouterChatWorkingSchema, { issues: [] as RouterWorkingIssue[] }, {
+    endpoint: "GET /api/router/chats/:id/working",
+  }).issues;
+}
+
+/** The ids of every issue in a Super Agent chat's scopes; needs router_chat_working. */
+export async function listRouterChatScopeIssues(wsId: string, chatId: string): Promise<string[]> {
+  const raw = await api.request(`/api/router/chats/${encodeURIComponent(chatId)}/scope-issues`, scoped(wsId));
+  return parseWithFallback(raw, RouterChatScopeIssuesSchema, { issue_ids: [] as string[] }, {
+    endpoint: "GET /api/router/chats/:id/scope-issues",
+  }).issue_ids;
 }
 
 /** A subscribe refused because other agents already receive events from the scope. */

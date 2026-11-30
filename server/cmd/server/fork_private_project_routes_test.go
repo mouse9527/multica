@@ -2,6 +2,7 @@
 // upstream's TestEveryRouteByProjectObjectIDHidesPrivateProjects (M-166).
 // Modified for the mouse9527/multica fork: issue-naming parameters (M-277).
 // Modified for the mouse9527/multica fork: cross-workspace read grants (M-307).
+// Modified for the mouse9527/multica fork: a Super Agent chat's working panel (M-356).
 //
 // Upstream's test (private_project_routes_test.go) refuses any route
 // parameter it has no entry for, even on a route it does not probe. The
@@ -41,6 +42,8 @@ var forkRouteParamsOutsideProjects = map[string]string{
 	"mcp-oauth/{serverId}": "a workspace MCP library entry; it belongs to the workspace, not to a project",
 	// M-307: cross-workspace read grants a workspace gives.
 	"cross-read-grants/{grantId}": "a cross-workspace read grant, a workspace object: it covers the whole workspace, not a project",
+	// M-356: a Super Agent chat's working panel.
+	"chats/{chatId}": "a chat session, which only its creator reaches; issues of its scopes in a private project drop out for a caller outside it instead (TestRouterChatWorkingHidesPrivateProjects)",
 }
 
 // forkIssueRouteParams are fork route parameters that name an issue under a

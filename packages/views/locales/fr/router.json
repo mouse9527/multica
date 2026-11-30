@@ -139,5 +139,13 @@
     "cancel": "Annuler",
     "done": "Suite dans {{title}}",
     "failed": "Impossible de continuer dans une nouvelle discussion : {{error}}"
+  },
+  "working": {
+    "title": "Agents au travail",
+    "button": "Tâches avec un agent au travail : {{n}}",
+    "button_none": "Aucun agent au travail",
+    "empty": "Aucun agent ne travaille sur une tâche de ces périmètres.",
+    "loading": "Chargement...",
+    "run": "{{agent}} · {{elapsed}}"
   }
 }

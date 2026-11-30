@@ -139,5 +139,13 @@
     "cancel": "Cancel",
     "done": "Continued in {{title}}",
     "failed": "Couldn't continue in a new chat: {{error}}"
+  },
+  "working": {
+    "title": "Agents at work",
+    "button": "Issues with an agent at work: {{n}}",
+    "button_none": "No agent at work",
+    "empty": "No agent is working on an issue in these scopes.",
+    "loading": "Loading...",
+    "run": "{{agent}} · {{elapsed}}"
   }
 }

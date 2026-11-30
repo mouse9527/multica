@@ -1,4 +1,5 @@
 // Added by the mouse9527/multica fork: Router marker in the chat list (M-108).
+// Modified for the mouse9527/multica fork: the working panel stays off here (M-356).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -12,7 +13,11 @@ import { useRouterChatMenu } from "./use-router-chat-menu";
 const state = vi.hoisted(() => ({ flag: true, chats: [] as unknown[], subscriptions: [] as unknown[] }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
-vi.mock("@multica/core/config", () => ({ useFeatureEnabled: () => state.flag }));
+// The working panel beside the header marker has its own tests
+// (router-chat-working.test.tsx); it stays off here.
+vi.mock("@multica/core/config", () => ({
+  useFeatureEnabled: (key: string) => key !== "router_chat_working" && state.flag,
+}));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (selector: (s: { user: { id: string } }) => unknown) => selector({ user: { id: "user-1" } }),
 }));

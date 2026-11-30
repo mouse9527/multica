@@ -139,5 +139,13 @@
     "cancel": "Cancelar",
     "done": "Continuado en {{title}}",
     "failed": "No se pudo continuar en un chat nuevo: {{error}}"
+  },
+  "working": {
+    "title": "Agentes trabajando",
+    "button": "Tareas con un agente trabajando: {{n}}",
+    "button_none": "Ningún agente trabajando",
+    "empty": "Ningún agente está trabajando en una tarea de estos ámbitos.",
+    "loading": "Cargando...",
+    "run": "{{agent}} · {{elapsed}}"
   }
 }

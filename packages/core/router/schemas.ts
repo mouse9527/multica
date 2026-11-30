@@ -1,5 +1,6 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
-// chat list's Router marker (M-108), and issue coverage and overlaps (M-194).
+// chat list's Router marker (M-108), issue coverage and overlaps (M-194), and
+// the Super Agent chat's working panel (M-356).
 
 import { z } from "zod";
 
@@ -136,4 +137,35 @@ export const RouterOverlapRefusalSchema = z.object({
     .nullable()
     .optional()
     .transform((v) => v ?? []),
+});
+
+export const RouterChatWorkingSchema = z.object({
+  issues: z
+    .array(
+      z.object({
+        issue_id: z.string(),
+        identifier: z.string().default(""),
+        title: z.string().default(""),
+        status: z.string().default(""),
+        runs: z
+          .array(
+            z.object({
+              task_id: z.string(),
+              agent_id: z.string().default(""),
+              agent_name: z.string().default(""),
+              status: z.string().default(""),
+              started_at: z.string().default(""),
+            }),
+          )
+          .nullable()
+          .optional()
+          .transform((v) => v ?? []),
+      }),
+    )
+    .nullable()
+    .transform((v) => v ?? []),
+});
+
+export const RouterChatScopeIssuesSchema = z.object({
+  issue_ids: stringList,
 });

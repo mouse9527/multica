@@ -1,5 +1,6 @@
-// Added by the mouse9527/multica fork: Router page settings (M-105) and the
-// chat list's Router marker (M-108).
+// Added by the mouse9527/multica fork: Router page settings (M-105), the
+// chat list's Router marker (M-108), and the Super Agent chat's working panel
+// (M-356).
 //
 // A Router is a chat session plus the subscriptions bound to it
 // (`anchor_chat_session_id`); its agent is the chat's agent. The server only
@@ -161,4 +162,24 @@ export interface RouterOverlap {
   issue_count: number;
   /** Identifiers of up to ten of those issues the member can see, open ones first. */
   issues: string[];
+}
+
+/** A run an agent is on: claimed by a daemon (dispatched) or running. */
+export interface RouterWorkingRun {
+  task_id: string;
+  agent_id: string;
+  agent_name: string;
+  status: string;
+  /** When the daemon started the run, or claimed it while it has not started. */
+  started_at: string;
+}
+
+/** An issue in a Super Agent chat's scopes with at least one agent on it. */
+export interface RouterWorkingIssue {
+  issue_id: string;
+  identifier: string;
+  title: string;
+  /** The issue's status key (its board column). */
+  status: string;
+  runs: RouterWorkingRun[];
 }
