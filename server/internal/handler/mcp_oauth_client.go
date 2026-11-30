@@ -241,10 +241,19 @@ func (h *Handler) settleChangedMCPOAuthClient(ctx context.Context, workspaceID, 
 }
 
 // settleChangedAgentMCPOAuthClients is settleChangedMCPOAuthClient for every
-// OAuth entry of an agent's own mcp_config that the update kept.
+// OAuth entry of an agent's own mcp_config that the update kept. Nothing is
+// settled when either config cannot be opened.
 func (h *Handler) settleChangedAgentMCPOAuthClients(ctx context.Context, before, after db.Agent) {
-	_, previous, _ := mcpServersOf(before.McpConfig)
-	_, current, ok := mcpServersOf(after.McpConfig)
+	beforeConfig, err := h.agentMcpConfig(before)
+	if err != nil {
+		return
+	}
+	afterConfig, err := h.agentMcpConfig(after)
+	if err != nil {
+		return
+	}
+	_, previous, _ := mcpServersOf(beforeConfig)
+	_, current, ok := mcpServersOf(afterConfig)
 	if !ok {
 		return
 	}
@@ -261,14 +270,18 @@ func (h *Handler) settleChangedAgentMCPOAuthClients(ctx context.Context, before,
 // update replaces it; nil when the update keeps the config or it cannot be
 // read.
 func (h *Handler) workspaceMCPOAuthConfigBefore(ctx context.Context, params db.UpdateWorkspaceMcpServerParams) json.RawMessage {
-	if len(params.Config) == 0 {
+	if !params.SetConfig.Valid || !params.SetConfig.Bool {
 		return nil
 	}
 	server, err := h.Queries.GetWorkspaceMcpServer(ctx, db.GetWorkspaceMcpServerParams{ID: params.ID, WorkspaceID: params.WorkspaceID})
 	if err != nil {
 		return nil
 	}
-	return json.RawMessage(server.Config)
+	config, err := h.workspaceMcpServerEntry(server)
+	if err != nil {
+		return nil
+	}
+	return config
 }
 
 // settleChangedWorkspaceMCPOAuthClient runs after a library entry's config
@@ -277,5 +290,9 @@ func (h *Handler) settleChangedWorkspaceMCPOAuthClient(ctx context.Context, befo
 	if before == nil {
 		return
 	}
-	h.settleChangedMCPOAuthClient(ctx, uuidToString(server.WorkspaceID), mcpoauth.WorkspaceRef(uuidToString(server.ID)), before, json.RawMessage(server.Config))
+	after, err := h.workspaceMcpServerEntry(server)
+	if err != nil {
+		return
+	}
+	h.settleChangedMCPOAuthClient(ctx, uuidToString(server.WorkspaceID), mcpoauth.WorkspaceRef(uuidToString(server.ID)), before, after)
 }

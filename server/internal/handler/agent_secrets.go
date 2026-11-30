@@ -151,3 +151,17 @@ func (h *Handler) taskRuntimeMcpOverlay(task db.AgentTaskQueue, workspaceID pgty
 	}
 	return json.RawMessage(raw), nil
 }
+
+// Modified for the mouse9527/multica fork (M-343): the fork's OAuth MCP code
+// (mcp_oauth*.go) loads these rows itself and reads their entries through the
+// same codec.
+
+// workspaceMcpServerEntry returns a workspace library entry's config.
+func (h *Handler) workspaceMcpServerEntry(server db.WorkspaceMcpServer) (json.RawMessage, error) {
+	return h.workspaceMcpServerConfig(server.WorkspaceID, server.ID, server.Config, server.ConfigSealed)
+}
+
+// agentMcpServerEntry returns the config of a workspace entry bound to an agent.
+func (h *Handler) agentMcpServerEntry(row db.ListAgentMcpServersRow) (json.RawMessage, error) {
+	return h.workspaceMcpServerConfig(row.WorkspaceID, row.ID, row.Config, row.ConfigSealed)
+}

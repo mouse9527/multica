@@ -108,9 +108,10 @@ func (b *agentMcpBindings) enabled(ctx context.Context) ([]db.ListAgentMcpServer
 // so a name the agent declares is the agent's entry; any other name is the
 // enabled workspace entry bound under it. An entry found in neither (the
 // bindings changed or could not be read since the config was assembled) keeps
-// an empty ref: it gets no credential.
-func resolveMCPOAuthSources(ctx context.Context, agent db.Agent, bindings *agentMcpBindings, entries []mcpOAuthEntry) {
-	_, own, _ := mcpServersOf(agent.McpConfig)
+// an empty ref: it gets no credential. agentConfig is the agent's own
+// mcp_config, as read through the codec.
+func resolveMCPOAuthSources(ctx context.Context, agent db.Agent, agentConfig json.RawMessage, bindings *agentMcpBindings, entries []mcpOAuthEntry) {
+	_, own, _ := mcpServersOf(agentConfig)
 	agentID := uuidToString(agent.ID)
 	for i := range entries {
 		entry := &entries[i]
@@ -144,6 +145,10 @@ func resolveMCPOAuthSources(ctx context.Context, agent db.Agent, bindings *agent
 // runs with — its own mcp_config folded over its enabled workspace entries,
 // as a claim assembles it — with their sources.
 func (h *Handler) agentMCPOAuthEntries(ctx context.Context, agent db.Agent) ([]mcpOAuthEntry, error) {
+	agentConfig, err := h.agentMcpConfig(agent)
+	if err != nil {
+		return nil, err
+	}
 	bindings := &agentMcpBindings{h: h, agentID: agent.ID}
 	rows, err := bindings.enabled(ctx)
 	if err != nil {
@@ -151,19 +156,23 @@ func (h *Handler) agentMCPOAuthEntries(ctx context.Context, agent db.Agent) ([]m
 	}
 	bound := make([]WorkspaceMcpBinding, 0, len(rows))
 	for _, row := range rows {
-		bound = append(bound, WorkspaceMcpBinding{Name: row.Name, Config: json.RawMessage(row.Config)})
+		config, err := h.agentMcpServerEntry(row)
+		if err != nil {
+			return nil, err
+		}
+		bound = append(bound, WorkspaceMcpBinding{Name: row.Name, Config: config})
 	}
-	merged, err := ResolveAgentMcpConfig(bound, json.RawMessage(agent.McpConfig))
+	merged, err := ResolveAgentMcpConfig(bound, agentConfig)
 	if err != nil {
 		// As on a claim: a malformed agent config leaves it unchanged.
-		merged = passthroughAgentMcpConfig(json.RawMessage(agent.McpConfig))
+		merged = passthroughAgentMcpConfig(agentConfig)
 	}
 	_, servers, ok := mcpServersOf(merged)
 	if !ok {
 		return nil, nil
 	}
 	entries := mcpOAuthEntriesIn(servers)
-	resolveMCPOAuthSources(ctx, agent, bindings, entries)
+	resolveMCPOAuthSources(ctx, agent, agentConfig, bindings, entries)
 	return entries, nil
 }
 
@@ -188,12 +197,18 @@ func (h *Handler) validateMCPOAuthWorkspaceEntry(ctx context.Context, raw json.R
 
 // forgetRemovedAgentMCPOAuthEntries runs after an agent's mcp_config was
 // written: connections to the agent's own entries that are gone, renamed or
-// no longer use OAuth are deleted with their tokens. It needs no key and
-// never fails the write; a failure is logged.
+// no longer use OAuth are deleted with their tokens. It never fails the
+// write; a failure is logged. A config the codec cannot open deletes nothing:
+// it would read as an agent with no entries.
 func (h *Handler) forgetRemovedAgentMCPOAuthEntries(ctx context.Context, agent db.Agent) {
 	agentID := uuidToString(agent.ID)
+	config, err := h.agentMcpConfig(agent)
+	if err != nil {
+		slog.Warn("mcp oauth: agent mcp_config unreadable; removed entries not forgotten", "agent_id", agentID)
+		return
+	}
 	keep := []string{}
-	if _, own, ok := mcpServersOf(agent.McpConfig); ok {
+	if _, own, ok := mcpServersOf(config); ok {
 		for name, raw := range own {
 			if mcpoauth.IsOAuthEntry(raw) && mcpoauth.ValidEntryName(name) {
 				keep = append(keep, mcpoauth.AgentRef(agentID, name))
