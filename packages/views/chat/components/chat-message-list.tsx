@@ -72,6 +72,8 @@ import { RouterBatchMessage, hideSilentRouterTurns, isRouterBatch } from "./rout
 import { isChatIterationMessage } from "@multica/core/chat-iterate";
 // mouse9527/multica fork (M-360): row indices that survive refetches and hidden rows.
 import { useStableFirstItemIndex } from "./stable-first-item-index";
+// mouse9527/multica fork (M-360): the row being read stays put while the list resizes.
+import { CHAT_ROW_KEY_ATTR } from "./hold-reading-position";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -470,6 +472,7 @@ export function ChatMessageList({
             data-mc="chat-message"
             data-role={item.kind === "live" ? "assistant" : item.message.role}
             {...(item.key === liveEndKey ? { [LIVE_END_ROW_ATTR]: "" } : {})}
+            {...{ [CHAT_ROW_KEY_ATTR]: item.key }}
           >
             <MessageBubble
               item={item}
