@@ -39,7 +39,7 @@ async function rowOffset(page: Page, start: string): Promise<number | null> {
     const scroller = row?.closest<HTMLElement>("[data-tab-scroll-root]");
     if (!row || !scroller) return null;
     return row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-  }, key);
+  }, start);
 }
 
 function distanceFromBottom(list: Locator): Promise<number> {
