@@ -815,9 +815,10 @@ describe("ChatMessageList auto-scroll", () => {
 
   // mouse9527/multica fork (M-360): what a Super Agent chat goes through while
   // the reader is up in its history — run events streaming, rows arriving, the
-  // header's working panel opening and closing. Row indices across refetches
-  // are covered in chat-message-list.history-anchor.test.tsx.
-  it("leaves a reader in history alone through run events, new rows and a header panel resize", () => {
+  // list's box shrinking and growing back (a banner or the header changing
+  // height). Row indices across refetches are covered in
+  // chat-message-list.history-anchor.test.tsx.
+  it("leaves a reader in history alone through run events, new rows and a resized list box", () => {
     const { scroll, streamChunk, followsAtBottom } = renderStreamingChat();
 
     scroll.readerScrollsTo(900);
