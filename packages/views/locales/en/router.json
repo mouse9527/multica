@@ -130,5 +130,14 @@
     "label": "Super Agent",
     "none": "None",
     "superseded": "A narrower scope of this agent receives the events"
+  },
+  "iterate": {
+    "menu": "Continue in a new chat",
+    "title": "Continue in a new chat?",
+    "description": "This chat is archived as read-only history. A new chat with the same agent starts from its recent messages, and its Super Agent scopes and wakeups move there.",
+    "confirm": "Continue",
+    "cancel": "Cancel",
+    "done": "Continued in {{title}}",
+    "failed": "Couldn't continue in a new chat: {{error}}"
   }
 }

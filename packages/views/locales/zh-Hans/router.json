@@ -130,5 +130,14 @@
     "label": "Super Agent",
     "none": "无",
     "superseded": "事件由这个智能体更窄的范围接收"
+  },
+  "iterate": {
+    "menu": "在新对话中继续",
+    "title": "在新对话中继续？",
+    "description": "当前对话会归档为只读历史。新对话使用同一个智能体，从最近的消息接着聊，Super Agent 的订阅范围和定时唤醒也会一起移过去。",
+    "confirm": "继续",
+    "cancel": "取消",
+    "done": "已在\"{{title}}\"中继续",
+    "failed": "无法在新对话中继续：{{error}}"
   }
 }

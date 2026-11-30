@@ -133,5 +133,7 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 	out[EvolutionV1] = EvolutionV1Enabled(ctx, flags)
 	// mouse9527/multica fork (M-230): the agent's OAuth MCP settings.
 	out[MCPOAuthV1] = MCPOAuthV1Enabled(ctx, flags)
+	// mouse9527/multica fork (M-353): the chat's "Continue in a new chat" action.
+	out[ChatIterateV1] = ChatIterateV1Enabled(ctx, flags)
 	return out
 }

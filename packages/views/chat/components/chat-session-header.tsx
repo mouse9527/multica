@@ -39,6 +39,8 @@ import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 // Modified by the mouse9527/multica fork (M-105): Router settings in the ⋯ menu.
 // Below the import block, apart from upstream's imports (M-141).
 import { useRouterChatMenu } from "../../router/use-router-chat-menu";
+// mouse9527/multica fork (M-353): "Continue in a new chat" in the ⋯ menu.
+import { useChatIterateMenu } from "../../chat-iterate/use-chat-iterate-menu";
 
 /**
  * Per-session header for the conversation pane, read as a breadcrumb: the
@@ -76,6 +78,7 @@ export function ChatSessionHeader({
   // mouse9527/multica fork (M-105): Router settings in the ⋯ menu. A blank
   // line below upstream's hooks, so a hook upstream appends merges (M-141).
   const router = useRouterChatMenu(session, agent);
+  const iterate = useChatIterateMenu(session); // mouse9527/multica fork (M-353)
 
   const isArchived = session.status === "archived";
 
@@ -278,6 +281,7 @@ export function ChatSessionHeader({
                 </DropdownMenuItem>
               )}
               {router.menuItem}
+              {iterate.menuItem}
               <DropdownMenuSeparator />
               {isArchived ? (
                 <>
@@ -304,6 +308,7 @@ export function ChatSessionHeader({
       />
 
       {router.dialog}
+      {iterate.dialog}
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
