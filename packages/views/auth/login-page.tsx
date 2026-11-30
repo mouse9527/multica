@@ -113,7 +113,22 @@ export function LoginPage({
   const passwordLoginEnabled = usePasswordLoginEnabled();
   const [preferCode, setPreferCode] = useState(false);
   const passwordMode = passwordLoginEnabled && !preferCode;
-  const pw = usePasswordLogin({ email, cliCallback, onTokenObtained, onSuccess, setError, setLoading });
+  const pw = usePasswordLogin({
+    email,
+    onCliToken: cliCallback
+      ? (token, user) => {
+          pendingCliTokenRef.current = token;
+          authSourceRef.current = "verified";
+          setExistingUser(user ?? ({ id: "", email, name: "" } as User));
+          setStep("cli_confirm");
+          setLoading(false);
+        }
+      : undefined,
+    onTokenObtained,
+    onSuccess,
+    setError,
+    setLoading,
+  });
 
   // Check for existing session when CLI callback is present.
   // Prioritises cookie auth (= current browser session) to avoid authorising
