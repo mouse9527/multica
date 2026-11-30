@@ -52,7 +52,7 @@
 | `packages/core/realtime/use-realtime-sync.ts` | M-147 | 前缀刷新表加一项 `router`：收到 `router:subscription_changed` 时让 Super Agent 的查询（`routerKeys.all`）失效（一个 import、一个条目；M-141 起 import 放在 import 块后面）；`router_v1` 关闭时服务端不发这个事件，与上游一致 | 有 |
 | `packages/views/chat/components/chat-session-header.tsx` | M-105、M-108 | ⋯ 菜单挂 Router 设置：一个 import、一个钩子调用、菜单项和对话框各一处；M-108 在标题后挂 Router 标记（`leaf` 一处）；M-141 起 import 和钩子调用各放在上游 import 块、hook 之后的空行下面 | 有 |
 | `packages/views/issues/components/issue-detail.tsx` | M-194、M-138 | 侧栏「详情」区末尾挂 `IssueSuperAgentsRow`（一个 import、一处挂载；M-141 起 import 放在 import 块后面）：`router_chat` 打开时显示覆盖这个 issue 的 Super Agent；关闭时不渲染、不发请求，与上游一致。M-138 在 import 处紧挨着加一行，挂 `EvolutionProposalRow`：`evolution_v1` 打开且 issue 是进化提案时显示提案状态和应用、回滚按钮；否则不渲染、不发请求。M-229 把这一行的挂载从「详情」区挪到「属性」区（紧跟工作流那一行），因为「详情」默认折叠、按钮找不到 | 有 |
-| `packages/views/chat/components/chat-thread-list.tsx` | M-108 | 聊天列表行的标题前挂 Router 标记：一个 import、一行组件；M-141 起 import 放在 import 块后面 | 有 |
+| `packages/views/chat/components/chat-thread-list.tsx` | M-108、M-363 | 聊天列表行的标题前挂 Router 标记：一个 import、一行组件；M-141 起 import 放在 import 块后面。M-363 再加一个 import 和两处 `<RouterChatListWorkingSync />`（归档视图和历史视图的末尾各一处），列表的工作状态只读一次、只听一次事件 | 有 |
 | `packages/ui/icons/drawings/drawings.mjs` | M-108 | 新图标 `Radar`（一行绘制） | 有 |
 | `packages/ui/icons/glyphs.ts`、`packages/ui/icons/index.ts` | M-108 | 由 `pnpm --filter @multica/ui icons` 按 `drawings.mjs` 生成的 `Radar`（生成文件，不手改） | 无（生成） |
 | `packages/views/settings/components/settings-page.tsx` | M-105、M-135 | 「个人」组末尾挂「Router」页：一个 import、一个钩子调用、一处展开；M-135 在「工作区」组（账单之后）挂「进化」页：同样一个 import、一个钩子调用、一处展开，前两处紧挨 Router 的行 | 有 |

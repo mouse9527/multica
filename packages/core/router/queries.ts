@@ -1,11 +1,14 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
 // chat list's Router marker (M-108), live Super Agent settings (M-147),
 // issue coverage (M-194), and the Super Agent chat's working panel (M-356).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
 
 import { queryOptions, useQueries } from "@tanstack/react-query";
 import {
   listRouterChatScopeIssues,
   listRouterChatWorking,
+  listRouterChatsScopeIssues,
+  listRouterChatsWorking,
   listRouterChats,
   listRouterDispatches,
   listRouterIssueCovering,
@@ -34,6 +37,8 @@ export const routerKeys = {
   covering: (wsId: string, issueId: string) => [...routerKeys.all(wsId), "covering", issueId] as const,
   working: (wsId: string, chatId: string) => [...routerKeys.all(wsId), "working", chatId] as const,
   scopeIssues: (wsId: string, chatId: string) => [...routerKeys.all(wsId), "scope-issues", chatId] as const,
+  chatsWorking: (wsId: string) => [...routerKeys.all(wsId), "chats-working"] as const,
+  chatsScopeIssues: (wsId: string) => [...routerKeys.all(wsId), "chats-scope-issues"] as const,
 };
 
 /**
@@ -126,5 +131,29 @@ export function routerChatScopeIssuesOptions(wsId: string, chatId: string) {
     staleTime: Infinity,
     refetchOnMount: "always",
     enabled: Boolean(chatId),
+  });
+}
+
+/**
+ * The working panels of all the member's Super Agent chats, for the chat
+ * list. Kept current as the panel's list is (useRouterChatsWorking), so it
+ * never polls, and read again on every mount.
+ */
+export function routerChatsWorkingOptions(wsId: string) {
+  return queryOptions({
+    queryKey: routerKeys.chatsWorking(wsId),
+    queryFn: () => listRouterChatsWorking(wsId),
+    staleTime: Infinity,
+    refetchOnMount: "always",
+  });
+}
+
+/** The issue ids of all the member's Super Agent chats' scopes, read again on every mount. */
+export function routerChatsScopeIssuesOptions(wsId: string) {
+  return queryOptions({
+    queryKey: routerKeys.chatsScopeIssues(wsId),
+    queryFn: () => listRouterChatsScopeIssues(wsId),
+    staleTime: Infinity,
+    refetchOnMount: "always",
   });
 }

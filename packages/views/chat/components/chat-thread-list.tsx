@@ -57,6 +57,8 @@ import { SessionRenameInput } from "./session-rename-input";
 // Modified by the mouse9527/multica fork (M-108): the Router marker beside a Router chat's title.
 // Below the import block, apart from upstream's imports (M-141).
 import { RouterChatListMarker } from "../../router/router-chat-marker";
+// Modified by the mouse9527/multica fork (M-363): who is at work for each Super Agent chat.
+import { RouterChatListWorkingSync } from "../../router/router-chat-list-working";
 
 const apiLogger = createLogger("chat.api");
 
@@ -631,6 +633,7 @@ export function ChatThreadList({
           />
         </div>
         {rowContextMenu}
+        <RouterChatListWorkingSync />
       </div>
     );
   }
@@ -672,6 +675,7 @@ export function ChatThreadList({
         animateExit
       />
       {rowContextMenu}
+      <RouterChatListWorkingSync />
     </>
   );
 }

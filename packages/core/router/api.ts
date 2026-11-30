@@ -1,6 +1,7 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
 // chat list's Router marker (M-108), issue coverage and overlaps (M-194), and
 // the Super Agent chat's working panel (M-356).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
 //
 // Router endpoints (`/api/router/*`, see docs/router.md). They answer 404
 // while `router_v1` is off; the UI only calls them when `router_chat` is on.
@@ -10,6 +11,7 @@ import {
   RouterChatScopeIssuesSchema,
   RouterChatSummaryListSchema,
   RouterChatWorkingSchema,
+  RouterChatsWorkingSchema,
   RouterCoveringListSchema,
   RouterDispatchListSchema,
   RouterOverlapRefusalSchema,
@@ -19,6 +21,7 @@ import {
 } from "./schemas";
 import type {
   RouterChatSummary,
+  RouterChatWorking,
   RouterCovering,
   RouterDispatch,
   RouterOverlap,
@@ -101,6 +104,22 @@ export async function listRouterChatScopeIssues(wsId: string, chatId: string): P
   const raw = await api.request(`/api/router/chats/${encodeURIComponent(chatId)}/scope-issues`, scoped(wsId));
   return parseWithFallback(raw, RouterChatScopeIssuesSchema, { issue_ids: [] as string[] }, {
     endpoint: "GET /api/router/chats/:id/scope-issues",
+  }).issue_ids;
+}
+
+/** listRouterChatWorking for every Super Agent chat of the member, in one request; chats with nothing being worked on are left out. */
+export async function listRouterChatsWorking(wsId: string): Promise<RouterChatWorking[]> {
+  const raw = await api.request("/api/router/chats/working", scoped(wsId));
+  return parseWithFallback(raw, RouterChatsWorkingSchema, { chats: [] as RouterChatWorking[] }, {
+    endpoint: "GET /api/router/chats/working",
+  }).chats;
+}
+
+/** The ids of every issue in the scopes of any of the member's Super Agent chats, once each. */
+export async function listRouterChatsScopeIssues(wsId: string): Promise<string[]> {
+  const raw = await api.request("/api/router/chats/scope-issues", scoped(wsId));
+  return parseWithFallback(raw, RouterChatScopeIssuesSchema, { issue_ids: [] as string[] }, {
+    endpoint: "GET /api/router/chats/scope-issues",
   }).issue_ids;
 }
 
