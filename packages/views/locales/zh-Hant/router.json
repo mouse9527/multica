@@ -131,6 +131,15 @@
     "none": "無",
     "superseded": "事件由這個 AI 代理更窄的範圍接收"
   },
+  "iterate": {
+    "menu": "在新對話中繼續",
+    "title": "在新對話中繼續？",
+    "description": "目前的對話會封存為唯讀紀錄。新對話使用同一個智能體，從最近的訊息接著聊，Super Agent 的訂閱範圍和定時喚醒也會一起移過去。",
+    "confirm": "繼續",
+    "cancel": "取消",
+    "done": "已在「{{title}}」中繼續",
+    "failed": "無法在新對話中繼續：{{error}}"
+  },
   "working": {
     "title": "正在工作的 AI 代理",
     "button": "有 AI 代理在工作的任務：{{n}}",

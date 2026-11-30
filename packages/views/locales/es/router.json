@@ -131,6 +131,15 @@
     "none": "Ninguno",
     "superseded": "Un ámbito más estrecho de este agente recibe los eventos"
   },
+  "iterate": {
+    "menu": "Continuar en un chat nuevo",
+    "title": "¿Continuar en un chat nuevo?",
+    "description": "Este chat se archiva como historial de solo lectura. Un chat nuevo con el mismo agente empieza desde sus mensajes recientes, y los ámbitos y recordatorios del Super Agent pasan a él.",
+    "confirm": "Continuar",
+    "cancel": "Cancelar",
+    "done": "Continuado en {{title}}",
+    "failed": "No se pudo continuar en un chat nuevo: {{error}}"
+  },
   "working": {
     "title": "Agentes trabajando",
     "button": "Tareas con un agente trabajando: {{n}}",

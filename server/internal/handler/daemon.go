@@ -4232,6 +4232,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if strings.TrimSpace(resp.ThreadName) == "" && resp.ChatMessage != "" {
 			resp.ThreadName = resp.ChatMessage
 		}
+		h.forkChatIterationClaim(r.Context(), task, cs, &resp) // mouse9527/multica fork (M-353)
 	}
 
 	// Autopilot run_only task: resolve workspace from autopilot_run →
@@ -5339,6 +5340,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// mentions and recorded worker inputs; see reconcileCommentsOnCompletion.
 	h.reconcileCommentsOnCompletion(r.Context(), task)
 	h.forkFoldCoveredRuns(r.Context(), task) // mouse9527/multica fork (M-280)
+	h.forkAutoIterateChat(r.Context(), task) // mouse9527/multica fork (M-353)
 	// The terminal transaction and completion reconciliation are committed.
 	// Wake the owning runtime now so queued work that was blocked by this
 	// task's agent capacity or serialization key is re-claimed immediately.
@@ -6069,6 +6071,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 		return
 	}
+	h.forkAutoIterateChat(r.Context(), task) // mouse9527/multica fork (M-353)
 	h.TaskService.NotifyTaskFinished(*task)
 
 	// Best-effort revoke of the mat_ task token minted at claim. Same
