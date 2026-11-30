@@ -142,10 +142,9 @@
   },
   "working": {
     "title": "正在工作的智能体",
-    "button": "有智能体在工作的任务：{{n}}",
+    "button": "正在工作的智能体：{{agents}} · 任务：{{n}}",
     "button_none": "没有智能体在工作",
     "empty": "当前没有智能体在这些范围的任务上工作。",
-    "loading": "加载中...",
-    "run": "{{agent}} · {{elapsed}}"
+    "loading": "加载中..."
   }
 }

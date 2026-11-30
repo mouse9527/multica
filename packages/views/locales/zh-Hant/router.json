@@ -142,10 +142,9 @@
   },
   "working": {
     "title": "正在工作的 AI 代理",
-    "button": "有 AI 代理在工作的任務：{{n}}",
+    "button": "正在工作的 AI 代理：{{agents}} · 任務：{{n}}",
     "button_none": "沒有 AI 代理在工作",
     "empty": "目前沒有 AI 代理在這些範圍的任務上工作。",
-    "loading": "載入中...",
-    "run": "{{agent}} · {{elapsed}}"
+    "loading": "載入中..."
   }
 }

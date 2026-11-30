@@ -142,10 +142,9 @@
   },
   "working": {
     "title": "Agentes trabajando",
-    "button": "Tareas con un agente trabajando: {{n}}",
+    "button": "Agentes trabajando: {{agents}} · Tareas: {{n}}",
     "button_none": "Ningún agente trabajando",
     "empty": "Ningún agente está trabajando en una tarea de estos ámbitos.",
-    "loading": "Cargando...",
-    "run": "{{agent}} · {{elapsed}}"
+    "loading": "Cargando..."
   }
 }

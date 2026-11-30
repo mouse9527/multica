@@ -1,10 +1,10 @@
 // Added by the mouse9527/multica fork: a Super Agent chat's working panel (M-356).
 //
-// Beside the Super Agent marker in the chat header: how many issues of the
-// chat's scopes an agent is working on, and a panel listing them with the
-// agents and how long each has been at it. The list follows run and issue
-// events (useRouterChatWorking); the elapsed time is counted here, so no
-// request is made to keep it current. Nothing while `router_chat_working` is
+// Beside the Super Agent marker in the chat header: the agents at work in
+// the chat's scopes and on how many issues, and a panel listing those issues
+// with each agent and how long it has been at it. The list follows run and
+// issue events (useRouterChatWorking); the elapsed time is counted here, so
+// no request is made to keep it current. Nothing while `router_chat_working` is
 // off.
 
 import { useEffect, useState } from "react";
@@ -25,6 +25,8 @@ import { useT } from "../i18n";
 import { StatusIcon } from "../issues/components/status-icon";
 import { useStatusLabel } from "../issues/utils/status-label";
 import { AppLink } from "../navigation";
+import { AgentAvatarStack } from "../agents/components/agent-avatar-stack";
+import { ActorAvatar } from "../common/actor-avatar";
 
 const PANEL_CLASS = "max-h-[min(28rem,var(--available-height))] w-80 gap-0 overflow-y-auto p-1";
 
@@ -36,6 +38,18 @@ export function formatRunElapsed(ms: number): string {
   if (mins < 60) return secs % 60 ? `${mins}m ${secs % 60}s` : `${mins}m`;
   const hours = Math.floor(mins / 60);
   return mins % 60 ? `${hours}h ${mins % 60}m` : `${hours}h`;
+}
+
+/** The agents at work across the list, once each, in list order. */
+export function workingAgents(issues: RouterWorkingIssue[]): { id: string; name: string }[] {
+  const seen = new Map<string, { id: string; name: string }>();
+  for (const issue of issues) {
+    for (const run of issue.runs) {
+      const key = run.agent_id || run.agent_name;
+      if (key && !seen.has(key)) seen.set(key, { id: run.agent_id, name: run.agent_name });
+    }
+  }
+  return [...seen.values()];
 }
 
 /** Ticks every intervalMs while mounted; the panel mounts only while open. */
@@ -62,16 +76,24 @@ function WorkingButton({ summary }: { summary: RouterChatSummary }) {
   const projectIds = summary.scopes.filter((s) => s.scope_type === "project").map((s) => s.scope_id);
   const { issues, isLoading } = useRouterChatWorking(wsId, summary.chat_session_id, { enabled: true, projectIds });
   const count = issues.length;
-  const label = count > 0 ? t(($) => $.working.button, { n: count }) : t(($) => $.working.button_none);
+  const agents = workingAgents(issues);
+  const unknown = t(($) => $.scopes.unknown);
+  const label =
+    count > 0
+      ? t(($) => $.working.button, { agents: agents.map((a) => a.name || unknown).join(", "), n: count })
+      : t(($) => $.working.button_none);
+  const stackIds = agents.map((a) => a.id).filter(Boolean);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         aria-label={label}
+        title={label}
         data-router-working={count}
         className="flex h-6 shrink-0 items-center gap-1 rounded-sm px-1 text-caption text-muted-foreground outline-none transition-colors hover:bg-accent data-[popup-open]:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
       >
         <Activity aria-hidden className={cn("size-3.5", count > 0 && "text-brand")} />
-        {count > 0 && <span>{count}</span>}
+        {stackIds.length > 0 && <AgentAvatarStack agentIds={stackIds} size="xs" max={3} />}
+        {count > 0 && <span className="tabular-nums">{count}</span>}
       </PopoverTrigger>
       <PopoverContent align="start" side="bottom" sideOffset={6} aria-label={t(($) => $.working.title)} className={PANEL_CLASS}>
         <WorkingPanel issues={issues} loading={isLoading} />
@@ -126,21 +148,24 @@ function WorkingRow({ issue, now }: { issue: RouterWorkingIssue; now: number }) 
           <span className="shrink-0 text-caption text-muted-foreground">{issue.identifier}</span>
           <span className="min-w-0 truncate">{issue.title}</span>
         </span>
-        <span className="flex min-w-0 flex-col pl-5 text-caption text-muted-foreground">
-          <span className="truncate">{statusLabel(issue.status)}</span>
-          {issue.runs.map((run) => {
-            const started = Date.parse(run.started_at);
-            const elapsed = Number.isNaN(started) ? "" : formatRunElapsed(now - started);
-            return (
-              <span key={run.task_id} className="truncate" data-run-status={run.status}>
-                {t(($) => $.working.run, {
-                  agent: run.agent_name || t(($) => $.scopes.unknown),
-                  elapsed,
-                })}
-              </span>
-            );
-          })}
-        </span>
+        <span className="truncate pl-5 text-caption text-muted-foreground">{statusLabel(issue.status)}</span>
+        {issue.runs.map((run) => {
+          const started = Date.parse(run.started_at);
+          const elapsed = Number.isNaN(started) ? "" : formatRunElapsed(now - started);
+          const name = run.agent_name || t(($) => $.scopes.unknown);
+          return (
+            <span
+              key={run.task_id}
+              className="flex min-w-0 items-center gap-1.5 pl-5"
+              data-run-status={run.status}
+              data-run-agent={run.agent_id}
+            >
+              <ActorAvatar actorType="agent" actorId={run.agent_id} name={name} size="xs" profileLink={false} />
+              <span className="min-w-0 break-words text-label font-medium text-foreground">{name}</span>
+              {elapsed && <span className="ml-auto shrink-0 text-caption tabular-nums text-muted-foreground">{elapsed}</span>}
+            </span>
+          );
+        })}
       </AppLink>
     </li>
   );
