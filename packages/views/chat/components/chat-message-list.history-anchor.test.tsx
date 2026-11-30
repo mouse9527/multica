@@ -6,6 +6,7 @@ import { chatKeys } from "@multica/core/chat/queries";
 import type { ChatMessage, ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 import { ChatMessageList } from "./chat-message-list";
+import { CHAT_ROW_ESTIMATED_HEIGHT_PX } from "./row-height-estimate";
 
 // mouse9527/multica fork (M-360). Virtuoso keeps a reader's viewport only while
 // every row keeps its absolute index (`firstItemIndex + position`); these tests
@@ -17,12 +18,14 @@ vi.mock("react-virtuoso", () => ({
     data,
     firstItemIndex = 0,
     computeItemKey,
+    defaultItemHeight,
   }: {
     data: unknown[];
     firstItemIndex?: number;
     computeItemKey: (i: number, item: unknown) => string;
+    defaultItemHeight?: number;
   }) => (
-    <div>
+    <div data-default-item-height={defaultItemHeight}>
       {data.map((item, i) => (
         <div
           key={computeItemKey(i, item)}
@@ -111,6 +114,24 @@ function expectSharedRowsKeptTheirIndex(
 }
 
 describe("ChatMessageList row indices while reading history (M-360)", () => {
+  // Without it Virtuoso estimates every unmeasured row at the first row it
+  // measures — the newest message — and scrolling up through rows that turn
+  // out shorter clamps the reader back to the bottom (row-height-estimate.ts).
+  it("gives Virtuoso a small fixed estimate for rows it has not measured", () => {
+    const { container } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList messages={range(1, 3)} pendingTask={null} availability={undefined} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    expect(container.querySelector("[data-default-item-height]")).toHaveAttribute(
+      "data-default-item-height",
+      String(CHAT_ROW_ESTIMATED_HEIGHT_PX),
+    );
+    expect(CHAT_ROW_ESTIMATED_HEIGHT_PX).toBeLessThanOrEqual(120);
+  });
+
   it("opens at the index the caller gives", () => {
     const list = renderList({ messages: range(1, 3), firstItemIndex: BASE - 10 });
     expect(list.indices()).toEqual({ m1: BASE - 10, m2: BASE - 9, m3: BASE - 8 });
