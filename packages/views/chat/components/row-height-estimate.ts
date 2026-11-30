@@ -11,8 +11,9 @@
 // clamps them straight back to the newest message.
 //
 // A fixed, deliberately small estimate keeps that from happening: rows above
-// the reader can only turn out taller than estimated, which grows the list
-// above them instead of shrinking it out from under them (Virtuoso compensates
-// growth while the reader scrolls up, `hold-reading-position.ts` when they have
-// stopped). Rows are still measured; only the guess for unmeasured ones changes.
+// the reader mostly turn out taller than estimated, which grows the list above
+// them (Virtuoso compensates that while the reader scrolls up) instead of
+// shrinking it out from under them, and a row shorter than the estimate is off
+// by tens of pixels, not thousands. Rows are still measured; only the guess
+// for unmeasured ones changes.
 export const CHAT_ROW_ESTIMATED_HEIGHT_PX = 80;

@@ -30,11 +30,11 @@ interface Seed {
   kind?: string;
 }
 
-/** Screen offset of a chat row inside the list's scroller. */
-async function rowOffset(page: Page, key: string): Promise<number | null> {
-  return page.evaluate((k) => {
-    const row = Array.from(document.querySelectorAll<HTMLElement>("[data-chat-row-key]")).find(
-      (el) => el.dataset.chatRowKey === k,
+/** Screen offset of the chat row whose text contains `start`, inside the list's scroller. */
+async function rowOffset(page: Page, start: string): Promise<number | null> {
+  return page.evaluate((s) => {
+    const row = Array.from(document.querySelectorAll<HTMLElement>('[data-mc="chat-message"]')).find(
+      (el) => (el.textContent ?? "").includes(s),
     );
     const scroller = row?.closest<HTMLElement>("[data-tab-scroll-root]");
     if (!row || !scroller) return null;
@@ -100,7 +100,7 @@ test.describe("Chat history scrolling", () => {
   /**
    * Seeds a chat with these messages, oldest first (alternating assistant and
    * user unless the kind says otherwise), opens it, and waits until the list
-   * has landed at the newest message. Returns the scroller and the message ids.
+   * has landed at the newest message. Returns the scroller.
    */
   async function openSeededChat(page: Page, seeds: Seed[]) {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -133,9 +133,8 @@ test.describe("Chat history scrolling", () => {
         [ws.id, agentId, userId],
       )
     ).rows[0].id as string;
-    // RETURNING only sees chat_message's own columns, so the order comes back
-    // through created_at, which is one second apart per message.
-    const inserted = await pgClient.query<{ id: string; created_at: Date }>(
+    // Messages are one second apart, oldest first.
+    const inserted = await pgClient.query<{ id: string }>(
       `INSERT INTO chat_message (chat_session_id, role, content, message_kind, created_at)
        SELECT $1,
               CASE WHEN c.kind <> 'message' OR c.n % 2 = 1 THEN 'assistant' ELSE 'user' END,
@@ -143,24 +142,21 @@ test.describe("Chat history scrolling", () => {
               c.kind,
               now() - ((100000 - c.n) * interval '1 second')
        FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS c(content, kind, n)
-       RETURNING id::text, created_at`,
+       RETURNING id::text`,
       [sessionId, seeds.map((s) => s.content), seeds.map((s) => s.kind ?? "message")],
     );
     expect(inserted.rows).toHaveLength(seeds.length);
-    const ids = inserted.rows
-      .sort((a, b) => a.created_at.getTime() - b.created_at.getTime())
-      .map((r) => r.id);
 
     await page.goto(`/${slug}/chat?session=${sessionId}`, { waitUntil: "domcontentloaded" });
     // The innermost scroll root around the rows is the chat list's own scroller.
     const list = page
-      .locator("[data-tab-scroll-root]", { has: page.locator("[data-chat-row-key]") })
+      .locator("[data-tab-scroll-root]", { has: page.locator('[data-mc="chat-message"]') })
       .last();
     await expect(list).toBeVisible({ timeout: 30_000 });
     await expect(list).not.toHaveClass(/\binvisible\b/, { timeout: 15_000 });
     await page.waitForTimeout(500);
     expect(await distanceFromBottom(list)).toBeLessThanOrEqual(2);
-    return { list, ids };
+    return { list };
   }
 
   const shortMessages = (count: number, label: string): Seed[] =>
@@ -191,9 +187,9 @@ test.describe("Chat history scrolling", () => {
     // The newest page (50 messages) opens with a long one, so on the old code
     // the older page's one-line rows are estimated far taller than they are.
     const older = shortMessages(30, "Older message");
-    const newer: Seed[] = [{ content: `Newer message 1\n\n${LONG_TEXT}` }, ...shortMessages(49, "Newer message")];
-    const { list, ids } = await openSeededChat(page, [...older, ...newer]);
-    const firstNewer = ids[older.length]!;
+    const opener = "Newest page opener";
+    const newer: Seed[] = [{ content: `${opener}\n\n${LONG_TEXT}` }, ...shortMessages(49, "Newer message")];
+    const { list } = await openSeededChat(page, [...older, ...newer]);
 
     const olderPage = page.waitForResponse(
       (res) => res.url().includes(`/api/chat/sessions/${sessionId}/messages`) && res.url().includes("before_id="),
@@ -206,14 +202,14 @@ test.describe("Chat history scrolling", () => {
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       window.dispatchEvent(new MouseEvent("mouseup"));
     });
-    const before = await rowOffset(page, firstNewer);
+    const before = await rowOffset(page, opener);
     expect(before).not.toBeNull();
 
     await olderPage;
     // Rows are measured a little after they land; give it well past that.
     await page.waitForTimeout(1_500);
 
-    const after = await rowOffset(page, firstNewer);
+    const after = await rowOffset(page, opener);
     expect(after, `the row was at ${before}px and is at ${after}px`).not.toBeNull();
     expect(Math.abs(after! - before!), `the row was at ${before}px and is at ${after}px`).toBeLessThanOrEqual(2);
   });
