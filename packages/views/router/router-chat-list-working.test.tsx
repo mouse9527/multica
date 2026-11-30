@@ -173,9 +173,11 @@ describe("working indicator in the chat list", () => {
     act(() => {
       qc.setQueryData(routerKeys.chatsWorking("ws-1"), []);
     });
-    // The leaving indicator still reads as it did, and takes no input.
-    const leaving = screen.getByRole("img", { name: "Agents at work: Builder · Issues: 2" });
-    expect(leaving.closest("[data-router-working-motion]")).toHaveAttribute("inert");
+    // The cache notifies its readers asynchronously. While it leaves, the
+    // indicator still reads as it did, and takes no input.
+    await waitFor(() =>
+      expect(screen.getByRole("img", { name: "Agents at work: Builder · Issues: 2" }).closest("[inert]")).not.toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByRole("img", { name: /^Agents at work/ })).not.toBeInTheDocument());
   });
 
@@ -188,13 +190,14 @@ describe("working indicator in the chat list", () => {
       act(() => {
         qc.setQueryData(routerKeys.chatsWorking("ws-1"), [{ chat_session_id: "chat-1", issues: [issue("i1", [["a1", "Builder"]])] }]);
       });
-      const indicator = screen.getByRole("img", { name: "Agents at work: Builder · Issues: 1" });
+      const indicator = await screen.findByRole("img", { name: "Agents at work: Builder · Issues: 1" });
       // No entry: it starts at full opacity rather than fading in.
       expect(indicator.closest<HTMLElement>("[data-router-working-motion]")?.style.opacity).not.toBe("0");
       act(() => {
         qc.setQueryData(routerKeys.chatsWorking("ws-1"), []);
       });
-      // A duration of 0 lands on Motion's next frame.
+      // A duration of 0 lands on Motion's next frame, well before the 100ms
+      // exit would end.
       await waitFor(() => expect(screen.queryByRole("img", { name: /^Agents at work/ })).not.toBeInTheDocument(), {
         timeout: 100,
       });

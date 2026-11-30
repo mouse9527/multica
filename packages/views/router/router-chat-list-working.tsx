@@ -165,7 +165,6 @@ function WorkingIndicator({ issues }: { issues: RouterWorkingIssue[] }) {
   // avatars' rings inside the clip.
   return (
     <motion.span
-      inert={!isPresent}
       data-router-working-motion=""
       initial={reduceMotion ? false : { width: 0, opacity: 0 }}
       animate={{
@@ -180,7 +179,7 @@ function WorkingIndicator({ issues }: { issues: RouterWorkingIssue[] }) {
       }}
       className="-my-0.5 -ml-1.5 inline-flex shrink-0 overflow-hidden"
     >
-      <span ref={contentRef} className="inline-flex w-max shrink-0 py-0.5 pl-1.5">
+      <span ref={contentRef} inert={!isPresent} className="inline-flex w-max shrink-0 py-0.5 pl-1.5">
         <DeferredTooltip
           trigger={
             <span
