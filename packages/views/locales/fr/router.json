@@ -130,5 +130,14 @@
     "label": "Super Agent",
     "none": "Aucun",
     "superseded": "Un périmètre plus restreint de cet agent reçoit les événements"
+  },
+  "iterate": {
+    "menu": "Continuer dans une nouvelle discussion",
+    "title": "Continuer dans une nouvelle discussion ?",
+    "description": "Cette discussion est archivée en historique en lecture seule. Une nouvelle discussion avec le même agent reprend à partir des messages récents, et les périmètres et réveils du Super Agent y sont déplacés.",
+    "confirm": "Continuer",
+    "cancel": "Annuler",
+    "done": "Suite dans {{title}}",
+    "failed": "Impossible de continuer dans une nouvelle discussion : {{error}}"
   }
 }
