@@ -12,12 +12,17 @@ import { useAuthStore } from "@multica/core/auth";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api, ApiError, errorCode } from "@multica/core/api";
 import { passwordLogin } from "@multica/core/passwordauth";
+import type { User } from "@multica/core/types";
 import { useT } from "../i18n";
-import { redirectToCliCallback } from "./login-page";
 
 interface UsePasswordLoginOptions {
   email: string;
-  cliCallback?: { url: string; state: string };
+  /**
+   * Set when signing in for the CLI: receives the session token instead of
+   * this hook redirecting it, so the page asks for the same explicit
+   * confirmation of the callback host as the code login.
+   */
+  onCliToken?: (token: string, user: User | undefined) => void;
   onTokenObtained?: () => void;
   onSuccess: () => void;
   setError: (message: string) => void;
@@ -26,7 +31,7 @@ interface UsePasswordLoginOptions {
 
 export function usePasswordLogin({
   email,
-  cliCallback,
+  onCliToken,
   onTokenObtained,
   onSuccess,
   setError,
@@ -43,14 +48,15 @@ export function usePasswordLogin({
       setLoading(true);
       setError("");
       try {
-        if (cliCallback) {
-          // Same as the code login's CLI path: the token goes straight to the
-          // CLI's local listener.
-          const { token } = await passwordLogin(api, email, password);
+        if (onCliToken) {
+          // Same as the code login's CLI path: keep the session, then let the
+          // page confirm the callback host before the token leaves the tab.
+          const { token, user } = await passwordLogin(api, email, password);
           localStorage.setItem("multica_token", token);
           api.setToken(token);
           onTokenObtained?.();
-          redirectToCliCallback(cliCallback.url, token, cliCallback.state);
+          setPassword("");
+          onCliToken(token, user);
           return;
         }
         await useAuthStore.getState().loginWithPassword(email, password);
@@ -77,7 +83,7 @@ export function usePasswordLogin({
         setLoading(false);
       }
     },
-    [email, password, cliCallback, onTokenObtained, onSuccess, setError, setLoading, qc, t],
+    [email, password, onCliToken, onTokenObtained, onSuccess, setError, setLoading, qc, t],
   );
 
   return { password, setPassword, submit };

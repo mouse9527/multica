@@ -400,6 +400,41 @@ func TestPasswordLogin(t *testing.T) {
 	s.assertNoSecrets(s.logs.String(), pwTestPassword, pwWrongPassword)
 }
 
+// ACCESS_ALLOWED_EMAILS gates password sign-in like the code and Google ones:
+// a right password for an account outside the list gets no token; a wrong
+// one gets the usual answer, so the list is not revealed.
+func TestPasswordLoginAccessAllowlist(t *testing.T) {
+	s := newPasswordTestServer(t)
+	userID, email := pwTestUser(t, "allowlist")
+	if err := s.svc.SetPassword(context.Background(), parseUUID(userID), "", pwTestPassword); err != nil {
+		t.Fatal(err)
+	}
+	list, err := auth.ParseAccessAllowlist("*@allowed.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(list)
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+
+	rec := s.login(email, pwTestPassword)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), auth.AccessNotAllowedCode) {
+		t.Fatalf("login outside the list = %d %s", rec.Code, rec.Body)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.AuthCookieName && c.Value != "" {
+			t.Fatal("a login outside the list set the auth cookie")
+		}
+	}
+	if wrong := s.login(email, pwWrongPassword); wrong.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong password outside the list = %d %s", wrong.Code, wrong.Body)
+	}
+
+	auth.SetAccessAllowlist(nil)
+	if rec := s.login(email, pwTestPassword); rec.Code != http.StatusOK {
+		t.Fatalf("login without a list = %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestPasswordLoginLockout(t *testing.T) {
 	s := newPasswordTestServer(t)
 	userID, email := pwTestUser(t, "lock")

@@ -177,7 +177,7 @@ func (h *Handler) EnableEvolution(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "runtime not found in this workspace")
 		return
 	}
-	if !canUseRuntimeForAgent(member, runtime) {
+	if !h.canUseRuntimeForAgent(r, member, runtime) {
 		writeError(w, http.StatusForbidden, "you cannot bind an agent to this runtime")
 		return
 	}
@@ -228,7 +228,7 @@ func (h *Handler) EnableEvolution(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "runtime not found in this workspace")
 		return
 	}
-	if !canUseRuntimeForAgent(member, runtime) {
+	if !h.canUseRuntimeForAgent(r, member, runtime) {
 		writeError(w, http.StatusForbidden, "you cannot bind an agent to this runtime")
 		return
 	}

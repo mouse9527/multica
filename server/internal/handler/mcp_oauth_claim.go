@@ -108,7 +108,11 @@ func (h *Handler) applyMCPOAuthServers(ctx context.Context, task *db.AgentTaskQu
 		out.Names = append(out.Names, entry.Name)
 		delete(servers, entry.Name)
 	}
-	resolveMCPOAuthSources(ctx, agent, &agentMcpBindings{h: h, agentID: agent.ID}, entries)
+	// The claim has already opened this config. If it cannot be opened here,
+	// no entry gets a ref: each is reported, none is mounted.
+	if agentConfig, err := h.agentMcpConfig(agent); err == nil {
+		resolveMCPOAuthSources(ctx, agent, agentConfig, &agentMcpBindings{h: h, agentID: agent.ID}, entries)
+	}
 
 	var source *mcpoauth.TokenSource
 	if box, err := mcpOAuthBox(); err == nil {

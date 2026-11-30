@@ -437,11 +437,14 @@ func (e workspaceMCPOAuthEntry) target() mcpoauth.Target {
 	return mcpoauth.NewTarget(uuidToString(e.server.WorkspaceID), mcpoauth.WorkspaceRef(uuidToString(e.server.ID)), e.entry)
 }
 
-func parseWorkspaceMCPOAuthEntry(server db.WorkspaceMcpServer) (workspaceMCPOAuthEntry, bool) {
-	if !mcpoauth.IsOAuthEntry(server.Config) {
+// parseWorkspaceMCPOAuthEntry reports false for an entry that is not an OAuth
+// entry, and for one whose config the codec cannot open (logged there).
+func (h *Handler) parseWorkspaceMCPOAuthEntry(server db.WorkspaceMcpServer) (workspaceMCPOAuthEntry, bool) {
+	config, err := h.workspaceMcpServerEntry(server)
+	if err != nil || !mcpoauth.IsOAuthEntry(config) {
 		return workspaceMCPOAuthEntry{}, false
 	}
-	entry, err := mcpoauth.ParseEntry(server.Config)
+	entry, err := mcpoauth.ParseEntry(config)
 	return workspaceMCPOAuthEntry{server: server, entry: entry, err: err}, true
 }
 
@@ -469,7 +472,7 @@ func (h *Handler) ListWorkspaceMCPOAuthServers(w http.ResponseWriter, r *http.Re
 	var entries []workspaceMCPOAuthEntry
 	refs := []string{}
 	for _, server := range servers {
-		if entry, ok := parseWorkspaceMCPOAuthEntry(server); ok {
+		if entry, ok := h.parseWorkspaceMCPOAuthEntry(server); ok {
 			entries = append(entries, entry)
 			refs = append(refs, entry.target().Ref)
 		}
@@ -520,7 +523,7 @@ func (h *Handler) workspaceMCPOAuthEntryFromPath(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusNotFound, "MCP OAuth server not found")
 		return workspaceMCPOAuthEntry{}, false
 	}
-	entry, ok := parseWorkspaceMCPOAuthEntry(server)
+	entry, ok := h.parseWorkspaceMCPOAuthEntry(server)
 	if !ok {
 		writeError(w, http.StatusNotFound, "MCP OAuth server not found")
 		return workspaceMCPOAuthEntry{}, false
@@ -664,7 +667,7 @@ func (h *Handler) mcpOAuthCompletionAllowed(r *http.Request, p mcpoauth.PendingA
 		if err != nil {
 			return mcpoauth.Ref{}, errMCPOAuthNoLongerAllowed
 		}
-		entry, ok := parseWorkspaceMCPOAuthEntry(server)
+		entry, ok := h.parseWorkspaceMCPOAuthEntry(server)
 		if !ok || entry.err != nil || !p.MatchesEntry(entry.entry) {
 			return mcpoauth.Ref{}, errMCPOAuthNoLongerAllowed
 		}

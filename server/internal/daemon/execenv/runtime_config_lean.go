@@ -191,12 +191,18 @@ func writeIssueBodyFormattingLean(b *strings.Builder) {
 // rule in the lean brief; workflow step 4 and Output point here instead of
 // restating it.
 func writeCommentFormattingLean(b *strings.Builder) {
+	// The post-and-clean-up command comes from gatedReplyPost, like every other
+	// reply post the daemon renders (TestNoHandWrittenReplyPost): on Windows it
+	// offers a PowerShell and a Git Bash variant.
+	const post = "multica issue comment add <issue-id> --content-file ./reply.md --output table"
 	b.WriteString("## Comment Formatting\n\n")
 	if runtimeGOOS == "windows" {
-		b.WriteString("**Always write the comment body to a UTF-8 file with your file-write tool, then post it with `--content-file <path>`.** Never use inline `--content` (MUL-2904), and do NOT pipe via `--content-stdin` (Windows PowerShell 5.1's `$OutputEncoding` may replace non-ASCII characters with `?`). Write the file inside your working directory, never `/tmp` or shared paths (MUL-4252). Confirm with `--output table` (`--output json` when you need the comment ID), and delete the file only after the post succeeded (check `$LASTEXITCODE`, then `Remove-Item ./reply.md`; `&& rm ./reply.md` in Git Bash).\n\n")
+		b.WriteString("**Always write the comment body to a UTF-8 file with your file-write tool, then post it with `--content-file <path>`.** Never use inline `--content` (MUL-2904), and do NOT pipe via `--content-stdin` (Windows PowerShell 5.1's `$OutputEncoding` may replace non-ASCII characters with `?`). Write the file inside your working directory, never `/tmp` or shared paths (MUL-4252). Confirm with `--output table` (`--output json` when you need the comment ID; add `--parent` when replying), and delete the file only after the post succeeded — in PowerShell check `$LASTEXITCODE` first:\n\n")
+		b.WriteString(gatedReplyPost(post))
 		return
 	}
-	b.WriteString("**Always write the comment body to a UTF-8 file with your file-write tool, then post it with `--content-file <path>`.** Never use inline `--content` (the shell mangles rich text, MUL-2904), and never a `--content-stdin` HEREDOC alongside other flags (#4182). Write the file inside your working directory, never `/tmp` or shared paths (MUL-4252). Confirm with `--output table` (`--output json` when you need the comment ID), and delete the file only after the post succeeded: `... && rm ./reply.md` — an unconditional cleanup hides a failed post.\n\n")
+	b.WriteString("**Always write the comment body to a UTF-8 file with your file-write tool, then post it with `--content-file <path>`.** Never use inline `--content` (the shell mangles rich text, MUL-2904), and never a `--content-stdin` HEREDOC alongside other flags (#4182). Write the file inside your working directory, never `/tmp` or shared paths (MUL-4252). Confirm with `--output table` (`--output json` when you need the comment ID; add `--parent` when replying), and delete the file only after the post succeeded — an unconditional cleanup hides a failed post:\n\n")
+	b.WriteString(gatedReplyPost(post))
 }
 
 // writeRepositoriesLean lists the project's repos in full, but caps the
@@ -298,7 +304,7 @@ func writeWorkflowIssueLean(b *strings.Builder, ctx TaskContextForEnv) {
 // (MUL-8441) and the flag map; the playbook stays in the platform skill.
 func writeSubIssueCreationLean(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Sub-issue Creation\n\n")
-	b.WriteString("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner — and slice by user-visible behavior, never by layer. A PR that is large to review is not a reason to split. `--status todo` starts an agent-assigned child immediately, `--status backlog` parks it, `--stage <N>` orders stages.")
+	b.WriteString("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner — and slice by user-visible behavior, never by layer. A PR that is large to review is not a reason to split. `--status todo` starts an agent-assigned child once nothing it waits on (an earlier stage, a `--blocked-by` issue) is unfinished, `--status backlog` parks it, `--stage <N>` orders stages.")
 	if where, ok := subIssueContractsSkill(modelVisibleSkills(ctx.AgentSkills)); ok {
 		b.WriteString(" Before creating sub-issues, read " + where + ".")
 	}

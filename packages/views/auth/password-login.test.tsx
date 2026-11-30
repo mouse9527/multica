@@ -198,7 +198,7 @@ describe("LoginPage password mode", () => {
     expect(screen.getByLabelText("Password")).toBeInTheDocument();
   });
 
-  it("hands the token to the CLI callback", async () => {
+  it("hands the token to the CLI callback only after the user authorizes it", async () => {
     mockApiRequest.mockResolvedValueOnce({ token: "cli-jwt", user: { id: "u1" } });
     renderWithI18n(
       <LoginPage
@@ -212,6 +212,11 @@ describe("LoginPage password mode", () => {
     await user.type(screen.getByLabelText("Password"), FAKE_PASSWORD);
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
+    // The same confirmation as the code login, naming the callback host.
+    await waitFor(() => expect(screen.getByTestId("cli-callback-host")).toBeInTheDocument());
+    expect(window.location.href).not.toContain("token=cli-jwt");
+
+    await user.click(screen.getByRole("button", { name: /^authorize$/i }));
     await waitFor(() =>
       expect(window.location.href).toBe(
         "http://localhost:9876/callback?token=cli-jwt&state=s1",

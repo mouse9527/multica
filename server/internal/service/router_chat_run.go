@@ -87,7 +87,10 @@ func (s *TaskService) EnqueueRouterChatRun(ctx context.Context, sessionID, agent
 		return db.AgentTaskQueue{}, err
 	}
 	attrSource, _, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
-	overlay := s.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
+	overlay, err := s.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
+	if err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 
 	var task db.AgentTaskQueue
 	var msg db.ChatMessage
