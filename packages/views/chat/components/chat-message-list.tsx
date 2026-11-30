@@ -73,7 +73,8 @@ import { isChatIterationMessage } from "@multica/core/chat-iterate";
 // mouse9527/multica fork (M-360): row indices that survive refetches and hidden rows.
 import { useStableFirstItemIndex } from "./stable-first-item-index";
 // mouse9527/multica fork (M-360): the row being read stays put while the list resizes.
-import { CHAT_ROW_KEY_ATTR } from "./hold-reading-position";
+import { CHAT_ROW_KEY_ATTR, useHoldReadingPosition } from "./hold-reading-position";
+import { CHAT_ROW_ESTIMATED_HEIGHT_PX } from "./row-height-estimate";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -244,7 +245,9 @@ export function ChatMessageList({
   // The bottom-stick corrects through Virtuoso, never by writing `scrollTop`
   // on the container: `scrollHeight` is an estimate over the unrendered rows,
   // so the pixel bottom moves as Virtuoso measures (see stick-to-bottom.ts).
+  const holdNavigatedRef = useRef(() => {}); // mouse9527/multica fork (M-360)
   const pinToLiveEnd = useCallback(() => {
+    holdNavigatedRef.current();
     virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
   }, []);
   const { isFollowing, onContentHeightChanged, disengage, hasReachedLiveEnd } = useStickToBottom(
@@ -256,6 +259,17 @@ export function ChatMessageList({
   useEffect(() => {
     if (active && hasReachedLiveEnd) onRevealed?.();
   }, [active, hasReachedLiveEnd, onRevealed]);
+  // mouse9527/multica fork (M-360): hold the row being read while rows resize
+  // on their own; programmatic scrolls announce themselves first.
+  const holdReading = useHoldReadingPosition(scrollContainerEl, {
+    active: active && hasReachedLiveEnd,
+    isFollowing,
+  });
+  holdNavigatedRef.current = holdReading.navigated;
+  const onListHeightChanged = useCallback(() => {
+    onContentHeightChanged();
+    holdReading.onContentChanged();
+  }, [onContentHeightChanged, holdReading]);
   // Soft edge fade hinting more content above/below. Kept small so it barely
   // grazes full-bleed previews (image / HTML) at the edges.
   const fadeStyle = useScrollFade(scrollRef, 16);
@@ -346,11 +360,12 @@ export function ChatMessageList({
       const index = renderItems.findIndex((item) => item.kind === "message" && item.message.id === messageId);
       if (index < 0) return false;
       disengage();
+      holdReading.navigated(); // mouse9527/multica fork (M-360)
       virtuosoRef.current?.scrollToIndex({ index, align: "center" });
       return true;
     };
     return () => { revealSourceRef.current = null; };
-  }, [revealSourceRef, renderItems, disengage]);
+  }, [revealSourceRef, renderItems, disengage, holdReading]);
 
   // mouse9527/multica fork (M-360): index rows by their keys, so a refetch or
   // hidden rows cannot move the history under a reader who scrolled up.
@@ -444,6 +459,8 @@ export function ChatMessageList({
         // than the viewport, so switching sessions always shows the latest reply.
         initialTopMostItemIndex={{ index: "LAST", align: "end" }}
         increaseViewportBy={{ top: 400, bottom: 600 }}
+        // mouse9527/multica fork (M-360): see row-height-estimate.ts.
+        defaultItemHeight={CHAT_ROW_ESTIMATED_HEIGHT_PX}
         atBottomThreshold={FOLLOW_EDGE_THRESHOLD}
         // Follow rapid streamed output only while Virtuoso says the reader is
         // at the live end. An in-flight smooth animation temporarily reports
@@ -457,7 +474,7 @@ export function ChatMessageList({
         // `followOutput` never fires for a single row growing mid-stream, so
         // content resizes route to the bottom-stick through Virtuoso's own
         // height signal instead.
-        totalListHeightChanged={onContentHeightChanged}
+        totalListHeightChanged={onListHeightChanged}
         startReached={() => {
           if (hasOlderMessages && !isFetchingOlderMessages) {
             onLoadOlderMessages?.();

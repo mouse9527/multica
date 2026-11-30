@@ -18,6 +18,11 @@
 // browser's own scroll anchoring would (Virtuoso turns that off on its rows).
 // The reader's own scrolling, programmatic navigation and following the live
 // end (stick-to-bottom.ts) are left alone.
+//
+// The correction writes `scrollTop` relative to where it is, by a distance
+// measured on a rendered row. stick-to-bottom.ts must not write `scrollTop`
+// because the bottom it would aim at is an estimate over unrendered rows; a
+// rendered row's position is not.
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
