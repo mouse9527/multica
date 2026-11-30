@@ -57,27 +57,32 @@ func (t Thresholds) For(superAgent bool) int64 {
 }
 
 // Usage is one run's token usage summed over its models, and the number of
-// tool calls it made.
+// model requests it made.
 type Usage struct {
 	Input      int64
 	CacheRead  int64
 	CacheWrite int64
-	ToolCalls  int64
+	// Requests is the number of model requests of the run: one, plus one for
+	// every time the model was called again after tool results came back
+	// (see requestCountSQL). A response may ask for several tools at once, so
+	// this is not the number of tool calls.
+	Requests int64
 }
 
 // EstimateContextTokens estimates how large the conversation's context was in
 // a run. Usage sums input, cache-read and cache-write tokens over every model
-// request of the run, and each request resends the whole context: a run with
-// ten tool calls makes about eleven requests and reports about eleven times
-// its context. Dividing by the request count gives the average context of the
-// run, which is at most its final size, so the estimate errs towards iterating
-// later, never on a short chat that merely made many tool calls.
+// request of the run, and each request resends the whole context, so dividing
+// by the request count gives the run's average context. The average is at most
+// the run's final context, and the next run's first request resends at least
+// that much, so a chat that grew past the threshold within a run is caught by
+// the next run at the latest; a short chat that made many requests is never
+// mistaken for a large one.
 func EstimateContextTokens(u Usage) int64 {
 	total := u.Input + u.CacheRead + u.CacheWrite
 	if total <= 0 {
 		return 0
 	}
-	requests := u.ToolCalls + 1
+	requests := u.Requests
 	if requests < 1 {
 		requests = 1
 	}

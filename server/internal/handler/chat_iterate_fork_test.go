@@ -12,6 +12,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func iterateRequest(t *testing.T, sessionID string) *http.Request {
@@ -56,14 +57,16 @@ func TestIterateChatSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	turn := db.AgentTaskQueue{ChatSessionID: newChat.ID}
 	resp := AgentTaskResponse{ChatMessage: "next question"}
-	testHandler.forkChatIterationCarryover(context.Background(), newChat, &resp)
+	testHandler.forkChatIterationClaim(context.Background(), &turn, newChat, &resp)
 	if !strings.HasPrefix(resp.ChatMessage, chatiterate.CarryoverLabel) || !strings.Contains(resp.ChatMessage, "where were we") ||
 		!strings.HasSuffix(resp.ChatMessage, "next question") {
 		t.Fatalf("fresh run input = %q, want the carryover ahead of the input", resp.ChatMessage)
 	}
+	// Under its threshold, a resumed run already has the carryover in its session.
 	resumed := AgentTaskResponse{ChatMessage: "next question", PriorSessionID: "provider-session"}
-	testHandler.forkChatIterationCarryover(context.Background(), newChat, &resumed)
+	testHandler.forkChatIterationClaim(context.Background(), &turn, newChat, &resumed)
 	if resumed.ChatMessage != "next question" {
 		t.Fatalf("a resumed run already has the carryover in its session; input = %q", resumed.ChatMessage)
 	}
@@ -73,7 +76,8 @@ func TestIterateChatSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	untouched := AgentTaskResponse{ChatMessage: "hello"}
-	testHandler.forkChatIterationCarryover(context.Background(), plain, &untouched)
+	plainTurn := db.AgentTaskQueue{ChatSessionID: plain.ID}
+	testHandler.forkChatIterationClaim(context.Background(), &plainTurn, plain, &untouched)
 	if untouched.ChatMessage != "hello" {
 		t.Fatalf("a chat that was never iterated must be unchanged; input = %q", untouched.ChatMessage)
 	}

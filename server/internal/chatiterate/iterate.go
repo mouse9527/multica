@@ -32,7 +32,7 @@ var (
 	ErrNotFound    = errors.New("chat session not found")
 	ErrArchived    = errors.New("chat session is archived")
 	ErrChannelChat = errors.New("a chat connected to an external channel cannot be iterated; start a new context there instead")
-	ErrBusy        = errors.New("the chat has a turn queued or running; wait for it to finish")
+	ErrBusy        = errors.New("the chat has a turn running; wait for it to finish")
 )
 
 // Querier is the slice of a pgx pool or transaction the package reads with.
@@ -64,6 +64,10 @@ type Input struct {
 	ActorUserID     string
 	EstimatedTokens int64
 	Threshold       int64
+	// ClaimingTaskID is a turn of the chat being claimed right now (AtClaim):
+	// it has been dispatched but has not started, so it moves to the new chat
+	// with the queued turns instead of making the chat busy.
+	ClaimingTaskID pgtype.UUID
 }
 
 // Result is what one iteration changed.
@@ -74,6 +78,9 @@ type Result struct {
 	Notice        db.ChatMessage
 	Subscriptions []string
 	Wakeups       []pgtype.UUID
+	// Turns are the chat turns that moved to the new chat: the queued ones,
+	// and the claiming one when there is one.
+	Turns []pgtype.UUID
 }
 
 // testHookBeforeCommit lets a test fail the transaction after every write.
@@ -83,12 +90,16 @@ var testHookBeforeCommit func() error
 //
 //  1. active chat wakeups of the old chat move to the new chat;
 //  2. Router subscriptions bound to the old chat are rebound to the new chat;
-//  3. the old chat is checked: active, not a channel chat, no turn queued or
-//     running;
+//  3. the old chat is checked: active, not a channel chat, no turn running
+//     or claimed (other than ClaimingTaskID);
 //  4. the new chat is created with the same agent, creator, project and work
 //     directory, titled with a continuation number;
 //  5. the old chat is archived and its provider session pointer cleared;
-//  6. a notice is left in the old chat and the carryover opens the new one.
+//  6. a notice is left in the old chat and the carryover opens the new one;
+//  7. the turns still waiting in the old chat (queued, deferred, and the one
+//     being claimed) move to the new chat with the messages that are their
+//     input, placed right after the carryover, so no turn that comes after
+//     the threshold resumes the old session.
 //
 // Locks are taken in the order the other writers of these rows use: a firing
 // wakeup locks its row before the chat (ChatWakeupService.fire), and Router
@@ -151,24 +162,18 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	} else if channel {
 		return Result{}, ErrChannelChat
 	}
-	var busy bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM agent_task_queue
-		               WHERE chat_session_id = $1
-		                 AND status IN ('queued', 'deferred', 'dispatched', 'waiting_local_directory', 'running'))`,
-		old.ID).Scan(&busy); err != nil {
-		return Result{}, fmt.Errorf("check chat turns: %w", err)
+	turns, owners, err := waitingTurns(ctx, tx, old.ID, in.ClaimingTaskID)
+	if err != nil {
+		return Result{}, err
 	}
-	if busy {
-		return Result{}, ErrBusy
-	}
-
-	material, err := s.loadMaterial(ctx, tx, old, res.Subscriptions)
+	res.Turns = turns
+	material, err := s.loadMaterial(ctx, tx, old, res.Subscriptions, owners)
 	if err != nil {
 		return Result{}, err
 	}
 	material.Trigger, material.EstimatedTokens, material.Threshold = in.Trigger, in.EstimatedTokens, in.Threshold
 	material.Wakeups = len(res.Wakeups)
+	material.Turns = len(res.Turns)
 
 	if _, err := qtx.LockWorkspaceForChatSessionCreate(ctx, old.WorkspaceID); err != nil {
 		return Result{}, fmt.Errorf("lock workspace: %w", err)
@@ -228,6 +233,9 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	}); err != nil {
 		return Result{}, fmt.Errorf("write notice: %w", err)
 	}
+	if err := moveTurns(ctx, tx, old.ID, created.ID, res.Carryover.CreatedAt, turns, owners); err != nil {
+		return Result{}, err
+	}
 	if err := qtx.TouchChatSession(ctx, created.ID); err != nil {
 		return Result{}, fmt.Errorf("touch chat session: %w", err)
 	}
@@ -249,6 +257,84 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	return res, nil
 }
 
+// waitingTurns locks the old chat's turns that have not been claimed (and the
+// one being claimed) and returns them with the ids that own their input
+// messages. It fails with ErrBusy while another turn is claimed or running:
+// that turn already resumed the old session, and it ends before the chat is
+// checked again. A queued turn whose row is locked is being claimed right
+// now, which counts as claimed.
+func waitingTurns(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID) ([]pgtype.UUID, []pgtype.UUID, error) {
+	var busy bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM agent_task_queue
+		               WHERE chat_session_id = $1 AND id IS DISTINCT FROM $2
+		                 AND status IN ('dispatched', 'waiting_local_directory', 'running'))`,
+		chatID, claiming).Scan(&busy); err != nil {
+		return nil, nil, fmt.Errorf("check chat turns: %w", err)
+	}
+	if busy {
+		return nil, nil, ErrBusy
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT id, COALESCE(chat_input_task_id, id)
+		FROM agent_task_queue
+		WHERE chat_session_id = $1
+		  AND (status IN ('queued', 'deferred') OR (id = $2 AND status = 'dispatched'))
+		ORDER BY created_at, id
+		FOR UPDATE SKIP LOCKED`, chatID, claiming)
+	if err != nil {
+		return nil, nil, fmt.Errorf("lock queued chat turns: %w", err)
+	}
+	var turns, owners []pgtype.UUID
+	for rows.Next() {
+		var id, owner pgtype.UUID
+		if err := rows.Scan(&id, &owner); err != nil {
+			rows.Close()
+			return nil, nil, fmt.Errorf("lock queued chat turns: %w", err)
+		}
+		turns, owners = append(turns, id), append(owners, owner)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("lock queued chat turns: %w", err)
+	}
+	var skipped bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM agent_task_queue
+		               WHERE chat_session_id = $1 AND status IN ('queued', 'deferred')
+		                 AND NOT (id = ANY(COALESCE($2::uuid[], '{}'::uuid[]))))`, chatID, turns).Scan(&skipped); err != nil {
+		return nil, nil, fmt.Errorf("check chat turns: %w", err)
+	}
+	if skipped {
+		return nil, nil, ErrBusy
+	}
+	return turns, owners, nil
+}
+
+// moveTurns moves turns to the new chat with their input messages, which keep
+// their order and are placed just after the carryover (at), so the new chat
+// reads carryover, question, answer.
+func moveTurns(ctx context.Context, tx pgx.Tx, fromChatID, toChatID pgtype.UUID, at pgtype.Timestamptz, turns, owners []pgtype.UUID) error {
+	if len(turns) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE agent_task_queue SET chat_session_id = $2 WHERE id = ANY($1::uuid[])`, turns, toChatID); err != nil {
+		return fmt.Errorf("move queued chat turns: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		WITH input AS (
+		    SELECT id, created_at - min(created_at) OVER () AS offset_from_first
+		    FROM chat_message
+		    WHERE chat_session_id = $1 AND role = 'user' AND task_id = ANY($3::uuid[])
+		)
+		UPDATE chat_message m
+		SET chat_session_id = $2, created_at = $4::timestamptz + interval '1 millisecond' + input.offset_from_first
+		FROM input WHERE m.id = input.id`, fromChatID, toChatID, owners, at); err != nil {
+		return fmt.Errorf("move queued chat input: %w", err)
+	}
+	return nil
+}
+
 // IsChannelChat reports whether a chat is connected to an external channel.
 func IsChannelChat(ctx context.Context, q Querier, chatSessionID pgtype.UUID) (bool, error) {
 	var bound bool
@@ -259,6 +345,19 @@ func IsChannelChat(ctx context.Context, q Querier, chatSessionID pgtype.UUID) (b
 		return false, fmt.Errorf("read channel binding: %w", err)
 	}
 	return bound, nil
+}
+
+// chatSubscriptions returns the Router subscriptions bound to a chat.
+func chatSubscriptions(ctx context.Context, q Querier, chatSessionID pgtype.UUID) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT subscription_id::text FROM router_chat_anchor WHERE chat_session_id = $1 ORDER BY subscription_id`, chatSessionID)
+	if err != nil {
+		return nil, fmt.Errorf("read router bindings: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("read router bindings: %w", err)
+	}
+	return ids, nil
 }
 
 // IsSuperAgentChat reports whether a Router subscription is bound to a chat.
@@ -274,7 +373,9 @@ func IsSuperAgentChat(ctx context.Context, q Querier, chatSessionID pgtype.UUID)
 // budget keeps far fewer.
 const historyLimit = 200
 
-func (s *Service) loadMaterial(ctx context.Context, q Querier, old db.ChatSession, subscriptions []string) (Material, error) {
+// loadMaterial reads what the carryover is built from. The input of turns
+// owned by inputOwners is left out: those messages move to the new chat.
+func (s *Service) loadMaterial(ctx context.Context, q Querier, old db.ChatSession, subscriptions []string, inputOwners []pgtype.UUID) (Material, error) {
 	m := Material{
 		OldTitle:      old.Title,
 		OldChatID:     util.UUIDToString(old.ID),
@@ -289,8 +390,9 @@ func (s *Service) loadMaterial(ctx context.Context, q Querier, old db.ChatSessio
 		FROM chat_message
 		WHERE chat_session_id = $1
 		  AND message_kind NOT IN ('no_response', 'channel_command', 'onboarding_kickoff', $4, $5)
+		  AND NOT (role = 'user' AND task_id IS NOT NULL AND task_id = ANY(COALESCE($6::uuid[], '{}'::uuid[])))
 		ORDER BY created_at DESC, id DESC
-		LIMIT $2`, old.ID, historyLimit, maxMessageBytes, KindCarryover, KindNotice)
+		LIMIT $2`, old.ID, historyLimit, maxMessageBytes, KindCarryover, KindNotice, inputOwners)
 	if err != nil {
 		return Material{}, fmt.Errorf("load chat history: %w", err)
 	}

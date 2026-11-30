@@ -70,8 +70,13 @@ type Material struct {
 	SuperAgent      bool
 	Subscriptions   int
 	Wakeups         int
-	History         []HistoryMessage
-	OpenItems       []OpenItem
+	// Turns is how many waiting turns moved to the new chat.
+	Turns int
+	// Fresh marks a carryover for a turn that stays in the chat but starts a
+	// new session there because the chat could not be iterated (AtClaim).
+	Fresh     bool
+	History   []HistoryMessage
+	OpenItems []OpenItem
 }
 
 // BuildCarryover renders the first message of the new chat. It is built only
@@ -81,15 +86,30 @@ func BuildCarryover(m Material) string {
 	var b strings.Builder
 	b.WriteString(CarryoverLabel)
 	b.WriteString("\n")
-	fmt.Fprintf(&b, "从「%s」迭代而来（%s）。旧对话已归档为只读历史，这里是最近的对话和未结事项，接着做即可；不要重复已经完成的事。\n\n", displayTitle(m.OldTitle), triggerText(m))
+	if m.Fresh {
+		fmt.Fprintf(&b, "这个对话的上下文过大（%s），这一轮不再续接原会话，从这里的摘录接着做；不要重复已经完成的事。\n\n", triggerText(m))
+	} else {
+		fmt.Fprintf(&b, "从「%s」迭代而来（%s）。旧对话已归档为只读历史，这里是最近的对话和未结事项，接着做即可；不要重复已经完成的事。\n\n", displayTitle(m.OldTitle), triggerText(m))
+	}
 
 	b.WriteString("## 来源\n")
-	fmt.Fprintf(&b, "- 原 chat：「%s」（%s），已归档\n", displayTitle(m.OldTitle), m.OldChatID)
+	if m.Fresh {
+		fmt.Fprintf(&b, "- 对话：「%s」（%s）\n", displayTitle(m.OldTitle), m.OldChatID)
+	} else {
+		fmt.Fprintf(&b, "- 原 chat：「%s」（%s），已归档\n", displayTitle(m.OldTitle), m.OldChatID)
+	}
 	if m.SuperAgent || m.Subscriptions > 0 {
-		fmt.Fprintf(&b, "- 已迁到这里的 Super Agent 订阅：%d 个（订阅的状态账本随订阅保留，用 `multica router state` 读取）\n", m.Subscriptions)
+		where := "已迁到这里的"
+		if m.Fresh {
+			where = "绑定在这个对话的"
+		}
+		fmt.Fprintf(&b, "- %s Super Agent 订阅：%d 个（订阅的状态账本随订阅保留，用 `multica router state` 读取）\n", where, m.Subscriptions)
 	}
 	if m.Wakeups > 0 {
 		fmt.Fprintf(&b, "- 已迁到这里的定时唤醒：%d 个\n", m.Wakeups)
+	}
+	if m.Turns > 0 {
+		fmt.Fprintf(&b, "- 原对话里还在排队的 %d 轮已移到这里，它们的消息在这条之后\n", m.Turns)
 	}
 
 	recent, rest := splitRecent(m.History, RecentBudget)
@@ -127,8 +147,12 @@ func BuildCarryover(m Material) string {
 
 // BuildNotice renders the message left in the old chat.
 func BuildNotice(newTitle, newChatID string, m Material) string {
-	return fmt.Sprintf("%s\n对话已移到新 chat「%s」继续（%s）。\n\n- 新 chat：%s\n- Super Agent 订阅和定时唤醒已随之迁移；这里保留为只读历史。\n",
+	notice := fmt.Sprintf("%s\n对话已移到新 chat「%s」继续（%s）。\n\n- 新 chat：%s\n- Super Agent 订阅和定时唤醒已随之迁移；这里保留为只读历史。\n",
 		NoticeLabel, newTitle, triggerText(m), newChatID)
+	if m.Turns > 0 {
+		notice += fmt.Sprintf("- 还在排队的 %d 轮连同它们的消息已移到新 chat。\n", m.Turns)
+	}
+	return notice
 }
 
 func triggerText(m Material) string {

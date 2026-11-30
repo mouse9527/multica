@@ -36,10 +36,12 @@ func TestEstimateContextTokens(t *testing.T) {
 		u    Usage
 		want int64
 	}{
-		"no usage":                           {Usage{}, 0},
-		"one request is its whole context":   {Usage{Input: 10, CacheRead: 900_000, CacheWrite: 5_000}, 905_010},
-		"each tool call resends the context": {Usage{Input: 0, CacheRead: 9_000_000, CacheWrite: 900_000, ToolCalls: 10}, 900_000},
-		"a short chat with many tool calls":  {Usage{CacheRead: 600_000, ToolCalls: 29}, 20_000},
+		"no usage":                         {Usage{}, 0},
+		"no request count is one request":  {Usage{Input: 10, CacheRead: 900_000, CacheWrite: 5_000}, 905_010},
+		"each request resends the context": {Usage{CacheRead: 9_000_000, CacheWrite: 900_000, Requests: 11}, 900_000},
+		"many requests on a short chat":    {Usage{CacheRead: 600_000, Requests: 30}, 20_000},
+		// Ten tools asked for in one response are still two requests.
+		"a batch of tool calls": {Usage{CacheRead: 1_000_000, Requests: 2}, 500_000},
 	} {
 		if got := EstimateContextTokens(tc.u); got != tc.want {
 			t.Errorf("%s: estimate = %d, want %d", name, got, tc.want)

@@ -162,11 +162,11 @@
 
 - `server/internal/handler/daemon.go`：
   - `CompleteTask` 里 `forkFoldCoveredRuns` 之后、`NotifyTaskFinished` 之前调用 `h.forkAutoIterateChat`；`failTask` 里 `NotifyTaskFinished` 之前也调用一次。必须在终态事务提交之后（读的是已落库的状态和用量），在唤醒 daemon 之前（否则同一 chat 的下一轮可能先被领取，又续接一次超大会话）。
-  - chat 领取分支末尾（设置 `ThreadName` 之后）调用 `h.forkChatIterationCarryover`：没有可续接的会话时把新 chat 的接续上下文放在本轮输入前面。上游如果改了 `resp.ChatMessage` 的组装位置，钩子跟着挪到组装完成之后。
+  - chat 领取分支末尾（设置 `ThreadName` 之后）调用 `h.forkChatIterationClaim`：没有可续接的会话时把新 chat 的接续上下文放在本轮输入前面；要续接的会话超过阈值时不再续接（迭代并把这一轮移到新 chat，迭代不了就从新会话开始），并改写 `task.ChatSessionID`、`resp.ChatSessionID`、`resp.PriorSessionID`、`resp.ChatResumeMessage`。它必须在 `resp.ChatMessage` 和续接字段都组装完之后、`finalizeClaimDelivery` 之前；上游改了这些字段的组装位置，钩子跟着挪。
 - `server/cmd/server/router.go`：chat 会话路由里 `r.Post("/iterate", h.IterateChatSession)`。
 - `server/internal/featureflags/keys.go`：`EvaluateFrontendPublicFlags` 里发布 `chat_iterate_v1`。
 - `packages/views/chat/components/chat-session-header.tsx`：`useChatIterateMenu` 的一行导入、一行调用、菜单里的 `{iterate.menuItem}` 和 `{iterate.dialog}`。
 - `packages/views/chat/components/chat-message-list.tsx`：Router 批次卡片那一行判断多了 `isChatIterationMessage`。
 - `packages/core/package.json`：`./chat-iterate` 导出。
 
-同步时要看的语义点：`chatiterate` 手写 SQL 直接读写 `chat_session`（`status`、`session_id`、`work_dir`）、`chat_message`（`message_kind`）、`chat_wakeup`（`status`、`updated_at`）、`agent_task_queue`（非终态取值 `queued`、`deferred`、`dispatched`、`waiting_local_directory`、`running`）、`task_usage`、`task_message.type = 'tool_use'`、`channel_chat_session_binding`、`lark_chat_session_binding`。上游给任务加了新的非终态、改了 wakeup 触发时的加锁顺序（目前是 wakeup 行 → chat 行）或 `fire` 的快照比较字段，要对照 `Iterate` 的加锁顺序和「忙」判断；上游给 chat 加了新的挂载对象（按 `chat_session_id` 指向会话的表），要决定是否随迭代迁移。
+同步时要看的语义点：`chatiterate` 手写 SQL 直接读写 `chat_session`（`status`、`session_id`、`work_dir`）、`chat_message`（`message_kind`）、`chat_wakeup`（`status`、`updated_at`）、`agent_task_queue`（非终态取值 `queued`、`deferred`、`dispatched`、`waiting_local_directory`、`running`，`chat_input_task_id`）、`task_usage`、`task_message.type`（`tool_result` 之后出现 `text` / `thinking` / `tool_use` 算一次新的模型请求）、`channel_chat_session_binding`、`lark_chat_session_binding`。上游给任务加了新的非终态、改了 wakeup 触发时的加锁顺序（目前是 wakeup 行 → chat 行）或 `fire` 的快照比较字段，要对照 `Iterate` 的加锁顺序和「忙」判断；上游给 chat 加了新的挂载对象（按 `chat_session_id` 指向会话的表），要决定是否随迭代迁移。

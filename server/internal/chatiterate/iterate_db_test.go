@@ -28,13 +28,14 @@ var (
 )
 
 type env struct {
-	t     *testing.T
-	ctx   context.Context
-	fx    *testutil.Fixture
-	ws    string
-	user  string
-	agent string
-	svc   *Service
+	t       *testing.T
+	ctx     context.Context
+	fx      *testutil.Fixture
+	ws      string
+	user    string
+	agent   string
+	runtime string
+	svc     *Service
 }
 
 func newEnv(t *testing.T) *env {
@@ -56,8 +57,8 @@ func newEnv(t *testing.T) *env {
 	runtime := fx.Runtime(t, "iterate-runtime")
 	e := &env{
 		t: t, ctx: context.Background(), fx: fx, ws: ws, user: user,
-		agent: fx.Agent(t, "Mika", runtime),
-		svc:   &Service{DB: pool, Tx: pool, Queries: db.New(pool), Thresholds: Thresholds{SuperAgent: 150_000, Chat: 400_000}},
+		agent: fx.Agent(t, "Mika", runtime), runtime: runtime,
+		svc: &Service{DB: pool, Tx: pool, Queries: db.New(pool), Thresholds: Thresholds{SuperAgent: 150_000, Chat: 400_000}},
 	}
 	t.Cleanup(func() {
 		ctx := context.Background()
@@ -269,7 +270,7 @@ func TestIterateRefusesChannelAndBusyChats(t *testing.T) {
 
 	busy := e.chat()
 	sub := e.superAgent(busy)
-	e.fx.Task(t, e.agent, testutil.Cols{"chat_session_id": busy, "status": "running"})
+	e.run(busy, "running", "")
 	if _, err := e.iterate(busy); !errors.Is(err, ErrBusy) {
 		t.Errorf("busy chat: %v, want ErrBusy", err)
 	}
@@ -278,24 +279,66 @@ func TestIterateRefusesChannelAndBusyChats(t *testing.T) {
 	}
 }
 
-func (e *env) finishedRun(chat, status, failure string, input, cacheRead int64, toolCalls int) db.AgentTaskQueue {
+// finishedRun records a run of the chat with its usage and a transcript of
+// requests model requests: each but the last asks for one tool, the last
+// answers with text.
+func (e *env) finishedRun(chat, status, failure string, input, cacheRead int64, requests int) db.AgentTaskQueue {
 	e.t.Helper()
-	cols := testutil.Cols{"chat_session_id": chat, "status": status, "created_at": testutil.Raw("clock_timestamp()")}
-	if failure != "" {
-		cols["failure_reason"] = failure
-	}
-	id := e.fx.Task(e.t, e.agent, cols)
+	id := e.run(chat, status, failure)
 	if input+cacheRead > 0 {
 		e.fx.Exec(e.t, `INSERT INTO task_usage (task_id, provider, model, input_tokens, cache_read_tokens) VALUES ($1, 'claude', 'm', $2, $3)`, id, input, cacheRead)
 	}
-	for i := 0; i < toolCalls; i++ {
-		e.fx.Exec(e.t, `INSERT INTO task_message (task_id, seq, type, tool) VALUES ($1, $2, 'tool_use', 'Bash')`, id, i)
+	seq := 0
+	for i := 1; i < requests; i++ {
+		e.transcript(id, &seq, "tool_use", "tool_result")
 	}
+	if requests > 0 {
+		e.transcript(id, &seq, "text")
+	}
+	return e.task(id)
+}
+
+func (e *env) run(chat, status, failure string) string {
+	e.t.Helper()
+	cols := testutil.Cols{"chat_session_id": chat, "status": status, "runtime_id": e.runtime, "created_at": testutil.Raw("clock_timestamp()")}
+	if failure != "" {
+		cols["failure_reason"] = failure
+	}
+	return e.fx.Task(e.t, e.agent, cols)
+}
+
+func (e *env) transcript(task string, seq *int, types ...string) {
+	e.t.Helper()
+	for _, typ := range types {
+		e.fx.Exec(e.t, `INSERT INTO task_message (task_id, seq, type, tool) VALUES ($1, $2, $3, 'Bash')`, task, *seq, typ)
+		*seq++
+	}
+}
+
+func (e *env) task(id string) db.AgentTaskQueue {
+	e.t.Helper()
 	task, err := e.svc.Queries.GetAgentTask(e.ctx, util.MustParseUUID(id))
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	return task
+}
+
+// queuedTurn is a member's message waiting for its turn: a queued task that
+// owns the message as its input.
+func (e *env) queuedTurn(chat, content, status string) string {
+	e.t.Helper()
+	id := e.run(chat, status, "")
+	e.fx.Exec(e.t, `UPDATE agent_task_queue SET chat_input_task_id = id WHERE id = $1`, id)
+	e.fx.Exec(e.t, `INSERT INTO chat_message (chat_session_id, role, content, task_id, created_at) VALUES ($1, 'user', $2, $3, clock_timestamp())`, chat, content, id)
+	return id
+}
+
+func (e *env) taskChat(id string) string {
+	e.t.Helper()
+	var chat string
+	e.fx.QueryRow(e.t, `SELECT chat_session_id::text FROM agent_task_queue WHERE id = $1`, id).Scan(&chat)
+	return chat
 }
 
 func TestAfterRunIteratesOnlyPastTheThreshold(t *testing.T) {
@@ -308,9 +351,26 @@ func TestAfterRunIteratesOnlyPastTheThreshold(t *testing.T) {
 		t.Fatalf("below the threshold: iterated=%v err=%v status=%s; want the chat left alone", iterated, err, e.status(small))
 	}
 	// Many tool calls in one run do not make a small context large.
-	run = e.finishedRun(small, "completed", "", 0, 3_000_000, 29)
+	run = e.finishedRun(small, "completed", "", 0, 3_000_000, 30)
 	if _, iterated, err := e.svc.AfterRun(e.ctx, run); err != nil || iterated {
 		t.Fatalf("tool-heavy run: iterated=%v err=%v", iterated, err)
+	}
+
+	// Ten tools asked for in one response are one request: a 500K context
+	// sent twice is still 500K.
+	batched := e.chat()
+	id := e.run(batched, "completed", "")
+	e.fx.Exec(t, `INSERT INTO task_usage (task_id, provider, model, cache_read_tokens) VALUES ($1, 'claude', 'm', 1000000)`, id)
+	seq := 0
+	for i := 0; i < 10; i++ {
+		e.transcript(id, &seq, "tool_use")
+	}
+	for i := 0; i < 10; i++ {
+		e.transcript(id, &seq, "tool_result")
+	}
+	e.transcript(id, &seq, "text")
+	if _, iterated, err := e.svc.AfterRun(e.ctx, e.task(id)); err != nil || !iterated {
+		t.Fatalf("a batch of tool calls on a 500K context: iterated=%v err=%v", iterated, err)
 	}
 
 	large := e.chat()
@@ -332,7 +392,7 @@ func TestAfterRunIteratesOnlyPastTheThreshold(t *testing.T) {
 	if _, iterated, err := e.svc.AfterRun(e.ctx, first); err != nil || iterated {
 		t.Fatalf("first provider error below the Super Agent threshold: iterated=%v err=%v", iterated, err)
 	}
-	e.finishedRun(stuck, "completed", "", 0, 160_000, 3) // 40k per request: below
+	e.finishedRun(stuck, "completed", "", 0, 160_000, 4) // 40k per request: below
 	second := e.finishedRun(stuck, "failed", provider, 0, 0, 0)
 	if _, iterated, err := e.svc.AfterRun(e.ctx, second); err != nil || iterated {
 		t.Fatalf("one provider error after a success: iterated=%v err=%v", iterated, err)
@@ -351,5 +411,92 @@ func TestAfterRunIteratesOnlyPastTheThreshold(t *testing.T) {
 	run = e.finishedRun(channel, "completed", "", 0, 900_000, 0)
 	if _, iterated, err := e.svc.AfterRun(e.ctx, run); err != nil || iterated || e.status(channel) != "active" {
 		t.Fatalf("channel chat: iterated=%v err=%v; channel chats never iterate", iterated, err)
+	}
+}
+
+// A turn queued while the run that crossed the threshold was running moves
+// to the new chat with its message, so it does not resume the old session.
+func TestAfterRunMovesQueuedTurns(t *testing.T) {
+	e := newEnv(t)
+	chat := e.chat()
+	e.message(chat, "user", "long task")
+	crossing := e.run(chat, "running", "")
+	queued := e.queuedTurn(chat, "one more thing", "queued")
+	e.fx.Exec(t, `INSERT INTO task_usage (task_id, provider, model, cache_read_tokens) VALUES ($1, 'claude', 'm', 450000)`, crossing)
+	e.fx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, crossing)
+
+	res, iterated, err := e.svc.AfterRun(e.ctx, e.task(crossing))
+	if err != nil || !iterated {
+		t.Fatalf("AfterRun: iterated=%v err=%v", iterated, err)
+	}
+	newID := util.UUIDToString(res.New.ID)
+	if e.taskChat(queued) != newID || len(res.Turns) != 1 {
+		t.Fatalf("queued turn chat = %s (moved %d), want the new chat", e.taskChat(queued), len(res.Turns))
+	}
+	if e.taskChat(crossing) != chat {
+		t.Fatal("the finished run stays in the old chat")
+	}
+	var after bool
+	e.fx.QueryRow(t, `SELECT m.created_at > c.created_at FROM chat_message m, chat_message c
+		WHERE m.task_id = $1 AND m.chat_session_id = $2 AND c.id = $3`, queued, newID, util.UUIDToString(res.Carryover.ID)).Scan(&after)
+	if !after {
+		t.Fatal("the queued message must be in the new chat, after the carryover")
+	}
+	if strings.Contains(res.Carryover.Content, "one more thing") || !strings.Contains(res.Carryover.Content, "long task") {
+		t.Errorf("carryover must hold the history but not the moved input: %q", res.Carryover.Content)
+	}
+	if !strings.Contains(res.Notice.Content, "1 轮") {
+		t.Errorf("notice should say a turn moved: %q", res.Notice.Content)
+	}
+
+	// A turn already claimed keeps the chat busy.
+	busy := e.chat()
+	e.run(busy, "dispatched", "")
+	ended := e.finishedRun(busy, "completed", "", 0, 450_000, 1)
+	if _, iterated, err := e.svc.AfterRun(e.ctx, ended); err != nil || iterated {
+		t.Fatalf("claimed turn in flight: iterated=%v err=%v, want the chat left for AtClaim", iterated, err)
+	}
+}
+
+// A turn claimed with a session to resume past the threshold does not resume
+// it: the chat is iterated with the turn, or the turn starts fresh.
+func TestAtClaimKeepsTurnsOffAnOversizedSession(t *testing.T) {
+	e := newEnv(t)
+
+	small := e.chat()
+	e.finishedRun(small, "completed", "", 0, 100_000, 1)
+	claiming := e.queuedTurn(small, "hi", "dispatched")
+	if d, err := e.svc.AtClaim(e.ctx, e.task(claiming)); err != nil || d.Outcome != ClaimUnchanged {
+		t.Fatalf("below the threshold: %+v %v, want unchanged", d.Outcome, err)
+	}
+
+	large := e.chat()
+	e.message(large, "user", "earlier work")
+	e.finishedRun(large, "completed", "", 0, 900_000, 1)
+	claiming = e.queuedTurn(large, "next question", "dispatched")
+	waiting := e.queuedTurn(large, "and after that", "queued")
+	d, err := e.svc.AtClaim(e.ctx, e.task(claiming))
+	if err != nil || d.Outcome != ClaimIterated {
+		t.Fatalf("past the threshold: %+v %v, want iterated", d.Outcome, err)
+	}
+	newID := util.UUIDToString(d.Result.New.ID)
+	if e.taskChat(claiming) != newID || e.taskChat(waiting) != newID || e.status(large) != "archived" {
+		t.Fatalf("claimed turn in %s, waiting turn in %s, old chat %s; want both in the new chat %s",
+			e.taskChat(claiming), e.taskChat(waiting), e.status(large), newID)
+	}
+	if d.Carryover != d.Result.Carryover.Content || !strings.Contains(d.Carryover, "earlier work") {
+		t.Errorf("claim carryover = %q", d.Carryover)
+	}
+
+	// With another turn running, the chat cannot be iterated; the claimed
+	// turn still does not resume the old session.
+	stuck := e.chat()
+	e.message(stuck, "user", "stuck work")
+	e.finishedRun(stuck, "completed", "", 0, 900_000, 1)
+	e.run(stuck, "running", "")
+	claiming = e.queuedTurn(stuck, "are you there", "dispatched")
+	d, err = e.svc.AtClaim(e.ctx, e.task(claiming))
+	if err != nil || d.Outcome != ClaimFresh || !strings.Contains(d.Carryover, "stuck work") || e.status(stuck) != "active" {
+		t.Fatalf("busy chat: %+v %v carryover %q status %s; want a fresh start in place", d.Outcome, err, d.Carryover, e.status(stuck))
 	}
 }

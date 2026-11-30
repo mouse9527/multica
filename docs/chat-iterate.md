@@ -10,10 +10,11 @@ chat 每一轮都续接同一个 provider 会话，上下文只增不减。提�
 
 1. 旧 chat 上 `status = 'active'` 的 `chat_wakeup` 改到新 chat，并更新 `updated_at`（已经做完判断、正要触发的 wakeup 会因为快照不一致跳过这一次，下一轮在新 chat 触发）。
 2. 绑定到旧 chat 的 Super Agent 订阅（`router_chat_anchor`）改绑到新 chat，每个订阅记一条 `router_subscription_change`（`detail.reason = "chat_iteration"`）。订阅的状态账本在订阅上，不随 chat 走，自动保留。
-3. 锁旧 chat，确认它是 active、不是 IM chat、没有排队或运行中的回合；不满足就整体回滚。
+3. 锁旧 chat，确认它是 active、不是 IM chat、没有已被领取或运行中的回合（领取时迭代的那一轮除外）；不满足就整体回滚。
 4. 建新 chat：同工作区、同智能体、同创建人、同项目上下文，`work_dir` 沿用，标题加续号（「Mika」→「Mika（续 2）」→「Mika（续 3）」），标记为显式创建。
 5. 旧 chat 归档，清掉 `session_id`。
 6. 旧 chat 留一条 `chat_iteration_notice`，新 chat 写一条 `chat_iteration`（接续上下文）。两条都是没有任务的 assistant 消息，前端显示成折叠卡片。
+7. 旧 chat 里还没被领取的回合（`queued`、`deferred`，以及领取时迭代的那一轮）移到新 chat，它们的输入消息也移过去、按原顺序排在接续上下文之后。这样越过阈值之后排队的输入不会再续接旧会话。
 
 IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_binding` 或 `lark_chat_session_binding`）不能迭代，它们用已有的「上下文代」在原 chat 里换会话。
 
@@ -35,7 +36,8 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
 - **自动**：每个 chat 回合结束时（`CompleteTask`、`failTask`）判断：
   - 回合成功，且这一轮估算的上下文超过阈值 → 迭代；
   - 回合因 `agent_error.provider_server_error` 失败，上一轮也是同样的失败，并且这个 chat 最近一次有用量的回合估算上下文超过阈值 → 迭代。
-  - chat 还有别的回合在排队或运行时不迭代，下一轮结束再判断。
+  - 排队的回合随迭代一起移到新 chat；只有别的回合已被领取或正在运行时才不迭代，由下面的领取检查兜底。
+- **领取时兜底**：一轮 chat 被领取、准备续接会话时，如果这个 chat 最近一次有用量的回合估算上下文超过阈值，就在领取时迭代，并把这一轮移到新 chat，从新会话开始。迭代不了时（例如还有别的回合在运行），这一轮留在原 chat，但不续接原会话，改为带接续上下文从新会话开始。这一步覆盖回合结束时没能迁走的情况：越过阈值的回合结束时正好被领取的下一轮、上游错误后的重试、开关打开前就已经超阈值的 chat。
   - 迭代后新 chat 发一次和回合完成相同的回复提醒（`chat:reply_notification`），通知 chat 创建人。
 
 阈值（估算的上下文 token 数）：
@@ -47,10 +49,12 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
 
 ### 上下文怎么估算
 
-`task_usage` 记的是一轮里所有模型请求的合计，每个请求都会重发整个上下文，所以 `input + cache_read + cache_write` 大约是「上下文 × 请求数」。估算值 = 合计 ÷（这一轮的 `tool_use` 条数 + 1），即这一轮请求的平均上下文。平均值不超过这一轮结束时的上下文，所以只会偏晚触发，不会因为一轮里工具调用多就误判一个短 chat。子智能体的用量也计在合计里，但它的工具调用不一定计入条数，这种情况下估算偏大、会早一些触发。
+`task_usage` 记的是一轮里所有模型请求的合计，每个请求都会重发整个上下文，所以 `input + cache_read + cache_write` 大约是「上下文 × 请求数」。估算值 = 合计 ÷ 这一轮的模型请求数，即这一轮请求的平均上下文。请求数从运行记录（`task_message`）里数：第一个请求，加上每次工具结果（`tool_result`）之后模型再次输出（`text` / `thinking` / `tool_use`）的次数。一次响应里同时要了多个工具，这些工具结果都回来后才有下一次请求，所以只算一次，不会把「一次请求要了 10 个工具」误当成 11 次请求而低估。
+
+平均值不超过这一轮结束时的上下文；下一轮第一个请求至少要重发这么多，所以一轮之内越过阈值的 chat 最晚在下一轮被发现，而工具调用多的短 chat 不会被误判。子智能体的用量和运行记录如果也计在里面，估算会稍有偏差。
 
 ## 验证
 
-CI 里的测试：`server/internal/chatiterate/`（阈值、估算、接续上下文的组装；数据库测试覆盖迁移订阅和 wakeup、旧 chat 归档、事务失败时两边都不变、IM chat 和忙的 chat 被拒绝、阈值以下不触发、连续上游错误触发）、`server/internal/featureflags/chat_iterate_fork_test.go`、`packages/core/chat-iterate/`、`packages/views/chat-iterate/`。
+CI 里的测试：`server/internal/chatiterate/`（阈值、估算、接续上下文的组装；数据库测试覆盖迁移订阅和 wakeup、旧 chat 归档、事务失败时两边都不变、IM chat 和忙的 chat 被拒绝、阈值以下不触发、一次请求要多个工具不低估、连续上游错误触发、排队的回合随迭代移走、领取时超阈值迭代或从新会话开始）、`server/internal/featureflags/chat_iterate_fork_test.go`、`packages/core/chat-iterate/`、`packages/views/chat-iterate/`。
 
 端到端（界面上点按钮、Super Agent 下一批次落进新 chat、长 chat 在阈值处自动换到新 chat）CI 覆盖不到，要部署后观察。

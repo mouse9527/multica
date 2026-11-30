@@ -126,20 +126,48 @@ func (h *Handler) forkAutoIterateChat(ctx context.Context, task *db.AgentTaskQue
 	h.publishChatIteration(res, "system", "")
 }
 
-// forkChatIterationCarryover hands a run that starts without a provider
-// session the carryover that opened its chat, ahead of its input. Chats that
-// were never iterated have no carryover and are unchanged. Best effort: the
-// carryover is also in the chat's history, which the agent can read.
-func (h *Handler) forkChatIterationCarryover(ctx context.Context, cs db.ChatSession, resp *AgentTaskResponse) {
-	if resp.PriorSessionID != "" {
+// forkChatIterationClaim runs at the end of a chat claim. A turn that starts
+// without a provider session gets the carryover that opened its chat, if the
+// chat was iterated, ahead of its input. A turn about to resume a session past
+// its chat's threshold (flag on) does not resume it: the chat is iterated and
+// the turn moves to the new chat, or, when the chat cannot be iterated right
+// now, the turn starts a fresh session with a carryover. Chats that were never
+// iterated and are under their threshold are unchanged.
+func (h *Handler) forkChatIterationClaim(ctx context.Context, task *db.AgentTaskQueue, cs db.ChatSession, resp *AgentTaskResponse) {
+	if resp.PriorSessionID == "" {
+		carryover, err := chatiterate.CarryoverFor(ctx, h.DB, cs.ID)
+		if err != nil {
+			slog.Warn("chat claim: load chat carryover failed", "chat_session_id", uuidToString(cs.ID), "error", err)
+			return
+		}
+		resp.ChatMessage = chatiterate.WithCarryover(carryover, resp.ChatMessage)
 		return
 	}
-	carryover, err := chatiterate.CarryoverFor(ctx, h.DB, cs.ID)
+	if !featureflags.ChatIterateV1Enabled(ctx, h.FeatureFlags) {
+		return
+	}
+	decision, err := h.chatIterate().AtClaim(ctx, *task)
 	if err != nil {
-		slog.Warn("chat claim: load chat carryover failed", "chat_session_id", uuidToString(cs.ID), "error", err)
+		// Best effort: the turn resumes as it would without the feature.
+		slog.Warn("chat claim: chat iteration check failed", "task_id", uuidToString(task.ID), "chat_session_id", uuidToString(cs.ID), "error", err)
 		return
 	}
-	resp.ChatMessage = chatiterate.WithCarryover(carryover, resp.ChatMessage)
+	switch decision.Outcome {
+	case chatiterate.ClaimIterated:
+		task.ChatSessionID = decision.Result.New.ID
+		resp.ChatSessionID = uuidToString(decision.Result.New.ID)
+		slog.Info("chat iteration: claimed turn moved to a new chat", "task_id", uuidToString(task.ID),
+			"old_chat_session_id", uuidToString(decision.Result.Old.ID), "new_chat_session_id", resp.ChatSessionID)
+		h.publishChatIteration(decision.Result, "system", "")
+	case chatiterate.ClaimFresh:
+		slog.Info("chat iteration: claimed turn starts a fresh session", "task_id", uuidToString(task.ID), "chat_session_id", uuidToString(cs.ID))
+	default:
+		return
+	}
+	resp.PriorSessionID = ""
+	resp.ChatResumeMessage = nil
+	resp.PriorSessionResumeUnavailable = false
+	resp.ChatMessage = chatiterate.WithCarryover(decision.Carryover, resp.ChatMessage)
 }
 
 // publishChatIteration tells the chat's owner, after the commit: the old chat
