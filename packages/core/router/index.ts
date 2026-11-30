@@ -1,10 +1,13 @@
-// Added by the mouse9527/multica fork: Router page settings (M-105), and
-// issue coverage and overlaps (M-194).
+// Added by the mouse9527/multica fork: Router page settings (M-105), issue
+// coverage and overlaps (M-194), and the Super Agent chat's working panel
+// (M-356).
 
 export * from "./types";
 export {
   createRouterSubscription,
   deleteRouterSubscription,
+  listRouterChatScopeIssues,
+  listRouterChatWorking,
   listRouterChats,
   listRouterDispatches,
   listRouterIssueCovering,
@@ -26,6 +29,8 @@ export {
 export {
   ROUTER_POLL_MS,
   routerChangesOptions,
+  routerChatScopeIssuesOptions,
+  routerChatWorkingOptions,
   routerChatsOptions,
   routerIssueCoveringOptions,
   routerKeys,
@@ -46,7 +51,18 @@ export {
   useSetRouterPaused,
   useUpdateRouterSettings,
 } from "./mutations";
+export {
+  applyRouterWorkingAction,
+  ROUTER_WORKING_COALESCE_MS,
+  ROUTER_WORKING_EVENTS,
+  routerWorkingAction,
+  useRouterChatWorking,
+} from "./working";
+export type { RouterWorkingAction, RouterWorkingContext, RouterWorkingEvent } from "./working";
 export type { AddRouterScopesInput, AddRouterScopesResult, RouterReleaseMode } from "./mutations";
 
 /** Frontend flag: on only while router_v1, router_dispatch and router_chat all are. */
 export const ROUTER_CHAT_FLAG = "router_chat";
+
+/** Frontend flag: the Super Agent chat's working panel; on only while router_chat is. */
+export const ROUTER_CHAT_WORKING_FLAG = "router_chat_working";

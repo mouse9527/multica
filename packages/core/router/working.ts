@@ -1,0 +1,236 @@
+// Added by the mouse9527/multica fork: a Super Agent chat's working panel (M-356).
+//
+// The panel lists the issues of a chat's scopes that an agent is working on.
+// It reads the list once and then follows the workspace WebSocket: run events
+// on an issue of the scopes read the list again, a run ending or an issue
+// changing patches it in place, and a reconnect reads everything again to
+// recover events missed while the socket was down. It never polls.
+
+import { useEffect, useMemo, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useWS } from "../realtime/provider";
+import type { WSEventType } from "../types";
+import { routerChatScopeIssuesOptions, routerChatWorkingOptions, routerKeys } from "./queries";
+import type { RouterWorkingIssue } from "./types";
+
+/** The events the panel follows. */
+export const ROUTER_WORKING_EVENTS = [
+  "task:dispatch",
+  "task:running",
+  "task:waiting_local_directory",
+  "task:completed",
+  "task:failed",
+  "task:cancelled",
+  "issue:created",
+  "issue:updated",
+  "issue:deleted",
+] as const satisfies readonly WSEventType[];
+
+export type RouterWorkingEvent = (typeof ROUTER_WORKING_EVENTS)[number];
+
+/**
+ * Run events arriving together (a claim followed by its start) are answered
+ * with one read, this long after the first.
+ */
+export const ROUTER_WORKING_COALESCE_MS = 150;
+
+/** What the panel knows when an event arrives. */
+export interface RouterWorkingContext {
+  /** Every issue of the chat's scopes, as last read. */
+  scopeIssueIds: ReadonlySet<string>;
+  /** The projects among the chat's scopes, so a new issue in one is noticed. */
+  projectIds: ReadonlySet<string>;
+  /** The issues the panel lists now. */
+  workingIssueIds: ReadonlySet<string>;
+}
+
+export type RouterWorkingAction =
+  | { kind: "ignore" }
+  /** A run started in the scopes: read the list for its agent and start time. */
+  | { kind: "refetch" }
+  /** The scopes may have gained or lost issues: read them, then the list. */
+  | { kind: "refetch-scope" }
+  | { kind: "remove-run"; taskId: string }
+  | { kind: "remove-issue"; issueId: string }
+  | { kind: "patch-issue"; issueId: string; patch: Partial<Pick<RouterWorkingIssue, "identifier" | "title" | "status">> };
+
+const IGNORE: RouterWorkingAction = { kind: "ignore" };
+
+function str(v: unknown): string {
+  return typeof v === "string" ? v : "";
+}
+
+function record(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+}
+
+/** Decides how one WebSocket event changes the panel. Events outside the chat's scopes are ignored. */
+export function routerWorkingAction(
+  type: RouterWorkingEvent,
+  payload: unknown,
+  ctx: RouterWorkingContext,
+): RouterWorkingAction {
+  const p = record(payload);
+  switch (type) {
+    case "task:dispatch":
+    case "task:running": {
+      const issueId = str(p.issue_id);
+      return issueId && ctx.scopeIssueIds.has(issueId) ? { kind: "refetch" } : IGNORE;
+    }
+    case "task:waiting_local_directory":
+    case "task:completed":
+    case "task:failed":
+    case "task:cancelled": {
+      const issueId = str(p.issue_id);
+      const taskId = str(p.task_id);
+      return taskId && ctx.workingIssueIds.has(issueId) ? { kind: "remove-run", taskId } : IGNORE;
+    }
+    case "issue:created": {
+      const issue = record(p.issue);
+      const parent = str(issue.parent_issue_id);
+      const project = str(issue.project_id);
+      return (parent && ctx.scopeIssueIds.has(parent)) || (project && ctx.projectIds.has(project))
+        ? { kind: "refetch-scope" }
+        : IGNORE;
+    }
+    case "issue:updated": {
+      const issue = record(p.issue);
+      const issueId = str(issue.id);
+      if (!issueId) return IGNORE;
+      if (p.parent_changed === true || p.project_changed === true) {
+        const parent = str(issue.parent_issue_id);
+        const project = str(issue.project_id);
+        const touches =
+          ctx.scopeIssueIds.has(issueId) ||
+          (parent && ctx.scopeIssueIds.has(parent)) ||
+          (project && ctx.projectIds.has(project));
+        if (touches) return { kind: "refetch-scope" };
+      }
+      if (!ctx.workingIssueIds.has(issueId)) return IGNORE;
+      const patch: Extract<RouterWorkingAction, { kind: "patch-issue" }>["patch"] = {};
+      for (const key of ["identifier", "title", "status"] as const) {
+        if (typeof issue[key] === "string") patch[key] = issue[key] as string;
+      }
+      return { kind: "patch-issue", issueId, patch };
+    }
+    case "issue:deleted": {
+      const issueId = str(p.issue_id);
+      return ctx.workingIssueIds.has(issueId) ? { kind: "remove-issue", issueId } : IGNORE;
+    }
+  }
+}
+
+/** Applies a local action to the list; an issue whose last run ended leaves it. */
+export function applyRouterWorkingAction(
+  issues: RouterWorkingIssue[],
+  action: RouterWorkingAction,
+): RouterWorkingIssue[] {
+  switch (action.kind) {
+    case "remove-run":
+      return issues.flatMap((issue) => {
+        if (!issue.runs.some((r) => r.task_id === action.taskId)) return [issue];
+        const runs = issue.runs.filter((r) => r.task_id !== action.taskId);
+        return runs.length > 0 ? [{ ...issue, runs }] : [];
+      });
+    case "remove-issue":
+      return issues.filter((issue) => issue.issue_id !== action.issueId);
+    case "patch-issue":
+      return issues.map((issue) => (issue.issue_id === action.issueId ? { ...issue, ...action.patch } : issue));
+    default:
+      return issues;
+  }
+}
+
+/**
+ * The issues of a Super Agent chat's scopes an agent is working on, kept
+ * current by the WebSocket. `projectIds` are the chat's project scopes.
+ */
+export function useRouterChatWorking(
+  wsId: string,
+  chatId: string,
+  { enabled, projectIds }: { enabled: boolean; projectIds: readonly string[] },
+) {
+  const qc = useQueryClient();
+  const { subscribe, onReconnect } = useWS();
+  const working = useQuery({ ...routerChatWorkingOptions(wsId, chatId), enabled: enabled && Boolean(chatId) });
+  const scope = useQuery({ ...routerChatScopeIssuesOptions(wsId, chatId), enabled: enabled && Boolean(chatId) });
+
+  const projectKey = projectIds.join(",");
+  const ctx = useMemo<RouterWorkingContext>(
+    () => ({
+      scopeIssueIds: new Set(scope.data ?? []),
+      projectIds: new Set(projectKey ? projectKey.split(",") : []),
+      workingIssueIds: new Set((working.data ?? []).map((i) => i.issue_id)),
+    }),
+    [scope.data, working.data, projectKey],
+  );
+  const ctxRef = useRef(ctx);
+  useEffect(() => {
+    ctxRef.current = ctx;
+  }, [ctx]);
+
+  useEffect(() => {
+    if (!enabled || !chatId) return;
+    const workingKey = routerKeys.working(wsId, chatId);
+    const scopeKey = routerKeys.scopeIssues(wsId, chatId);
+    let workingTimer: ReturnType<typeof setTimeout> | undefined;
+    let scopeTimer: ReturnType<typeof setTimeout> | undefined;
+    const refetchWorking = () => {
+      if (workingTimer) return;
+      workingTimer = setTimeout(() => {
+        workingTimer = undefined;
+        void qc.invalidateQueries({ queryKey: workingKey });
+      }, ROUTER_WORKING_COALESCE_MS);
+    };
+    const refetchScope = () => {
+      if (scopeTimer) return;
+      scopeTimer = setTimeout(() => {
+        scopeTimer = undefined;
+        void qc.invalidateQueries({ queryKey: scopeKey });
+      }, ROUTER_WORKING_COALESCE_MS);
+    };
+    const unsubs = ROUTER_WORKING_EVENTS.map((type) =>
+      subscribe(type, (payload) => {
+        const action = routerWorkingAction(type, payload, ctxRef.current);
+        switch (action.kind) {
+          case "ignore":
+            return;
+          case "refetch":
+            refetchWorking();
+            return;
+          case "refetch-scope":
+            refetchScope();
+            return;
+          default:
+            qc.setQueryData<RouterWorkingIssue[]>(workingKey, (old) =>
+              old ? applyRouterWorkingAction(old, action) : old,
+            );
+        }
+      }),
+    );
+    unsubs.push(
+      onReconnect(() => {
+        void qc.invalidateQueries({ queryKey: scopeKey });
+        void qc.invalidateQueries({ queryKey: workingKey });
+      }),
+    );
+    return () => {
+      unsubs.forEach((unsub) => unsub());
+      clearTimeout(workingTimer);
+      clearTimeout(scopeTimer);
+    };
+  }, [enabled, wsId, chatId, qc, subscribe, onReconnect]);
+
+  // The scopes changed (an issue joined or left them): a run may have
+  // started on a newly joined issue before its id was known here.
+  const seenScope = useRef<string[] | undefined>(undefined);
+  useEffect(() => {
+    const prev = seenScope.current;
+    seenScope.current = scope.data;
+    if (prev && scope.data && prev !== scope.data) {
+      void qc.invalidateQueries({ queryKey: routerKeys.working(wsId, chatId) });
+    }
+  }, [scope.data, qc, wsId, chatId]);
+
+  return { issues: working.data ?? [], isLoading: working.isLoading };
+}

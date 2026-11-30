@@ -130,5 +130,13 @@
     "label": "Super Agent",
     "none": "无",
     "superseded": "事件由这个智能体更窄的范围接收"
+  },
+  "working": {
+    "title": "正在工作的智能体",
+    "button": "有智能体在工作的任务：{{n}}",
+    "button_none": "没有智能体在工作",
+    "empty": "当前没有智能体在这些范围的任务上工作。",
+    "loading": "加载中...",
+    "run": "{{agent}} · {{elapsed}}"
   }
 }

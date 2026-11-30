@@ -130,5 +130,13 @@
     "label": "Super Agent",
     "none": "없음",
     "superseded": "이 에이전트의 더 좁은 범위가 이벤트를 받습니다"
+  },
+  "working": {
+    "title": "작업 중인 에이전트",
+    "button": "에이전트가 작업 중인 태스크: {{n}}",
+    "button_none": "작업 중인 에이전트 없음",
+    "empty": "이 범위의 태스크에서 작업 중인 에이전트가 없습니다.",
+    "loading": "불러오는 중...",
+    "run": "{{agent}} · {{elapsed}}"
   }
 }

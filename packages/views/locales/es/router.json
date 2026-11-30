@@ -130,5 +130,13 @@
     "label": "Super Agent",
     "none": "Ninguno",
     "superseded": "Un ámbito más estrecho de este agente recibe los eventos"
+  },
+  "working": {
+    "title": "Agentes trabajando",
+    "button": "Tareas con un agente trabajando: {{n}}",
+    "button_none": "Ningún agente trabajando",
+    "empty": "Ningún agente está trabajando en una tarea de estos ámbitos.",
+    "loading": "Cargando...",
+    "run": "{{agent}} · {{elapsed}}"
   }
 }

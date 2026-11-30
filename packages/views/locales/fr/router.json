@@ -130,5 +130,13 @@
     "label": "Super Agent",
     "none": "Aucun",
     "superseded": "Un périmètre plus restreint de cet agent reçoit les événements"
+  },
+  "working": {
+    "title": "Agents au travail",
+    "button": "Tâches avec un agent au travail : {{n}}",
+    "button_none": "Aucun agent au travail",
+    "empty": "Aucun agent ne travaille sur une tâche de ces périmètres.",
+    "loading": "Chargement...",
+    "run": "{{agent}} · {{elapsed}}"
   }
 }

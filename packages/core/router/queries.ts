@@ -1,9 +1,11 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
-// chat list's Router marker (M-108), live Super Agent settings (M-147), and
-// issue coverage (M-194).
+// chat list's Router marker (M-108), live Super Agent settings (M-147),
+// issue coverage (M-194), and the Super Agent chat's working panel (M-356).
 
 import { queryOptions, useQueries } from "@tanstack/react-query";
 import {
+  listRouterChatScopeIssues,
+  listRouterChatWorking,
   listRouterChats,
   listRouterDispatches,
   listRouterIssueCovering,
@@ -30,6 +32,8 @@ export const routerKeys = {
   changes: (wsId: string, subscriptionId: string) =>
     [...routerKeys.all(wsId), "changes", subscriptionId] as const,
   covering: (wsId: string, issueId: string) => [...routerKeys.all(wsId), "covering", issueId] as const,
+  working: (wsId: string, chatId: string) => [...routerKeys.all(wsId), "working", chatId] as const,
+  scopeIssues: (wsId: string, chatId: string) => [...routerKeys.all(wsId), "scope-issues", chatId] as const,
 };
 
 /**
@@ -92,5 +96,28 @@ export function routerIssueCoveringOptions(wsId: string, issueId: string) {
     queryFn: () => listRouterIssueCovering(wsId, issueId),
     staleTime: 0,
     enabled: Boolean(issueId),
+  });
+}
+
+/**
+ * The working panel's list. Run and issue events keep it current
+ * (useRouterChatWorking), and a reconnect reads it again, so it never polls.
+ */
+export function routerChatWorkingOptions(wsId: string, chatId: string) {
+  return queryOptions({
+    queryKey: routerKeys.working(wsId, chatId),
+    queryFn: () => listRouterChatWorking(wsId, chatId),
+    staleTime: Infinity,
+    enabled: Boolean(chatId),
+  });
+}
+
+/** The issue ids of the chat's scopes, which pick the run events that concern the panel. */
+export function routerChatScopeIssuesOptions(wsId: string, chatId: string) {
+  return queryOptions({
+    queryKey: routerKeys.scopeIssues(wsId, chatId),
+    queryFn: () => listRouterChatScopeIssues(wsId, chatId),
+    staleTime: Infinity,
+    enabled: Boolean(chatId),
   });
 }

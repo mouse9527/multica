@@ -130,5 +130,13 @@
     "label": "Super Agent",
     "none": "無",
     "superseded": "事件由這個 AI 代理更窄的範圍接收"
+  },
+  "working": {
+    "title": "正在工作的 AI 代理",
+    "button": "有 AI 代理在工作的任務：{{n}}",
+    "button_none": "沒有 AI 代理在工作",
+    "empty": "目前沒有 AI 代理在這些範圍的任務上工作。",
+    "loading": "載入中...",
+    "run": "{{agent}} · {{elapsed}}"
   }
 }
