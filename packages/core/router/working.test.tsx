@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listRouterChatScopeIssues, listRouterChatWorking } from "./api";
 import type { RouterWorkingIssue } from "./types";
+import { routerKeys } from "./queries";
 import {
   applyRouterWorkingAction,
   ROUTER_WORKING_COALESCE_MS,
@@ -174,7 +175,16 @@ function wrapper(qc: QueryClient) {
   };
 }
 
-function renderWorking(projectIds: string[] = [], qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+/** What the panel's cache holds now, before React Query tells the component (it notifies on a later tick). */
+function cached(qc: QueryClient) {
+  return qc.getQueryData<RouterWorkingIssue[]>(routerKeys.working("ws-1", "chat-1"));
+}
+
+function newClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
+
+function renderWorking(projectIds: string[] = [], qc = newClient()) {
   return renderHook(() => useRouterChatWorking("ws-1", "chat-1", { enabled: true, projectIds }), {
     wrapper: wrapper(qc),
   });
@@ -204,7 +214,8 @@ describe("useRouterChatWorking", () => {
   });
 
   it("lists a run as it starts and drops it as it ends, from events alone", async () => {
-    const { result } = renderWorking();
+    const qc = newClient();
+    const { result } = renderWorking([], qc);
     await waitFor(() => expect(listScope).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.issues).toEqual([]);
@@ -222,19 +233,22 @@ describe("useRouterChatWorking", () => {
     await new Promise((r) => setTimeout(r, ROUTER_WORKING_COALESCE_MS * 2));
     expect(listWorking).toHaveBeenCalledTimes(reads + 1);
 
-    // The column changes in place.
+    // The column changes in place: the cache at once, the panel on the next tick.
     emit("issue:updated", { issue: { id: "i1", status: "in_review" }, status_changed: true });
-    expect(result.current.issues[0]?.status).toBe("in_review");
+    expect(cached(qc)?.[0]?.status).toBe("in_review");
+    await waitFor(() => expect(result.current.issues[0]?.status).toBe("in_review"));
 
     // The run ends: the issue leaves at once, with no request.
     emit("task:completed", { issue_id: "i1", task_id: "t1", status: "completed" });
-    expect(result.current.issues).toEqual([]);
+    expect(cached(qc)).toEqual([]);
+    await waitFor(() => expect(result.current.issues).toEqual([]));
     expect(listWorking).toHaveBeenCalledTimes(reads + 1);
   });
 
   it("reads everything again after a reconnect", async () => {
     server.working = [working("i1", ["t1"])];
-    const { result } = renderWorking();
+    const qc = newClient();
+    const { result } = renderWorking([], qc);
     await waitFor(() => expect(result.current.issues.map((i) => i.issue_id)).toEqual(["i1"]));
 
     // While the socket was down, t1 ended and a run started on i2.
@@ -245,8 +259,10 @@ describe("useRouterChatWorking", () => {
     expect(listScope.mock.calls.length).toBeGreaterThan(scopeReads);
 
     // Events after the reconnect apply to the realigned list.
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
     emit("task:failed", { issue_id: "i2", task_id: "t2", status: "failed" });
-    expect(result.current.issues).toEqual([]);
+    expect(cached(qc)).toEqual([]);
+    await waitFor(() => expect(result.current.issues).toEqual([]));
   });
 
   it("notices a run on an issue that just joined the scopes", async () => {
@@ -265,7 +281,7 @@ describe("useRouterChatWorking", () => {
   });
 
   it("reads both again when the panel is opened again", async () => {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const qc = newClient();
     server.working = [working("i1", ["t1"])];
     const first = renderWorking([], qc);
     await waitFor(() => expect(first.result.current.issues.map((i) => i.issue_id)).toEqual(["i1"]));
