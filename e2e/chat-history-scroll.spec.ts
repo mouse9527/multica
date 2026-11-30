@@ -98,17 +98,22 @@ test.describe("Chat history scrolling", () => {
         [ws.id, agentId, userId],
       )
     ).rows[0].id as string;
-    const inserted = await pgClient.query<{ id: string; n: number }>(
+    // RETURNING only sees chat_message's own columns, so the order comes back
+    // through created_at, which is one second apart per message.
+    const inserted = await pgClient.query<{ id: string; created_at: Date }>(
       `INSERT INTO chat_message (chat_session_id, role, content, created_at)
        SELECT $1,
               CASE WHEN c.n % 2 = 0 THEN 'user' ELSE 'assistant' END,
               c.content,
               now() - ((100000 - c.n) * interval '1 second')
        FROM unnest($2::text[]) WITH ORDINALITY AS c(content, n)
-       RETURNING id::text, n::int`,
+       RETURNING id::text, created_at`,
       [sessionId, contents],
     );
-    const ids = inserted.rows.sort((a, b) => a.n - b.n).map((r) => r.id);
+    expect(inserted.rows).toHaveLength(contents.length);
+    const ids = inserted.rows
+      .sort((a, b) => a.created_at.getTime() - b.created_at.getTime())
+      .map((r) => r.id);
 
     await page.goto(`/${slug}/chat?session=${sessionId}`, { waitUntil: "domcontentloaded" });
     // The innermost scroll root around the rows is the chat list's own scroller.
