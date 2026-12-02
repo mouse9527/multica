@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the reply format (M-206), and wakeups on issues in scope (M-208).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the reply format (M-206), wakeups on issues in scope (M-208), and its short form (M-423).
 
 package agentrouter
 
@@ -32,7 +32,8 @@ func TestChatTurnNoteNamesScopesAndWhatSubscribedMeans(t *testing.T) {
 		"ask the owner whether to add it",
 		"only after they agree",
 		"`multica router subscribe --issue <id> --anchor-chat current`",
-		"\"自己新建的 issue 在不在范围里\" in `multica router guide`",
+		"`multica router guide`",
+		"\"自己新建的 issue 在不在范围里\"",
 	} {
 		if !strings.Contains(note, want) {
 			t.Errorf("note lacks %q:\n%s", want, note)
@@ -44,7 +45,7 @@ func TestChatTurnNoteNamesScopesAndWhatSubscribedMeans(t *testing.T) {
 // format and the owner-decision rule the batches carry (M-206).
 func TestChatTurnNoteStatesReplyFormat(t *testing.T) {
 	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}})
-	for _, want := range append([]string{"Every decision you ask of the owner must stand on its own"}, replyFormatRules...) {
+	for _, want := range append([]string{"Every decision you ask of the owner must stand on its own"}, turnReplyFormatRules...) {
 		if !strings.Contains(note, want) {
 			t.Errorf("note lacks %q:\n%s", want, note)
 		}
@@ -63,13 +64,58 @@ func TestChatTurnNoteStatesWakeupRules(t *testing.T) {
 	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}})
 	for _, want := range []string{
 		"do not create a chat wakeup (`--until-*` condition or `--every` check) for an issue in scope",
-		"say in your reply what kind it is",
-		"a timed retry, not a repeat of the issue's events",
-		"In a turn a wakeup starts, read the issue's current status and latest comments before reporting",
-		"\"chat wakeup 和事件批次的分工\" in `multica router guide`",
+		"a timed retry or reminder on one is fine if your reply says which it is",
+		"read its current status and latest comments, in a turn a wakeup starts too",
+		"\"chat wakeup 和事件批次的分工\"",
 	} {
 		if !strings.Contains(note, want) {
 			t.Errorf("note lacks %q:\n%s", want, note)
 		}
+	}
+}
+
+// turnReplyFormatRules are the M-206 and M-288 rules in the turn note's short
+// form (M-423).
+var turnReplyFormatRules = []string{
+	"in the owner's language",
+	"end every reply with a separate, numbered section titled in that language",
+	"(「需要你处理」 in Chinese)",
+	"listing every open item each time",
+	"only what the owner can do or decide now",
+	"\"none for now\" (目前没有)",
+	"Leave out steps that are not the owner's turn yet",
+	"Notices never go in that section",
+	"A batch with nothing new for the owner must not alert them",
+	"a first line `" + QuietReplyMarker + "`",
+	"every reply you do write, a quiet one included, still ends with all open items",
+	"in the owner's time zone",
+	"Merged is not fixed",
+	"list deploying as an item",
+	"read its current status and latest comments",
+	"\"每次回复的格式\"",
+}
+
+// The turn note is in every turn's instructions, so it carries the rules in
+// short form and leaves reasons and examples to the guide: none of the long
+// batch rules is in it, and it stays well under their size (M-423).
+func TestChatTurnNoteIsShort(t *testing.T) {
+	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}})
+	long := routerSubscribedMeans + routerWakeupSplit + routerOwnerDecisions + routerReplyFormat
+	for name, rule := range map[string]string{
+		"routerSubscribedMeans": routerSubscribedMeans,
+		"routerWakeupSplit":     routerWakeupSplit,
+		"routerOwnerDecisions":  routerOwnerDecisions,
+		"routerReplyFormat":     routerReplyFormat,
+	} {
+		if strings.Contains(note, rule) {
+			t.Errorf("turn note carries the long %s", name)
+		}
+	}
+	short := turnSubscribedMeans + turnWakeupSplit + turnOwnerDecisions + turnReplyFormat
+	if !strings.Contains(note, short+turnGuidePointer) {
+		t.Errorf("turn note lacks the short rules and the guide pointer:\n%s", note)
+	}
+	if len(short) > len(long)*2/3 {
+		t.Errorf("short rules are %d bytes, the long ones %d: want at most two thirds", len(short), len(long))
 	}
 }

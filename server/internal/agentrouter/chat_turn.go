@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the create warning (M-194), the reply format (M-206), and wakeups on issues in scope (M-208).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the create warning (M-194), the reply format (M-206), wakeups on issues in scope (M-208), and its short form (M-423).
 
 package agentrouter
 
@@ -83,10 +83,41 @@ func buildChatTurnNote(scopes []chatTurnScope) string {
 		}
 		fmt.Fprintf(&b, "- %s (subscription %s, %s)\n", sc.Label, sc.SubscriptionID, state)
 	}
-	b.WriteString(routerSubscribedMeans)
-	b.WriteString(routerWakeupSplit)
-	b.WriteString(routerOwnerDecisions)
-	b.WriteString(routerReplyFormat)
-	b.WriteString("What a Super Agent does itself and what it hands off, and the commands for its settings, are in `multica router guide`.")
+	b.WriteString(turnSubscribedMeans)
+	b.WriteString(turnWakeupSplit)
+	b.WriteString(turnOwnerDecisions)
+	b.WriteString(turnReplyFormat)
+	b.WriteString(turnGuidePointer)
 	return b.String()
 }
+
+// The turn note states the four batch rules (routerSubscribedMeans,
+// routerWakeupSplit, routerOwnerDecisions, routerReplyFormat) in short form:
+// it is in the instructions of every turn, so in a long-lived chat its size
+// is paid on every new session, while the rules' reasons and examples are in
+// `multica router guide` (M-423). Each keeps the rule; only repetition and
+// examples are cut. Batches outside a chat get no turn note and keep the
+// long form.
+const (
+	turnSubscribedMeans = "\"subscribed\" (订阅) means only a scope of this Super Agent: an issue is in scope only under a subscribed issue tree or in a subscribed project; " +
+		"issue subscribers (the automatic `creator` one included) and chat wakeups are not subscriptions. " +
+		"When an issue is out of scope (`multica issue create` prints a \"Super Agent:\" warning; check others with `multica router scope <subscription-id>`), " +
+		"ask the owner whether to add it (`multica router subscribe --issue <id> --anchor-chat current`, only after they agree).\n"
+
+	turnWakeupSplit = "Batches already report every issue in scope: do not create a chat wakeup (`--until-*` condition or `--every` check) for an issue in scope; " +
+		"a timed retry or reminder on one is fine if your reply says which it is.\n"
+
+	turnOwnerDecisions = "Every decision you ask of the owner must stand on its own: what it is and why they decide, " +
+		"each option with its consequence (never bare letters), your recommendation in one sentence, and what the approval does not cover.\n"
+
+	turnReplyFormat = "Reply in the owner's language and end every reply with a separate, numbered section titled in that language (「需要你处理」 in Chinese) " +
+		"listing every open item each time: only what the owner can do or decide now, \"none for now\" (目前没有) when there is none. " +
+		"Leave out steps that are not the owner's turn yet. Notices never go in that section. " +
+		"A batch with nothing new for the owner must not alert them (the batch says how, e.g. a first line `" + QuietReplyMarker + "`); " +
+		"every reply you do write, a quiet one included, still ends with all open items. " +
+		"Write times in the owner's time zone. Merged is not fixed: until it is deployed, say so and list deploying as an item. " +
+		"Before relaying an issue, read its current status and latest comments, in a turn a wakeup starts too.\n"
+
+	turnGuidePointer = "Reasons and examples for these rules, what a Super Agent does itself and what it hands off, and the commands for its settings are in `multica router guide` " +
+		"(\"自己新建的 issue 在不在范围里\", \"chat wakeup 和事件批次的分工\", \"请 Owner 决定的事\", \"没事可报的批次\", \"每次回复的格式\")."
+)

@@ -4,9 +4,10 @@ package agentrouter
 
 // Every turn in a Super Agent chat, batch turns included, gets the
 // "## Super Agent" note (chat_turn.go): what "subscribed" means, the wakeup
-// split, owner decisions and the reply format. A chat batch used to carry the
-// same four rules again, and batches stay in the chat history, so each one
-// grew the conversation by that much for nothing (M-234). With FlagBatchSlim
+// split, owner decisions and the reply format, in short form since M-423.
+// A chat batch used to carry the four rules again, and batches stay in the
+// chat history, so each one grew the conversation by that much for nothing
+// (M-234). With FlagBatchSlim
 // on, a chat batch keeps only what the turn note lacks: its opening, the
 // reply rule, the boundary, and a line pointing at the turn note. Anchor runs
 // get no turn note, so their batches keep every rule.

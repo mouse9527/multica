@@ -33,11 +33,17 @@ const (
 // quietReply reports whether a batch turn's reply raises no alert: it opens
 // with QuietReplyMarker, or it is only the runtime's error text.
 func quietReply(content string) bool {
-	content = strings.TrimSpace(content)
-	if strings.HasPrefix(content, runtimeErrorPrefix) {
+	if strings.HasPrefix(strings.TrimSpace(content), runtimeErrorPrefix) {
 		return true
 	}
-	first, _, _ := strings.Cut(content, "\n")
+	return OpensWithQuietMarker(content)
+}
+
+// OpensWithQuietMarker reports whether a reply's first line is
+// QuietReplyMarker, allowing the emphasis the agent sometimes wraps it in.
+// The chat carryover uses it to fold batches that needed nothing (M-423).
+func OpensWithQuietMarker(content string) bool {
+	first, _, _ := strings.Cut(strings.TrimSpace(content), "\n")
 	return strings.Trim(first, " \t\r*_`>") == QuietReplyMarker
 }
 
