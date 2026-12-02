@@ -140,6 +140,17 @@
     "done": "Continued in {{title}}",
     "failed": "Couldn't continue in a new chat: {{error}}"
   },
+  "iterate_settings": {
+    "title": "Chat iteration thresholds",
+    "description": "A chat whose context passes its threshold continues in a new chat. A change applies from the chat's next turn.",
+    "super_agent": "Super Agent chats",
+    "chat": "Other chats",
+    "hint": "{{min}}–{{max}} tokens. Empty uses the server's threshold.",
+    "placeholder": "Server default",
+    "reset": "Restore default",
+    "invalid": "Enter a whole number from {{min}} to {{max}}.",
+    "failed": "Couldn't save the threshold: {{error}}"
+  },
   "working": {
     "title": "Agents at work",
     "button": "Agents at work: {{agents}} · Issues: {{n}}",

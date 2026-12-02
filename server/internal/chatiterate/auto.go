@@ -29,7 +29,7 @@ func (s *Service) AfterRun(ctx context.Context, task db.AgentTaskQueue) (Result,
 	if err != nil || !ok {
 		return Result{}, false, err
 	}
-	estimate, threshold, err := s.contextOf(ctx, chat.ID, task.CreatedAt.Time)
+	estimate, threshold, err := s.contextOf(ctx, chat, task.CreatedAt.Time)
 	if err != nil {
 		return Result{}, false, err
 	}
@@ -104,7 +104,7 @@ func (s *Service) AtClaim(ctx context.Context, task db.AgentTaskQueue) (ClaimDec
 	if !ok {
 		return s.leftBehind(ctx, task.ChatSessionID)
 	}
-	estimate, threshold, err := s.contextOf(ctx, chat.ID, time.Now())
+	estimate, threshold, err := s.contextOf(ctx, chat, time.Now())
 	if err != nil {
 		return ClaimDecision{}, err
 	}
@@ -191,17 +191,22 @@ func (s *Service) activeWebChat(ctx context.Context, id pgtype.UUID) (db.ChatSes
 }
 
 // contextOf returns a chat's estimated context, from its newest run created
-// at or before before that reported tokens, and the chat's threshold.
-func (s *Service) contextOf(ctx context.Context, chatID pgtype.UUID, before time.Time) (int64, int64, error) {
-	superAgent, err := IsSuperAgentChat(ctx, s.DB, chatID)
+// at or before before that reported tokens, and the chat's threshold in its
+// workspace (see thresholdFor).
+func (s *Service) contextOf(ctx context.Context, chat db.ChatSession, before time.Time) (int64, int64, error) {
+	superAgent, err := IsSuperAgentChat(ctx, s.DB, chat.ID)
 	if err != nil {
 		return 0, 0, err
 	}
-	usage, err := latestUsage(ctx, s.DB, chatID, before)
+	usage, err := latestUsage(ctx, s.DB, chat.ID, before)
 	if err != nil {
 		return 0, 0, err
 	}
-	return EstimateContextTokens(usage), s.Thresholds.For(superAgent), nil
+	threshold, err := s.thresholdFor(ctx, chat.WorkspaceID, superAgent)
+	if err != nil {
+		return 0, 0, err
+	}
+	return EstimateContextTokens(usage), threshold, nil
 }
 
 // requestCountSQL counts a run's model requests from its transcript: the first

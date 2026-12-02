@@ -140,6 +140,17 @@
     "done": "已在「{{title}}」中繼續",
     "failed": "無法在新對話中繼續：{{error}}"
   },
+  "iterate_settings": {
+    "title": "對話結轉閾值",
+    "description": "對話的上下文超過閾值後，會自動在新對話中繼續。修改從對話的下一輪起生效。",
+    "super_agent": "Super Agent 對話",
+    "chat": "其他對話",
+    "hint": "{{min}}–{{max}} token。留空則使用伺服器的閾值。",
+    "placeholder": "伺服器預設",
+    "reset": "恢復預設",
+    "invalid": "請輸入 {{min}} 到 {{max}} 之間的整數。",
+    "failed": "閾值儲存失敗：{{error}}"
+  },
   "working": {
     "title": "正在工作的 AI 代理",
     "button": "正在工作的 AI 代理：{{agents}} · 任務：{{n}}",

@@ -140,6 +140,17 @@
     "done": "Suite dans {{title}}",
     "failed": "Impossible de continuer dans une nouvelle discussion : {{error}}"
   },
+  "iterate_settings": {
+    "title": "Seuils de continuation des discussions",
+    "description": "Une discussion dont le contexte dépasse son seuil continue dans une nouvelle discussion. Une modification s'applique dès le tour suivant.",
+    "super_agent": "Discussions Super Agent",
+    "chat": "Autres discussions",
+    "hint": "{{min}}–{{max}} tokens. Vide : seuil du serveur.",
+    "placeholder": "Valeur du serveur",
+    "reset": "Rétablir la valeur par défaut",
+    "invalid": "Saisissez un nombre entier entre {{min}} et {{max}}.",
+    "failed": "Impossible d'enregistrer le seuil : {{error}}"
+  },
   "working": {
     "title": "Agents au travail",
     "button": "Agents au travail : {{agents}} · Tâches : {{n}}",

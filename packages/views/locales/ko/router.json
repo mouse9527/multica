@@ -140,6 +140,17 @@
     "done": "{{title}}에서 계속합니다",
     "failed": "새 채팅에서 계속하지 못했습니다: {{error}}"
   },
+  "iterate_settings": {
+    "title": "채팅 이어가기 임계값",
+    "description": "컨텍스트가 임계값을 넘은 채팅은 새 채팅에서 계속됩니다. 변경 사항은 채팅의 다음 턴부터 적용됩니다.",
+    "super_agent": "Super Agent 채팅",
+    "chat": "기타 채팅",
+    "hint": "{{min}}~{{max}} 토큰. 비워 두면 서버의 임계값을 사용합니다.",
+    "placeholder": "서버 기본값",
+    "reset": "기본값으로 복원",
+    "invalid": "{{min}}~{{max}} 사이의 정수를 입력하세요.",
+    "failed": "임계값을 저장하지 못했습니다: {{error}}"
+  },
   "working": {
     "title": "작업 중인 에이전트",
     "button": "작업 중인 에이전트: {{agents}} · 태스크: {{n}}",

@@ -140,6 +140,17 @@
     "done": "已在\"{{title}}\"中继续",
     "failed": "无法在新对话中继续：{{error}}"
   },
+  "iterate_settings": {
+    "title": "对话结转阈值",
+    "description": "对话的上下文超过阈值后，会自动在新对话中继续。修改从对话的下一轮起生效。",
+    "super_agent": "Super Agent 对话",
+    "chat": "其他对话",
+    "hint": "{{min}}–{{max}} token。留空则使用服务器的阈值。",
+    "placeholder": "服务器默认",
+    "reset": "恢复默认",
+    "invalid": "请输入 {{min}} 到 {{max}} 之间的整数。",
+    "failed": "阈值保存失败：{{error}}"
+  },
   "working": {
     "title": "正在工作的智能体",
     "button": "正在工作的智能体：{{agents}} · 任务：{{n}}",
