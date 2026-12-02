@@ -1,9 +1,19 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DayButton } from "react-day-picker";
 import { Calendar } from "./calendar";
 
-afterEach(cleanup);
+// Modified by the mouse9527/multica fork: a calendar without a month opens on
+// the current one, so the clock is pinned to the November the dates below are
+// in. Only Date is faked; timers stay real for waitFor.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 10, 16, 12, 0));
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 function dayButton(container: HTMLElement, date: Date) {
   return container.querySelector<HTMLButtonElement>(

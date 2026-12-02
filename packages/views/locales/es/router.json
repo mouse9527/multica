@@ -140,6 +140,17 @@
     "done": "Continuado en {{title}}",
     "failed": "No se pudo continuar en un chat nuevo: {{error}}"
   },
+  "iterate_settings": {
+    "title": "Umbrales para continuar chats",
+    "description": "Un chat cuyo contexto supera su umbral continúa en un chat nuevo. Un cambio se aplica desde el siguiente turno del chat.",
+    "super_agent": "Chats de Super Agent",
+    "chat": "Otros chats",
+    "hint": "{{min}}–{{max}} tokens. Vacío usa el umbral del servidor.",
+    "placeholder": "Valor del servidor",
+    "reset": "Restablecer valor predeterminado",
+    "invalid": "Introduce un número entero entre {{min}} y {{max}}.",
+    "failed": "No se pudo guardar el umbral: {{error}}"
+  },
   "working": {
     "title": "Agentes trabajando",
     "button": "Agentes trabajando: {{agents}} · Tareas: {{n}}",

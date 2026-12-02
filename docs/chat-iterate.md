@@ -43,12 +43,12 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
 
 阈值（估算的上下文 token 数）：
 
-| chat | 默认 | 环境变量 |
-|---|---|---|
-| Super Agent chat（有订阅绑定） | 300000 | `MULTICA_CHAT_ITERATE_SUPER_AGENT_TOKENS` |
-| 普通 chat | 400000 | `MULTICA_CHAT_ITERATE_CHAT_TOKENS` |
+| chat | 默认 | 环境变量 | 工作区设置（`workspace.settings`） |
+|---|---|---|---|
+| Super Agent chat（有订阅绑定） | 300000 | `MULTICA_CHAT_ITERATE_SUPER_AGENT_TOKENS` | `chat_iterate_super_agent_tokens` |
+| 普通 chat | 400000 | `MULTICA_CHAT_ITERATE_CHAT_TOKENS` | `chat_iterate_chat_tokens` |
 
-环境变量由服务端进程读取，对这个服务端上的所有工作区生效，没有按工作区的设置；值不是正整数时用默认值。接续消息里写的「超过阈值 N」就是判断时用的值。Super Agent chat 的默认值原先是 150000（M-421 调到 300000）：新 chat 开头的系统提示、工具定义和接续消息就要占几万 token，150000 留给对话的空间不够。
+生效顺序：工作区设置 > 环境变量 > 默认值，两项各自回落。环境变量由服务端进程读取，对这个服务端上的所有工作区生效；值不是正整数时用默认值。工作区设置由工作区管理员在「设置 → 常规 → 对话结转阈值」里改（`chat_iterate_v1` 打开时才显示），也可以通过 `PATCH /api/workspaces/{id}` 的 `settings` 写入：必须是 100000–800000 之间的整数，否则返回 400 并写明范围；`null` 或删除 key 表示不设置。这个接口会整体替换 `settings`，所以写入时要带上现有的其他 key（设置页先取最新的工作区设置再只改这一个 key）。库里出现不合法的值（类型不对、越界）时按没设置处理并打 warn 日志；原样回传这个旧值不会被拒绝，免得挡住其他设置的保存。工作区设置在每次判断时读取，不缓存，改完从下一次判断（回合结束或领取）起生效，不需要重启。没有设置的工作区行为与之前完全相同。接续消息里写的「超过阈值 N」就是判断时用的值。Super Agent chat 的默认值原先是 150000（M-421 调到 300000）：新 chat 开头的系统提示、工具定义和接续消息就要占几万 token，150000 留给对话的空间不够。
 
 ### 上下文怎么估算
 
@@ -58,6 +58,6 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
 
 ## 验证
 
-CI 里的测试：`server/internal/chatiterate/`（阈值、估算、接续上下文的组装；数据库测试覆盖迁移订阅和 wakeup、旧 chat 归档、事务失败时两边都不变、IM chat 和忙的 chat 被拒绝、阈值以下不触发、一次请求要多个工具不低估、连续上游错误触发、排队的回合随迭代移走、两个事务强制交错时刚被领取或正在领取的回合让迭代拒绝、领取时超阈值迭代或从新会话开始、已迭代 chat 里被领取的回合不续接）、`server/internal/featureflags/chat_iterate_fork_test.go`、`packages/core/chat-iterate/`、`packages/views/chat-iterate/`。
+CI 里的测试：`server/internal/chatiterate/`（阈值、估算、接续上下文的组装；数据库测试覆盖迁移订阅和 wakeup、旧 chat 归档、事务失败时两边都不变、IM chat 和忙的 chat 被拒绝、阈值以下不触发、一次请求要多个工具不低估、连续上游错误触发、排队的回合随迭代移走、两个事务强制交错时刚被领取或正在领取的回合让迭代拒绝、领取时超阈值迭代或从新会话开始、已迭代 chat 里被领取的回合不续接、工作区阈值设置覆盖默认值和环境变量、不合法的设置被忽略）、`server/internal/handler/chat_iterate_settings_fork_test.go`（写入校验与 400、清除、其他 key 保留）、`server/internal/featureflags/chat_iterate_fork_test.go`、`packages/core/chat-iterate/`、`packages/views/chat-iterate/`。
 
 端到端（界面上点按钮、Super Agent 下一批次落进新 chat、长 chat 在阈值处自动换到新 chat）CI 覆盖不到，要部署后观察。

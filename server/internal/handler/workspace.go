@@ -535,6 +535,12 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 			reconcilePRMergeSettings(stored, incoming)
 		}
 		s, _ := json.Marshal(req.Settings)
+		// Modified by the mouse9527/multica fork: chat iteration threshold
+		// settings are range-checked (M-425).
+		if err := h.forkValidateChatIterateSettings(r.Context(), idUUID, s); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		params.Settings = s
 	}
 	if req.Repos != nil {
