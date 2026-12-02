@@ -12,10 +12,12 @@ import (
 
 // Default thresholds, in estimated context tokens, above which a chat is
 // iterated automatically. A Super Agent chat (one a Router subscription is
-// bound to) takes a batch every few minutes, so it is moved on well before an
-// ordinary chat.
+// bound to) takes a batch every few minutes, so it is moved on before an
+// ordinary chat. A fresh Super Agent chat already starts at tens of thousands
+// of tokens (system prompt, tool definitions, the carryover), so the limit
+// leaves room for a long working day after that.
 const (
-	DefaultSuperAgentThreshold int64 = 150_000
+	DefaultSuperAgentThreshold int64 = 300_000
 	DefaultChatThreshold       int64 = 400_000
 )
 
