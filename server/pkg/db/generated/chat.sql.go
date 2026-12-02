@@ -1756,7 +1756,7 @@ SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_
                       AND NOT (m.message_kind = 'no_response' AND EXISTS (
                           SELECT 1 FROM agent_task_queue t
                           JOIN chat_message b ON b.task_id = COALESCE(t.chat_input_task_id, t.id)
-                          WHERE t.id = m.task_id AND b.message_kind = 'router_batch')))
+                          WHERE t.id = m.task_id AND b.role = 'user' AND b.message_kind = 'router_batch')))
        END::int AS unread_count,
        COALESCE(lm.content, '') AS last_message_content,
        COALESCE(lm.role, '') AS last_message_role,
@@ -1775,7 +1775,7 @@ LEFT JOIN LATERAL (
      AND NOT (m.message_kind = 'no_response' AND EXISTS (
          SELECT 1 FROM agent_task_queue t
          JOIN chat_message b ON b.task_id = COALESCE(t.chat_input_task_id, t.id)
-         WHERE t.id = m.task_id AND b.message_kind = 'router_batch'))
+         WHERE t.id = m.task_id AND b.role = 'user' AND b.message_kind = 'router_batch'))
    ORDER BY m.created_at DESC
    LIMIT 1
 ) lm ON true
@@ -2394,10 +2394,13 @@ SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_
             AND m.created_at > cs.last_read_at
             -- Modified for the mouse9527/multica fork (M-96): a silent Router
             -- batch turn is hidden, so it is not unread either.
+            -- M-428: b.role = 'user' (a Router batch is a user-role input) lets
+            -- the probe use idx_chat_message_input_owner; without it the plan
+            -- costs a chat_message scan per message and crosses the JIT threshold.
             AND NOT (m.message_kind = 'no_response' AND EXISTS (
                 SELECT 1 FROM agent_task_queue t
                 JOIN chat_message b ON b.task_id = COALESCE(t.chat_input_task_id, t.id)
-                WHERE t.id = m.task_id AND b.message_kind = 'router_batch')))::int AS unread_count,
+                WHERE t.id = m.task_id AND b.role = 'user' AND b.message_kind = 'router_batch')))::int AS unread_count,
        COALESCE(lm.content, '') AS last_message_content,
        COALESCE(lm.role, '') AS last_message_role,
        lm.created_at AS last_message_at,
@@ -2415,7 +2418,7 @@ LEFT JOIN LATERAL (
      AND NOT (m.message_kind = 'no_response' AND EXISTS (
          SELECT 1 FROM agent_task_queue t
          JOIN chat_message b ON b.task_id = COALESCE(t.chat_input_task_id, t.id)
-         WHERE t.id = m.task_id AND b.message_kind = 'router_batch'))
+         WHERE t.id = m.task_id AND b.role = 'user' AND b.message_kind = 'router_batch'))
    ORDER BY m.created_at DESC
    LIMIT 1
 ) lm ON true
