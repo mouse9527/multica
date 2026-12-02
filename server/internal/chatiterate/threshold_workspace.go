@@ -56,8 +56,16 @@ func parseSettingThreshold(key string, raw json.RawMessage) (int64, bool, error)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		return 0, false, nil
 	}
-	var n json.Number
-	if err := json.Unmarshal(raw, &n); err != nil {
+	// Decode into any rather than json.Number: unmarshalling into a
+	// json.Number also accepts a JSON string holding a number ("300000").
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var decoded any
+	if err := dec.Decode(&decoded); err != nil {
+		return 0, false, errSettingRange(key)
+	}
+	n, isNumber := decoded.(json.Number)
+	if !isNumber {
 		return 0, false, errSettingRange(key)
 	}
 	v, err := n.Int64()

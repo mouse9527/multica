@@ -30,6 +30,7 @@ func TestWithSettings(t *testing.T) {
 		{"wrong types", `{"chat_iterate_super_agent_tokens": "300000", "chat_iterate_chat_tokens": true}`,
 			base, []string{SettingSuperAgentThreshold, SettingChatThreshold}},
 		{"fraction", `{"chat_iterate_chat_tokens": 300000.5}`, base, []string{SettingChatThreshold}},
+		{"numeric string", `{"chat_iterate_chat_tokens": "500000"}`, base, []string{SettingChatThreshold}},
 		{"negative", `{"chat_iterate_chat_tokens": -300000}`, base, []string{SettingChatThreshold}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,6 +69,9 @@ func TestValidateSettings(t *testing.T) {
 		{"below the minimum", `{"chat_iterate_super_agent_tokens": 50000}`, ``, SettingSuperAgentThreshold},
 		{"above the maximum", `{"chat_iterate_chat_tokens": 900000}`, ``, SettingChatThreshold},
 		{"string", `{"chat_iterate_chat_tokens": "300000"}`, ``, SettingChatThreshold},
+		{"exponent", `{"chat_iterate_chat_tokens": 3e5}`, ``, SettingChatThreshold},
+		{"array", `{"chat_iterate_chat_tokens": [300000]}`, ``, SettingChatThreshold},
+		{"object", `{"chat_iterate_super_agent_tokens": {"value": 300000}}`, ``, SettingSuperAgentThreshold},
 		{"fraction", `{"chat_iterate_chat_tokens": 300000.5}`, ``, SettingChatThreshold},
 		{"stored invalid value echoed back", `{"chat_iterate_chat_tokens": 5, "pr_merge_status": "done"}`, `{"chat_iterate_chat_tokens": 5}`, ""},
 		{"stored invalid value changed to another invalid one", `{"chat_iterate_chat_tokens": 6}`, `{"chat_iterate_chat_tokens": 5}`, SettingChatThreshold},
