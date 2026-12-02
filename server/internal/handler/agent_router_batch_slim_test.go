@@ -14,7 +14,8 @@ import (
 )
 
 // One phrase from each rule the chat turn note carries and a slim chat batch
-// leaves out (M-240).
+// leaves out (M-240); each is in both the long form and the turn note's short
+// form (M-423).
 var slimBatchRulePhrases = []string{
 	// routerSubscribedMeans
 	"\"subscribed\" (订阅) means only a scope of this Super Agent",
@@ -23,7 +24,7 @@ var slimBatchRulePhrases = []string{
 	// routerOwnerDecisions
 	"Every decision you ask of the owner must stand on its own",
 	// routerReplyFormat
-	"\"每次回复的格式\" in `multica router guide`",
+	"(「需要你处理」 in Chinese)",
 }
 
 // claimChatTurn claims the next task on the runtime and returns its prompt

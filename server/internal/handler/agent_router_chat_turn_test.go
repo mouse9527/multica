@@ -52,9 +52,9 @@ func TestSuperAgentChatOwnerTurnGetsTheNote(t *testing.T) {
 		// M-288: later steps and notices stay out of 「需要你处理」.
 		"Leave out steps that are not the owner's turn yet",
 		"Notices never go in that section",
-		"\"每次回复的格式\" in `multica router guide`",
+		"\"每次回复的格式\"",
 		// M-208: wakeup turns are chat turns, so the wakeup rules ride here too.
-		"In a turn a wakeup starts, read the issue's current status",
+		"read its current status and latest comments, in a turn a wakeup starts too",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("owner turn instructions lack %q:\n%s", want, got)

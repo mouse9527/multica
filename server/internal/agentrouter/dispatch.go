@@ -824,8 +824,8 @@ const (
 // routerBoundary keeps the Router to dispatching, tracking and relaying: the
 // substantive work goes to workers through issues (M-112). The full guide is
 // the CLI's `multica router guide` (M-150). Only routerBoundaryCore is
-// missing from a chat turn's Super Agent note; the rest is in it too
-// (chat_turn.go, chat_slim.go).
+// missing from a chat turn's Super Agent note; the rest is in it in short
+// form (chat_turn.go, chat_slim.go).
 const routerBoundary = routerBoundaryCore +
 	routerSubscribedMeans +
 	routerWakeupSplit +

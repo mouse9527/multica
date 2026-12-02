@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/multica-ai/multica/server/internal/agentrouter"
 )
 
 // Message kinds this package writes. Both are assistant-role rows with no
@@ -139,10 +141,73 @@ func BuildCarryover(m Material) string {
 	if len(recent) == 0 {
 		b.WriteString("（没有可带过来的消息）\n")
 	}
-	for _, h := range recent {
+	for _, e := range foldQuietBatches(recent) {
+		if e.folded > 0 {
+			fmt.Fprintf(&b, "\n（此处折叠 %d 条无需处理的事件批次）\n", e.folded)
+			continue
+		}
+		h := e.msg
 		fmt.Fprintf(&b, "\n**%s** · %s\n%s\n", speaker(h, m.AgentName), h.CreatedAt.UTC().Format(carryoverTimestamp)+" UTC", renderBody(h))
 	}
 	return b.String()
+}
+
+// recentEntry is one item of the recent conversation: a message, or a count
+// of folded batches standing where they were.
+type recentEntry struct {
+	msg    HistoryMessage
+	folded int
+}
+
+// foldQuietBatches drops each Super Agent event batch whose turn ended with a
+// quiet reply, together with that reply, and leaves a count where they stood
+// (M-423). A batch is truncated to its fixed preamble in the carryover, and
+// the quiet reply only says the owner had nothing to do, so the pair costs
+// the new session context and tells it nothing the open items do not. The
+// pair is one turn only when the reply follows the batch directly: a turn
+// that ran several queued batches has them back to back before the reply,
+// and any other message in between (an owner message, a failed reply) keeps
+// the batches. Owner messages and replies that are not quiet are never
+// folded; neighbouring folds merge into one count.
+func foldQuietBatches(recent []HistoryMessage) []recentEntry {
+	out := make([]recentEntry, 0, len(recent))
+	folded := 0
+	flush := func() {
+		if folded > 0 {
+			out = append(out, recentEntry{folded: folded})
+			folded = 0
+		}
+	}
+	for i := 0; i < len(recent); {
+		if recent[i].Kind != "router_batch" {
+			flush()
+			out = append(out, recentEntry{msg: recent[i]})
+			i++
+			continue
+		}
+		j := i
+		for j < len(recent) && recent[j].Kind == "router_batch" {
+			j++
+		}
+		if j < len(recent) && quietBatchReply(recent[j]) {
+			folded += j - i
+			i = j + 1
+			continue
+		}
+		flush()
+		for ; i < j; i++ {
+			out = append(out, recentEntry{msg: recent[i]})
+		}
+	}
+	flush()
+	return out
+}
+
+// quietBatchReply reports whether h is an agent reply that opens with the
+// Super Agent's quiet marker.
+func quietBatchReply(h HistoryMessage) bool {
+	return h.Role == "assistant" && h.FailureReason == "" && (h.Kind == "" || h.Kind == "message") &&
+		agentrouter.OpensWithQuietMarker(h.Content)
 }
 
 // BuildNotice renders the message left in the old chat.

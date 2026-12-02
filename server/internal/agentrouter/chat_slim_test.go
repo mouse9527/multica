@@ -8,13 +8,13 @@ import (
 	"time"
 )
 
-// turnNoteRules are the rules a chat turn's Super Agent note carries and a
-// slim chat batch leaves out.
-var turnNoteRules = map[string]string{
-	"routerSubscribedMeans": routerSubscribedMeans,
-	"routerWakeupSplit":     routerWakeupSplit,
-	"routerOwnerDecisions":  routerOwnerDecisions,
-	"routerReplyFormat":     routerReplyFormat,
+// turnNoteRules are the rules a slim chat batch leaves out, each with the
+// short form the chat turn's Super Agent note carries instead (M-423).
+var turnNoteRules = map[string]struct{ batch, turn string }{
+	"routerSubscribedMeans": {routerSubscribedMeans, turnSubscribedMeans},
+	"routerWakeupSplit":     {routerWakeupSplit, turnWakeupSplit},
+	"routerOwnerDecisions":  {routerOwnerDecisions, turnOwnerDecisions},
+	"routerReplyFormat":     {routerReplyFormat, turnReplyFormat},
 }
 
 func slimTestInput(chat, quiet, slim bool) noteInput {
@@ -27,16 +27,17 @@ func slimTestInput(chat, quiet, slim bool) noteInput {
 
 // With slim on, a chat batch keeps its opening, the reply rule, the boundary
 // and a pointer, and leaves out the four rules; the turn note the same batch
-// turn gets still has every one of them, so no rule is lost (M-240).
+// turn gets still has every one of them, in short form, so no rule is lost
+// (M-240, M-423).
 func TestSlimChatBatchLeavesOutTheTurnNoteRules(t *testing.T) {
 	turnNote := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree RT-1", Enabled: true}})
 	for _, quiet := range []bool{false, true} {
 		note := buildNote(slimTestInput(true, quiet, true))
 		for name, rule := range turnNoteRules {
-			if strings.Contains(note, rule) {
+			if strings.Contains(note, rule.batch) {
 				t.Errorf("quiet=%v: slim chat batch still carries %s", quiet, name)
 			}
-			if !strings.Contains(turnNote, rule) {
+			if !strings.Contains(turnNote, rule.turn) {
 				t.Errorf("chat turn note lacks %s:\n%s", name, turnNote)
 			}
 		}
@@ -117,7 +118,7 @@ func TestSlimQuietChatBatchStillListsOpenItems(t *testing.T) {
 		}
 	}
 	turnNote := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree RT-1", Enabled: true}})
-	for _, want := range replyFormatRules {
+	for _, want := range turnReplyFormatRules {
 		if !strings.Contains(turnNote, want) {
 			t.Errorf("chat turn note lacks %q", want)
 		}
