@@ -58,7 +58,7 @@ func newEnv(t *testing.T) *env {
 	e := &env{
 		t: t, ctx: context.Background(), fx: fx, ws: ws, user: user,
 		agent: fx.Agent(t, "Mika", runtime), runtime: runtime,
-		svc: &Service{DB: pool, Tx: pool, Queries: db.New(pool), Thresholds: Thresholds{SuperAgent: 150_000, Chat: 400_000}},
+		svc: &Service{DB: pool, Tx: pool, Queries: db.New(pool), Thresholds: Thresholds{SuperAgent: DefaultSuperAgentThreshold, Chat: DefaultChatThreshold}},
 	}
 	t.Cleanup(func() {
 		ctx := context.Background()
@@ -387,7 +387,7 @@ func TestAfterRunIteratesOnlyPastTheThreshold(t *testing.T) {
 	// on its second provider error in a row.
 	stuck := e.chat()
 	e.superAgent(stuck)
-	e.finishedRun(stuck, "completed", "", 0, 140_000, 0)
+	e.finishedRun(stuck, "completed", "", 0, 290_000, 0)
 	first := e.finishedRun(stuck, "failed", provider, 0, 0, 0)
 	if _, iterated, err := e.svc.AfterRun(e.ctx, first); err != nil || iterated {
 		t.Fatalf("first provider error below the Super Agent threshold: iterated=%v err=%v", iterated, err)
@@ -403,6 +403,23 @@ func TestAfterRunIteratesOnlyPastTheThreshold(t *testing.T) {
 	_, iterated, err = e.svc.AfterRun(e.ctx, third)
 	if err != nil || !iterated || e.status(stuck) != "archived" {
 		t.Fatalf("provider errors in a row past the threshold: iterated=%v err=%v status=%s", iterated, err, e.status(stuck))
+	}
+
+	// Between the old 150K limit and 300K a Super Agent chat stays put; past
+	// 300K it iterates, and the carryover names the threshold it used.
+	growing := e.chat()
+	e.superAgent(growing)
+	run = e.finishedRun(growing, "completed", "", 0, 200_000, 1)
+	if _, iterated, err := e.svc.AfterRun(e.ctx, run); err != nil || iterated || e.status(growing) != "active" {
+		t.Fatalf("Super Agent chat at 200K: iterated=%v err=%v status=%s; want it left alone", iterated, err, e.status(growing))
+	}
+	run = e.finishedRun(growing, "completed", "", 0, 310_000, 1)
+	res, iterated, err = e.svc.AfterRun(e.ctx, run)
+	if err != nil || !iterated || e.status(growing) != "archived" {
+		t.Fatalf("Super Agent chat at 310K: iterated=%v err=%v status=%s", iterated, err, e.status(growing))
+	}
+	if !strings.Contains(res.Carryover.Content, "超过阈值 300000") {
+		t.Errorf("carryover should name the Super Agent threshold: %q", res.Carryover.Content[:200])
 	}
 
 	channel := e.chat()

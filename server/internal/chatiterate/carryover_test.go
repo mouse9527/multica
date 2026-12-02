@@ -77,13 +77,13 @@ func TestBuildCarryoverForSuperAgent(t *testing.T) {
 	h = append(h, HistoryMessage{Role: "assistant", Kind: "message", FailureReason: "agent_error.provider_server_error", CreatedAt: time.Now()})
 	got := BuildCarryover(Material{
 		OldTitle: "Mika", OldChatID: "old-id", AgentName: "Mika", Trigger: TriggerThreshold,
-		EstimatedTokens: 200_000, Threshold: 150_000, SuperAgent: true, Subscriptions: 3, Wakeups: 2,
+		EstimatedTokens: 350_000, Threshold: 300_000, SuperAgent: true, Subscriptions: 3, Wakeups: 2,
 		History:   h,
 		OpenItems: []OpenItem{{Key: "M-1", Title: "Pick a plan", StatusName: "待你决定"}},
 	})
 	for _, want := range []string{
 		"Super Agent 订阅：3 个", "定时唤醒：2 个", "M-1 Pick a plan（待你决定）",
-		"200000", "150000", "Super Agent 事件批次", "（这一轮失败：agent_error.provider_server_error）",
+		"350000", "300000", "Super Agent 事件批次", "（这一轮失败：agent_error.provider_server_error）",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("carryover is missing %q", want)

@@ -44,8 +44,10 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
 
 | chat | 默认 | 环境变量 |
 |---|---|---|
-| Super Agent chat（有订阅绑定） | 150000 | `MULTICA_CHAT_ITERATE_SUPER_AGENT_TOKENS` |
+| Super Agent chat（有订阅绑定） | 300000 | `MULTICA_CHAT_ITERATE_SUPER_AGENT_TOKENS` |
 | 普通 chat | 400000 | `MULTICA_CHAT_ITERATE_CHAT_TOKENS` |
+
+环境变量由服务端进程读取，对这个服务端上的所有工作区生效，没有按工作区的设置；值不是正整数时用默认值。接续消息里写的「超过阈值 N」就是判断时用的值。Super Agent chat 的默认值原先是 150000（M-421 调到 300000）：新 chat 开头的系统提示、工具定义和接续消息就要占几万 token，150000 留给对话的空间不够。
 
 ### 上下文怎么估算
 
