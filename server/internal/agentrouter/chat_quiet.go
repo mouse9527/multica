@@ -57,7 +57,7 @@ func (s *Store) ChatReplyAlert(ctx context.Context, inputTaskID, content string)
 	}
 	var batchTurn bool
 	err := s.DB.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM chat_message WHERE task_id = $1::uuid AND message_kind = 'router_batch')
+		SELECT EXISTS (SELECT 1 FROM chat_message WHERE task_id = $1::uuid AND role = 'user' AND message_kind = 'router_batch')
 		   AND NOT EXISTS (SELECT 1 FROM chat_message WHERE task_id = $1::uuid AND role = 'user' AND message_kind <> 'router_batch')`,
 		inputTaskID).Scan(&batchTurn)
 	if err != nil {
