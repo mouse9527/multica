@@ -127,6 +127,15 @@ describe("chat iteration threshold settings", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
   });
 
+  it("keeps showing the stored value when restoring the default fails", async () => {
+    updateWorkspace.mockRejectedValue(new Error("network down"));
+    show();
+    fireEvent.click(resetButtons()[1]!);
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    await waitFor(() => expect(chatField()).toHaveValue("500000"));
+    expect(updateWorkspace).toHaveBeenCalledTimes(1);
+  });
+
   it("is read-only for members who cannot manage the workspace", () => {
     show(false);
     expect(superAgentField()).toBeDisabled();

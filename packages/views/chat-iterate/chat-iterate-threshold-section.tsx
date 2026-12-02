@@ -112,6 +112,9 @@ function ThresholdRow({
   };
 
   function commit() {
+    // A field disabled while a save is in flight may still report a blur;
+    // that save already carries the change.
+    if (disabled) return;
     const value = parseChatIterateThresholdInput(draft);
     if (value !== null && !isValidChatIterateThreshold(value)) {
       setInvalid(true);
@@ -122,10 +125,12 @@ function ThresholdRow({
     void onSave(value);
   }
 
-  function reset() {
+  async function reset() {
     setDraft("");
     setInvalid(false);
-    void onSave(null);
+    // On success the row remounts with the new stored value; on failure the
+    // field shows the value that is still stored.
+    if (!(await onSave(null))) setDraft(stored === null ? "" : String(stored));
   }
 
   return (
@@ -170,7 +175,7 @@ function ThresholdRow({
           // Keep focus in the field so its blur does not save the typed
           // value before the reset.
           onMouseDown={(event) => event.preventDefault()}
-          onClick={reset}
+          onClick={() => void reset()}
         >
           {t(($) => $.iterate_settings.reset)}
         </Button>

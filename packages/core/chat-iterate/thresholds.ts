@@ -19,12 +19,6 @@ export type ChatIterateThresholdKind = keyof typeof CHAT_ITERATE_THRESHOLD_KEYS;
 export const CHAT_ITERATE_THRESHOLD_MIN = 100_000;
 export const CHAT_ITERATE_THRESHOLD_MAX = 800_000;
 
-/** The server's code defaults, used while a workspace and the server's environment set none. */
-export const CHAT_ITERATE_THRESHOLD_DEFAULTS: Record<ChatIterateThresholdKind, number> = {
-  superAgent: 300_000,
-  chat: 400_000,
-};
-
 /** Whether a value is one the server accepts for a threshold setting. */
 export function isValidChatIterateThreshold(value: unknown): value is number {
   return (
