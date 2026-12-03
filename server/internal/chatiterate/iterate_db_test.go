@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
@@ -662,3 +663,49 @@ func TestIterateOpensTheNewChatUnreadAndPinned(t *testing.T) {
 		t.Error("an unpinned chat's continuation is pinned")
 	}
 }
+
+// A continued chat takes the old chat's place in its owner's chat list: chats
+// that were more recent than the old one stay above it, older ones below
+// (M-492).
+func TestIterateKeepsTheChatsPlaceInTheList(t *testing.T) {
+	e := newEnv(t)
+	at := func(chat, role, content, when string) {
+		e.fx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, created_at) VALUES ($1, $2, $3, now() - $4::interval)`, chat, role, content, when)
+	}
+	older := e.chat(testutil.Cols{"title": "older"})
+	at(older, "user", "older question", "3 hours")
+	old := e.chat()
+	at(old, "user", "question", "2 hours")
+	at(old, "assistant", "answer", "2 hours")
+	newer := e.chat(testutil.Cols{"title": "newer"})
+	at(newer, "user", "newer question", "1 hour")
+
+	res, err := e.iterate(old)
+	if err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	var oldActivity pgtype.Timestamptz
+	e.fx.QueryRow(t, `SELECT max(created_at) FROM chat_message WHERE chat_session_id = $1 AND message_kind <> $2`, old, KindNotice).Scan(&oldActivity)
+	if !res.Carryover.CreatedAt.Time.Equal(oldActivity.Time) {
+		t.Errorf("carryover dated %v, want the old chat's latest activity %v", res.Carryover.CreatedAt.Time, oldActivity.Time)
+	}
+
+	rows, err := e.svc.Queries.ListChatSessionsByCreator(e.ctx, db.ListChatSessionsByCreatorParams{
+		WorkspaceID: util.MustParseUUID(e.ws), CreatorID: util.MustParseUUID(e.user),
+	})
+	if err != nil {
+		t.Fatalf("list chats: %v", err)
+	}
+	var order []string
+	for _, row := range rows {
+		order = append(order, util.UUIDToString(row.ID))
+		if row.ID == res.New.ID && row.UnreadCount != 1 {
+			t.Errorf("new chat unread = %d, want 1 (the carryover)", row.UnreadCount)
+		}
+	}
+	want := []string{newer, util.UUIDToString(res.New.ID), older}
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("chat list order = %v, want newer, the continuation, older %v", order, want)
+	}
+}
+
