@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/multica-ai/multica/server/internal/agentrouter"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -230,5 +232,87 @@ func TestIteratingAgainUpdatesAWaitingHandoff(t *testing.T) {
 	}
 	if n := e.fx.Count(t, `SELECT count(*) FROM chat_message WHERE message_kind = $1 AND task_id = $2`, KindHandoff, owner); n != 1 {
 		t.Fatalf("%d handoffs on the turn, want 1", n)
+	}
+}
+
+// Iterating again while the first handoff is still waiting keeps the open
+// items it carried: the chat in between has no reply that restates them
+// (M-498, review round 2).
+func TestIteratingTwiceKeepsTheOpenItems(t *testing.T) {
+	e := newEnv(t)
+	old := e.chat()
+	approval := "1. 是否批准在聊天里提的数据清理：A 现在清理；B 下周再清。推荐 A。批准不包括删除备份。"
+	e.message(old, "assistant", strings.Repeat("过程说明。", 1000)+"\n\n## 需要你处理\n"+approval)
+
+	first, err := e.iterate(old)
+	if err != nil || !first.HandoffTask.ID.Valid || !strings.Contains(first.Handoff, approval) {
+		t.Fatalf("first iteration: %v; handoff task %v; carries the approval: %v", err, first.HandoffTask.ID.Valid, strings.Contains(first.Handoff, approval))
+	}
+	second, err := e.iterate(util.UUIDToString(first.New.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, content := e.handoffOf(util.UUIDToString(second.New.ID))
+	if !strings.Contains(content, approval) || strings.Contains(content, "（旧对话里没有找到）") {
+		t.Fatalf("the second iteration lost the waiting open items:\n%s", content)
+	}
+}
+
+// The handoff goes with the turn the claim picks first, and no other moved
+// turn keeps one (M-498, review round 2).
+func TestTheHandoffGoesWithTheTurnClaimedFirst(t *testing.T) {
+	e := newEnv(t)
+	inputKinds := func(owner string) []string {
+		rows, err := pool.Query(e.ctx, `SELECT message_kind FROM chat_message WHERE task_id = $1 AND role = 'user' ORDER BY created_at, id`, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return kinds
+	}
+
+	// The first iteration puts it on a Router batch; then the owner writes,
+	// and the owner's turn is claimed before the batch.
+	old := e.chat()
+	batch := e.batchTurnQueued(old, "[Super Agent 事件批次 · 非 Owner 发言]\nbatch")
+	first, err := e.iterate(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := e.queuedTurn(util.UUIDToString(first.New.ID), "owner question", "queued")
+	e.fx.Exec(t, `UPDATE agent_task_queue SET priority = 2 WHERE id = $1`, mine)
+	second, err := e.iterate(util.UUIDToString(first.New.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner, _ := e.handoffOf(util.UUIDToString(second.New.ID)); owner != mine {
+		t.Fatalf("handoff owner = %s, want the owner's turn %s, which is claimed first", owner, mine)
+	}
+	if kinds := inputKinds(batch); strings.Join(kinds, ",") != "router_batch" {
+		t.Fatalf("batch turn input kinds = %v, want the batch alone", kinds)
+	}
+
+	// A waiting turn that only carried the handoff is cancelled when a turn
+	// claimed before it takes the handoff.
+	plain, err := e.iterate(e.chat())
+	if err != nil || !plain.HandoffTask.ID.Valid {
+		t.Fatalf("iterate: %v", err)
+	}
+	urgent := e.queuedTurn(util.UUIDToString(plain.New.ID), "retry", "queued")
+	e.fx.Exec(t, `UPDATE agent_task_queue SET priority = 3 WHERE id = $1`, urgent)
+	again, err := e.iterate(util.UUIDToString(plain.New.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner, _ := e.handoffOf(util.UUIDToString(again.New.ID)); owner != urgent {
+		t.Fatalf("handoff owner = %s, want the priority-3 turn %s", owner, urgent)
+	}
+	var status string
+	e.fx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id = $1`, util.UUIDToString(plain.HandoffTask.ID)).Scan(&status)
+	if status != "cancelled" || len(again.SupersededTurns) != 1 || again.SupersededTurns[0].ID != plain.HandoffTask.ID {
+		t.Fatalf("superseded handoff turn status %s, reported %d; want it cancelled and reported", status, len(again.SupersededTurns))
 	}
 }

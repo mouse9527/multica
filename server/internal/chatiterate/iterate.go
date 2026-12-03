@@ -93,6 +93,10 @@ type Result struct {
 	// from the agent.
 	Handoff     string
 	HandoffTask db.AgentTaskQueue
+	// SupersededTurns are moved turns that only carried an earlier
+	// iteration's handoff and were cancelled because another turn answers
+	// first (attachHandoff).
+	SupersededTurns []db.AgentTaskQueue
 }
 
 // testHookBeforeCommit lets a test fail the transaction after every write.
@@ -205,6 +209,13 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	if material.OwnerAsks, err = loadOwnerAsks(ctx, tx, old.ID); err != nil {
 		return Result{}, err
 	}
+	if material.OwnerAsks == "" {
+		// The chat being iterated may itself be a continuation whose handoff
+		// is still waiting: no reply restated its open items yet.
+		if material.OwnerAsks, err = pendingOwnerAsks(ctx, tx, owners); err != nil {
+			return Result{}, err
+		}
+	}
 	if err := loadOpenItemCards(ctx, tx, material.OpenItems); err != nil {
 		return Result{}, err
 	}
@@ -297,7 +308,7 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	if len(turns) > 0 {
-		if _, err := attachHandoff(ctx, tx, created.ID, in.ClaimingTaskID, turns, owners, res.Handoff); err != nil {
+		if res.SupersededTurns, err = attachHandoff(ctx, tx, created.ID, in.ClaimingTaskID, turns, res.Handoff); err != nil {
 			return Result{}, err
 		}
 	} else {
@@ -322,6 +333,9 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	}
 	if res.HandoffTask.ID.Valid {
 		s.Tasks.FinalizeChatIterationHandoff(ctx, res.HandoffTask)
+	}
+	for _, task := range res.SupersededTurns {
+		s.Tasks.FinalizeSupersededChatIterationHandoff(ctx, task)
 	}
 	if res.Old, err = s.Queries.GetChatSession(ctx, old.ID); err != nil {
 		return Result{}, fmt.Errorf("reload archived chat: %w", err)

@@ -85,3 +85,16 @@ func TestBuildHandoffKeepsLongCardsFindable(t *testing.T) {
 		t.Errorf("items past the first %d must point to the issue instead of carrying a card", maxOpenItemCards)
 	}
 }
+
+// A later iteration reads the open items back from a handoff still waiting to
+// be answered, headings and all (M-498).
+func TestHandoffOwnerAsksRoundTrip(t *testing.T) {
+	asks := "## 需要你处理\n1. 是否批准清理：A 现在；B 下周。推荐 A。批准不包括删除备份。\n### 背景\n<<<不是结束标记>>>"
+	got := handoffOwnerAsks(BuildHandoff(Material{OldTitle: "Mika", Trigger: TriggerManual, SuperAgent: true, OwnerAsks: asks}))
+	if got != asks {
+		t.Fatalf("handoffOwnerAsks = %q, want %q", got, asks)
+	}
+	if got := handoffOwnerAsks(BuildHandoff(Material{OldTitle: "Mika", Trigger: TriggerManual})); got != "" {
+		t.Fatalf("a handoff without open items read back %q", got)
+	}
+}

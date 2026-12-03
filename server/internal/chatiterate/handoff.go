@@ -4,6 +4,7 @@ package chatiterate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -78,8 +80,9 @@ func BuildHandoff(m Material) string {
 	if strings.TrimSpace(m.OwnerAsks) == "" {
 		b.WriteString("（旧对话里没有找到）\n")
 	} else {
+		b.WriteString(ownerAsksBegin + "\n")
 		b.WriteString(m.OwnerAsks)
-		b.WriteString("\n")
+		b.WriteString("\n" + ownerAsksEnd + "\n")
 	}
 
 	if m.SuperAgent {
@@ -115,6 +118,51 @@ func truncateCard(content, key string) string {
 		return content
 	}
 	return truncateBytes(content, maxCardBytes) + fmt.Sprintf("\n（完整内容用 `multica issue comment list %s` 读取）", key)
+}
+
+// The old chat's open items sit between these lines in a handoff, so a later
+// iteration can carry them on while the handoff is still waiting to be
+// answered (handoffOwnerAsks).
+const (
+	ownerAsksBegin = "<<<原文开始>>>"
+	ownerAsksEnd   = "<<<原文结束>>>"
+)
+
+// handoffOwnerAsks returns the open items a handoff carried, or "" when it
+// carried none.
+func handoffOwnerAsks(handoff string) string {
+	begin := strings.Index(handoff, ownerAsksBegin+"\n")
+	if begin < 0 {
+		return ""
+	}
+	rest := handoff[begin+len(ownerAsksBegin)+1:]
+	end := strings.Index(rest, "\n"+ownerAsksEnd+"\n")
+	if end < 0 {
+		return ""
+	}
+	return rest[:end]
+}
+
+// pendingOwnerAsks returns the open items of a handoff that moved along unanswered
+// with the turns owned by owners: the chat it came from has no reply of the
+// agent yet that could restate them, so they would otherwise be lost.
+func pendingOwnerAsks(ctx context.Context, q Querier, owners []pgtype.UUID) (string, error) {
+	if len(owners) == 0 {
+		return "", nil
+	}
+	var content string
+	err := q.QueryRow(ctx, `
+		SELECT content FROM chat_message
+		WHERE role = 'user' AND message_kind = $1 AND task_id = ANY($2::uuid[])
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1`, KindHandoff, owners).Scan(&content)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("load waiting chat handoff: %w", err)
+	}
+	return handoffOwnerAsks(content), nil
 }
 
 // OwnerAsksSection returns the last "需要你处理" section of a reply, from its
@@ -205,44 +253,81 @@ func loadOpenItemCards(ctx context.Context, q Querier, items []OpenItem) error {
 
 // attachHandoff writes the handoff into the input of the moved turn that
 // answers first, in the iteration's transaction, while the moved turns are
-// still locked, so no claim can read their input before it is there: the turn
-// being claimed, else one that already carries a handoff from an earlier
-// iteration, else the one the claim order picks (priority, then age). Handoffs
-// that moved along from an earlier iteration are brought up to date rather
-// than repeated. It returns that turn's input owner, or an invalid id when no
-// turn moved.
-func attachHandoff(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID, turns, owners []pgtype.UUID, content string) (pgtype.UUID, error) {
+// still locked, so no claim can read their input before it is there. That is
+// the turn being claimed, else the one the claim picks first (ClaimAgentTask:
+// priority, then age). A handoff another moved turn carries from an earlier
+// iteration leaves it: the row is dropped, and a turn whose only input was that
+// handoff is cancelled, as the first turn now asks for the same reply; so
+// exactly one turn asks for the owner's reply. It returns the
+// turns it cancelled, for the caller to announce after the commit.
+func attachHandoff(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID, turns []pgtype.UUID, content string) ([]db.AgentTaskQueue, error) {
 	if len(turns) == 0 {
-		return pgtype.UUID{}, nil
+		return nil, nil
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE chat_message SET content = $3
-		WHERE chat_session_id = $1 AND role = 'user' AND message_kind = $2 AND task_id = ANY($4::uuid[])`,
-		chatID, KindHandoff, content, owners); err != nil {
-		return pgtype.UUID{}, fmt.Errorf("update moved chat handoff: %w", err)
-	}
-	var owner pgtype.UUID
-	var carries bool
+	var first pgtype.UUID
 	if err := tx.QueryRow(ctx, `
-		SELECT o.owner, EXISTS (SELECT 1 FROM chat_message m WHERE m.task_id = o.owner AND m.role = 'user' AND m.message_kind = $3)
-		FROM (
-		    SELECT COALESCE(chat_input_task_id, id) AS owner, id, priority, created_at FROM agent_task_queue
-		    WHERE id = ANY($1::uuid[])
-		) o
-		ORDER BY (o.id = $2) DESC NULLS LAST,
-		         EXISTS (SELECT 1 FROM chat_message m WHERE m.task_id = o.owner AND m.role = 'user' AND m.message_kind = $3) DESC,
-		         o.priority DESC, o.created_at, o.id
-		LIMIT 1`, turns, claiming, KindHandoff).Scan(&owner, &carries); err != nil {
-		return pgtype.UUID{}, fmt.Errorf("pick the first moved turn: %w", err)
+		SELECT COALESCE(chat_input_task_id, id) FROM agent_task_queue
+		WHERE id = ANY($1::uuid[])
+		ORDER BY (id = $2) DESC NULLS LAST, priority DESC, created_at, id
+		LIMIT 1`, turns, claiming).Scan(&first); err != nil {
+		return nil, fmt.Errorf("pick the first moved turn: %w", err)
 	}
-	if carries {
-		return owner, nil
+	// The other moved turns that carry a handoff, and whether it is all they
+	// carry.
+	rows, err := tx.Query(ctx, `
+		SELECT t.id, COALESCE(t.chat_input_task_id, t.id),
+		       NOT EXISTS (
+		           SELECT 1 FROM chat_message o
+		           WHERE o.task_id = COALESCE(t.chat_input_task_id, t.id) AND o.role = 'user' AND o.message_kind <> $2)
+		FROM agent_task_queue t
+		WHERE t.id = ANY($1::uuid[]) AND COALESCE(t.chat_input_task_id, t.id) <> $3
+		  AND EXISTS (
+		      SELECT 1 FROM chat_message m
+		      WHERE m.task_id = COALESCE(t.chat_input_task_id, t.id) AND m.role = 'user' AND m.message_kind = $2)`,
+		turns, KindHandoff, first)
+	if err != nil {
+		return nil, fmt.Errorf("find moved chat handoffs: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at)
-		VALUES ($1, $2, 'user', $3, $4, $5, clock_timestamp())`,
-		dbid.NewV7(), chatID, content, owner, KindHandoff); err != nil {
-		return pgtype.UUID{}, fmt.Errorf("write chat handoff: %w", err)
+	type carrier struct {
+		id, owner pgtype.UUID
+		only      bool
 	}
-	return owner, nil
+	carriers, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (carrier, error) {
+		var c carrier
+		err := r.Scan(&c.id, &c.owner, &c.only)
+		return c, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("find moved chat handoffs: %w", err)
+	}
+	q := db.New(tx)
+	var cancelled []db.AgentTaskQueue
+	for _, c := range carriers {
+		if c.only {
+			task, err := q.CancelAgentTask(ctx, c.id)
+			if err != nil {
+				return nil, fmt.Errorf("cancel superseded handoff turn: %w", err)
+			}
+			cancelled = append(cancelled, task)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM chat_message WHERE task_id = $1 AND role = 'user' AND message_kind = $2`, c.owner, KindHandoff); err != nil {
+			return nil, fmt.Errorf("drop superseded chat handoff: %w", err)
+		}
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE chat_message SET content = $3
+		WHERE chat_session_id = $1 AND task_id = $2 AND role = 'user' AND message_kind = $4`,
+		chatID, first, content, KindHandoff)
+	if err != nil {
+		return nil, fmt.Errorf("update chat handoff: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at)
+			VALUES ($1, $2, 'user', $3, $4, $5, clock_timestamp())`,
+			dbid.NewV7(), chatID, content, first, KindHandoff); err != nil {
+			return nil, fmt.Errorf("write chat handoff: %w", err)
+		}
+	}
+	return cancelled, nil
 }

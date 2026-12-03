@@ -115,3 +115,13 @@ func (s *TaskService) FinalizeChatIterationHandoff(ctx context.Context, task db.
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
 	s.NotifyTaskEnqueued(ctx, task)
 }
+
+// FinalizeSupersededChatIterationHandoff announces a waiting handoff turn the
+// iteration cancelled because another turn now carries the handoff. It never
+// ran, so there is no agent status or runtime to settle.
+func (s *TaskService) FinalizeSupersededChatIterationHandoff(ctx context.Context, task db.AgentTaskQueue) {
+	slog.Info("chat handoff turn superseded",
+		"task_id", util.UUIDToString(task.ID),
+		"chat_session_id", util.UUIDToString(task.ChatSessionID))
+	s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
+}
