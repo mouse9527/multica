@@ -602,3 +602,63 @@ func TestAtClaimInAnIteratedChat(t *testing.T) {
 		t.Fatalf("chat archived by hand: %+v %v; want unchanged", d.Outcome, err)
 	}
 }
+
+// The owner learns about the new chat from the chat list: it opens with its
+// carryover unread, and it stays pinned when the old chat was pinned.
+func TestIterateOpensTheNewChatUnreadAndPinned(t *testing.T) {
+	e := newEnv(t)
+	old := e.chat(testutil.Cols{"pinned_at": testutil.Raw("now()")})
+	e.message(old, "user", "question")
+	e.message(old, "assistant", "answer")
+	e.fx.Exec(t, `UPDATE chat_session SET last_read_at = clock_timestamp() WHERE id = $1`, old)
+	queued := e.queuedTurn(old, "sent while it moved", "queued")
+
+	res, err := e.iterate(old)
+	if err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	newID := util.UUIDToString(res.New.ID)
+	if e.taskChat(queued) != newID {
+		t.Fatalf("queued turn chat = %s, want the new chat", e.taskChat(queued))
+	}
+	rows, err := e.svc.Queries.ListAllChatSessionsByCreator(e.ctx, db.ListAllChatSessionsByCreatorParams{
+		WorkspaceID: util.MustParseUUID(e.ws), CreatorID: util.MustParseUUID(e.user),
+	})
+	if err != nil {
+		t.Fatalf("list chats: %v", err)
+	}
+	found := false
+	for _, row := range rows {
+		if util.UUIDToString(row.ID) != newID {
+			continue
+		}
+		found = true
+		// The carryover is the one unread assistant message; the moved input
+		// is the owner's own.
+		if row.UnreadCount != 1 {
+			t.Errorf("new chat unread = %d, want 1 (the carryover)", row.UnreadCount)
+		}
+		if !row.PinnedAt.Valid {
+			t.Error("new chat is not pinned, but the old chat was")
+		}
+	}
+	if !found {
+		t.Fatalf("new chat %s is not in its owner's chat list", newID)
+	}
+	for _, want := range []string{"「Mika」", "手动迭代", "还没处理的 1 轮已一起移过来"} {
+		if !strings.Contains(res.Alert, want) {
+			t.Errorf("alert %q is missing %q", res.Alert, want)
+		}
+	}
+
+	// An unpinned chat continues unpinned.
+	plain := e.chat()
+	e.message(plain, "user", "hello")
+	again, err := e.iterate(plain)
+	if err != nil {
+		t.Fatalf("iterate unpinned: %v", err)
+	}
+	if again.New.PinnedAt.Valid {
+		t.Error("an unpinned chat's continuation is pinned")
+	}
+}

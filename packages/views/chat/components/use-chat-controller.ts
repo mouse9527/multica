@@ -52,6 +52,8 @@ import type {
 } from "@multica/core/types";
 import { useT } from "../../i18n";
 import { useAppForeground } from "../../common/use-app-foreground";
+// Modified for the mouse9527/multica fork (M-473): a send refused because the chat moved on.
+import { useChatArchivedSendFailure } from "../../chat-iterate/chat-iterated-banner";
 
 const uiLogger = createLogger("chat.ui");
 const apiLogger = createLogger("chat.api");
@@ -324,6 +326,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
   }, [wsId, projectsLoaded, projects, selectedProjectId, setSelectedProjectId]);
 
   const qc = useQueryClient();
+  const handleArchivedSend = useChatArchivedSendFailure(wsId); // mouse9527/multica fork (M-473)
   const createSession = useCreateChatSession();
   const markRead = useMarkChatSessionRead();
   const setSessionProject = useSetChatSessionProject();
@@ -575,6 +578,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
           : await api.sendChatMessage(sessionId, finalContent, attachmentIds);
       } catch (err) {
         apiLogger.error("sendChatMessage.error", { sessionId, err });
+        if (handleArchivedSend(err)) return false; // mouse9527/multica fork (M-473)
         // Invoke permission can be revoked mid-session; the send is refused with
         // a structured 403 before anything persists (MUL-4525). Surface the
         // specific cause so the user knows it is a permission change, not a
@@ -681,6 +685,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       qc,
       setActiveSession,
       t,
+      handleArchivedSend,
     ],
   );
 

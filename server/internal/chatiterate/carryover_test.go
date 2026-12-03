@@ -401,3 +401,40 @@ func TestCarryoverSizeBeforeAndAfterOlderBatchFold(t *testing.T) {
 // wantCarryoverSizes is (before chars, before bytes, after chars, after bytes)
 // for sizeSample: four of the seven batches fold.
 var wantCarryoverSizes = [4]int{11276, 12084, 5368, 6144}
+
+func TestBuildAlertSaysWhereTheChatCameFromAndWhy(t *testing.T) {
+	m := Material{OldTitle: "Mika（续 6）", Trigger: TriggerThreshold, EstimatedTokens: 312000, Threshold: 300000}
+	got := BuildAlert(m)
+	for _, want := range []string{"「Mika（续 6）」", "上下文约 312000 token，超过阈值 300000", "原对话已归档"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("alert %q is missing %q", got, want)
+		}
+	}
+	if strings.Contains(got, "轮已一起移过来") {
+		t.Errorf("alert %q names moved turns, but none moved", got)
+	}
+	if strings.HasPrefix(got, CarryoverLabel) {
+		t.Errorf("alert %q repeats the carryover's label, which is written for the agent", got)
+	}
+
+	m.Turns = 2
+	if got := BuildAlert(m); !strings.Contains(got, "还没处理的 2 轮已一起移过来，会在这里回复") {
+		t.Errorf("alert %q does not say the moved turns are answered here", got)
+	}
+}
+
+// The web reads the new chat's id from the notice line (packages/core/chat-iterate,
+// parseChatIterationNotice), so the line must stay as it is.
+func TestBuildNoticeNamesTheNewChatOnItsOwnLine(t *testing.T) {
+	const id = "11111111-2222-7333-8444-555555555555"
+	notice := BuildNotice("Mika（续 7）", id, Material{Trigger: TriggerManual})
+	if !strings.HasPrefix(notice, NoticeLabel+"\n") {
+		t.Fatalf("notice %q does not open with its label", notice)
+	}
+	if !strings.Contains(notice, "\n"+NoticeNewChatLine+id+"\n") || NoticeNewChatLine != "- 新 chat：" {
+		t.Fatalf("notice %q does not carry the new chat's id on a %q line", notice, NoticeNewChatLine)
+	}
+	if !strings.Contains(notice, "新 chat「Mika（续 7）」") {
+		t.Fatalf("notice %q does not name the new chat's title", notice)
+	}
+}

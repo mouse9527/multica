@@ -138,7 +138,12 @@
     "confirm": "继续",
     "cancel": "取消",
     "done": "已在\"{{title}}\"中继续",
-    "failed": "无法在新对话中继续：{{error}}"
+    "failed": "无法在新对话中继续：{{error}}",
+    "moved_banner": "对话已移到\"{{title}}\"继续",
+    "moved_banner_untitled": "对话已移到新对话继续",
+    "open_new": "打开新对话",
+    "send_archived": "没有发送：这个对话已归档，消息保留为草稿。",
+    "alert_title": "对话已移到\"{{title}}\"继续"
   },
   "iterate_settings": {
     "title": "对话结转阈值",

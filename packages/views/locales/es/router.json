@@ -138,7 +138,12 @@
     "confirm": "Continuar",
     "cancel": "Cancelar",
     "done": "Continuado en {{title}}",
-    "failed": "No se pudo continuar en un chat nuevo: {{error}}"
+    "failed": "No se pudo continuar en un chat nuevo: {{error}}",
+    "moved_banner": "Este chat continúa en {{title}}",
+    "moved_banner_untitled": "Este chat continúa en un chat nuevo",
+    "open_new": "Abrir chat nuevo",
+    "send_archived": "No se envió: este chat se archivó. Tu mensaje se guarda como borrador.",
+    "alert_title": "El chat continúa en {{title}}"
   },
   "iterate_settings": {
     "title": "Umbrales para continuar chats",

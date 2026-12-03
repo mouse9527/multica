@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/multica-ai/multica/server/internal/chatiterate" // mouse9527/multica fork (M-473)
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/realtime"
@@ -129,6 +130,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 		protocol.EventInvitationCreated:  true,
 		protocol.EventInvitationRevoked:  true,
 		protocol.EventIssueUnreadChanged: true,
+		chatiterate.AlertEvent:           true, // mouse9527/multica fork (M-473): registerChatIterationAlerts delivers it
 	}
 
 	// Helper: marshal event and send to a specific user.

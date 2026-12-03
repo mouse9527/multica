@@ -11,7 +11,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -172,7 +171,8 @@ func (h *Handler) forkChatIterationClaim(ctx context.Context, task *db.AgentTask
 
 // publishChatIteration tells the chat's owner, after the commit: the old chat
 // is archived, the new chat exists, both carry their new message, and the
-// new chat raises the same reply alert a finished turn does.
+// owner gets an alert for the new chat that names where it came from, in
+// every workspace they have open (chatiterate.AlertEvent).
 func (h *Handler) publishChatIteration(res chatiterate.Result, actorType, actorID string) {
 	workspaceID := uuidToString(res.New.WorkspaceID)
 	ownerID := uuidToString(res.New.CreatorID)
@@ -212,19 +212,18 @@ func (h *Handler) publishChatIteration(res chatiterate.Result, actorType, actorI
 			CreatedAt:     m.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
 		})
 	}
-	lines := strings.SplitN(res.Carryover.Content, "\n", 3)
-	body := ""
-	if len(lines) > 1 {
-		body = lines[1]
-	}
+	body := res.Alert
 	if runes := []rune(body); len(runes) > 200 {
 		body = string(runes[:200]) + "…"
 	}
-	publish(protocol.EventChatReplyNotification, newID, protocol.ChatReplyNotificationPayload{
-		WorkspaceID:   workspaceID,
-		ChatSessionID: newID,
-		MessageID:     uuidToString(res.Carryover.ID),
-		Title:         res.New.Title,
-		Body:          body,
+	publish(chatiterate.AlertEvent, newID, chatiterate.AlertPayload{
+		ChatReplyNotificationPayload: protocol.ChatReplyNotificationPayload{
+			WorkspaceID:   workspaceID,
+			ChatSessionID: newID,
+			MessageID:     uuidToString(res.Carryover.ID),
+			Title:         res.New.Title,
+			Body:          body,
+		},
+		IteratedFromChatSessionID: oldID,
 	})
 }

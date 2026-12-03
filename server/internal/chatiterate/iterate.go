@@ -82,6 +82,9 @@ type Result struct {
 	// Turns are the chat turns that moved to the new chat: the queued ones,
 	// and the claiming one when there is one.
 	Turns []pgtype.UUID
+	// Alert is the body of the owner's alert for the new chat: where it came
+	// from and why (see BuildAlert).
+	Alert string
 }
 
 // testHookBeforeCommit lets a test fail the transaction after every write.
@@ -94,7 +97,8 @@ var testHookBeforeCommit func() error
 //  3. the old chat is checked: active, not a channel chat, no turn running
 //     or claimed (other than ClaimingTaskID);
 //  4. the new chat is created with the same agent, creator, project and work
-//     directory, titled with a continuation number;
+//     directory, titled with a continuation number, pinned when the old one
+//     was, and unread from its carryover on;
 //  5. the old chat is archived and its provider session pointer cleared;
 //  6. a notice is left in the old chat and the carryover opens the new one;
 //  7. the turns still waiting in the old chat (queued, deferred, and the one
@@ -225,6 +229,15 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	}); err != nil {
 		return Result{}, fmt.Errorf("write carryover: %w", err)
 	}
+	// The new chat opens unread, and pinned when the old one was. Its read
+	// cursor and the carryover were both stamped with this transaction's
+	// now(), which would count the carryover as already read; moving the
+	// cursor just before it leaves the carryover as the one unread message.
+	if _, err := tx.Exec(ctx, `
+		UPDATE chat_session SET last_read_at = $2::timestamptz - interval '1 microsecond', pinned_at = $3
+		WHERE id = $1`, created.ID, res.Carryover.CreatedAt, old.PinnedAt); err != nil {
+		return Result{}, fmt.Errorf("mark new chat unread: %w", err)
+	}
 	if res.Notice, err = qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
 		ID:            dbid.NewV7(),
 		ChatSessionID: old.ID,
@@ -255,6 +268,7 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	if res.New, err = s.Queries.GetChatSession(ctx, created.ID); err != nil {
 		return Result{}, fmt.Errorf("reload new chat: %w", err)
 	}
+	res.Alert = BuildAlert(material)
 	return res, nil
 }
 

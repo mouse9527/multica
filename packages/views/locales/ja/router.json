@@ -138,7 +138,12 @@
     "confirm": "続ける",
     "cancel": "キャンセル",
     "done": "{{title}} で続けています",
-    "failed": "新しいチャットで続けられませんでした: {{error}}"
+    "failed": "新しいチャットで続けられませんでした: {{error}}",
+    "moved_banner": "このチャットは {{title}} で続いています",
+    "moved_banner_untitled": "このチャットは新しいチャットで続いています",
+    "open_new": "新しいチャットを開く",
+    "send_archived": "送信されませんでした。このチャットはアーカイブされています。メッセージは下書きとして残っています。",
+    "alert_title": "チャットは {{title}} で続いています"
   },
   "iterate_settings": {
     "title": "チャット引き継ぎのしきい値",

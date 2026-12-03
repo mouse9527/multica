@@ -261,14 +261,31 @@ func quietBatchReply(h HistoryMessage) bool {
 		agentrouter.OpensWithQuietMarker(h.Content)
 }
 
+// NoticeNewChatLine opens the notice's line that names the new chat's id. The
+// web reads the id from it to link the archived chat to the new one
+// (packages/core/chat-iterate), so its wording is part of that contract.
+const NoticeNewChatLine = "- 新 chat："
+
 // BuildNotice renders the message left in the old chat.
 func BuildNotice(newTitle, newChatID string, m Material) string {
-	notice := fmt.Sprintf("%s\n对话已移到新 chat「%s」继续（%s）。\n\n- 新 chat：%s\n- Super Agent 订阅和定时唤醒已随之迁移；这里保留为只读历史。\n",
-		NoticeLabel, newTitle, triggerText(m), newChatID)
+	notice := fmt.Sprintf("%s\n对话已移到新 chat「%s」继续（%s）。\n\n%s%s\n- Super Agent 订阅和定时唤醒已随之迁移；这里保留为只读历史。\n",
+		NoticeLabel, newTitle, triggerText(m), NoticeNewChatLine, newChatID)
 	if m.Turns > 0 {
 		notice += fmt.Sprintf("- 还在排队的 %d 轮连同它们的消息已移到新 chat。\n", m.Turns)
 	}
 	return notice
+}
+
+// BuildAlert renders the body of the alert the chat's owner gets for the new
+// chat, whose title is the alert's title: where the conversation came from,
+// why it moved, and the turns that will be answered there. The carryover is
+// written for the agent, so it is not reused here.
+func BuildAlert(m Material) string {
+	alert := fmt.Sprintf("对话已从「%s」移到这里继续（%s），原对话已归档。", displayTitle(m.OldTitle), triggerText(m))
+	if m.Turns > 0 {
+		alert += fmt.Sprintf("还没处理的 %d 轮已一起移过来，会在这里回复。", m.Turns)
+	}
+	return alert
 }
 
 func triggerText(m Material) string {
