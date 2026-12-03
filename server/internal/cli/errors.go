@@ -592,6 +592,10 @@ func userMessage(err error, lang Language) string {
 				return prefix[0] + serverMsg
 			}
 		}
+		// Modified by the mouse9527/multica fork: a 403 appends the server's reason (M-274).
+		if msg, ok := forbiddenWithServerReason(httpErr, lang); ok {
+			return msg
+		}
 		return messageFor(kind, lang)
 	}
 
