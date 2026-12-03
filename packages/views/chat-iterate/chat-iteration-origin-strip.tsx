@@ -5,8 +5,10 @@
 // back. This strip sits in the chat's status slot, above the composer, and
 // says where the chat came from as soon as the chat is opened. It stays until
 // the owner writes in the chat or closes it (for this page load). The chat
-// page and the floating window call useChatIterationOriginStrip, one line
-// each, and show it when no other status banner applies.
+// page and the floating window call useChatIterationOriginStrip and put it
+// above whatever status banner they show (withChatIterationOrigin): an agent
+// that is offline is exactly when the owner most needs to know where the
+// conversation went.
 
 import { useEffect, useReducer, useRef, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -76,6 +78,18 @@ export function useChatIterationOriginStrip(
     rerender();
   };
   return <ChatIterationOriginStrip origin={origin} onClose={close} />;
+}
+
+/** The status slot's content: the origin strip above the chat's own status banner, either alone, or null. */
+export function withChatIterationOrigin(strip: ReactNode, banner: ReactNode): ReactNode {
+  if (strip == null) return banner;
+  if (banner == null) return strip;
+  return (
+    <>
+      {strip}
+      {banner}
+    </>
+  );
 }
 
 function ChatIterationOriginStrip({ origin, onClose }: { origin: ChatSessionOrigin; onClose: () => void }) {

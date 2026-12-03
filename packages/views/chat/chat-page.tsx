@@ -49,7 +49,7 @@ import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
 // Modified for the mouse9527/multica fork (M-473): the "continued in a new chat" banner.
 import { chatIteratedBanner } from "../chat-iterate/chat-iterated-banner";
-import { useChatIterationOriginStrip } from "../chat-iterate/chat-iteration-origin-strip"; // mouse9527/multica fork (M-492)
+import { useChatIterationOriginStrip, withChatIterationOrigin } from "../chat-iterate/chat-iteration-origin-strip"; // mouse9527/multica fork (M-492)
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -365,7 +365,7 @@ export function ChatPage() {
   const queuedTasks = c.pendingTask?.queued_tasks ?? [];
   const iteratedBanner = chatIteratedBanner(c.currentSession, c.messages); // mouse9527/multica fork (M-473)
   const originStrip = useChatIterationOriginStrip(c.currentSession, c.messages); // mouse9527/multica fork (M-492)
-  const statusBanner = iteratedBanner ? iteratedBanner : c.isAgentAccessRevoked ? (
+  const statusBanner = withChatIterationOrigin(originStrip, iteratedBanner ? iteratedBanner : c.isAgentAccessRevoked ? (
     <AgentAccessRevokedBanner agentName={c.activeAgent?.name} />
   ) : c.noAgent ? (
     <NoAgentBanner />
@@ -378,7 +378,7 @@ export function ChatPage() {
     />
   ) : c.availability === "offline" || c.availability === "unstable" ? (
     <OfflineBanner agentName={c.activeAgent?.name} availability={c.availability} />
-  ) : originStrip;
+  ) : null); // mouse9527/multica fork (M-492): withChatIterationOrigin
   const hasActiveWakeup =
     !!c.activeSessionId && wakeups.some((w) => w.status === "active");
   const emptyEnterClass =

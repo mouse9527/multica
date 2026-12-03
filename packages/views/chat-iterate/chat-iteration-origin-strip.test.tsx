@@ -7,7 +7,11 @@ import { chatIterationOriginKeys, type ChatSessionOrigin } from "@multica/core/c
 import { I18nProvider } from "@multica/core/i18n/react";
 import { getTestResources } from "../test/i18n";
 import en from "../locales/en/router.json";
-import { resetChatIterationOriginStripsForTest, useChatIterationOriginStrip } from "./chat-iteration-origin-strip";
+import {
+  resetChatIterationOriginStripsForTest,
+  useChatIterationOriginStrip,
+  withChatIterationOrigin,
+} from "./chat-iteration-origin-strip";
 import { claimChatIterationFollow, resetChatIterationFollowsForTest } from "./follow-iterated-chat";
 
 const state = vi.hoisted(() => ({ flag: true, setActiveSession: vi.fn() }));
@@ -113,5 +117,20 @@ describe("the strip above a continued chat's composer", () => {
     expect(invalidate).not.toHaveBeenCalled();
     view.rerender(wrap(<Strip messages={[...moved, { role: "user", message_kind: "router_batch" }, { role: "user" }]} />));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: chatIterationOriginKeys.session(WS, NEW) });
+  });
+});
+
+describe("the status slot of a continued chat", () => {
+  it("shows the strip above the chat's own banner, so an offline agent does not hide it", () => {
+    render(<>{withChatIterationOrigin(<p>strip</p>, <p>agent offline</p>)}</>);
+    expect(screen.getAllByText(/strip|agent offline/).map((n) => n.textContent)).toEqual(["strip", "agent offline"]);
+  });
+
+  it("shows either alone, and nothing when there is neither", () => {
+    expect(withChatIterationOrigin(null, null)).toBeNull();
+    render(<>{withChatIterationOrigin(<p>strip</p>, null)}</>);
+    expect(screen.getByText("strip")).toBeTruthy();
+    const banner = <p>agent offline</p>;
+    expect(withChatIterationOrigin(null, banner)).toBe(banner);
   });
 });
