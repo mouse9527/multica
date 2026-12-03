@@ -1,4 +1,6 @@
-import { QueryClient } from "@tanstack/react-query";
+// Modified by the mouse9527/multica fork: server-side gcTime fix cherry-picked
+// from upstream multica-ai/multica#10437 (issue #8113) ahead of its merge.
+import { isServer, QueryClient } from "@tanstack/react-query";
 import { inboxQueryRetry, inboxQueryRetryDelay } from "./inbox/retry";
 import { setWorkspaceSlugLookup } from "./paths/workspace-slugs";
 import { workspaceKeys } from "./workspace/queries";
@@ -9,7 +11,11 @@ export function createQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         staleTime: Infinity,
-        gcTime: 10 * 60 * 1000, // 10 minutes
+        // A server render builds one client per request. Any finite gcTime
+        // starts a timer inside the request's async context that keeps the
+        // whole render in memory until it fires, so the server keeps
+        // TanStack's own default of no GC timer.
+        gcTime: isServer ? Infinity : 10 * 60 * 1000,
         refetchOnWindowFocus: false,
         refetchOnReconnect: true,
         retry: 1,
