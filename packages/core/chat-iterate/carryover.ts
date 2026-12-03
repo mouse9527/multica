@@ -34,16 +34,25 @@ export interface ChatIterationOrigin {
 interface CarryoverLike {
   content: string;
   message_kind?: string | null;
+  role?: string;
+  task_id?: string | null;
+}
+
+/**
+ * Whether a message is a system row the server wrote with this kind and
+ * label. A message's kind decides; only a row without one, which a client may
+ * hold until its next refetch, is recognised by its label, and then only as
+ * an assistant row with no task, which every iteration row is and nothing a
+ * person or an agent's turn writes is.
+ */
+export function isChatIterationRow(message: CarryoverLike, kind: string, label: string): boolean {
+  if (message.message_kind) return message.message_kind === kind;
+  return message.role === "assistant" && !message.task_id && (message.content ?? "").startsWith(label);
 }
 
 /** Whether a message is the carryover that opens an iterated chat. */
 export function isChatIterationCarryover(message: CarryoverLike): boolean {
-  return (
-    message.message_kind === CHAT_ITERATION_CARRYOVER_KIND ||
-    // A carryover that just arrived over the realtime channel has no kind
-    // until the message list is refetched; its label identifies it meanwhile.
-    (message.content ?? "").startsWith(CHAT_ITERATION_CARRYOVER_LABEL)
-  );
+  return isChatIterationRow(message, CHAT_ITERATION_CARRYOVER_KIND, CHAT_ITERATION_CARRYOVER_LABEL);
 }
 
 /** Where a new chat came from, read from its carryover, or null when the text is not one. */
@@ -66,11 +75,16 @@ export function parseChatIterationCarryover(message: CarryoverLike): ChatIterati
 }
 
 /**
- * The old chat's title from a chat list preview of a carryover (the server's
- * one-line preview of the message: label, then the second line), or null when
- * the preview is not a carryover's. "" when the title did not fit the preview.
+ * The old chat's title from a chat list entry's last message when that message
+ * is a carryover (the server's one-line preview of it: label, then the second
+ * line), or null when it is not one. "" when the title did not fit the
+ * preview. The list's schema knows no fork kinds, so a carryover's kind reads
+ * as absent there, while an ordinary reply's reads "message"; a carryover is
+ * an assistant row.
  */
-export function chatIterationPreviewTitle(preview: string): string | null {
+export function chatIterationPreviewTitle(last: { content: string; role?: string; message_kind?: string | null }): string | null {
+  if (last.role !== "assistant" || last.message_kind) return null;
+  const preview = last.content ?? "";
   if (!preview.startsWith(CHAT_ITERATION_CARRYOVER_LABEL)) return null;
   const rest = preview.slice(CHAT_ITERATION_CARRYOVER_LABEL.length).trimStart();
   const open = "从「";

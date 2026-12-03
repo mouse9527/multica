@@ -358,7 +358,7 @@ export function ChatThreadList({
     // The second line: typing/waiting → failed → preview.
     let previewNode: React.ReactNode;
     // mouse9527/multica fork (M-492): an iterated chat's carryover says where the chat came from.
-    const iterationPreview = last ? chatIterationListPreview(last.content, unread > 0) : null;
+    const iterationPreview = last ? chatIterationListPreview(last, unread > 0) : null;
     if (isRunning && agentOffline) {
       // Task is queued but the agent is offline — it will run once the agent
       // is back. Show a static "waiting", not an animated "typing".

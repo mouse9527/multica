@@ -28,8 +28,13 @@ describe("parseChatIterationNotice", () => {
     });
   });
 
-  it("recognises a notice by its label before its kind is known", () => {
-    expect(parseChatIterationNotice({ content: notice() })?.sessionId).toBe(NEW_ID);
+  it("recognises a notice without a kind only as an assistant row with no task", () => {
+    expect(parseChatIterationNotice({ content: notice(), role: "assistant", task_id: null })?.sessionId).toBe(NEW_ID);
+    // A person or an agent quoting a notice (M-492).
+    expect(parseChatIterationNotice({ content: notice(), role: "user" })).toBeNull();
+    expect(parseChatIterationNotice({ content: notice(), role: "user", message_kind: "message" })).toBeNull();
+    expect(parseChatIterationNotice({ content: notice(), role: "assistant", task_id: "task-1" })).toBeNull();
+    expect(parseChatIterationNotice({ content: notice(), role: "assistant", message_kind: "message" })).toBeNull();
   });
 
   it("ignores other messages, even ones that quote a notice line", () => {

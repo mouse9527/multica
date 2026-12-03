@@ -5,12 +5,13 @@
 // the chat came from instead of the carryover's label.
 
 import { chatIterationPreviewTitle } from "@multica/core/chat-iterate";
+import type { ChatLastMessage } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 
 /** The list preview for a chat whose last message is a carryover, or null. */
-export function chatIterationListPreview(content: string, unread: boolean) {
-  const title = chatIterationPreviewTitle(content);
+export function chatIterationListPreview(last: Pick<ChatLastMessage, "content" | "role" | "message_kind">, unread: boolean) {
+  const title = chatIterationPreviewTitle(last);
   if (title === null) return null;
   return <ChatIterationListPreview title={title} unread={unread} />;
 }

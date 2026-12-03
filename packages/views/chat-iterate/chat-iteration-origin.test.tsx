@@ -87,10 +87,14 @@ describe("the notice at the top of a continued chat", () => {
 });
 
 describe("the chat list preview of a continued chat", () => {
-  const preview = `${CHAT_ITERATION_CARRYOVER_LABEL} 从「Mika（续 6）」迭代而来（手动迭代）。旧对话已归档为只读历史`;
+  // The list schema knows no fork kinds, so a carryover's kind reads as absent.
+  const preview = {
+    content: `${CHAT_ITERATION_CARRYOVER_LABEL} 从「Mika（续 6）」迭代而来（手动迭代）。旧对话已归档为只读历史`,
+    role: "assistant" as const,
+  };
 
-  function show(content: string) {
-    const node = chatIterationListPreview(content, true);
+  function show(last: { content: string; role: "user" | "assistant"; message_kind?: "message" }) {
+    const node = chatIterationListPreview(last, true);
     if (!node) return null;
     return render(
       <I18nProvider locale="en" resources={getTestResources()}>
@@ -102,15 +106,17 @@ describe("the chat list preview of a continued chat", () => {
   it("names the chat it came from instead of the carryover's label", () => {
     show(preview);
     expect(screen.getByText(en.iterate.origin_title.replace("{{title}}", "Mika（续 6）"))).toBeTruthy();
-    expect(screen.queryByText(preview)).toBeNull();
+    expect(screen.queryByText(preview.content)).toBeNull();
   });
 
   it("falls back to a generic line when the title did not fit", () => {
-    show(`${CHAT_ITERATION_CARRYOVER_LABEL} 从「a very long ti`);
+    show({ content: `${CHAT_ITERATION_CARRYOVER_LABEL} 从「a very long ti`, role: "assistant" });
     expect(screen.getByText(en.iterate.origin_title_untitled)).toBeTruthy();
   });
 
-  it("leaves other previews to the list", () => {
-    expect(chatIterationListPreview("plain reply", false)).toBeNull();
+  it("leaves other previews to the list, including a message that quotes a carryover", () => {
+    expect(chatIterationListPreview({ content: "plain reply", role: "assistant", message_kind: "message" }, false)).toBeNull();
+    expect(chatIterationListPreview({ ...preview, role: "user", message_kind: "message" }, false)).toBeNull();
+    expect(chatIterationListPreview({ ...preview, message_kind: "message" }, false)).toBeNull();
   });
 });

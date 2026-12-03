@@ -6,6 +6,7 @@
 // chat to its continuation, so the web reads it from there.
 
 import { ApiError } from "../api";
+import { isChatIterationRow } from "./carryover";
 
 /** Message kind of the notice an iteration leaves in the archived chat. */
 export const CHAT_ITERATION_NOTICE_KIND = "chat_iteration_notice";
@@ -27,14 +28,17 @@ export interface ChatIterationTarget {
 interface NoticeLike {
   content: string;
   message_kind?: string | null;
+  role?: string;
+  task_id?: string | null;
 }
 
 /** The chat a notice points to, or null when the text is not a notice. */
 export function parseChatIterationNotice(message: NoticeLike): ChatIterationTarget | null {
   const content = message.content ?? "";
-  // A notice that just arrived over the realtime channel has no kind until
-  // the message list is refetched; its label identifies it meanwhile.
-  if (message.message_kind !== CHAT_ITERATION_NOTICE_KIND && !content.startsWith(CHAT_ITERATION_NOTICE_LABEL)) {
+  // The kind decides; a row without one is recognised by its label only as
+  // an assistant row with no task (isChatIterationRow), so a person quoting a
+  // notice does not turn their message into one (M-492).
+  if (!isChatIterationRow(message, CHAT_ITERATION_NOTICE_KIND, CHAT_ITERATION_NOTICE_LABEL)) {
     return null;
   }
   const id = NEW_CHAT_LINE.exec(content)?.[1];

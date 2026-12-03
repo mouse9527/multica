@@ -31,7 +31,7 @@ import { chatIterationToastId, claimChatIterationFollow, openChatContinuation } 
  */
 export function chatIteratedBanner(
   session: Pick<ChatSession, "id" | "status"> | null | undefined,
-  messages: readonly { content: string; message_kind?: string | null }[],
+  messages: readonly { content: string; message_kind?: string | null; role?: string; task_id?: string | null }[],
 ): ReactNode {
   if (!session || session.status !== "archived") return null;
   const target = findChatIterationTarget(messages);
