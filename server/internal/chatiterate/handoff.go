@@ -19,9 +19,10 @@ import (
 // The owner learns that a chat moved from the agent itself: the first turn of
 // the new chat ends with a reply written for the owner, which raises the
 // chat's ordinary reply alert. That turn is a turn that moved along with the
-// iteration when there is one; otherwise the caller queues one (see
-// Result.HandoffAttached). Either way the turn's input carries the handoff, a
-// hidden user-role row of kind KindHandoff. Because a turn whose input holds
+// iteration when there is one; otherwise the iteration queues one in its own
+// transaction (Result.HandoffTask), so a committed iteration always has the
+// turn that answers the owner. Either way the turn's input carries the
+// handoff, a hidden user-role row of kind KindHandoff. Because a turn whose input holds
 // anything besides a Router batch is not a batch turn, the Super Agent's quiet
 // rule (agentrouter.ChatReplyAlert) never silences this reply, even if it
 // opens with the quiet marker.
@@ -38,14 +39,16 @@ const HandoffLabel = "[结转后的第一轮 · 系统生成 · 非 Owner 发言
 // with (agentrouter's reply format): what the owner can do or decide now.
 const OwnerAsksHeading = "需要你处理"
 
-// Budgets for the handoff, in bytes of UTF-8. A decision card is carried whole
-// up to maxCardBytes; the agent is told to read a longer one, or one beyond
-// maxOpenItemCards, from the issue.
+// Budgets for the handoff, in bytes of UTF-8. The old chat's last
+// "需要你处理" section is carried whole: an item only that section names (an
+// approval asked for in the chat, with no issue behind it) cannot be read back
+// from anywhere else. A decision card is carried whole up to maxCardBytes; the
+// agent is told to read a longer one, or one beyond maxOpenItemCards, from the
+// issue.
 const (
-	maxOwnerAsksBytes = 12 * 1024
-	maxCardBytes      = 4000
-	maxOpenItemCards  = 10
-	ownerAsksScan     = 5
+	maxCardBytes     = 4000
+	maxOpenItemCards = 10
+	ownerAsksScan    = 5
 )
 
 // BuildHandoff renders the handoff for a continued chat from the material the
@@ -158,7 +161,7 @@ func loadOwnerAsks(ctx context.Context, q Querier, chatID pgtype.UUID) (string, 
 	}
 	for _, reply := range replies {
 		if section := OwnerAsksSection(reply); section != "" {
-			return truncateBytes(section, maxOwnerAsksBytes), nil
+			return section, nil
 		}
 	}
 	return "", nil
@@ -201,20 +204,39 @@ func loadOpenItemCards(ctx context.Context, q Querier, items []OpenItem) error {
 }
 
 // attachHandoff writes the handoff into the input of the moved turn that
-// answers first, in the iteration's transaction: the turn being claimed, or
-// else the one the claim order picks (priority, then age). It returns that
-// turn's input owner, or an invalid id when no turn moved.
-func attachHandoff(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID, turns []pgtype.UUID, content string) (pgtype.UUID, error) {
+// answers first, in the iteration's transaction, while the moved turns are
+// still locked, so no claim can read their input before it is there: the turn
+// being claimed, else one that already carries a handoff from an earlier
+// iteration, else the one the claim order picks (priority, then age). Handoffs
+// that moved along from an earlier iteration are brought up to date rather
+// than repeated. It returns that turn's input owner, or an invalid id when no
+// turn moved.
+func attachHandoff(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID, turns, owners []pgtype.UUID, content string) (pgtype.UUID, error) {
 	if len(turns) == 0 {
 		return pgtype.UUID{}, nil
 	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE chat_message SET content = $3
+		WHERE chat_session_id = $1 AND role = 'user' AND message_kind = $2 AND task_id = ANY($4::uuid[])`,
+		chatID, KindHandoff, content, owners); err != nil {
+		return pgtype.UUID{}, fmt.Errorf("update moved chat handoff: %w", err)
+	}
 	var owner pgtype.UUID
+	var carries bool
 	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(chat_input_task_id, id) FROM agent_task_queue
-		WHERE id = ANY($1::uuid[])
-		ORDER BY (id = $2) DESC, priority DESC, created_at, id
-		LIMIT 1`, turns, claiming).Scan(&owner); err != nil {
+		SELECT o.owner, EXISTS (SELECT 1 FROM chat_message m WHERE m.task_id = o.owner AND m.role = 'user' AND m.message_kind = $3)
+		FROM (
+		    SELECT COALESCE(chat_input_task_id, id) AS owner, id, priority, created_at FROM agent_task_queue
+		    WHERE id = ANY($1::uuid[])
+		) o
+		ORDER BY (o.id = $2) DESC NULLS LAST,
+		         EXISTS (SELECT 1 FROM chat_message m WHERE m.task_id = o.owner AND m.role = 'user' AND m.message_kind = $3) DESC,
+		         o.priority DESC, o.created_at, o.id
+		LIMIT 1`, turns, claiming, KindHandoff).Scan(&owner, &carries); err != nil {
 		return pgtype.UUID{}, fmt.Errorf("pick the first moved turn: %w", err)
+	}
+	if carries {
+		return owner, nil
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at)

@@ -3,10 +3,12 @@
 package chatiterate
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 )
@@ -48,8 +50,8 @@ func TestIterateHandsOffToTheFirstMovedTurn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("iterate: %v", err)
 	}
-	if !res.HandoffAttached || res.Handoff == "" {
-		t.Fatalf("handoff attached = %v, want it in the moved turn's input", res.HandoffAttached)
+	if res.HandoffTask.ID.Valid || res.Handoff == "" {
+		t.Fatalf("handoff task = %v, want the handoff in the moved turn's input instead", res.HandoffTask.ID.Valid)
 	}
 	newID := util.UUIDToString(res.New.ID)
 	owner, content := e.handoffOf(newID)
@@ -91,9 +93,9 @@ func (e *env) historyOf(t *testing.T, res Result) []HistoryMessage {
 	return m.History
 }
 
-// With no turn to carry it, the handoff is left for the caller to queue; it
-// carries the old chat's last open items in full, and each open issue with its
-// latest comment.
+// With no turn to carry it, the iteration queues a turn for the handoff; it
+// carries the old chat's last open items in full, however long, and each open
+// issue with its latest comment.
 func TestIterateHandoffCarriesTheOpenItemsInFull(t *testing.T) {
 	e := newEnv(t)
 	old := e.chat()
@@ -107,15 +109,20 @@ func TestIterateHandoffCarriesTheOpenItemsInFull(t *testing.T) {
 	// An earlier reply, then a long quiet reply whose section is past the
 	// 4000 characters the carryover keeps of a message.
 	e.message(old, "assistant", "早先的回复\n## 需要你处理\n1. stale item")
-	latest := "1. 是否合并 M-20：A 现在合并；B 等复审。推荐 A。批准不包括部署。"
+	// The section itself runs past 12 KiB; its last item exists only here.
+	latest := "1. 是否合并 M-20：A 现在合并；B 等复审。推荐 A。批准不包括部署。\n" + strings.Repeat("2. 背景说明。\n", 1200) +
+		"3. 是否批准在聊天里提的数据清理：A 现在清理；B 下周再清。推荐 A。批准不包括删除备份。"
 	e.message(old, "assistant", agentrouter.QuietReplyMarker+"\n"+strings.Repeat("过程说明。", 1500)+"\n\n## 需要你处理\n"+latest)
 
 	res, err := e.iterate(old)
 	if err != nil {
 		t.Fatalf("iterate: %v", err)
 	}
-	if res.HandoffAttached {
-		t.Fatal("no turn moved, so the handoff is left for the caller")
+	if len(latest) <= 12*1024 {
+		t.Fatalf("the sample section is %d bytes; it must be longer than 12 KiB", len(latest))
+	}
+	if !res.HandoffTask.ID.Valid || res.HandoffTask.Status != "queued" || res.HandoffTask.ChatSessionID != res.New.ID {
+		t.Fatalf("handoff task = %+v, want a queued turn in the new chat", res.HandoffTask)
 	}
 	for _, want := range []string{"## 需要你处理\n" + latest, card} {
 		if !strings.Contains(res.Handoff, want) {
@@ -127,7 +134,101 @@ func TestIterateHandoffCarriesTheOpenItemsInFull(t *testing.T) {
 			t.Errorf("handoff carries %q, which is superseded", gone)
 		}
 	}
-	if n := e.fx.Count(t, `SELECT count(*) FROM chat_message WHERE chat_session_id = $1 AND message_kind = $2`, util.UUIDToString(res.New.ID), KindHandoff); n != 0 {
-		t.Fatalf("the iteration wrote %d handoffs, but no turn moved to carry one", n)
+	inputs, err := e.svc.Queries.ListChatInputMessages(e.ctx, res.HandoffTask.ID)
+	if err != nil || len(inputs) != 1 || inputs[0].MessageKind != KindHandoff || inputs[0].Content != res.Handoff {
+		t.Fatalf("handoff turn input = %+v, %v; want the handoff alone", inputs, err)
+	}
+}
+
+// The iteration and the turn that answers the owner commit together: when the
+// turn cannot be queued, or the transaction fails after it was, nothing
+// changes and no turn is left behind (M-498).
+func TestIterateCommitsTheHandoffTurnWithTheIteration(t *testing.T) {
+	e := newEnv(t)
+	old := e.chat()
+	e.message(old, "user", "hello")
+	before := e.chatCount()
+	turns := func() int {
+		return e.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE agent_id = $1`, e.agent)
+	}
+
+	testHookBeforeCommit = func() error { return errors.New("injected failure") }
+	_, err := e.iterate(old)
+	testHookBeforeCommit = nil
+	if err == nil || e.status(old) != "active" || e.chatCount() != before || turns() != 0 {
+		t.Fatalf("failed iteration: err=%v status=%s chats=%d (was %d) turns=%d; want nothing changed", err, e.status(old), e.chatCount(), before, turns())
+	}
+
+	e.fx.Exec(t, `UPDATE agent SET runtime_id = NULL WHERE id = $1`, e.agent)
+	if _, err := e.iterate(old); !errors.Is(err, service.ErrChatTaskAgentNoRuntime) {
+		t.Fatalf("iterate with no runtime: %v, want ErrChatTaskAgentNoRuntime", err)
+	}
+	if e.status(old) != "active" || e.chatCount() != before || turns() != 0 {
+		t.Fatal("an iteration whose first turn cannot be queued must change nothing")
+	}
+
+	e.fx.Exec(t, `UPDATE agent SET runtime_id = $2 WHERE id = $1`, e.agent, e.runtime)
+	res, err := e.iterate(old)
+	if err != nil || !res.HandoffTask.ID.Valid || e.taskChat(util.UUIDToString(res.HandoffTask.ID)) != util.UUIDToString(res.New.ID) {
+		t.Fatalf("iterate: %v; handoff task %+v", err, res.HandoffTask)
+	}
+}
+
+// A moved turn is locked until the iteration commits, so a claim (which skips
+// locked rows) cannot read its input before the handoff is in it (M-498).
+func TestAMovedTurnCannotBeClaimedBeforeItsHandoff(t *testing.T) {
+	e := newEnv(t)
+	old := e.chat()
+	queued := e.queuedTurn(old, "are you there", "queued")
+	claimable := -1
+	testHookBeforeCommit = func() error {
+		var n int
+		err := pool.QueryRow(e.ctx, `SELECT count(*) FROM (
+			SELECT id FROM agent_task_queue WHERE id = $1 AND status = 'queued' FOR UPDATE SKIP LOCKED) x`, queued).Scan(&n)
+		claimable = n
+		return err
+	}
+	t.Cleanup(func() { testHookBeforeCommit = nil })
+	res, err := e.iterate(old)
+	if err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	if claimable != 0 {
+		t.Fatalf("a claim could lock the moved turn %d time(s) before the iteration committed", claimable)
+	}
+	inputs, err := e.svc.Queries.ListChatInputMessages(e.ctx, util.MustParseUUID(queued))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, in := range inputs {
+		kinds = append(kinds, in.MessageKind)
+	}
+	if len(inputs) != 2 || !strings.Contains(strings.Join(kinds, ","), KindHandoff) || res.HandoffTask.ID.Valid {
+		t.Fatalf("moved turn input kinds = %v (extra turn %v); want the owner's message and the handoff", kinds, res.HandoffTask.ID.Valid)
+	}
+}
+
+// A handoff turn still waiting when its chat is iterated again moves along and
+// is brought up to date; no second handoff is added (M-498).
+func TestIteratingAgainUpdatesAWaitingHandoff(t *testing.T) {
+	e := newEnv(t)
+	first, err := e.iterate(e.chat())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := e.iterate(util.UUIDToString(first.New.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.HandoffTask.ID.Valid {
+		t.Fatal("the waiting handoff turn moved along; no other turn should be queued")
+	}
+	owner, content := e.handoffOf(util.UUIDToString(second.New.ID))
+	if owner != util.UUIDToString(first.HandoffTask.ID) || content != second.Handoff || !strings.Contains(content, "「Mika（续 2）」") {
+		t.Fatalf("handoff after the second iteration: owner %s, content %q", owner, content)
+	}
+	if n := e.fx.Count(t, `SELECT count(*) FROM chat_message WHERE message_kind = $1 AND task_id = $2`, KindHandoff, owner); n != 1 {
+		t.Fatalf("%d handoffs on the turn, want 1", n)
 	}
 }

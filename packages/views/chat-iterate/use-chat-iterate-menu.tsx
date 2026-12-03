@@ -69,7 +69,8 @@ function ChatIterateDialog({
     iterate.mutateAsync(session.id).then(
       (result) => {
         onOpenChange(false);
-        setActiveSession(result.newSessionId);
+        // Otherwise the archived chat's banner and follow lead there.
+        if (result.listed) setActiveSession(result.newSessionId);
         // The window may already have followed the archived chat here and
         // said so; one iteration shows one toast.
         toast.success(t(($) => $.iterate.done, { title: result.newTitle }), {

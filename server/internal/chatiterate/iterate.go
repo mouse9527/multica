@@ -24,6 +24,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -54,6 +55,9 @@ type Service struct {
 	Tx         TxStarter
 	Queries    *db.Queries
 	Thresholds Thresholds
+	// Tasks queues the new chat's first turn when no waiting turn moved
+	// along (M-498).
+	Tasks *service.TaskService
 }
 
 // Input names the chat to iterate and why.
@@ -83,11 +87,12 @@ type Result struct {
 	// and the claiming one when there is one.
 	Turns []pgtype.UUID
 	// Handoff is the input that asks the new chat's agent for its first reply
-	// to the owner (BuildHandoff). When turns moved, it is already written into
-	// the input of the one that answers first (HandoffAttached); otherwise the
-	// caller queues a turn for it, so the owner always hears from the agent.
-	Handoff         string
-	HandoffAttached bool
+	// to the owner (BuildHandoff). When turns moved, it is written into the
+	// input of the one that answers first; otherwise HandoffTask is the turn
+	// queued for it. Both commit with the iteration, so the owner always hears
+	// from the agent.
+	Handoff     string
+	HandoffTask db.AgentTaskQueue
 }
 
 // testHookBeforeCommit lets a test fail the transaction after every write.
@@ -109,7 +114,8 @@ var testHookBeforeCommit func() error
 //     input, placed right after the carryover, so no turn that comes after
 //     the threshold resumes the old session;
 //  8. the handoff (BuildHandoff) joins the input of the moved turn that
-//     answers first, when one moved.
+//     answers first, or, when no turn moved, a turn is queued in the new chat
+//     with the handoff as its input.
 //
 // Locks are taken in the order the other writers of these rows use: a firing
 // wakeup locks its row before the chat (ChatWakeupService.fire), and Router
@@ -123,6 +129,18 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	}
 	workspaceID := util.UUIDToString(in.WorkspaceID)
 	oldID := util.UUIDToString(in.ChatSessionID)
+	if s.Tasks == nil {
+		return Result{}, errors.New("chat iteration: a task service is required to queue the new chat's first turn")
+	}
+	// Read before the transaction, like any chat enqueue (it may call out for
+	// the runtime overlay); used only when no waiting turn moves along to
+	// answer the owner. A claim's own turn always moves along, so a claim
+	// skips it.
+	var prepared service.PreparedChatIterationHandoff
+	prepareErr := errors.New("no handoff turn was prepared for a claim")
+	if !in.ClaimingTaskID.Valid {
+		prepared, prepareErr = s.Tasks.PrepareChatIterationHandoff(ctx, in.ChatSessionID)
+	}
 
 	tx, err := s.Tx.Begin(ctx)
 	if err != nil {
@@ -278,11 +296,18 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	if err := moveTurns(ctx, tx, old.ID, created.ID, res.Carryover.CreatedAt, turns, owners); err != nil {
 		return Result{}, err
 	}
-	first, err := attachHandoff(ctx, tx, created.ID, in.ClaimingTaskID, turns, res.Handoff)
-	if err != nil {
-		return Result{}, err
+	if len(turns) > 0 {
+		if _, err := attachHandoff(ctx, tx, created.ID, in.ClaimingTaskID, turns, owners, res.Handoff); err != nil {
+			return Result{}, err
+		}
+	} else {
+		if prepareErr != nil {
+			return Result{}, fmt.Errorf("prepare the new chat's first turn: %w", prepareErr)
+		}
+		if res.HandoffTask, err = s.Tasks.EnqueueChatIterationHandoffTx(ctx, tx, created, res.Handoff, prepared); err != nil {
+			return Result{}, fmt.Errorf("queue the new chat's first turn: %w", err)
+		}
 	}
-	res.HandoffAttached = first.Valid
 	if err := qtx.TouchChatSession(ctx, created.ID); err != nil {
 		return Result{}, fmt.Errorf("touch chat session: %w", err)
 	}
@@ -294,6 +319,9 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Result{}, fmt.Errorf("commit chat iteration: %w", err)
+	}
+	if res.HandoffTask.ID.Valid {
+		s.Tasks.FinalizeChatIterationHandoff(ctx, res.HandoffTask)
 	}
 	if res.Old, err = s.Queries.GetChatSession(ctx, old.ID); err != nil {
 		return Result{}, fmt.Errorf("reload archived chat: %w", err)

@@ -15,17 +15,18 @@ chat 每一轮都续接同一个 provider 会话，上下文只增不减。提�
 5. 旧 chat 归档，清掉 `session_id`。
 6. 旧 chat 留一条 `chat_iteration_notice`，新 chat 写一条 `chat_iteration`（接续上下文）。两条都是没有任务的 assistant 消息，前端显示成折叠卡片。
 7. 旧 chat 里还没被领取的回合（`queued`、`deferred`，以及领取时迭代的那一轮）移到新 chat，它们的输入消息也移过去、按原顺序排在接续上下文之后。这样越过阈值之后排队的输入不会再续接旧会话。先用 `FOR UPDATE SKIP LOCKED` 锁住这些回合，**锁之后**再检查有没有已被领取或运行中的回合：锁之前刚被领取并提交的回合会显示为 `dispatched`，领取还没提交的回合因为持有行锁被跳过、显示为没锁到的排队回合，两种都让迭代拒绝；锁之后开始的领取拿不到已锁的回合；新回合入队要锁 chat 行，迭代期间进不来。
+8. 新 chat 第一轮回复 Owner 的交接（M-498，见下）：写进移过来的回合里最先回答的那一轮的输入；没有回合移过来时，在新 chat 排一轮只以交接为输入的运行。
 
 IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_binding` 或 `lark_chat_session_binding`）不能迭代，它们用已有的「上下文代」在原 chat 里换会话。
 
-加锁顺序和其它写这些行的路径一致：wakeup 触发先锁 wakeup 行再锁 chat；Router 分发先锁订阅再锁 chat。迭代按 wakeup → 订阅 → chat 的顺序加锁，新 chat 的 id 预先生成，所以 wakeup 和订阅可以在锁 chat 之前就指向它。
+加锁顺序和其它写这些行的路径一致：wakeup 触发先锁 wakeup 行再锁 chat；Router 分发先锁订阅再锁 chat。迭代按 wakeup → 订阅 → chat 的顺序加锁，新 chat 的 id 预先生成，所以 wakeup 和订阅可以在锁 chat 之前就指向它。没有回合移过来、要排交接回合时，最后再锁智能体行（`FOR UPDATE`），和成员发消息的「先锁 chat、再锁智能体」一致；这时迭代没有锁住任何回合行，工作区和项目只持有 `FOR KEY SHARE`，和入队时 `lock_task_owner_rows` 取的锁不冲突。
 
 ## Owner 怎么知道换了 chat（M-473、M-498）
 
 - **新 chat 是未读的**：新 chat 的已读位置设在接续上下文之前，所以列表、侧栏和悬浮按钮上都会显示 1 条未读；旧 chat 置顶的，新 chat 也置顶（沿用旧 chat 的 `pinned_at`）。之前新 chat 的已读位置和接续上下文在同一个事务里都取 `now()`，两者相等，接续上下文被当成已读，新 chat 没有任何未读标记。
 - **新 chat 的智能体主动回复 Owner**（M-498，取代 M-473 的迭代专用提醒和应用内提示）：迭代后新 chat 的第一轮一定会回复 Owner，这条回复走 chat 原有的回复提醒（`chat:reply_notification`，经 `registerChatReplyNotifications` 发到 Owner 所有工作区的连接；应用在后台时弹系统通知），和普通回复一样有未读、提醒和推送，不再有单独的迭代提醒事件，也不再有迭代专用的应用内提示。
-  - **哪一轮**：迭代时有排队的回合随之移到新 chat，就用其中最先被领取的那一轮（领取时迭代的那一轮优先，否则按领取顺序：优先级高的、再早的），不另起运行；没有回合移过来，迭代提交后在新 chat 排一轮新的运行（`TaskService.StartChatIterationHandoff`）。排这一轮时如果 Owner 已经在新 chat 发了消息、那一轮还在排队，就并到那一轮里，同样不另起运行。手动迭代和自动迭代（回合结束时、领取时）都这样。
-  - **这一轮的输入**：一条隐藏的输入（`chat_message`，`role = 'user'`，种类 `chat_iteration_handoff`，`chatiterate.BuildHandoff`），和领取时照旧放在最前面的接续上下文一起交给智能体。它要求智能体：第一行不写 `[无需你处理]`；说明对话从哪个 chat 接过来、为什么；列出目前在跟进的事项；结尾的「需要你处理」把每一项待 Owner 处理或决定的事完整写出来（要决定什么、为什么、各选项及后果、推荐、批准不包括什么），不写「见上文」、不引用旧对话或已折叠的消息，没有时写「目前没有」；写之前用 CLI 核对每个事项的当前状态；这一轮如果还有 Owner 的消息或事件批次，一并回答。它带着写这些需要的材料：旧对话里最后一次的「需要你处理」原文（从完整的回复里取，不受接续上下文每条 4000 字节的截断和静默折叠影响，最多 12KB），以及 Super Agent chat 订阅范围内等人处理的 issue，前 10 个各带最新的一条评论（通常就是决定卡，每条最多 4000 字节，超出时注明用 `multica issue comment list` 读全文）。接续上下文本身的内容规则不变。
+  - **哪一轮**：迭代时有排队的回合随之移到新 chat，就用其中最先被领取的那一轮（领取时迭代的那一轮优先，否则按领取顺序：优先级高的、再早的），不另起运行；没有回合移过来，就在同一个迭代事务里给新 chat 排一轮新的运行（`TaskService.EnqueueChatIterationHandoffTx`，提交后才通知 daemon）。迭代和这一轮一起提交：这一轮排不上（智能体已归档或没有运行时、工作区拒绝无归属的运行）或事务失败时，整个迭代回滚，什么都不变；手动迭代返回 409。交接写进移过来的回合时，那些回合在迭代事务里一直被行锁锁着，领取（`FOR UPDATE SKIP LOCKED`）在提交前拿不到它们，所以不会出现「回合已被领取、交接还没写进去」。一个还在排队的交接回合在新 chat 再次迭代时随之移走，内容更新成最新的交接，不会再加一条。手动迭代和自动迭代（回合结束时、领取时）都这样。
+  - **这一轮的输入**：一条隐藏的输入（`chat_message`，`role = 'user'`，种类 `chat_iteration_handoff`，`chatiterate.BuildHandoff`），和领取时照旧放在最前面的接续上下文一起交给智能体。它要求智能体：第一行不写 `[无需你处理]`；说明对话从哪个 chat 接过来、为什么；列出目前在跟进的事项；结尾的「需要你处理」把每一项待 Owner 处理或决定的事完整写出来（要决定什么、为什么、各选项及后果、推荐、批准不包括什么），不写「见上文」、不引用旧对话或已折叠的消息，没有时写「目前没有」；写之前用 CLI 核对每个事项的当前状态；这一轮如果还有 Owner 的消息或事件批次，一并回答。它带着写这些需要的材料：旧对话里最后一次的「需要你处理」原文（从完整的回复里取，整段带上、不截断，不受接续上下文每条 4000 字节的截断和静默折叠影响：只在聊天里提过、没有对应 issue 的待办没有别处可以读回），以及 Super Agent chat 订阅范围内等人处理的 issue，前 10 个各带最新的一条评论（通常就是决定卡，每条最多 4000 字节，超出时注明用 `multica issue comment list` 读全文）。接续上下文本身的内容规则不变。
   - **静默不会吞掉这一条**：Super Agent chat 的静默规则只对「输入只有事件批次」的回合生效（`agentrouter.ChatReplyAlert`）。这一轮的输入里有交接这一条，就不是批次回合，所以即使智能体仍然在第一行写了 `[无需你处理]`，这条回复也照常提醒 Owner。交接输入不进入以后的接续上下文。
   - **隐藏**：交接输入不出现在消息列表（`visibleChatMessages`）、会话列表的预览和排序（`ListChatSessionsByCreator` 取最新消息时排除它，`lastActivity` 同样排除），停止这一轮时也不会被当成草稿还给 Owner（`DeleteUserChatMessageByTask` 排除它）。
   - **用量**：每次迭代如果没有排队的回合，会多一轮运行。这一轮从新会话开始，输入是接续上下文（约 30KB 以内）加交接（通常几 KB），再加系统提示、工具定义和核对事项的 CLI 调用，估计每次几万到十几万输入 token。按一个 Super Agent 订阅 3 天迭代 15 次估算，每天约 5 轮。下一轮会续接这一轮建立的会话，接续上下文不用再完整发一次，所以多出来的主要是这一轮自己的输出和核对调用。
@@ -53,7 +54,7 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
 
 ## 触发
 
-- **手动**：chat 头部 ⋯ 菜单「在新对话中继续」，确认后调用 `POST /api/chat/sessions/{id}/iterate`，等会话列表刷新到包含新 chat 后再打开它（M-498：之前列表还没有新 chat 时就切过去，会被当成失效的选择清掉，页面停在空白的聊天页）。只有 chat 的创建人能做；智能体运行（即使是创建人发起的）调用会被拒绝，所以 Super Agent 不能迭代自己的 chat。
+- **手动**：chat 头部 ⋯ 菜单「在新对话中继续」，确认后调用 `POST /api/chat/sessions/{id}/iterate`，先取消迭代提交前发出、还没返回的会话列表请求，再重新读一次列表，确认里面有新 chat 才打开它（M-498：之前列表还没有新 chat 时就切过去，会被当成失效的选择清掉，页面停在空白的聊天页）；万一列表里还没有，就留在旧 chat，由横幅和自动跟随带过去。只有 chat 的创建人能做；智能体运行（即使是创建人发起的）调用会被拒绝，所以 Super Agent 不能迭代自己的 chat。
 - **自动**：每个 chat 回合结束时（`CompleteTask`、`failTask`）判断：
   - 回合成功，且这一轮估算的上下文超过阈值 → 迭代；
   - 回合因 `agent_error.provider_server_error` 失败，上一轮也是同样的失败，并且这个 chat 最近一次有用量的回合估算上下文超过阈值 → 迭代。
@@ -78,6 +79,6 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
 
 ## 验证
 
-CI 里的测试：`server/internal/chatiterate/`（阈值、估算、接续上下文的组装；数据库测试覆盖迁移订阅和 wakeup、旧 chat 归档、事务失败时两边都不变、IM chat 和忙的 chat 被拒绝、阈值以下不触发、一次请求要多个工具不低估、连续上游错误触发、排队的回合随迭代移走、两个事务强制交错时刚被领取或正在领取的回合让迭代拒绝、领取时超阈值迭代或从新会话开始、已迭代 chat 里被领取的回合不续接、工作区阈值设置覆盖默认值和环境变量、不合法的设置被忽略）、`server/internal/handler/chat_iterate_settings_fork_test.go`（写入校验与 400、清除、其他 key 保留）、`server/internal/featureflags/chat_iterate_fork_test.go`、`packages/core/chat-iterate/`（含迁移通知的解析）、`packages/views/chat-iterate/`（含旧 chat 的横幅、自动跟到新 chat、新 chat 顶部的通知、输入框上方的提示条和列表预览、归档后发送的提示）、`server/internal/handler/chat_iterate_fork_test.go` 的 `TestGetChatIterationOrigin`。新 chat 的未读和置顶由 `TestIterateOpensTheNewChatUnreadAndPinned` 覆盖。新 chat 的第一轮回复（M-498）：`handoff_test.go`（交接的要求、有待办时完整带上「需要你处理」和决定卡、没有时写「目前没有」、长决定卡和超出数量的事项注明去哪读）、`handoff_db_test.go`（有回合移过来时交接并到最先回答的那一轮、不另起运行，带交接的批次回合静默标记不再吞提醒；没有回合移过来时交接留给调用方，并带上旧对话最新的完整「需要你处理」和 issue 最新的评论）、`chat_iterate_fork_test.go` 的 `TestIterateChatSession`（手动迭代排一轮交接，交接不在消息列表和会话列表预览里）、`TestAutoIterationQueuesTheFirstReply`（自动迭代同样排一轮）、`TestChatIterationHandoffJoinsAWaitingTurn`（新 chat 里已有排队的回合时并进去，不另起运行）、`packages/views/chat-iterate/use-chat-iterate-menu.test.tsx`（手动迭代等会话列表包含新 chat 后才打开它）。
+CI 里的测试：`server/internal/chatiterate/`（阈值、估算、接续上下文的组装；数据库测试覆盖迁移订阅和 wakeup、旧 chat 归档、事务失败时两边都不变、IM chat 和忙的 chat 被拒绝、阈值以下不触发、一次请求要多个工具不低估、连续上游错误触发、排队的回合随迭代移走、两个事务强制交错时刚被领取或正在领取的回合让迭代拒绝、领取时超阈值迭代或从新会话开始、已迭代 chat 里被领取的回合不续接、工作区阈值设置覆盖默认值和环境变量、不合法的设置被忽略）、`server/internal/handler/chat_iterate_settings_fork_test.go`（写入校验与 400、清除、其他 key 保留）、`server/internal/featureflags/chat_iterate_fork_test.go`、`packages/core/chat-iterate/`（含迁移通知的解析）、`packages/views/chat-iterate/`（含旧 chat 的横幅、自动跟到新 chat、新 chat 顶部的通知、输入框上方的提示条和列表预览、归档后发送的提示）、`server/internal/handler/chat_iterate_fork_test.go` 的 `TestGetChatIterationOrigin`。新 chat 的未读和置顶由 `TestIterateOpensTheNewChatUnreadAndPinned` 覆盖。新 chat 的第一轮回复（M-498）：`handoff_test.go`（交接的要求、有待办时完整带上「需要你处理」和决定卡、没有时写「目前没有」、长决定卡和超出数量的事项注明去哪读）、`handoff_db_test.go`（有回合移过来时交接并到最先回答的那一轮、不另起运行，带交接的批次回合静默标记不再吞提醒；没有回合移过来时排一轮，输入只有交接，并带上旧对话最新的完整「需要你处理」（超过 12KB 也不截断）和 issue 最新的评论；排不上或事务失败时迭代整体回滚；迭代提交前领取锁不到移过来的回合；再次迭代时等待中的交接被更新而不是重复）、`chat_iterate_fork_test.go` 的 `TestIterateChatSession`（手动迭代排一轮交接，交接不在消息列表和会话列表预览里）、`TestAutoIterationQueuesTheFirstReply`（自动迭代同样排一轮）、`packages/views/chat-iterate/use-chat-iterate-menu.test.tsx`（手动迭代后用提交之后读到的列表决定是否打开新 chat，提交前在途的旧请求晚到也不影响；列表里没有新 chat 时不切换）。
 
 端到端（界面上点按钮、Super Agent 下一批次落进新 chat、长 chat 在阈值处自动换到新 chat）CI 覆盖不到，要部署后观察。

@@ -158,53 +158,6 @@ func TestAutoIterationQueuesTheFirstReply(t *testing.T) {
 	}
 }
 
-// A turn the owner sent to the new chat right after the iteration, still
-// waiting, takes the handoff into its input: no second run starts for it
-// (M-498).
-func TestChatIterationHandoffJoinsAWaitingTurn(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("database not available")
-	}
-	agentID := createHandlerTestAgent(t, "ChatHandoffAgent", []byte("[]"))
-	t.Cleanup(func() {
-		dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id IN (SELECT id FROM chat_session WHERE agent_id = $1)`, agentID)
-		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
-	})
-	ctx := context.Background()
-	waiting := createHandlerTestChatSession(t, agentID)
-	turn := dbfx.Task(t, agentID, testutil.Cols{"chat_session_id": waiting, "status": "queued", "priority": 2, "runtime_id": handlerTestRuntimeID(t)})
-	dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id = id WHERE id = $1`, turn)
-	dbfx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, task_id) VALUES ($1, 'user', 'are you there', $2)`, waiting, turn)
-
-	got, err := testHandler.TaskService.StartChatIterationHandoff(ctx, util.MustParseUUID(waiting), chatiterate.HandoffLabel+"\nfirst reply, please")
-	if err != nil {
-		t.Fatalf("start handoff: %v", err)
-	}
-	if got.Task.ID.Valid || uuidToString(got.InputOwner) != turn {
-		t.Fatalf("handoff = task %v, owner %s; want it in the waiting turn %s", got.Task.ID.Valid, uuidToString(got.InputOwner), turn)
-	}
-	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1`, waiting); n != 1 {
-		t.Fatalf("chat has %d turns, want only the waiting one", n)
-	}
-	if n := dbfx.Count(t, `SELECT count(*) FROM chat_message WHERE task_id = $1 AND message_kind = $2`, turn, chatiterate.KindHandoff); n != 1 {
-		t.Fatalf("waiting turn has %d handoffs, want 1", n)
-	}
-
-	// With nothing waiting, a turn is queued with the handoff as its only input.
-	empty := createHandlerTestChatSession(t, agentID)
-	got, err = testHandler.TaskService.StartChatIterationHandoff(ctx, util.MustParseUUID(empty), chatiterate.HandoffLabel+"\nfirst reply, please")
-	if err != nil {
-		t.Fatalf("start handoff: %v", err)
-	}
-	if !got.Task.ID.Valid || got.InputOwner != got.Task.ID || got.Task.Status != "queued" || uuidToString(got.Task.ChatSessionID) != empty {
-		t.Fatalf("handoff task = %+v", got.Task)
-	}
-	inputs, err := testHandler.Queries.ListChatInputMessages(ctx, got.Task.ID)
-	if err != nil || len(inputs) != 1 || inputs[0].MessageKind != chatiterate.KindHandoff {
-		t.Fatalf("handoff turn input = %+v, %v", inputs, err)
-	}
-}
-
 func originRequest(t *testing.T, sessionID string) *http.Request {
 	t.Helper()
 	req := newRequest("GET", "/api/chat/sessions/"+sessionID+"/iteration-origin", nil)

@@ -16,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -59,7 +61,8 @@ func newEnv(t *testing.T) *env {
 	e := &env{
 		t: t, ctx: context.Background(), fx: fx, ws: ws, user: user,
 		agent: fx.Agent(t, "Mika", runtime), runtime: runtime,
-		svc: &Service{DB: pool, Tx: pool, Queries: db.New(pool), Thresholds: Thresholds{SuperAgent: DefaultSuperAgentThreshold, Chat: DefaultChatThreshold}},
+		svc: &Service{DB: pool, Tx: pool, Queries: db.New(pool), Thresholds: Thresholds{SuperAgent: DefaultSuperAgentThreshold, Chat: DefaultChatThreshold},
+			Tasks: service.NewTaskService(db.New(pool), pool, nil, events.New())},
 	}
 	t.Cleanup(func() {
 		ctx := context.Background()
