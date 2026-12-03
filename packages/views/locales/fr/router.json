@@ -143,7 +143,15 @@
     "moved_banner_untitled": "Cette discussion continue dans une nouvelle discussion",
     "open_new": "Ouvrir la nouvelle discussion",
     "send_archived": "Non envoyé : cette discussion a été archivée. Votre message est conservé en brouillon.",
-    "alert_title": "La discussion continue dans {{title}}"
+    "alert_title": "La discussion continue dans {{title}}",
+    "followed": "Déplacé vers {{title}} : la discussion précédente est archivée, continuez ici",
+    "followed_untitled": "Déplacé vers la nouvelle discussion : la précédente est archivée, continuez ici",
+    "origin_title": "Suite de {{title}}",
+    "origin_title_untitled": "Suite d'une discussion précédente",
+    "origin_reason": "Raison : {{reason}}. La discussion précédente est archivée en lecture seule.",
+    "origin_moved": "Messages sans réponse déplacés ici : {{turns}}. Ils reçoivent leur réponse dans cette discussion.",
+    "origin_view_earlier": "Voir la discussion précédente",
+    "origin_carryover": "Contexte transmis à l'agent"
   },
   "iterate_settings": {
     "title": "Seuils de continuation des discussions",

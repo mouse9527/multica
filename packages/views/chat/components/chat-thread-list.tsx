@@ -59,6 +59,8 @@ import { SessionRenameInput } from "./session-rename-input";
 import { RouterChatListMarker } from "../../router/router-chat-marker";
 // Modified by the mouse9527/multica fork (M-363): who is at work for each Super Agent chat.
 import { RouterChatListWorkingSync } from "../../router/router-chat-list-working";
+// Modified by the mouse9527/multica fork (M-492): a new chat's preview says where it came from.
+import { chatIterationListPreview } from "../../chat-iterate/chat-iteration-list-preview";
 
 const apiLogger = createLogger("chat.api");
 
@@ -355,6 +357,8 @@ export function ChatThreadList({
 
     // The second line: typing/waiting → failed → preview.
     let previewNode: React.ReactNode;
+    // mouse9527/multica fork (M-492): an iterated chat's carryover says where the chat came from.
+    const iterationPreview = last ? chatIterationListPreview(last.content, unread > 0) : null;
     if (isRunning && agentOffline) {
       // Task is queued but the agent is offline — it will run once the agent
       // is back. Show a static "waiting", not an animated "typing".
@@ -388,6 +392,8 @@ export function ChatThreadList({
           {t(($) => $.list.no_response_preview)}
         </span>
       );
+    } else if (iterationPreview) {
+      previewNode = iterationPreview;
     } else if (last) {
       previewNode = (
         <span className={cn("block truncate", unread > 0 ? "text-foreground" : "text-muted-foreground")}>
