@@ -137,21 +137,11 @@
     "description": "Cette discussion est archivée en historique en lecture seule. Une nouvelle discussion avec le même agent reprend à partir des messages récents, et les périmètres et réveils du Super Agent y sont déplacés.",
     "confirm": "Continuer",
     "cancel": "Annuler",
-    "done": "Suite dans {{title}}",
     "failed": "Impossible de continuer dans une nouvelle discussion : {{error}}",
     "moved_banner": "Cette discussion continue dans {{title}}",
     "moved_banner_untitled": "Cette discussion continue dans une nouvelle discussion",
     "open_new": "Ouvrir la nouvelle discussion",
-    "send_archived": "Non envoyé : cette discussion a été archivée. Votre message est conservé en brouillon.",
-    "followed": "Déplacé vers {{title}} : la discussion précédente est archivée, continuez ici",
-    "followed_untitled": "Déplacé vers la nouvelle discussion : la précédente est archivée, continuez ici",
-    "origin_title": "Suite de {{title}}",
-    "origin_title_untitled": "Suite d'une discussion précédente",
-    "origin_reason": "Raison : {{reason}}. La discussion précédente est archivée en lecture seule.",
-    "origin_moved": "Messages sans réponse déplacés ici : {{turns}}. Ils reçoivent leur réponse dans cette discussion.",
-    "origin_view_earlier": "Voir la discussion précédente",
-    "origin_dismiss": "Fermer",
-    "origin_carryover": "Contexte transmis à l'agent"
+    "send_archived": "Non envoyé : cette discussion a été archivée. Votre message est conservé en brouillon."
   },
   "iterate_settings": {
     "title": "Seuils de continuation des discussions",

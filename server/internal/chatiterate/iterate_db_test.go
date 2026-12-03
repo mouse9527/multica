@@ -734,36 +734,3 @@ func TestIterateKeepsTheChatsPlaceInTheList(t *testing.T) {
 		t.Fatalf("chat list order = %v, want newer, between, the continuation, older %v", order, want)
 	}
 }
-
-// OriginOf names where a continued chat came from until the owner writes in
-// it; the turns that moved along were written before and do not count (M-492).
-func TestOriginOfAContinuedChat(t *testing.T) {
-	e := newEnv(t)
-	old := e.chat()
-	e.message(old, "user", "question")
-	e.queuedTurn(old, "sent while it moved", "queued")
-	if _, ok, err := OriginOf(e.ctx, e.svc.DB, util.MustParseUUID(old)); err != nil || ok {
-		t.Fatalf("origin of a chat that was not continued = %v, %v", ok, err)
-	}
-
-	res, err := e.iterate(old)
-	if err != nil {
-		t.Fatalf("iterate: %v", err)
-	}
-	origin, ok, err := OriginOf(e.ctx, e.svc.DB, res.New.ID)
-	if err != nil || !ok {
-		t.Fatalf("origin of the continued chat = %v, %v", ok, err)
-	}
-	if origin.CarryoverID != res.Carryover.ID || !strings.Contains(origin.Head, CarryoverSourceLine+"「Mika」（"+old+"）") ||
-		!strings.Contains(origin.Head, CarryoverTurnsLine+" 1 轮") || strings.Contains(origin.Head, "## 最近的对话") {
-		t.Fatalf("origin = %+v", origin)
-	}
-	if origin.OwnerReplied {
-		t.Fatal("the moved turn counts as the owner writing in the new chat")
-	}
-
-	e.queuedTurn(util.UUIDToString(res.New.ID), "a new question", "queued")
-	if origin, _, _ = OriginOf(e.ctx, e.svc.DB, res.New.ID); !origin.OwnerReplied {
-		t.Fatal("the owner's message in the new chat does not count")
-	}
-}

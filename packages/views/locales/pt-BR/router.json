@@ -137,21 +137,11 @@
     "description": "Este chat é arquivado como histórico somente leitura. Um novo chat com o mesmo agente começa a partir das mensagens recentes, e os escopos e as retomadas do Super Agent passam para ele.",
     "confirm": "Continuar",
     "cancel": "Cancelar",
-    "done": "Continuado em {{title}}",
     "failed": "Não foi possível continuar em um novo chat: {{error}}",
     "moved_banner": "Este chat continua em {{title}}",
     "moved_banner_untitled": "Este chat continua em um novo chat",
     "open_new": "Abrir novo chat",
-    "send_archived": "Não enviado: este chat foi arquivado. Sua mensagem ficou como rascunho.",
-    "followed": "Movido para {{title}}: o chat anterior foi arquivado, continue aqui",
-    "followed_untitled": "Movido para o novo chat: o chat anterior foi arquivado, continue aqui",
-    "origin_title": "Continuação de {{title}}",
-    "origin_title_untitled": "Continuação de um chat anterior",
-    "origin_reason": "Motivo: {{reason}}. O chat anterior foi arquivado como histórico somente leitura.",
-    "origin_moved": "Mensagens sem resposta movidas para cá: {{turns}}. Elas são respondidas neste chat.",
-    "origin_view_earlier": "Ver chat anterior",
-    "origin_dismiss": "Dispensar",
-    "origin_carryover": "Contexto entregue ao agente"
+    "send_archived": "Não enviado: este chat foi arquivado. Sua mensagem ficou como rascunho."
   },
   "iterate_settings": {
     "title": "Limites para continuar chats",

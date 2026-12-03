@@ -45,11 +45,7 @@ const (
 // hands it to the agent without an author.
 const CarryoverLabel = "[接续上下文 · 系统生成 · 非 Owner 发言]"
 
-// The web shows the owner where a new chat came from by reading the
-// carryover's head (packages/core/chat-iterate, parseChatIterationCarryover):
-// its second line ("从「<old title>」迭代而来（<why>）。…"), the source line
-// below, and the moved-turns line. Their wording is part of that contract and
-// is pinned by TestBuildCarryoverHeadIsWhatTheWebReads (M-492).
+// Lines of the carryover's source section, pinned by TestBuildCarryoverHead.
 const (
 	// CarryoverSourceLine opens the line naming the old chat:
 	// "- 原 chat：「<title>」（<id>），已归档".

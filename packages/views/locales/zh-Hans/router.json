@@ -137,21 +137,11 @@
     "description": "当前对话会归档为只读历史。新对话使用同一个智能体，从最近的消息接着聊，Super Agent 的订阅范围和定时唤醒也会一起移过去。",
     "confirm": "继续",
     "cancel": "取消",
-    "done": "已在\"{{title}}\"中继续",
     "failed": "无法在新对话中继续：{{error}}",
     "moved_banner": "对话已移到\"{{title}}\"继续",
     "moved_banner_untitled": "对话已移到新对话继续",
     "open_new": "打开新对话",
-    "send_archived": "没有发送：这个对话已归档，消息保留为草稿。",
-    "followed": "已切到\"{{title}}\"：原对话已归档，接着在这里聊",
-    "followed_untitled": "已切到新对话：原对话已归档，接着在这里聊",
-    "origin_title": "从\"{{title}}\"接着聊",
-    "origin_title_untitled": "从之前的对话接着聊",
-    "origin_reason": "原因：{{reason}}。原对话已归档为只读历史。",
-    "origin_moved": "原对话里还没回复的 {{turns}} 条消息已移到这里，会在这里回复。",
-    "origin_view_earlier": "查看原对话",
-    "origin_dismiss": "关闭",
-    "origin_carryover": "交给智能体的接续上下文"
+    "send_archived": "没有发送：这个对话已归档，消息保留为草稿。"
   },
   "iterate_settings": {
     "title": "对话结转阈值",

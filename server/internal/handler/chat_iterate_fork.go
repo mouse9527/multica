@@ -111,51 +111,6 @@ func (h *Handler) IterateChatSession(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ChatIterationOriginResponse is where a continued chat came from, or a null
-// origin for a chat that was not continued from another one.
-type ChatIterationOriginResponse struct {
-	Origin *ChatIterationOrigin `json:"origin"`
-}
-
-// ChatIterationOrigin is the head of the carryover that opened a chat (see
-// chatiterate.Origin).
-type ChatIterationOrigin struct {
-	MessageID    string `json:"message_id"`
-	Head         string `json:"head"`
-	OwnerReplied bool   `json:"owner_replied"`
-}
-
-// GetChatIterationOrigin tells a chat's owner where a continued chat came
-// from (GET /api/chat/sessions/{sessionId}/iteration-origin), so the web can
-// say so above the composer even when the carryover is pages back in the
-// chat's history (M-492). Read access is the chat's own. 404 while
-// chat_iterate_v1 is off.
-func (h *Handler) GetChatIterationOrigin(w http.ResponseWriter, r *http.Request) {
-	if !featureflags.ChatIterateV1Enabled(r.Context(), h.FeatureFlags) {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
-	userID, ok := requireUserID(w, r)
-	if !ok {
-		return
-	}
-	session, ok := h.gatePublicChatSessionForUser(w, r, userID, ctxWorkspaceID(r.Context()), chi.URLParam(r, "sessionId"))
-	if !ok {
-		return
-	}
-	origin, found, err := chatiterate.OriginOf(r.Context(), h.DB, session.ID)
-	if err != nil {
-		slog.Error("chat iteration origin failed", append(logger.RequestAttrs(r), "chat_session_id", uuidToString(session.ID), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to load where the chat came from")
-		return
-	}
-	resp := ChatIterationOriginResponse{}
-	if found {
-		resp.Origin = &ChatIterationOrigin{MessageID: uuidToString(origin.CarryoverID), Head: origin.Head, OwnerReplied: origin.OwnerReplied}
-	}
-	writeJSON(w, http.StatusOK, resp)
-}
-
 // forkAutoIterateChat is the automatic trigger, called after a run reached a
 // terminal status. Best effort: a failure is logged and the next finished run
 // of the chat checks again.
