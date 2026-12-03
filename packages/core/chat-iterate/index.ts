@@ -8,7 +8,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { api, parseWithFallback } from "../api";
-import { chatKeys } from "../chat/queries";
+import { chatKeys, chatSessionsOptions } from "../chat/queries";
 import { useWorkspaceId } from "../hooks";
 
 /** Frontend flag: the chat header offers "Continue in a new chat" while it is on. */
@@ -52,14 +52,31 @@ export async function iterateChatSession(wsId: string, sessionId: string): Promi
   };
 }
 
-/** Continues a chat in a new chat; the caller opens the new chat on success. */
+/**
+ * Continues a chat in a new chat. The result says whether the chat list, read
+ * again after the iteration committed, includes the new chat: the caller opens
+ * it only then, because a chat the list does not include is dropped as a
+ * dangling selection and the page falls back to an empty chat (M-498). A list
+ * request sent before the commit is cancelled first, so its stale answer is
+ * neither joined nor kept.
+ */
 export function useIterateChatSession() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
-    mutationFn: (sessionId: string) => iterateChatSession(wsId, sessionId),
+    mutationFn: async (sessionId: string): Promise<ChatIterationResult & { listed: boolean }> => {
+      const result = await iterateChatSession(wsId, sessionId);
+      let listed = false;
+      try {
+        await qc.cancelQueries({ queryKey: chatKeys.sessions(wsId) });
+        const sessions = await qc.fetchQuery({ ...chatSessionsOptions(wsId), staleTime: 0 });
+        listed = sessions.some((s) => s.id === result.newSessionId);
+      } catch {
+        // The chat was continued; only opening it waits for the list.
+      }
+      return { ...result, listed };
+    },
     onSettled: (_data, _error, sessionId) => {
-      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
       qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
       qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
     },

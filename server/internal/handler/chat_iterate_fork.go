@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -29,6 +30,7 @@ func (h *Handler) chatIterate() *chatiterate.Service {
 		Tx:         h.TxStarter,
 		Queries:    h.Queries,
 		Thresholds: chatiterate.ThresholdsFromEnv(),
+		Tasks:      h.TaskService,
 	}
 }
 
@@ -91,6 +93,11 @@ func (h *Handler) IterateChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, chatiterate.ErrChannelChat), errors.Is(err, chatiterate.ErrBusy):
 		writeError(w, http.StatusConflict, err.Error())
+		return
+	case errors.Is(err, service.ErrChatTaskAgentNoRuntime), errors.Is(err, service.ErrChatTaskAgentArchived),
+		errors.Is(err, service.ErrAttributionFailClosed):
+		// The new chat's first turn could not be queued, so nothing changed.
+		writeError(w, http.StatusConflict, "the agent cannot take a turn in the new chat: "+err.Error())
 		return
 	case err != nil:
 		slog.Error("chat iteration failed", append(logger.RequestAttrs(r), "chat_session_id", uuidToString(session.ID), "error", err)...)
@@ -203,6 +210,9 @@ func (h *Handler) forkChatIterationClaim(ctx context.Context, task *db.AgentTask
 		slog.Info("chat iteration: claimed turn moved to a new chat", "task_id", uuidToString(task.ID),
 			"old_chat_session_id", uuidToString(decision.Result.Old.ID), "new_chat_session_id", resp.ChatSessionID)
 		h.publishChatIteration(decision.Result, "system", "")
+		// The handoff joined this turn's input in the iteration, after the
+		// claim had read it (M-498).
+		resp.ChatMessage = chatiterate.WithCarryover(resp.ChatMessage, decision.Result.Handoff)
 	case chatiterate.ClaimFresh:
 		slog.Info("chat iteration: claimed turn starts a fresh session", "task_id", uuidToString(task.ID), "chat_session_id", uuidToString(cs.ID))
 	default:
@@ -215,9 +225,10 @@ func (h *Handler) forkChatIterationClaim(ctx context.Context, task *db.AgentTask
 }
 
 // publishChatIteration tells the chat's owner, after the commit: the old chat
-// is archived, the new chat exists, both carry their new message, and the
-// owner gets an alert for the new chat that names where it came from, in
-// every workspace they have open (chatiterate.AlertEvent).
+// is archived, the new chat exists, and both carry their new message. The
+// owner is not alerted here: the new chat's agent writes them its first reply,
+// which raises the chat's ordinary reply alert (M-498); the turn for it
+// committed with the iteration.
 func (h *Handler) publishChatIteration(res chatiterate.Result, actorType, actorID string) {
 	workspaceID := uuidToString(res.New.WorkspaceID)
 	ownerID := uuidToString(res.New.CreatorID)
@@ -257,18 +268,4 @@ func (h *Handler) publishChatIteration(res chatiterate.Result, actorType, actorI
 			CreatedAt:     m.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
 		})
 	}
-	body := res.Alert
-	if runes := []rune(body); len(runes) > 200 {
-		body = string(runes[:200]) + "…"
-	}
-	publish(chatiterate.AlertEvent, newID, chatiterate.AlertPayload{
-		ChatReplyNotificationPayload: protocol.ChatReplyNotificationPayload{
-			WorkspaceID:   workspaceID,
-			ChatSessionID: newID,
-			MessageID:     uuidToString(res.Carryover.ID),
-			Title:         res.New.Title,
-			Body:          body,
-		},
-		IteratedFromChatSessionID: oldID,
-	})
 }

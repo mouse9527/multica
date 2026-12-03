@@ -4,13 +4,11 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/chatiterate"
-	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -29,7 +27,11 @@ func TestIterateChatSession(t *testing.T) {
 		t.Skip("database not available")
 	}
 	agentID := createHandlerTestAgent(t, "ChatIterateAgent", []byte("[]"))
-	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM chat_session WHERE agent_id = $1`, agentID) })
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id IN (SELECT id FROM chat_session WHERE agent_id = $1)`, agentID)
+		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		dbfx.Exec(t, `DELETE FROM chat_session WHERE agent_id = $1`, agentID)
+	})
 	sessionID := createHandlerTestChatSession(t, agentID)
 	dbfx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, 'user', 'where were we')`, sessionID)
 
@@ -42,18 +44,6 @@ func TestIterateChatSession(t *testing.T) {
 	asRun.Header.Set("X-Task-ID", "00000000-0000-0000-0000-000000000001")
 	testutil.Call(t, testHandler.IterateChatSession, asRun).Want(http.StatusForbidden)
 
-	// The bus is shared with other tests: keep the alerts for this owner's
-	// chats and pick the new chat's below.
-	alerts := make(chan chatiterate.AlertPayload, 16)
-	testHandler.Bus.Subscribe(chatiterate.AlertEvent, func(e events.Event) {
-		if p, ok := e.Payload.(chatiterate.AlertPayload); ok && e.ChatSessionOwnerID == testUserID {
-			select {
-			case alerts <- p:
-			default:
-			}
-		}
-	})
-
 	var got IterateChatSessionResponse
 	testutil.Call(t, testHandler.IterateChatSession, iterateRequest(t, sessionID)).Want(http.StatusOK).JSON(&got)
 	if got.OldSession.ID != sessionID || got.OldSession.Status != "archived" {
@@ -63,34 +53,39 @@ func TestIterateChatSession(t *testing.T) {
 		got.NewSession.AgentID != agentID || !strings.HasSuffix(got.NewSession.Title, "（续 2）") {
 		t.Fatalf("new session = %+v", got.NewSession)
 	}
-	// The owner is alerted to the new chat, with where it came from: not the
-	// carryover's text, which is written for the agent.
-	var alert *chatiterate.AlertPayload
-	for len(alerts) > 0 {
-		if p := <-alerts; p.ChatSessionID == got.NewSession.ID {
-			alert = &p
-		}
+	// The owner hears of the move from the new chat's agent: a turn is queued
+	// whose hidden input asks for that first reply (M-498). It is not a
+	// message the owner sees, in the chat or in the chat list.
+	var handoffTask, handoffKind, handoffContent string
+	dbfx.QueryRow(t, `SELECT t.id::text, m.message_kind, m.content FROM agent_task_queue t
+		JOIN chat_message m ON m.task_id = t.id AND m.role = 'user'
+		WHERE t.chat_session_id = $1 AND t.status = 'queued'`, got.NewSession.ID).Scan(&handoffTask, &handoffKind, &handoffContent)
+	if handoffKind != chatiterate.KindHandoff || !strings.HasPrefix(handoffContent, chatiterate.HandoffLabel) ||
+		!strings.Contains(handoffContent, "手动迭代") {
+		t.Fatalf("handoff turn input = %s %q", handoffKind, handoffContent)
 	}
-	if alert == nil {
-		t.Fatal("no reply alert for the new chat")
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1`, got.NewSession.ID); n != 1 {
+		t.Fatalf("new chat has %d turns, want the one handoff turn", n)
 	}
-	if alert.Title != got.NewSession.Title || alert.WorkspaceID != got.NewSession.WorkspaceID ||
-		!strings.Contains(alert.Body, "移到这里继续") || !strings.Contains(alert.Body, "手动迭代") ||
-		strings.Contains(alert.Body, chatiterate.CarryoverLabel) {
-		t.Fatalf("alert = %+v, want the new chat's title and where it came from", *alert)
-	}
-	// On the wire it is a reply alert with the source chat added, which the web
-	// reads for its in-app notice.
-	wire, err := json.Marshal(alert)
+	listed, err := testHandler.Queries.ListChatMessages(context.Background(), util.MustParseUUID(got.NewSession.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fields map[string]any
-	if err := json.Unmarshal(wire, &fields); err != nil {
+	for _, m := range visibleChatMessages(listed) {
+		if m.MessageKind == chatiterate.KindHandoff {
+			t.Fatal("the handoff is listed among the chat's messages")
+		}
+	}
+	sessions, err := testHandler.Queries.ListChatSessionsByCreator(context.Background(), db.ListChatSessionsByCreatorParams{
+		WorkspaceID: util.MustParseUUID(testWorkspaceID), CreatorID: util.MustParseUUID(testUserID),
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if fields["iterated_from_chat_session_id"] != sessionID || fields["chat_session_id"] != got.NewSession.ID || fields["title"] != got.NewSession.Title {
-		t.Fatalf("alert on the wire = %s", wire)
+	for _, row := range sessions {
+		if uuidToString(row.ID) == got.NewSession.ID && row.LastMessageKind != chatiterate.KindCarryover {
+			t.Fatalf("chat list preview kind = %q, want the carryover, not the hidden handoff", row.LastMessageKind)
+		}
 	}
 
 	// The archived chat is refused; the new one carries the conversation.
@@ -126,6 +121,43 @@ func TestIterateChatSession(t *testing.T) {
 	}
 }
 
+// An automatic iteration queues the new chat's first reply too (M-498).
+func TestAutoIterationQueuesTheFirstReply(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	agentID := createHandlerTestAgent(t, "ChatAutoHandoffAgent", []byte("[]"))
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM task_usage WHERE task_id IN (SELECT id FROM agent_task_queue WHERE agent_id = $1)`, agentID)
+		dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id IN (SELECT id FROM chat_session WHERE agent_id = $1)`, agentID)
+		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		dbfx.Exec(t, `DELETE FROM chat_session WHERE agent_id = $1`, agentID)
+	})
+	withFeatureFlag(t, testHandler, featureflags.ChatIterateV1, true)
+	ctx := context.Background()
+	chat := createHandlerTestChatSession(t, agentID)
+	dbfx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, 'user', 'a long conversation')`, chat)
+	run := dbfx.Task(t, agentID, testutil.Cols{"chat_session_id": chat, "status": "completed", "runtime_id": handlerTestRuntimeID(t)})
+	// One model request on a context past the plain chat threshold.
+	dbfx.Exec(t, `INSERT INTO task_usage (task_id, provider, model, input_tokens, cache_read_tokens) VALUES ($1, 'claude', 'm', 1000, 450000)`, run)
+	task, err := testHandler.Queries.GetAgentTask(ctx, util.MustParseUUID(run))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	testHandler.forkAutoIterateChat(ctx, &task)
+
+	var newChat string
+	dbfx.QueryRow(t, `SELECT id::text FROM chat_session WHERE agent_id = $1 AND id <> $2`, agentID, chat).Scan(&newChat)
+	var kind, content string
+	dbfx.QueryRow(t, `SELECT m.message_kind, m.content FROM agent_task_queue t
+		JOIN chat_message m ON m.task_id = t.id AND m.role = 'user'
+		WHERE t.chat_session_id = $1 AND t.status = 'queued'`, newChat).Scan(&kind, &content)
+	if kind != chatiterate.KindHandoff || !strings.Contains(content, "超过阈值 400000") {
+		t.Fatalf("new chat's queued turn input = %s %q, want the handoff", kind, content)
+	}
+}
+
 func originRequest(t *testing.T, sessionID string) *http.Request {
 	t.Helper()
 	req := newRequest("GET", "/api/chat/sessions/"+sessionID+"/iteration-origin", nil)
@@ -140,7 +172,11 @@ func TestGetChatIterationOrigin(t *testing.T) {
 		t.Skip("database not available")
 	}
 	agentID := createHandlerTestAgent(t, "ChatOriginAgent", []byte("[]"))
-	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM chat_session WHERE agent_id = $1`, agentID) })
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id IN (SELECT id FROM chat_session WHERE agent_id = $1)`, agentID)
+		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		dbfx.Exec(t, `DELETE FROM chat_session WHERE agent_id = $1`, agentID)
+	})
 	sessionID := createHandlerTestChatSession(t, agentID)
 	dbfx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, 'user', 'where were we')`, sessionID)
 

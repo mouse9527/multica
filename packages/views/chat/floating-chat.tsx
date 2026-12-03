@@ -7,8 +7,6 @@ import { useNavigation } from "../navigation";
 import { ChatFab } from "./components/chat-fab";
 import { ChatWindow } from "./components/chat-window";
 import { isFloatingChatRouteSuppressed } from "./floating-chat-visibility";
-// Modified for the mouse9527/multica fork (M-473): the in-app notice for an iterated chat.
-import { useChatIterationAlert } from "../chat-iterate/use-chat-iteration-alert";
 
 /**
  * Mount point for the floating chat overlay (FAB + window). Rendered once in
@@ -28,7 +26,6 @@ export function FloatingChat() {
   const { pathname } = useNavigation();
   const wsPaths = useWorkspacePaths();
   const guest = useIsGuest(useCurrentWorkspace()?.id);
-  useChatIterationAlert(); // mouse9527/multica fork (M-473): before the early returns, so it runs on every page
 
   if (!enabled || guest) return null;
   // Suppress on the Chat tab — it renders the same conversation full-page.

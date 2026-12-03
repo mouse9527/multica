@@ -6,7 +6,6 @@ import {
   CHAT_ITERATION_NOTICE_LABEL,
   findChatIterationTarget,
   isChatSessionArchivedError,
-  parseChatIterationAlert,
   parseChatIterationNotice,
 } from ".";
 
@@ -75,34 +74,5 @@ describe("isChatSessionArchivedError", () => {
     expect(isChatSessionArchivedError(new ApiError("chat agent is archived", 409, "Conflict"))).toBe(false);
     expect(isChatSessionArchivedError(new ApiError("chat session is archived", 500, "Internal"))).toBe(false);
     expect(isChatSessionArchivedError(new Error("chat session is archived"))).toBe(false);
-  });
-});
-
-describe("parseChatIterationAlert", () => {
-  const reply = {
-    workspace_id: "ws-1",
-    chat_session_id: NEW_ID,
-    message_id: "msg-1",
-    title: "Mika（续 7）",
-    body: "对话已从「Mika（续 6）」移到这里继续（手动迭代），原对话已归档。",
-  };
-
-  it("reads an iteration alert", () => {
-    expect(parseChatIterationAlert({ ...reply, iterated_from_chat_session_id: "chat-old" })).toEqual({
-      workspaceId: "ws-1",
-      sessionId: NEW_ID,
-      fromSessionId: "chat-old",
-      messageId: "msg-1",
-      title: "Mika（续 7）",
-      body: reply.body,
-    });
-  });
-
-  it("ignores ordinary reply alerts and malformed payloads", () => {
-    expect(parseChatIterationAlert(reply)).toBeNull();
-    expect(parseChatIterationAlert({ ...reply, iterated_from_chat_session_id: 42 })).toBeNull();
-    expect(parseChatIterationAlert({ iterated_from_chat_session_id: "chat-old" })).toBeNull();
-    expect(parseChatIterationAlert(null)).toBeNull();
-    expect(parseChatIterationAlert("chat:reply_notification")).toBeNull();
   });
 });

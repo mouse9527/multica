@@ -16,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -59,7 +61,8 @@ func newEnv(t *testing.T) *env {
 	e := &env{
 		t: t, ctx: context.Background(), fx: fx, ws: ws, user: user,
 		agent: fx.Agent(t, "Mika", runtime), runtime: runtime,
-		svc: &Service{DB: pool, Tx: pool, Queries: db.New(pool), Thresholds: Thresholds{SuperAgent: DefaultSuperAgentThreshold, Chat: DefaultChatThreshold}},
+		svc: &Service{DB: pool, Tx: pool, Queries: db.New(pool), Thresholds: Thresholds{SuperAgent: DefaultSuperAgentThreshold, Chat: DefaultChatThreshold},
+			Tasks: service.NewTaskService(db.New(pool), pool, nil, events.New())},
 	}
 	t.Cleanup(func() {
 		ctx := context.Background()
@@ -646,11 +649,6 @@ func TestIterateOpensTheNewChatUnreadAndPinned(t *testing.T) {
 	if !found {
 		t.Fatalf("new chat %s is not in its owner's chat list", newID)
 	}
-	for _, want := range []string{"「Mika」", "手动迭代", "还没处理的 1 轮已一起移过来"} {
-		if !strings.Contains(res.Alert, want) {
-			t.Errorf("alert %q is missing %q", res.Alert, want)
-		}
-	}
 
 	// An unpinned chat continues unpinned.
 	plain := e.chat()
@@ -711,8 +709,9 @@ func TestIterateKeepsTheChatsPlaceInTheList(t *testing.T) {
 	e.fx.QueryRow(t, `
 		SELECT c.created_at < a.created_at AND a.created_at < b.created_at
 		FROM chat_message c, chat_message a, chat_message b
-		WHERE c.id = $1 AND a.task_id = $2 AND a.role = 'user' AND b.task_id = $3 AND b.role = 'user'`,
-		util.UUIDToString(res.Carryover.ID), first, second).Scan(&inOrder)
+		WHERE c.id = $1 AND a.task_id = $2 AND a.role = 'user' AND b.task_id = $3 AND b.role = 'user'
+		  AND a.message_kind <> $4 AND b.message_kind <> $4`,
+		util.UUIDToString(res.Carryover.ID), first, second, KindHandoff).Scan(&inOrder)
 	if !inOrder {
 		t.Error("the moved messages are not after the carryover in the order they were sent")
 	}

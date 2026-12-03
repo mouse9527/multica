@@ -770,6 +770,8 @@ WHERE message.task_id = $1
   AND message.message_kind <> 'onboarding_kickoff'
   -- A wakeup turn's input is the platform's, never a draft to restore.
   AND message.message_kind <> 'wakeup'
+  -- Nor is a continued chat's handoff (mouse9527/multica fork, M-498).
+  AND message.message_kind <> 'chat_iteration_handoff'
   -- Guidance already accepted into a run is conversation history, not the
   -- original draft restored by Stop. A requeued message is editable normally.
   AND NOT EXISTS (
@@ -1777,8 +1779,10 @@ LEFT JOIN LATERAL (
    WHERE m.chat_session_id = cs.id
      AND m.message_kind != 'channel_command'
      -- Modified for the mouse9527/multica fork (M-96): Router batches and
-     -- their silent turns are not the conversation's latest message.
+     -- their silent turns are not the conversation's latest message, nor is
+     -- a continued chat's hidden handoff input (M-498).
      AND m.message_kind != 'router_batch'
+     AND m.message_kind != 'chat_iteration_handoff'
      AND NOT (m.message_kind = 'no_response' AND EXISTS (
          SELECT 1 FROM agent_task_queue t
          JOIN chat_message b ON b.task_id = COALESCE(t.chat_input_task_id, t.id)
@@ -2420,8 +2424,10 @@ LEFT JOIN LATERAL (
    WHERE m.chat_session_id = cs.id
      AND m.message_kind != 'channel_command'
      -- Modified for the mouse9527/multica fork (M-96): Router batches and
-     -- their silent turns are not the conversation's latest message.
+     -- their silent turns are not the conversation's latest message, nor is
+     -- a continued chat's hidden handoff input (M-498).
      AND m.message_kind != 'router_batch'
+     AND m.message_kind != 'chat_iteration_handoff'
      AND NOT (m.message_kind = 'no_response' AND EXISTS (
          SELECT 1 FROM agent_task_queue t
          JOIN chat_message b ON b.task_id = COALESCE(t.chat_input_task_id, t.id)

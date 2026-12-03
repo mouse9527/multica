@@ -1,8 +1,9 @@
 // Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
+import { chatKeys, chatSessionsOptions } from "@multica/core/chat/queries";
 import type { ChatSession } from "@multica/core/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@multica/ui/components/ui/dropdown-menu";
 import { toast } from "sonner";
@@ -26,10 +27,11 @@ vi.mock("@multica/core/chat", () => {
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@multica/core/api", async (original) => ({
   ...(await original<typeof import("@multica/core/api")>()),
-  api: { request: vi.fn() },
+  api: { request: vi.fn(), listChatSessions: vi.fn() },
 }));
 
 const request = vi.mocked(api.request);
+const listChatSessions = vi.mocked(api.listChatSessions);
 
 const session = {
   id: "chat-1",
@@ -56,14 +58,24 @@ function Harness({ chat }: { chat: ChatSession }) {
   );
 }
 
-function show(chat: ChatSession = session) {
+function show(chat: ChatSession = session, withList = false) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  return renderWithI18n(
+  const view = renderWithI18n(
     <QueryClientProvider client={qc}>
       <Harness chat={chat} />
+      {withList && <SessionList />}
     </QueryClientProvider>,
   );
+  return { ...view, qc };
 }
+
+/** Stands in for the chat list the page keeps loaded. */
+function SessionList() {
+  useQuery(chatSessionsOptions("ws-1"));
+  return null;
+}
+
+const continued = { ...session, id: "chat-2", title: "Mika（续 2）" } as ChatSession;
 
 function openMenu() {
   fireEvent.click(screen.getByRole("button", { name: "menu" }));
@@ -98,6 +110,7 @@ describe("Continue in a new chat", () => {
   });
 
   it("continues the chat after confirmation and opens the new chat", async () => {
+    listChatSessions.mockResolvedValue([{ ...session, status: "archived" } as ChatSession, continued]);
     request.mockResolvedValue({
       old_session: { id: "chat-1", status: "archived" },
       new_session: { id: "chat-2", title: "Mika（续 2）", status: "active" },
@@ -114,6 +127,47 @@ describe("Continue in a new chat", () => {
       expect.objectContaining({ method: "POST" }),
     );
     expect(toast.success).toHaveBeenCalled();
+  });
+
+  // The page drops a selected chat the chat list does not include, so opening
+  // the new chat before the list has it left an empty page (M-498). A list
+  // request sent before the iteration committed must not decide it either.
+  it("opens the new chat from a list read after the iteration, not from one already in flight", async () => {
+    let answerStale: (rows: ChatSession[]) => void = () => {};
+    listChatSessions
+      .mockImplementationOnce(() => new Promise((resolve) => (answerStale = resolve)))
+      .mockResolvedValueOnce([{ ...session, status: "archived" } as ChatSession, continued]);
+    request.mockResolvedValue({
+      old_session: { id: "chat-1", status: "archived" },
+      new_session: { id: "chat-2", title: "Mika（续 2）", status: "active" },
+    });
+    const { qc } = show(session, true);
+    await waitFor(() => expect(listChatSessions).toHaveBeenCalledTimes(1));
+    openMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: en.iterate.menu }));
+    fireEvent.click(await screen.findByRole("button", { name: en.iterate.confirm }));
+
+    await waitFor(() => expect(state.setActiveSession).toHaveBeenCalledWith("chat-2"));
+    expect(listChatSessions.mock.calls.length).toBeGreaterThanOrEqual(2);
+    // The request sent before the commit answers late, without the new chat.
+    answerStale([session]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(qc.getQueryData<ChatSession[]>(chatKeys.sessions("ws-1"))?.map((s) => s.id)).toContain("chat-2");
+  });
+
+  it("leaves the old chat open when the list does not include the new chat", async () => {
+    listChatSessions.mockResolvedValue([session]);
+    request.mockResolvedValue({
+      old_session: { id: "chat-1", status: "archived" },
+      new_session: { id: "chat-2", title: "Mika（续 2）", status: "active" },
+    });
+    show();
+    openMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: en.iterate.menu }));
+    fireEvent.click(await screen.findByRole("button", { name: en.iterate.confirm }));
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(state.setActiveSession).not.toHaveBeenCalled();
   });
 
   it("keeps the chat open and reports a refusal", async () => {
