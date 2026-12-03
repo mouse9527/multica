@@ -67,7 +67,7 @@ argon2id（`golang.org/x/crypto/argon2`）。
 - 新密码的最短长度由 `MULTICA_PASSWORD_MIN_LENGTH` 决定，见下文「密码规则」（#138）。开关打开时 `/api/config` 同时返回 `"password_min_length": <N>`，关闭时没有这个字段。
 - 按 IP 限流另有开关 `MULTICA_PASSWORD_IP_LIMIT`，默认开，`0` 或 `false` 为关，见下文「失败锁定与限流」（#136）。
 
-上游文件里的钩子：`server/cmd/server/router.go` 一行 `h.MountPasswordAuth(...)`，`server/internal/handler/handler.go` 的 `PasswordAuth` 字段，`server/internal/handler/config.go` 的 `PasswordLoginEnabled`、`PasswordMinLength` 两个字段和一处赋值。其余在 `server/internal/handler/passwordauth.go`、`server/internal/middleware/client_ip_fork.go` 和本包。
+上游文件里的钩子：`server/cmd/server/router.go` 一行 `h.MountPasswordAuth(...)`，`server/internal/handler/handler.go` 的 `PasswordAuth` 字段，`server/internal/handler/config.go` 的 `PasswordLoginEnabled`、`PasswordMinLength` 两个字段和一处赋值。其余在 `server/internal/handler/passwordauth.go` 和本包；取客户端地址用上游 `middleware.ClientIP`（`ratelimit.go`，M-459 起上游自带，fork 原来的 `client_ip_fork.go` 删掉）。
 
 ## 接口
 

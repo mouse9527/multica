@@ -1,5 +1,10 @@
-// Added by the mouse9527/multica fork (M-244): the DaemonAuth counterpart of
-// rejectTokenLookupError (M-237).
+// Added by the mouse9527/multica fork (M-244): tells "this token does not
+// exist" apart from "we could not look it up right now" in DaemonAuth.
+//
+// Auth's mat_ and mul_ branches draw the same line upstream (multica-ai/multica
+// #9999, #11964), which replaced the fork's M-237 helper in the 2026-12-03
+// sync (M-459). Upstream DaemonAuth still answers 401 for every lookup error,
+// so this helper stays.
 
 package middleware
 
@@ -11,6 +16,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 )
+
+// errAuthBackendUnavailable is the 503 body DaemonAuth (and the cross-workspace
+// read hook) returns when a lookup failed for a reason other than the token
+// not existing.
+const errAuthBackendUnavailable = "auth backend unavailable"
 
 // rejectDaemonTokenLookupError writes the response for a failed token lookup
 // in the mdt_ and mul_ branches of DaemonAuth.

@@ -168,10 +168,6 @@ func TestEvolutionApplyOnlyForOwnersAndAdmins(t *testing.T) {
 		machine.Header.Set("X-Agent-ID", f.evo)
 		machine.Header.Set("X-Task-ID", f.taskID)
 		evolutionCall(t, testUserID, machine).Want(http.StatusForbidden)
-
-		pat := newRequest("POST", proposalRoute(issueID, action), nil)
-		pat.Header.Set("X-Actor-Source", "cloud_pat")
-		evolutionCall(t, testUserID, pat).Want(http.StatusForbidden)
 	}
 
 	member := addSecondWorkspaceMember(t, "evolution-apply-member@multica.test")

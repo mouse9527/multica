@@ -1,0 +1,92 @@
+{
+  "status": {
+    "connected": "Conectado",
+    "needs_reconnect": "Precisa reconectar",
+    "not_connected": "Não conectado",
+    "invalid": "Configurações de OAuth inválidas"
+  },
+  "connect": "Conectar",
+  "reconnect": "Reconectar",
+  "disconnect": "Desconectar",
+  "connect_aria": "Conectar {{name}}",
+  "reconnect_aria": "Reconectar {{name}}",
+  "disconnect_aria": "Desconectar {{name}}",
+  "owner_only": "Somente o proprietário do agente pode conectá-lo.",
+  "shared_agent": "A conexão do proprietário, compartilhada por todos os agentes dele",
+  "shared_workspace": "Sua conexão, compartilhada por todos os seus agentes",
+  "action_failed": "Algo deu errado. Tente novamente.",
+  "connect_continue": "Conclua a conexão no navegador.",
+  "disconnected_toast": "{{name}} desconectado",
+  "endpoints_confirm": {
+    "title": "Conectar {{name}}?",
+    "description": "Os endpoints OAuth deste servidor foram definidos manualmente. Continue apenas se você confia nesses hosts.",
+    "authorization": "Você entra em",
+    "token": "Os tokens vêm de",
+    "cancel": "Cancelar",
+    "continue": "Continuar"
+  },
+  "auth": {
+    "label": "Autenticação",
+    "none": "Nenhuma",
+    "headers": "Cabeçalhos fixos",
+    "oauth": "OAuth 2.1",
+    "scope_label": "Escopo (opcional)",
+    "oauth_hint": "Depois de salvar, conecte-o pela lista de servidores.",
+    "https_required": "O OAuth precisa de uma URL HTTPS."
+  },
+  "client": {
+    "label": "Cliente",
+    "dynamic": "Registrar automaticamente",
+    "preregistered": "Pré-registrado",
+    "client_id_label": "ID do cliente",
+    "client_id_required": "Digite o ID do cliente.",
+    "issuer_label": "Emissor (issuer)",
+    "issuer_hint": "O servidor de autorização em que o cliente está registrado.",
+    "issuer_required": "Digite o emissor como uma URL HTTPS.",
+    "secret_label": "Segredo do cliente (opcional)",
+    "secret_hint": "Deixe vazio para um cliente público. Ele não é exibido novamente depois de salvar.",
+    "secret_set": "Um segredo do cliente está definido.",
+    "secret_replace_placeholder": "Digite um novo segredo para substituí-lo",
+    "secret_remove": "Remover",
+    "secret_cleared": "O segredo do cliente será removido quando você salvar.",
+    "secret_save_failed": "O servidor foi salvo, mas o segredo do cliente não: {{error}}",
+    "secret_retry": "O servidor está salvo. Salve novamente para tentar gravar o segredo do cliente outra vez.",
+    "saved_entry_changed": "O servidor já foi adicionado. Para alterar as configurações dele, feche esta janela e edite-o pela lista.",
+    "method_label": "Autenticação no endpoint de token",
+    "method_manual_hint": "Com endpoints definidos manualmente, escolha o método exigido pelo servidor de autorização.",
+    "method": {
+      "auto": "Automático",
+      "client_secret_basic": "client_secret_basic",
+      "client_secret_post": "client_secret_post",
+      "none": "none (cliente público)"
+    }
+  },
+  "advanced": {
+    "label": "Avançado",
+    "issuer_label": "Emissor (opcional)",
+    "issuer_hint": "Use este servidor de autorização em vez do indicado pelo servidor MCP.",
+    "authorization_endpoint_label": "Endpoint de autorização",
+    "token_endpoint_label": "Endpoint de token",
+    "endpoints_hint": "Defina os dois para pular a descoberta. Exige um cliente pré-registrado.",
+    "endpoints_pair": "Defina os dois endpoints ou nenhum.",
+    "endpoints_need_client": "Endpoints definidos manualmente exigem um cliente pré-registrado.",
+    "https_required": "Digite uma URL HTTPS.",
+    "resource_label": "Recurso (opcional)",
+    "resource_hint": "Enviado como indicador de recurso no lugar da URL do servidor.",
+    "audience_label": "Audiência (opcional)",
+    "audience_hint": "Enviado com a solicitação de autorização, para servidores que exigem um.",
+    "params_label": "Parâmetros extras de autorização (opcional)",
+    "params_hint": "Adicionados à solicitação de login, para servidores que precisam deles, como access_type=offline para obter um refresh token."
+  },
+  "callback": {
+    "working": "Conectando o servidor MCP...",
+    "failed_title": "Não foi possível conectar o servidor MCP",
+    "missing": "Esta página precisa do resultado de uma autorização. Comece novamente pelas configurações de MCP.",
+    "denied": "A autorização foi cancelada.",
+    "expired": "Este link já foi usado ou expirou. Comece novamente pelas configurações de MCP.",
+    "not_allowed": "Você não pode mais conectar este servidor MCP.",
+    "sign_in": "Entre no Multica neste navegador e comece novamente pelas configurações de MCP.",
+    "generic": "O servidor de autorização não concluiu a conexão. Tente novamente pelas configurações de MCP.",
+    "go_to_app": "Ir para o Multica"
+  }
+}

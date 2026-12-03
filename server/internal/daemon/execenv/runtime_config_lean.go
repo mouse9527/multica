@@ -68,7 +68,7 @@ func buildMetaSkillContentLean(provider string, ctx TaskContextForEnv) string {
 	kind := classifyTask(ctx)
 
 	writeHeader(&b)
-	writeBackgroundTaskSafetyLean(&b, provider)
+	writeBackgroundTaskSafetyLean(&b)
 	writeAgentIdentity(&b, ctx)
 	writeRequestingUser(&b, ctx)
 	writeWorkspaceContext(&b, ctx)
@@ -79,6 +79,7 @@ func buildMetaSkillContentLean(provider string, ctx TaskContextForEnv) string {
 	default:
 		writeAvailableCommandsLean(&b, ctx)
 	}
+	writeShellSafetyLean(&b, kind)
 	writeIssueBodyFormattingLean(&b)
 
 	if kind == kindIssue {
@@ -132,13 +133,10 @@ func buildMetaSkillContentLean(provider string, ctx TaskContextForEnv) string {
 // writeBackgroundTaskSafetyLean keeps the four hard rules of the upstream
 // section — turn exit is terminal, no background-and-yield, no CI watch or
 // poll except the one foreground exception, never kill multica by name — and
-// shortens the persistent-service paragraph to a pointer. Antigravity's
-// process-lifetime rules differ, so that provider gets the upstream section.
-func writeBackgroundTaskSafetyLean(b *strings.Builder, provider string) {
-	if provider == "antigravity" {
-		writeBackgroundTaskSafetySlim(b, provider)
-		return
-	}
+// shortens the persistent-service paragraph to a pointer. Antigravity, whose
+// process-lifetime rules differ, never gets the lean brief: InjectRuntimeConfig
+// writes its brief as rule files from the upstream assembler (MUL-10124).
+func writeBackgroundTaskSafetyLean(b *strings.Builder) {
 	b.WriteString("## Background Task Safety\n\n")
 	b.WriteString("Multica marks the task terminal the moment your top-level turn exits: run-owned work still active is orphaned and the final comment you meant to post never sends. There is no background-completion wakeup, whatever a tool response promises (an issue or chat wakeup, `multica issue wakeup create` / `multica chat wakeup create`, is different: it is stored and starts a later run). Never background-and-yield: collect required results in foreground calls that block to completion, and never end a turn \"standing by\".\n\n")
 	b.WriteString("CI and other external systems your completed actions trigger are not run-owned: do not wait for them — no `gh pr checks --watch`, `gh run watch`, or sleep/retry polls. A repo's merge gate is NOT your acceptance criteria; \"Local tests pass; CI running: <PR link>\" is a complete hand-off. The one exception: when the trigger comment or the issue's acceptance criteria explicitly ask for the CI result, collect it as ONE foreground blocking call (`gh pr checks <pr> --watch`) inside this same turn.\n\n")
@@ -151,13 +149,13 @@ func writeBackgroundTaskSafetyLean(b *strings.Builder, provider string) {
 // less frequent commands into one line that points at `--help`.
 func writeAvailableCommandsLean(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Available Commands\n\n")
-	b.WriteString("Prefer `--output json`. JSON goes to stdout, confirmations and warnings to stderr — never merge them (`2>&1`) into anything you parse, or a write that SUCCEEDED looks failed and invites a duplicate retry. This is the core loop; for the rest run `multica --help` or `multica <command> --help`.\n\n")
+	b.WriteString("Prefer `--output json`. This is the core loop; for the rest run `multica --help` or `multica <command> --help`.\n\n")
 	b.WriteString("### Core\n")
 	b.WriteString("- `multica issue get <id> --output json` — full issue.\n")
 	b.WriteString("- `multica issue comment list <issue-id> [--roots-only] [--summary] [--thread <comment-id> [--tail N]] [--since <RFC3339>] [--compact] --output json` — scan with `--roots-only --summary`, then expand one thread with `--thread <id> --tail N`. `--recent N` caps threads, not comments.\n")
 	b.WriteString("- `multica issue create --title \"...\" [--description-file <path>] [--status X] [--assignee X] [--parent <issue-id>] [--stage N] [--project <project-id>] [--attachment <path>]` — long descriptions go in `--description-file`, written inside your working directory (heredoc stdin can swallow trailing flags, #4182).\n")
-	b.WriteString("- `multica issue update <id> [--title X] [--description-file <path> [--description-base-revision N]] [--status X] [--assignee X] [--parent <issue-id>]` — `--parent \"\"` clears the parent.\n")
-	b.WriteString("- `multica issue edit-description <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text, code or quotes) — change part of a description and keep the rest, including live edits; a whole new `--description-file` carries `--description-base-revision <description_revision from issue get>` so later edits are merged or the write is refused, never silently overwritten.\n")
+	b.WriteString("- `multica issue update <id> [--title X] [--description-file <path> [--description-base-revision N]] [--status X] [--assignee X] [--parent <issue-id>]` — `--parent \"\"` clears the parent; a whole new description carries `--description-base-revision <description_revision from issue get>` so later edits are merged or the write is refused, never silently overwritten.\n")
+	b.WriteString("- `multica issue edit-description <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text, code or quotes) — change part of a description and keep the rest, including live edits.\n")
 	writeIssueStatusCommand(b, ctx)
 	b.WriteString(duplicateOfCommandLine)
 	b.WriteString("- `multica issue comment add <issue-id> --content-file <path> [--parent <comment-id>] [--attachment <path>]` — post a comment. Agent-authored bodies MUST use `--content-file` with a file inside your working directory.\n")
@@ -165,8 +163,6 @@ func writeAvailableCommandsLean(b *strings.Builder, ctx TaskContextForEnv) {
 		b.WriteString("- `multica doc list|search|get|create|edit|update|move|history|restore|comment|folder` — workspace docs. People may be editing live: change part with `doc edit <id> --old <exact text> --new <text>`; `doc update` rewrites the whole doc and needs `--base-revision` from `doc get`; `doc comment list <id>` / `doc comment add <id> --parent <comment-id>` for review threads (details: `--help`).\n")
 	}
 	b.WriteString("- Also: `multica issue assign` (assigning to an agent can start a run), `multica issue wakeup create` (persist a later run; prefer one `--until-*` condition), `multica issue children`, `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` (its output says when it kept an existing checkout).\n\n")
-	b.WriteString("Keep the configured Git identity unless asked; a requested override in a managed checkout uses `git config --worktree`, never plain/`--local` or global config.\n\n")
-	b.WriteString(sharedStashRule)
 	if ctx.IsSquadLeader {
 		b.WriteString("### Squad maintenance\n")
 		b.WriteString("- `multica squad member set-role <squad-id> --member-id <id> --member-type <agent|member> --role <role> [--output json]` — change role in place (use this instead of remove+add).\n\n")
@@ -177,9 +173,22 @@ func writeAvailableCommandsLean(b *strings.Builder, ctx TaskContextForEnv) {
 // (MUL-2904, #4182, MUL-4252) in one tighter paragraph.
 func writeAvailableCommandsQuickCreateLean(b *strings.Builder) {
 	b.WriteString("## Available Commands\n\n")
-	b.WriteString("**Use `--output json`**; never merge stderr into it (`2>&1`). For anything beyond `issue create`, run `multica --help`.\n\n")
+	b.WriteString("**Use `--output json`.** For anything beyond `issue create`, run `multica --help`.\n\n")
 	b.WriteString("### Core\n")
 	b.WriteString("- `multica issue create --title \"...\" [--description \"...\" | --description-file <path>] [--priority X] [--status X] [--assignee X | --assignee-id <uuid> | --assignee-picker] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>] [--attachment <path>]` — create the issue; `--attachment` may be repeated. Inline `--description` only for a short single line with no code, quotes, backticks or `$()`; anything richer MUST go through `--description-file` (the shell rewrites rich text, MUL-2904; HEREDOC stdin can swallow trailing flags, #4182). Write that file inside your working directory, never `/tmp` (MUL-4252), and treat a failed write as fatal.\n\n")
+}
+
+// writeShellSafetyLean follows upstream's Shell Safety section (MUL-10466):
+// the rules for any shell command sit outside Available Commands, and
+// quick-create gets the output rule alone.
+func writeShellSafetyLean(b *strings.Builder, kind taskKind) {
+	b.WriteString("## Shell Safety\n\n")
+	b.WriteString("With `--output json`, JSON goes to stdout and confirmations and warnings to stderr — never merge them (`2>&1`) into anything you parse, or a write that SUCCEEDED looks failed and invites a duplicate retry.\n\n")
+	if kind == kindQuickCreate {
+		return
+	}
+	b.WriteString("Keep the configured Git identity unless asked; a requested override in a managed checkout uses `git config --worktree`, never plain/`--local` or global config.\n\n")
+	b.WriteString(sharedStashRule)
 }
 
 func writeIssueBodyFormattingLean(b *strings.Builder) {
@@ -287,7 +296,7 @@ func writeWorkflowIssueLean(b *strings.Builder, ctx TaskContextForEnv) {
 
 	b.WriteString("**Issue status — write the state the issue is in, whenever it changes** (skip any status call your Agent Identity forbids)\n\n")
 	b.WriteString("Status is the ISSUE's state, not your run's: write a new value the moment your work changes it, mid-turn included, and only when it differs from the current one:\n\n")
-	b.WriteString("- You delivered what the issue asks for and it awaits acceptance → `in_review` (sub-issues in a chain or stage too; stage barriers depend on it). `done` stays human.\n")
+	b.WriteString("- You delivered what the issue asks for and it awaits acceptance → `in_review` (a sub-issue in a stage too). `done` stays human: `in_review` neither starts a later stage nor wakes the parent; both wait until the sub-issue is done or closed.\n")
 	b.WriteString("- The work continues beyond this turn — you dispatched sub-issues, or delivered one part with more underway → `in_progress`.\n")
 	b.WriteString("- You cannot proceed without something you are missing → `blocked`, and post a comment explaining the blocker unless your Agent Identity forbids issue comments.\n")
 	if ctx.IsSquadLeader {
@@ -304,7 +313,7 @@ func writeWorkflowIssueLean(b *strings.Builder, ctx TaskContextForEnv) {
 // (MUL-8441) and the flag map; the playbook stays in the platform skill.
 func writeSubIssueCreationLean(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Sub-issue Creation\n\n")
-	b.WriteString("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner — and slice by user-visible behavior, never by layer. A PR that is large to review is not a reason to split. `--status todo` starts an agent-assigned child once nothing it waits on (an earlier stage, a `--blocked-by` issue) is unfinished, `--status backlog` parks it, `--stage <N>` orders stages.")
+	b.WriteString("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner — and slice by user-visible behavior, never by layer. A PR that is large to review is not a reason to split. `--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed, `--status backlog` parks it, `--stage <N>` orders stages.")
 	if where, ok := subIssueContractsSkill(modelVisibleSkills(ctx.AgentSkills)); ok {
 		b.WriteString(" Before creating sub-issues, read " + where + ".")
 	}

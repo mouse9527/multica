@@ -6,14 +6,12 @@ package middleware
 import (
 	"net/http"
 	"strings"
-
-	"github.com/multica-ai/multica/server/internal/auth"
 )
 
 // AuthenticatedBySession reports whether the credential Auth used for r is a
 // login session JWT. It looks at the same token Auth does (the Authorization
-// header first, else the auth cookie), so a personal access token, task token
-// or cloud token is recognised wherever it was sent, cookie included. Call it
+// header first, else the auth cookie), so a personal access token or task token
+// is recognised wherever it was sent, cookie included. Call it
 // only behind Auth, which has already validated the token. It says nothing
 // about how a session JWT was obtained: POST /api/cli-token, for one, issues
 // session JWTs to personal access token holders.
@@ -22,7 +20,9 @@ func AuthenticatedBySession(r *http.Request) bool {
 	if token == "" {
 		return false
 	}
-	for _, prefix := range []string{"mul_", "mat_", auth.CloudPATPrefix} {
+	// mcn_ cloud tokens were retired upstream (multica-ai/multica#11872); one
+	// would fail the JWT-shape check below anyway.
+	for _, prefix := range []string{"mul_", "mat_"} {
 		if strings.HasPrefix(token, prefix) {
 			return false
 		}
