@@ -24,7 +24,7 @@ func TestAuthenticatedBySession(t *testing.T) {
 		{name: "PAT bearer", bearer: "mul_0123456789abcdef"},
 		{name: "PAT cookie", cookie: "mul_0123456789abcdef"},
 		{name: "task token cookie", cookie: "mat_0123456789abcdef"},
-		{name: "cloud token cookie", cookie: auth.CloudPATPrefix + "0123456789abcdef"},
+		{name: "retired cloud token cookie", cookie: "mcn_0123456789abcdef"},
 		{name: "PAT bearer wins over JWT cookie", bearer: "mul_0123456789abcdef", cookie: jwtShaped},
 		{name: "JWT bearer wins over PAT cookie", bearer: jwtShaped, cookie: "mul_0123456789abcdef", want: true},
 		{name: "unknown kind", cookie: "xyz_not.a.jwt.shape"},

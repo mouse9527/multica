@@ -1755,7 +1755,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.Post("/auth/logout", h.Logout)
 	// Modified for the mouse9527/multica fork: password login (M-41).
 	// Registers nothing unless MULTICA_PASSWORD_AUTH_ENABLED is on.
-	h.MountPasswordAuth(r, middleware.Auth(queries, patCache, cloudPATVerifier, cfSigner), trustedProxies)
+	h.MountPasswordAuth(r, middleware.Auth(queries, patCache, cfSigner), trustedProxies)
 
 	// Public API
 	r.Get("/api/config", h.GetConfig)
