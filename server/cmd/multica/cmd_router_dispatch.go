@@ -81,6 +81,9 @@ var notifyListCmd = &cobra.Command{
 func init() {
 	routerCmd.AddCommand(routerUpdateCmd, routerStateCmd, routerRunsCmd, routerChangesCmd)
 	routerStateCmd.AddCommand(routerStateGetCmd, routerStateSetCmd)
+	// Upstream's root help lists grouped commands only
+	// (TestRootHelpListsEveryCommand).
+	notifyCmd.GroupID = groupCore
 	rootCmd.AddCommand(notifyCmd)
 	notifyCmd.AddCommand(notifyOwnerCmd, notifyListCmd)
 
