@@ -4,6 +4,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -44,9 +45,9 @@ func TestIterateChatSession(t *testing.T) {
 
 	// The bus is shared with other tests: keep the alerts for this owner's
 	// chats and pick the new chat's below.
-	alerts := make(chan protocol.ChatReplyNotificationPayload, 16)
+	alerts := make(chan ChatIterationAlertPayload, 16)
 	testHandler.Bus.Subscribe(protocol.EventChatReplyNotification, func(e events.Event) {
-		if p, ok := e.Payload.(protocol.ChatReplyNotificationPayload); ok && e.ChatSessionOwnerID == testUserID {
+		if p, ok := e.Payload.(ChatIterationAlertPayload); ok && e.ChatSessionOwnerID == testUserID {
 			select {
 			case alerts <- p:
 			default:
@@ -65,7 +66,7 @@ func TestIterateChatSession(t *testing.T) {
 	}
 	// The owner is alerted to the new chat, with where it came from: not the
 	// carryover's text, which is written for the agent.
-	var alert *protocol.ChatReplyNotificationPayload
+	var alert *ChatIterationAlertPayload
 	for len(alerts) > 0 {
 		if p := <-alerts; p.ChatSessionID == got.NewSession.ID {
 			alert = &p
@@ -78,6 +79,19 @@ func TestIterateChatSession(t *testing.T) {
 		!strings.Contains(alert.Body, "移到这里继续") || !strings.Contains(alert.Body, "手动迭代") ||
 		strings.Contains(alert.Body, chatiterate.CarryoverLabel) {
 		t.Fatalf("alert = %+v, want the new chat's title and where it came from", *alert)
+	}
+	// On the wire it is a reply alert with the source chat added, which the web
+	// reads for its in-app notice.
+	wire, err := json.Marshal(alert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(wire, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["iterated_from_chat_session_id"] != sessionID || fields["chat_session_id"] != got.NewSession.ID || fields["title"] != got.NewSession.Title {
+		t.Fatalf("alert on the wire = %s", wire)
 	}
 
 	// The archived chat is refused; the new one carries the conversation.

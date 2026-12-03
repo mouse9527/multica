@@ -142,7 +142,8 @@
     "moved_banner": "對話已移到「{{title}}」繼續",
     "moved_banner_untitled": "對話已移到新對話繼續",
     "open_new": "開啟新對話",
-    "send_archived": "沒有傳送：這個對話已封存，訊息保留為草稿。"
+    "send_archived": "沒有傳送：這個對話已封存，訊息保留為草稿。",
+    "alert_title": "對話已移到「{{title}}」繼續"
   },
   "iterate_settings": {
     "title": "對話結轉閾值",

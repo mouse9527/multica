@@ -142,7 +142,8 @@
     "moved_banner": "Cette discussion continue dans {{title}}",
     "moved_banner_untitled": "Cette discussion continue dans une nouvelle discussion",
     "open_new": "Ouvrir la nouvelle discussion",
-    "send_archived": "Non envoyé : cette discussion a été archivée. Votre message est conservé en brouillon."
+    "send_archived": "Non envoyé : cette discussion a été archivée. Votre message est conservé en brouillon.",
+    "alert_title": "La discussion continue dans {{title}}"
   },
   "iterate_settings": {
     "title": "Seuils de continuation des discussions",

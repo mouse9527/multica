@@ -142,7 +142,8 @@
     "moved_banner": "Este chat continua em {{title}}",
     "moved_banner_untitled": "Este chat continua em um novo chat",
     "open_new": "Abrir novo chat",
-    "send_archived": "Não enviado: este chat foi arquivado. Sua mensagem ficou como rascunho."
+    "send_archived": "Não enviado: este chat foi arquivado. Sua mensagem ficou como rascunho.",
+    "alert_title": "O chat continua em {{title}}"
   },
   "iterate_settings": {
     "title": "Limites para continuar chats",

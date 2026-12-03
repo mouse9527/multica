@@ -209,6 +209,7 @@
 - `packages/views/chat/components/chat-message-list.tsx`：Router 批次卡片那一行判断多了 `isChatIterationMessage`。
 - `packages/core/package.json`：`./chat-iterate` 导出。
 - `packages/views/chat/chat-page.tsx`、`packages/views/chat/components/chat-window.tsx`（M-473）：各一行导入、一行 `chatIteratedBanner(...)` 调用，状态横幅的三元链最前面多了 `iteratedBanner ? iteratedBanner :`。
+- `packages/views/chat/floating-chat.tsx`（M-473）：一行导入，`FloatingChat` 里在提前返回之前一行 `useChatIterationAlert()`。上游如果把 `FloatingChat` 改成不总是渲染，或者加了更早的返回，这一行要挪到仍然每页都执行的位置。
 - `packages/views/chat/components/use-chat-controller.ts`（M-473）：一行导入、一行 `useChatArchivedSendFailure(wsId)`，`handleSend` 里 `sendChatMessage` 失败的 `catch` 开头一行 `if (handleArchivedSend(err)) return false;`，以及 `handleSend` 依赖数组里的 `handleArchivedSend`。上游改了发送失败的处理位置，钩子跟着挪。
 
 同步时要看的语义点：`chatiterate` 手写 SQL 直接读写 `chat_session`（`status`、`session_id`、`work_dir`、`last_read_at`、`pinned_at`）、`chat_message`（`message_kind`）、`chat_wakeup`（`status`、`updated_at`）、`agent_task_queue`（非终态取值 `queued`、`deferred`、`dispatched`、`waiting_local_directory`、`running`，`chat_input_task_id`）、`task_usage`、`task_message.type`（`tool_result` 之后出现 `text` / `thinking` / `tool_use` 算一次新的模型请求）、`channel_chat_session_binding`、`lark_chat_session_binding`。上游给任务加了新的非终态、改了 wakeup 触发时的加锁顺序（目前是 wakeup 行 → chat 行）或 `fire` 的快照比较字段，要对照 `Iterate` 的加锁顺序和「忙」判断；上游给 chat 加了新的挂载对象（按 `chat_session_id` 指向会话的表），要决定是否随迭代迁移。

@@ -142,7 +142,8 @@
     "moved_banner": "This chat continues in {{title}}",
     "moved_banner_untitled": "This chat continues in a new chat",
     "open_new": "Open new chat",
-    "send_archived": "Not sent: this chat was archived. Your message is kept as a draft."
+    "send_archived": "Not sent: this chat was archived. Your message is kept as a draft.",
+    "alert_title": "Chat continued in {{title}}"
   },
   "iterate_settings": {
     "title": "Chat iteration thresholds",

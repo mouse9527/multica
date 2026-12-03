@@ -33,9 +33,9 @@ vi.mock("@multica/core/chat", () => ({
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const OLD = "chat-old";
-const NEW = "01a235d3-0998-7d60-ae59-d9bd9857e534";
+const NEW = "11111111-2222-7333-8444-555555555555";
 const noticeText =
-  `${CHAT_ITERATION_NOTICE_LABEL}\n对话已移到新 chat「Multica（续 7）」继续（手动迭代）。\n\n` +
+  `${CHAT_ITERATION_NOTICE_LABEL}\n对话已移到新 chat「Mika（续 7）」继续（手动迭代）。\n\n` +
   `- 新 chat：${NEW}\n- Super Agent 订阅和定时唤醒已随之迁移；这里保留为只读历史。\n`;
 const notice = { content: noticeText, message_kind: "chat_iteration_notice" as const };
 const reply = { content: "earlier reply", message_kind: "message" as const };
@@ -60,7 +60,7 @@ describe("the continued-in-a-new-chat banner", () => {
   it("names the new chat and opens it", () => {
     show("archived");
     expect(screen.getByRole("status").textContent).toContain(
-      en.iterate.moved_banner.replace("{{title}}", "Multica（续 7）"),
+      en.iterate.moved_banner.replace("{{title}}", "Mika（续 7）"),
     );
     fireEvent.click(screen.getByRole("button", { name: en.iterate.open_new }));
     expect(store.setActiveSession).toHaveBeenCalledWith(NEW);

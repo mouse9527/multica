@@ -142,7 +142,8 @@
     "moved_banner": "이 채팅은 {{title}}에서 이어집니다",
     "moved_banner_untitled": "이 채팅은 새 채팅에서 이어집니다",
     "open_new": "새 채팅 열기",
-    "send_archived": "보내지 않았습니다. 이 채팅은 보관되었고, 메시지는 초안으로 남아 있습니다."
+    "send_archived": "보내지 않았습니다. 이 채팅은 보관되었고, 메시지는 초안으로 남아 있습니다.",
+    "alert_title": "채팅이 {{title}}에서 이어집니다"
   },
   "iterate_settings": {
     "title": "채팅 이어가기 임계값",
