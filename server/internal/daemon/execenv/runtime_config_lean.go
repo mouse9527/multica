@@ -68,7 +68,7 @@ func buildMetaSkillContentLean(provider string, ctx TaskContextForEnv) string {
 	kind := classifyTask(ctx)
 
 	writeHeader(&b)
-	writeBackgroundTaskSafetyLean(&b, provider)
+	writeBackgroundTaskSafetyLean(&b)
 	writeAgentIdentity(&b, ctx)
 	writeRequestingUser(&b, ctx)
 	writeWorkspaceContext(&b, ctx)
@@ -133,16 +133,10 @@ func buildMetaSkillContentLean(provider string, ctx TaskContextForEnv) string {
 // writeBackgroundTaskSafetyLean keeps the four hard rules of the upstream
 // section — turn exit is terminal, no background-and-yield, no CI watch or
 // poll except the one foreground exception, never kill multica by name — and
-// shortens the persistent-service paragraph to a pointer. Antigravity's
-// process-lifetime rules differ, so that provider gets the upstream section.
-// Since upstream MUL-10124 InjectRuntimeConfig writes Antigravity's brief as
-// rule files from the upstream assembler, so a listed Antigravity agent no
-// longer reaches this function at all.
-func writeBackgroundTaskSafetyLean(b *strings.Builder, provider string) {
-	if provider == "antigravity" {
-		writeBackgroundTaskSafetySlim(b, provider)
-		return
-	}
+// shortens the persistent-service paragraph to a pointer. Antigravity, whose
+// process-lifetime rules differ, never gets the lean brief: InjectRuntimeConfig
+// writes its brief as rule files from the upstream assembler (MUL-10124).
+func writeBackgroundTaskSafetyLean(b *strings.Builder) {
 	b.WriteString("## Background Task Safety\n\n")
 	b.WriteString("Multica marks the task terminal the moment your top-level turn exits: run-owned work still active is orphaned and the final comment you meant to post never sends. There is no background-completion wakeup, whatever a tool response promises (an issue or chat wakeup, `multica issue wakeup create` / `multica chat wakeup create`, is different: it is stored and starts a later run). Never background-and-yield: collect required results in foreground calls that block to completion, and never end a turn \"standing by\".\n\n")
 	b.WriteString("CI and other external systems your completed actions trigger are not run-owned: do not wait for them — no `gh pr checks --watch`, `gh run watch`, or sleep/retry polls. A repo's merge gate is NOT your acceptance criteria; \"Local tests pass; CI running: <PR link>\" is a complete hand-off. The one exception: when the trigger comment or the issue's acceptance criteria explicitly ask for the CI result, collect it as ONE foreground blocking call (`gh pr checks <pr> --watch`) inside this same turn.\n\n")

@@ -419,10 +419,6 @@ func TestLeanBriefFollowsUpstreamStatusRules(t *testing.T) {
 			t.Errorf("doc-comment lean brief lacks %q", want)
 		}
 	}
-
-	if got, want := buildMetaSkillContentLean("antigravity", leanTestIssueContext()), "Multica marks the task terminal when the `agy -p` process exits"; !strings.Contains(got, want) {
-		t.Errorf("antigravity lean brief lacks %q", want)
-	}
 }
 
 // TestLeanBriefFollowsUpstreamSync1203 checks the upstream brief changes of
