@@ -203,13 +203,12 @@
 - `server/internal/handler/daemon.go`：
   - `CompleteTask` 里 `forkFoldCoveredRuns` 之后、`NotifyTaskFinished` 之前调用 `h.forkAutoIterateChat`；`failTask` 里 `NotifyTaskFinished` 之前也调用一次。必须在终态事务提交之后（读的是已落库的状态和用量），在唤醒 daemon 之前（否则同一 chat 的下一轮可能先被领取，又续接一次超大会话）。
   - chat 领取分支末尾（设置 `ThreadName` 之后）调用 `h.forkChatIterationClaim`：没有可续接的会话时把新 chat 的接续上下文放在本轮输入前面；要续接的会话超过阈值时不再续接（迭代并把这一轮移到新 chat，迭代不了就从新会话开始），并改写 `task.ChatSessionID`、`resp.ChatSessionID`、`resp.PriorSessionID`、`resp.ChatResumeMessage`。它必须在 `resp.ChatMessage` 和续接字段都组装完之后、`finalizeClaimDelivery` 之前；上游改了这些字段的组装位置，钩子跟着挪。
-- `server/cmd/server/router.go`：chat 会话路由里 `r.Post("/iterate", h.IterateChatSession)`，以及（M-492）`r.Get("/iteration-origin", h.GetChatIterationOrigin)`。
+- `server/cmd/server/router.go`：chat 会话路由里 `r.Post("/iterate", h.IterateChatSession)`。
 - `server/internal/featureflags/keys.go`：`EvaluateFrontendPublicFlags` 里发布 `chat_iterate_v1`。
 - `packages/views/chat/components/chat-session-header.tsx`：`useChatIterateMenu` 的一行导入、一行调用、菜单里的 `{iterate.menuItem}` 和 `{iterate.dialog}`。
-- `packages/views/chat/components/chat-message-list.tsx`：Router 批次卡片那一行判断多了 `isChatIterationMessage`；它前面多一个判断（M-492）：`isChatIterationCarryover` 的消息交给 `ChatIterationOriginMessage`（新 chat 顶部写给 Owner 的通知），两行导入。
-- `packages/views/chat/components/chat-thread-list.tsx`（M-492）：一行导入、预览三元链前一行 `const iterationPreview = ...`，`no_response` 分支之后一个 `else if (iterationPreview)` 分支：新 chat 最后一条是接续上下文时，预览显示「从"<旧标题>"接着聊」而不是接续上下文的标签。上游改了预览分支链，这个分支跟着挪到普通预览之前。
+- `packages/views/chat/components/chat-message-list.tsx`：Router 批次卡片那一行判断多了 `isChatIterationMessage`，一行导入。
 - `packages/core/package.json`：`./chat-iterate` 导出。
-- `packages/views/chat/chat-page.tsx`、`packages/views/chat/components/chat-window.tsx`（M-473）：各一行导入、一行 `chatIteratedBanner(...)` 调用，状态横幅的三元链最前面多了 `iteratedBanner ? iteratedBanner :`。M-492 又各加一行导入、一行 `useChatIterationOriginStrip(...)`（是 hook，要留在组件顶层、不能放进条件里），整条三元链包进 `withChatIterationOrigin(originStrip, ...)`（链的开头和结尾各改一处），提示条和链选出的状态横幅同时显示。
+- `packages/views/chat/chat-page.tsx`、`packages/views/chat/components/chat-window.tsx`（M-473）：各一行导入、一行 `chatIteratedBanner(...)` 调用，状态横幅的三元链最前面多了 `iteratedBanner ? iteratedBanner :`。
 - `server/internal/handler/chat.go`（M-498）：`visibleChatMessages` 里跳过 onboarding kickoff 的判断多了一个条件，也跳过 `protocol.ChatMessageKindChatIterationHandoff`（新 chat 第一轮的隐藏输入）。
 - `server/pkg/db/queries/chat.sql`（以及生成的 `chat.sql.go`，M-498）：`ListChatSessionsByCreator`、`ListAllChatSessionsByCreator` 取最新消息的子查询在 fork 已有的 Router 批次过滤之后多一行 `AND m.message_kind != 'chat_iteration_handoff'`；`DeleteUserChatMessageByTask` 在排除 `wakeup` 之后多一行排除 `chat_iteration_handoff`，停止一轮时不会把交接输入当成草稿还给 Owner。上游改了这两处的过滤条件，这几行跟着挪。
 - `packages/views/chat/components/use-chat-controller.ts`（M-473）：一行导入、一行 `useChatArchivedSendFailure(wsId)`，`handleSend` 里 `sendChatMessage` 失败的 `catch` 开头一行 `if (handleArchivedSend(err)) return false;`，以及 `handleSend` 依赖数组里的 `handleArchivedSend`。上游改了发送失败的处理位置，钩子跟着挪。

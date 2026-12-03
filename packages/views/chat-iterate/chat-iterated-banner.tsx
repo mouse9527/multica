@@ -7,13 +7,14 @@
 // page and the floating window call chatIteratedBanner, and the chat controller
 // calls useChatArchivedSendFailure, one line each.
 //
-// The banner also moves the window on to the new chat by itself the first time
-// it shows for a chat (M-492, follow-iterated-chat.ts): the owner should learn
-// of the move in the new chat, whose notice says where it came from.
+// The banner only offers the way to the new chat: the window does not move
+// there by itself and no toast announces the move (M-511). The owner hears of
+// it from the new chat's agent (M-498).
 
-import { useCallback, useEffect, type ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
+import { useChatStore } from "@multica/core/chat";
 import { chatKeys } from "@multica/core/chat/queries";
 import { findChatIterationTarget, isChatSessionArchivedError, type ChatIterationTarget } from "@multica/core/chat-iterate";
 import type { ChatSession } from "@multica/core/types";
@@ -22,7 +23,6 @@ import { ArrowRight, MessagesSquare } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../chat/components/chat-column";
 import { useT } from "../i18n";
-import { chatIterationToastId, claimChatIterationFollow, openChatContinuation } from "./follow-iterated-chat";
 
 /**
  * The banner for an archived chat that was continued in a new chat, or null.
@@ -41,18 +41,21 @@ export function chatIteratedBanner(
 
 function ChatIteratedBanner({ fromSessionId, target }: { fromSessionId: string; target: ChatIterationTarget }) {
   const { t } = useT("router");
-  const open = () => openChatContinuation(fromSessionId, target.sessionId);
-  useEffect(() => {
-    if (!claimChatIterationFollow(fromSessionId)) return;
-    openChatContinuation(fromSessionId, target.sessionId);
-    toast.info(
-      target.title
-        ? t(($) => $.iterate.followed, { title: target.title })
-        : t(($) => $.iterate.followed_untitled),
-      { id: chatIterationToastId(target.sessionId) },
-    );
-    // Runs once per archived chat: claimChatIterationFollow refuses repeats.
-  }, [fromSessionId, target.sessionId, target.title, t]);
+  const open = () => {
+    const store = useChatStore.getState();
+    // The composer here is read-only now; carry its draft over unless the new
+    // chat already has one of its own.
+    const draft = store.inputDrafts[fromSessionId] ?? "";
+    const uploads = store.inputDraftAttachments[fromSessionId] ?? [];
+    const targetEmpty =
+      !(store.inputDrafts[target.sessionId] ?? "").trim() && (store.inputDraftAttachments[target.sessionId] ?? []).length === 0;
+    if ((draft.trim() || uploads.length > 0) && targetEmpty) {
+      store.setInputDraft(target.sessionId, draft);
+      store.setInputDraftAttachments(target.sessionId, uploads);
+      store.clearInputDraft(fromSessionId);
+    }
+    store.setActiveSession(target.sessionId);
+  };
   return (
     <div className={cn(CHAT_GUTTER, "mb-1.5")}>
       <div

@@ -137,21 +137,11 @@
     "description": "이 채팅은 읽기 전용 기록으로 보관됩니다. 같은 에이전트의 새 채팅이 최근 메시지부터 이어지고, Super Agent 범위와 예약된 깨우기도 그쪽으로 옮겨집니다.",
     "confirm": "계속하기",
     "cancel": "취소",
-    "done": "{{title}}에서 계속합니다",
     "failed": "새 채팅에서 계속하지 못했습니다: {{error}}",
     "moved_banner": "이 채팅은 {{title}}에서 이어집니다",
     "moved_banner_untitled": "이 채팅은 새 채팅에서 이어집니다",
     "open_new": "새 채팅 열기",
-    "send_archived": "보내지 않았습니다. 이 채팅은 보관되었고, 메시지는 초안으로 남아 있습니다.",
-    "followed": "{{title}}(으)로 이동했습니다. 이전 채팅은 보관되었으니 여기서 이어가세요",
-    "followed_untitled": "새 채팅으로 이동했습니다. 이전 채팅은 보관되었으니 여기서 이어가세요",
-    "origin_title": "{{title}}에서 이어짐",
-    "origin_title_untitled": "이전 채팅에서 이어짐",
-    "origin_reason": "이유: {{reason}}. 이전 채팅은 읽기 전용 기록으로 보관되었습니다.",
-    "origin_moved": "답변하지 않은 메시지 {{turns}}개를 여기로 옮겼습니다. 이 채팅에서 답변합니다.",
-    "origin_view_earlier": "이전 채팅 보기",
-    "origin_dismiss": "닫기",
-    "origin_carryover": "에이전트에 전달한 컨텍스트"
+    "send_archived": "보내지 않았습니다. 이 채팅은 보관되었고, 메시지는 초안으로 남아 있습니다."
   },
   "iterate_settings": {
     "title": "채팅 이어가기 임계값",

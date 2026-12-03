@@ -6,7 +6,6 @@
 // chat to its continuation, so the web reads it from there.
 
 import { ApiError } from "../api";
-import { isChatIterationRow } from "./carryover";
 
 /** Message kind of the notice an iteration leaves in the archived chat. */
 export const CHAT_ITERATION_NOTICE_KIND = "chat_iteration_notice";
@@ -32,12 +31,22 @@ interface NoticeLike {
   task_id?: string | null;
 }
 
+/**
+ * Whether a message is a system row the server wrote with this kind and
+ * label. A message's kind decides; only a row without one, which a client may
+ * hold until its next refetch, is recognised by its label, and then only as
+ * an assistant row with no task, which every iteration row is and nothing a
+ * person or an agent's turn writes is.
+ */
+function isChatIterationRow(message: NoticeLike, kind: string, label: string): boolean {
+  if (message.message_kind) return message.message_kind === kind;
+  return message.role === "assistant" && !message.task_id && (message.content ?? "").startsWith(label);
+}
+
 /** The chat a notice points to, or null when the text is not a notice. */
 export function parseChatIterationNotice(message: NoticeLike): ChatIterationTarget | null {
   const content = message.content ?? "";
-  // The kind decides; a row without one is recognised by its label only as
-  // an assistant row with no task (isChatIterationRow), so a person quoting a
-  // notice does not turn their message into one (M-492).
+  // A person quoting a notice does not turn their message into one.
   if (!isChatIterationRow(message, CHAT_ITERATION_NOTICE_KIND, CHAT_ITERATION_NOTICE_LABEL)) {
     return null;
   }

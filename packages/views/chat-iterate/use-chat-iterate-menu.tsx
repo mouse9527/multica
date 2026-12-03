@@ -4,7 +4,7 @@
 // confirmation. While `chat_iterate_v1` is off it renders nothing and touches
 // no query, so the header behaves as upstream. Only the chat's creator can
 // continue an active chat; the server refuses channel chats and chats with a
-// turn in flight, and the refusal is shown as a toast.
+// turn in flight, and the refusal is shown as a toast. Success shows none.
 
 import { useState } from "react";
 import { toast } from "sonner";
@@ -26,7 +26,6 @@ import {
 import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
 import { MessageSquarePlus } from "@multica/ui/icons";
 import { useT } from "../i18n";
-import { chatIterationToastId } from "./follow-iterated-chat";
 
 export function useChatIterateMenu(session: ChatSession) {
   const enabled = useFeatureEnabled(CHAT_ITERATE_FLAG, false);
@@ -69,13 +68,10 @@ function ChatIterateDialog({
     iterate.mutateAsync(session.id).then(
       (result) => {
         onOpenChange(false);
-        // Otherwise the archived chat's banner and follow lead there.
+        // When the list does not have the new chat yet, the archived chat's
+        // banner leads there. No toast: the new chat's agent tells the owner
+        // about the move (M-498, M-511).
         if (result.listed) setActiveSession(result.newSessionId);
-        // The window may already have followed the archived chat here and
-        // said so; one iteration shows one toast.
-        toast.success(t(($) => $.iterate.done, { title: result.newTitle }), {
-          id: chatIterationToastId(result.newSessionId),
-        });
       },
       (error: unknown) => {
         toast.error(t(($) => $.iterate.failed, { error: error instanceof Error ? error.message : String(error) }));
