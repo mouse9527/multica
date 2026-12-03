@@ -206,7 +206,8 @@
 - `server/cmd/server/router.go`：chat 会话路由里 `r.Post("/iterate", h.IterateChatSession)`。
 - `server/internal/featureflags/keys.go`：`EvaluateFrontendPublicFlags` 里发布 `chat_iterate_v1`。
 - `packages/views/chat/components/chat-session-header.tsx`：`useChatIterateMenu` 的一行导入、一行调用、菜单里的 `{iterate.menuItem}` 和 `{iterate.dialog}`。
-- `packages/views/chat/components/chat-message-list.tsx`：Router 批次卡片那一行判断多了 `isChatIterationMessage`。
+- `packages/views/chat/components/chat-message-list.tsx`：Router 批次卡片那一行判断多了 `isChatIterationMessage`；它前面多一个判断（M-492）：`isChatIterationCarryover` 的消息交给 `ChatIterationOriginMessage`（新 chat 顶部写给 Owner 的通知），两行导入。
+- `packages/views/chat/components/chat-thread-list.tsx`（M-492）：一行导入、预览三元链前一行 `const iterationPreview = ...`，`no_response` 分支之后一个 `else if (iterationPreview)` 分支：新 chat 最后一条是接续上下文时，预览显示「从"<旧标题>"接着聊」而不是接续上下文的标签。上游改了预览分支链，这个分支跟着挪到普通预览之前。
 - `packages/core/package.json`：`./chat-iterate` 导出。
 - `packages/views/chat/chat-page.tsx`、`packages/views/chat/components/chat-window.tsx`（M-473）：各一行导入、一行 `chatIteratedBanner(...)` 调用，状态横幅的三元链最前面多了 `iteratedBanner ? iteratedBanner :`。
 - `server/cmd/server/main.go`（M-473）：`registerChatReplyNotifications` 之后一行 `registerChatIterationAlerts(...)`。
