@@ -52,16 +52,21 @@ export async function iterateChatSession(wsId: string, sessionId: string): Promi
   };
 }
 
-/** Continues a chat in a new chat; the caller opens the new chat on success. */
+/**
+ * Continues a chat in a new chat; the caller opens the new chat on success.
+ * The mutation settles only once the chat list has been refetched: a chat
+ * opened before the list includes it is dropped as a dangling selection, and
+ * the page fell back to an empty chat (M-498).
+ */
 export function useIterateChatSession() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: (sessionId: string) => iterateChatSession(wsId, sessionId),
     onSettled: (_data, _error, sessionId) => {
-      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
       qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
       qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
+      return qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
     },
   });
 }

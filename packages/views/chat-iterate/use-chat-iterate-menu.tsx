@@ -26,6 +26,7 @@ import {
 import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
 import { MessageSquarePlus } from "@multica/ui/icons";
 import { useT } from "../i18n";
+import { chatIterationToastId } from "./follow-iterated-chat";
 
 export function useChatIterateMenu(session: ChatSession) {
   const enabled = useFeatureEnabled(CHAT_ITERATE_FLAG, false);
@@ -69,7 +70,11 @@ function ChatIterateDialog({
       (result) => {
         onOpenChange(false);
         setActiveSession(result.newSessionId);
-        toast.success(t(($) => $.iterate.done, { title: result.newTitle }));
+        // The window may already have followed the archived chat here and
+        // said so; one iteration shows one toast.
+        toast.success(t(($) => $.iterate.done, { title: result.newTitle }), {
+          id: chatIterationToastId(result.newSessionId),
+        });
       },
       (error: unknown) => {
         toast.error(t(($) => $.iterate.failed, { error: error instanceof Error ? error.message : String(error) }));

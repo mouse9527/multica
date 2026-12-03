@@ -1,8 +1,9 @@
 // Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
+import { chatKeys } from "@multica/core/chat/queries";
 import type { ChatSession } from "@multica/core/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@multica/ui/components/ui/dropdown-menu";
 import { toast } from "sonner";
@@ -56,13 +57,20 @@ function Harness({ chat }: { chat: ChatSession }) {
   );
 }
 
-function show(chat: ChatSession = session) {
+function show(chat: ChatSession = session, listSessions?: () => Promise<ChatSession[]>) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return renderWithI18n(
     <QueryClientProvider client={qc}>
       <Harness chat={chat} />
+      {listSessions && <SessionList load={listSessions} />}
     </QueryClientProvider>,
   );
+}
+
+/** Stands in for the chat list the page keeps loaded. */
+function SessionList({ load }: { load: () => Promise<ChatSession[]> }) {
+  useQuery({ queryKey: chatKeys.sessions("ws-1"), queryFn: load });
+  return null;
 }
 
 function openMenu() {
@@ -114,6 +122,32 @@ describe("Continue in a new chat", () => {
       expect.objectContaining({ method: "POST" }),
     );
     expect(toast.success).toHaveBeenCalled();
+  });
+
+  // The page drops a selected chat the chat list does not include, so opening
+  // the new chat before the list is refetched left an empty page (M-498).
+  it("opens the new chat only once the chat list includes it", async () => {
+    request.mockResolvedValue({
+      old_session: { id: "chat-1", status: "archived" },
+      new_session: { id: "chat-2", title: "Mika（续 2）", status: "active" },
+    });
+    let release: () => void = () => {};
+    const load = vi
+      .fn<() => Promise<ChatSession[]>>()
+      .mockResolvedValueOnce([session])
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (release = () => resolve([{ ...session, id: "chat-2" } as ChatSession]))),
+      );
+    show(session, load);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    openMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: en.iterate.menu }));
+    fireEvent.click(await screen.findByRole("button", { name: en.iterate.confirm }));
+
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    expect(state.setActiveSession).not.toHaveBeenCalled();
+    release();
+    await waitFor(() => expect(state.setActiveSession).toHaveBeenCalledWith("chat-2"));
   });
 
   it("keeps the chat open and reports a refusal", async () => {
