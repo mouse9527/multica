@@ -137,21 +137,11 @@
     "description": "目前的對話會封存為唯讀紀錄。新對話使用同一個智能體，從最近的訊息接著聊，Super Agent 的訂閱範圍和定時喚醒也會一起移過去。",
     "confirm": "繼續",
     "cancel": "取消",
-    "done": "已在「{{title}}」中繼續",
     "failed": "無法在新對話中繼續：{{error}}",
     "moved_banner": "對話已移到「{{title}}」繼續",
     "moved_banner_untitled": "對話已移到新對話繼續",
     "open_new": "開啟新對話",
-    "send_archived": "沒有傳送：這個對話已封存，訊息保留為草稿。",
-    "followed": "已切到「{{title}}」：原對話已封存，接著在這裡聊",
-    "followed_untitled": "已切到新對話：原對話已封存，接著在這裡聊",
-    "origin_title": "從「{{title}}」接著聊",
-    "origin_title_untitled": "從之前的對話接著聊",
-    "origin_reason": "原因：{{reason}}。原對話已封存為唯讀歷史。",
-    "origin_moved": "原對話裡還沒回覆的 {{turns}} 則訊息已移到這裡，會在這裡回覆。",
-    "origin_view_earlier": "查看原對話",
-    "origin_dismiss": "關閉",
-    "origin_carryover": "交給智慧代理的接續上下文"
+    "send_archived": "沒有傳送：這個對話已封存，訊息保留為草稿。"
   },
   "iterate_settings": {
     "title": "對話結轉閾值",

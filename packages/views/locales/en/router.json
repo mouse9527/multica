@@ -137,21 +137,11 @@
     "description": "This chat is archived as read-only history. A new chat with the same agent starts from its recent messages, and its Super Agent scopes and wakeups move there.",
     "confirm": "Continue",
     "cancel": "Cancel",
-    "done": "Continued in {{title}}",
     "failed": "Couldn't continue in a new chat: {{error}}",
     "moved_banner": "This chat continues in {{title}}",
     "moved_banner_untitled": "This chat continues in a new chat",
     "open_new": "Open new chat",
-    "send_archived": "Not sent: this chat was archived. Your message is kept as a draft.",
-    "followed": "Moved to {{title}}: the earlier chat is archived, continue here",
-    "followed_untitled": "Moved to the new chat: the earlier chat is archived, continue here",
-    "origin_title": "Continued from {{title}}",
-    "origin_title_untitled": "Continued from an earlier chat",
-    "origin_reason": "Why: {{reason}}. The earlier chat is archived as read-only history.",
-    "origin_moved": "Unanswered messages moved here: {{turns}}. They are answered in this chat.",
-    "origin_view_earlier": "View earlier chat",
-    "origin_dismiss": "Dismiss",
-    "origin_carryover": "Context handed to the agent"
+    "send_archived": "Not sent: this chat was archived. Your message is kept as a draft."
   },
   "iterate_settings": {
     "title": "Chat iteration thresholds",

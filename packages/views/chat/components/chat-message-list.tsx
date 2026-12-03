@@ -76,8 +76,7 @@ import { ChatWakeupCards, ChatWakeupDivider, useWakeupsBySourceTask } from "./ch
 // Below the import block, apart from upstream's imports (M-141).
 import { RouterBatchMessage, hideSilentRouterTurns, isRouterBatch } from "./router-batch";
 // mouse9527/multica fork (M-353): a chat iteration's carryover and notice.
-import { isChatIterationCarryover, isChatIterationMessage } from "@multica/core/chat-iterate";
-import { ChatIterationOriginMessage } from "../../chat-iterate/chat-iteration-origin";
+import { isChatIterationMessage } from "@multica/core/chat-iterate";
 // mouse9527/multica fork (M-360): row indices that survive refetches and hidden rows.
 import { useStableFirstItemIndex } from "./stable-first-item-index";
 // mouse9527/multica fork (M-360): a small estimate for rows not measured yet.
@@ -604,9 +603,6 @@ const MessageBubble = memo(function MessageBubble({
   // Modified for the mouse9527/multica fork (M-96, M-141): a Router batch is
   // its own card. Kept apart from the kind branches below, where upstream
   // adds its own kinds.
-  if (item.kind === "message" && isChatIterationCarryover(item.message)) {
-    return <ChatIterationOriginMessage message={item.message} />;
-  }
   if (item.kind === "message" && (isRouterBatch(item.message) || isChatIterationMessage(item.message))) {
     return <RouterBatchMessage message={item.message} />;
   }

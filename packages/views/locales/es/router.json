@@ -137,21 +137,11 @@
     "description": "Este chat se archiva como historial de solo lectura. Un chat nuevo con el mismo agente empieza desde sus mensajes recientes, y los ámbitos y recordatorios del Super Agent pasan a él.",
     "confirm": "Continuar",
     "cancel": "Cancelar",
-    "done": "Continuado en {{title}}",
     "failed": "No se pudo continuar en un chat nuevo: {{error}}",
     "moved_banner": "Este chat continúa en {{title}}",
     "moved_banner_untitled": "Este chat continúa en un chat nuevo",
     "open_new": "Abrir chat nuevo",
-    "send_archived": "No se envió: este chat se archivó. Tu mensaje se guarda como borrador.",
-    "followed": "Movido a {{title}}: el chat anterior está archivado, sigue aquí",
-    "followed_untitled": "Movido al chat nuevo: el chat anterior está archivado, sigue aquí",
-    "origin_title": "Continúa desde {{title}}",
-    "origin_title_untitled": "Continúa desde un chat anterior",
-    "origin_reason": "Motivo: {{reason}}. El chat anterior está archivado como historial de solo lectura.",
-    "origin_moved": "Mensajes sin responder movidos aquí: {{turns}}. Se responden en este chat.",
-    "origin_view_earlier": "Ver chat anterior",
-    "origin_dismiss": "Descartar",
-    "origin_carryover": "Contexto entregado al agente"
+    "send_archived": "No se envió: este chat se archivó. Tu mensaje se guarda como borrador."
   },
   "iterate_settings": {
     "title": "Umbrales para continuar chats",

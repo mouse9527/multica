@@ -126,7 +126,8 @@ describe("Continue in a new chat", () => {
       "/api/chat/sessions/chat-1/iterate",
       expect.objectContaining({ method: "POST" }),
     );
-    expect(toast.success).toHaveBeenCalled();
+    // The new chat's agent tells the owner about the move; no toast does (M-511).
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   // The page drops a selected chat the chat list does not include, so opening
@@ -166,8 +167,10 @@ describe("Continue in a new chat", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: en.iterate.menu }));
     fireEvent.click(await screen.findByRole("button", { name: en.iterate.confirm }));
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await waitFor(() => expect(listChatSessions).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(state.setActiveSession).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("keeps the chat open and reports a refusal", async () => {

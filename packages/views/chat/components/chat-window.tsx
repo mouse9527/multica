@@ -73,7 +73,6 @@ import type { Agent, ChatSession, PendingChatTasksResponse } from "@multica/core
 import { useT } from "../../i18n";
 // Modified for the mouse9527/multica fork (M-473): the "continued in a new chat" banner.
 import { chatIteratedBanner } from "../../chat-iterate/chat-iterated-banner";
-import { useChatIterationOriginStrip, withChatIterationOrigin } from "../../chat-iterate/chat-iteration-origin-strip"; // mouse9527/multica fork (M-492)
 
 const uiLogger = createLogger("chat.ui");
 const apiLogger = createLogger("chat.api");
@@ -248,8 +247,7 @@ export function ChatWindow() {
   const hiddenY = reduceMotion ? 0 : 8;
 
   const iteratedBanner = chatIteratedBanner(currentSession, c.messages); // mouse9527/multica fork (M-473)
-  const originStrip = useChatIterationOriginStrip(currentSession, c.messages); // mouse9527/multica fork (M-492)
-  const statusBanner = withChatIterationOrigin(originStrip, iteratedBanner ? iteratedBanner : c.noAgent ? (
+  const statusBanner = iteratedBanner ? iteratedBanner : c.noAgent ? (
     <NoAgentBanner />
   ) : c.isAgentAccessRevoked ? (
     <AgentAccessRevokedBanner agentName={activeAgent?.name} />
@@ -259,7 +257,7 @@ export function ChatWindow() {
     <RuntimeRequiredBanner agentId={activeAgent.id} agentName={activeAgent.name} />
   ) : c.availability === "offline" || c.availability === "unstable" ? (
     <OfflineBanner agentName={activeAgent?.name} availability={c.availability} />
-  ) : null); // mouse9527/multica fork (M-492): withChatIterationOrigin
+  ) : null;
   const hasActiveWakeup = !!activeSessionId && wakeups.some((w) => w.status === "active");
 
   return (
