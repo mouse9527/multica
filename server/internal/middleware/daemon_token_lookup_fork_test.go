@@ -12,14 +12,34 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+// failingDBTX answers every query with err, standing in for a database that
+// either has no matching row (pgx.ErrNoRows) or cannot be reached at all.
+type failingDBTX struct{ err error }
+
+func (f failingDBTX) Exec(context.Context, string, ...interface{}) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, f.err
+}
+
+func (f failingDBTX) Query(context.Context, string, ...interface{}) (pgx.Rows, error) {
+	return nil, f.err
+}
+
+func (f failingDBTX) QueryRow(context.Context, string, ...interface{}) pgx.Row {
+	return failingRow{f.err}
+}
+
+type failingRow struct{ err error }
+
+func (r failingRow) Scan(...any) error { return r.err }
 
 // TestDaemonAuth_TokenLookupFailureStatus pins which lookup failures are the
 // token's fault on the daemon API. An unknown daemon token or PAT is a 401
 // with the branch's existing body; a lookup that failed for any other reason
 // is a 503 the daemon retries, and a request the client cancelled is a 499.
-// failingDBTX comes from token_lookup_fork_test.go.
 func TestDaemonAuth_TokenLookupFailureStatus(t *testing.T) {
 	dbDown := fmt.Errorf("failed to connect to `host=db.example.invalid`: hostname resolving error: %w",
 		errors.New("lookup db.example.invalid: no such host"))
