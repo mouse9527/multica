@@ -75,6 +75,8 @@ func newIssueWakeupCommand() *cobra.Command {
 			c.Flags().String("expires-at", "", "End the rule at this RFC3339 time (event, every, cron)")
 			c.Flags().String("on-timeout", "", "At the deadline: end (default) or wake (event rules run the target once to handle it)")
 			c.Long += " Conditions let the platform check stored facts itself and wake the target only when they hold: use one --until-* flag instead of --event. A condition that already holds fires on the next check, except --until-pr checks, which waits for a newer finished result."
+			// Modified by the mouse9527/multica fork: originator requirement (M-274).
+			c.Long += issueWakeupOriginatorHelp
 			c.Flags().String("until-status", "", "Condition: this issue's status becomes KEY")
 			c.Flags().String("until-assignee", "", "Condition: this issue is assigned to member|agent|squad:ID")
 			c.Flags().String("until-label", "", "Condition: this issue has the label LABEL_ID")

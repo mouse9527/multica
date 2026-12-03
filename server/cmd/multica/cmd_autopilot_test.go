@@ -1382,13 +1382,14 @@ func TestAutopilotWriteRequestError_SurfacesRefusalToTheUser(t *testing.T) {
 		})
 	}
 
-	// A 403 this command has not opted into keeps the deliberately vague copy,
-	// and the action name still says which call failed.
-	t.Run("unrecognized 403 keeps the generic copy", func(t *testing.T) {
+	// A 403 this command has not opted into keeps the generic copy followed by
+	// the server's reason, and the action name still says which call failed.
+	// Modified by the mouse9527/multica fork: every 403 shows the server's reason (M-274).
+	t.Run("unrecognized 403 shows the server reason", func(t *testing.T) {
 		err := autopilotWriteRequestError("delete autopilot", forbidden(`{"error":"some other resource is off limits"}`))
 		got := cli.FormatError(err, false)
-		if strings.Contains(got, "some other resource is off limits") {
-			t.Errorf("output = %q, must not echo an un-opted-in 403 body", got)
+		if !strings.Contains(got, "some other resource is off limits") {
+			t.Errorf("output = %q, want the server's reason", got)
 		}
 		if !strings.Contains(err.Error(), "delete autopilot") {
 			t.Errorf("error = %q, want it to name the failed action", err.Error())
@@ -1434,13 +1435,14 @@ func TestAutopilotTriggerRequestError_SurfacesRefusalToTheUser(t *testing.T) {
 		}
 	})
 
-	// A 403 this command has not opted into keeps the deliberately vague copy:
-	// the opt-out is per-code, not "surface every 403 body".
-	t.Run("unrecognized 403 keeps the generic copy", func(t *testing.T) {
+	// A 403 this command has not opted into keeps the generic copy followed by
+	// the server's reason; only the per-code refusals above get their own copy.
+	// Modified by the mouse9527/multica fork: every 403 shows the server's reason (M-274).
+	t.Run("unrecognized 403 shows the server reason", func(t *testing.T) {
 		got := cli.FormatError(autopilotTriggerRequestError(forbidden(
 			`{"error":"some other resource is off limits"}`)), false)
-		if strings.Contains(got, "some other resource is off limits") {
-			t.Errorf("output = %q, must not echo an un-opted-in 403 body", got)
+		if !strings.Contains(got, "some other resource is off limits") {
+			t.Errorf("output = %q, want the server's reason", got)
 		}
 	})
 }
