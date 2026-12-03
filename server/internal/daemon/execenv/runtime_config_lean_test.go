@@ -424,3 +424,72 @@ func TestLeanBriefFollowsUpstreamStatusRules(t *testing.T) {
 		t.Errorf("antigravity lean brief lacks %q", want)
 	}
 }
+
+// TestLeanBriefFollowsUpstreamSync1203 checks the upstream brief changes of
+// the 2026-12-03 sync (M-459) that live inside sections, where the heading
+// guard cannot see them.
+func TestLeanBriefFollowsUpstreamSync1203(t *testing.T) {
+	t.Parallel()
+	contexts := leanTestContexts()
+
+	issue := buildMetaSkillContentLean("claude", leanTestIssueContext())
+	commands := strings.Index(issue, "## Available Commands")
+	shell := strings.Index(issue, "## Shell Safety")
+	if commands < 0 || shell < commands {
+		t.Fatalf("lean brief lacks a Shell Safety section after Available Commands (MUL-10466)")
+	}
+	// Git, stash and stderr rules sit in Shell Safety, not in the command list.
+	for _, rule := range []string{"never merge them (`2>&1`)", "Keep the configured Git identity unless asked", sharedStashRule} {
+		if at := strings.Index(issue, rule); at < shell {
+			t.Errorf("lean brief has %q outside Shell Safety", rule)
+		}
+	}
+	// The whole-description base revision rides on the issue update entry
+	// (MUL-10469).
+	var update string
+	for _, line := range strings.Split(issue, "\n") {
+		if strings.HasPrefix(line, "- `multica issue update ") {
+			update = line
+		}
+	}
+	if !strings.Contains(update, "`--description-base-revision <description_revision from issue get>`") {
+		t.Errorf("issue update entry lacks the base-revision rule: %q", update)
+	}
+	// A todo child waits until what it waits on is done or closed.
+	if !strings.Contains(issue, "reaches done or closed") {
+		t.Error("lean sub-issue rule still says a todo child starts once its blockers are unfinished")
+	}
+
+	// in_review does not advance stage barriers (MUL-10465).
+	builtin := buildMetaSkillContentLean("claude", contexts["issue-builtin-statuses"])
+	if !strings.Contains(builtin, "`in_review` neither starts a later stage nor wakes the parent") {
+		t.Error("built-in status lean brief lacks the in_review stage rule")
+	}
+	if strings.Contains(builtin, "stage barriers depend on it") {
+		t.Error("built-in status lean brief still says stage barriers depend on in_review")
+	}
+
+	// Quick-create keeps only the output rule (upstream writeShellSafety).
+	quick := buildMetaSkillContentLean("claude", contexts["quick-create"])
+	if !strings.Contains(quick, "## Shell Safety") || !strings.Contains(quick, "never merge them (`2>&1`)") {
+		t.Error("quick-create lean brief lacks the Shell Safety output rule")
+	}
+	if strings.Contains(quick, "git stash") {
+		t.Error("quick-create lean brief carries the Git rules")
+	}
+}
+
+// Antigravity receives the brief as split rule files (runtime_config_rules.go),
+// built from the upstream brief; the lean list does not change it.
+// Not parallel: t.Setenv changes the process environment.
+func TestLeanBriefDoesNotReachAntigravityRuleFiles(t *testing.T) {
+	ctx := leanTestIssueContext()
+	t.Setenv(LeanBriefAgentsEnv, leanTestAgentID)
+	got, err := InjectRuntimeConfig(t.TempDir(), "antigravity", ctx)
+	if err != nil {
+		t.Fatalf("InjectRuntimeConfig: %v", err)
+	}
+	if want := buildMetaSkillContentSlim("antigravity", ctx); got != want {
+		t.Fatal("antigravity rule files must carry the upstream brief even for a listed agent")
+	}
+}
