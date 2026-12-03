@@ -41,7 +41,10 @@ func newIssueWakeupCommand() *cobra.Command {
 			short = "Delete a wakeup and withdraw its runs that have not started"
 		case "checkin":
 			short = "End a scheduled check silently (every/cron runs only)"
-			c := &cobra.Command{Use: use, Args: cobra.ExactArgs(count), Short: short, RunE: func(cmd *cobra.Command, args []string) error { return runIssueWakeup(cmd, args, action) }}
+			// Modified by the mouse9527/multica fork: a 403 shows the server reason (M-274).
+			c := &cobra.Command{Use: use, Args: cobra.ExactArgs(count), Short: short, RunE: func(cmd *cobra.Command, args []string) error {
+				return issueWakeupRequestError(runIssueWakeup(cmd, args, action))
+			}}
 			c.Long = "Run this from a run that an every or cron wakeup started, when the check found nothing that needs a reply. The note is shown on the rule and in the issue timeline, and the run then posts no comment. Anything else still ends with a comment."
 			c.Flags().String("note", "", "What the check found, e.g. \"CI still running\" (up to 500 characters)")
 			wake.AddCommand(c)
@@ -49,7 +52,10 @@ func newIssueWakeupCommand() *cobra.Command {
 		case "runs":
 			short = "List the latest runs a wakeup started"
 		}
-		c := &cobra.Command{Use: use, Args: cobra.ExactArgs(count), Short: short, RunE: func(cmd *cobra.Command, args []string) error { return runIssueWakeup(cmd, args, action) }}
+		// Modified by the mouse9527/multica fork: a 403 shows the server reason (M-274).
+		c := &cobra.Command{Use: use, Args: cobra.ExactArgs(count), Short: short, RunE: func(cmd *cobra.Command, args []string) error {
+			return issueWakeupRequestError(runIssueWakeup(cmd, args, action))
+		}}
 		c.Flags().String("output", "json", "Output format (json or table)")
 		if action == "create" || action == "update" {
 			c.Long = "Create or replace the complete configuration. Events default to once; every/cron use continuous. Updating explicitly re-enables the configuration. Runs use normal comment delivery."
@@ -75,6 +81,7 @@ func newIssueWakeupCommand() *cobra.Command {
 			c.Flags().String("expires-at", "", "End the rule at this RFC3339 time (event, every, cron)")
 			c.Flags().String("on-timeout", "", "At the deadline: end (default) or wake (event rules run the target once to handle it)")
 			c.Long += " Conditions let the platform check stored facts itself and wake the target only when they hold: use one --until-* flag instead of --event. A condition that already holds fires on the next check, except --until-pr checks, which waits for a newer finished result."
+			c.Long += issueWakeupOriginatorHelp // Modified by the mouse9527/multica fork: originator requirement (M-274).
 			c.Flags().String("until-status", "", "Condition: this issue's status becomes KEY")
 			c.Flags().String("until-assignee", "", "Condition: this issue is assigned to member|agent|squad:ID")
 			c.Flags().String("until-label", "", "Condition: this issue has the label LABEL_ID")
