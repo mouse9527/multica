@@ -71,6 +71,8 @@ import { useChatController } from "./use-chat-controller";
 import { createLogger } from "@multica/core/logger";
 import type { Agent, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
 import { useT } from "../../i18n";
+// Modified for the mouse9527/multica fork (M-473): the "continued in a new chat" banner.
+import { chatIteratedBanner } from "../../chat-iterate/chat-iterated-banner";
 
 const uiLogger = createLogger("chat.ui");
 const apiLogger = createLogger("chat.api");
@@ -244,7 +246,8 @@ export function ChatWindow() {
   const hiddenScale = isMobile || reduceMotion ? 1 : 0.96;
   const hiddenY = reduceMotion ? 0 : 8;
 
-  const statusBanner = c.noAgent ? (
+  const iteratedBanner = chatIteratedBanner(currentSession, c.messages); // mouse9527/multica fork (M-473)
+  const statusBanner = iteratedBanner ? iteratedBanner : c.noAgent ? (
     <NoAgentBanner />
   ) : c.isAgentAccessRevoked ? (
     <AgentAccessRevokedBanner agentName={activeAgent?.name} />

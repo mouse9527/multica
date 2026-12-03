@@ -47,6 +47,8 @@ import { RuntimeRequiredBanner } from "./components/runtime-required-banner";
 import { ChatAppRequests } from "../common/app-requests";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
+// Modified for the mouse9527/multica fork (M-473): the "continued in a new chat" banner.
+import { chatIteratedBanner } from "../chat-iterate/chat-iterated-banner";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -360,7 +362,8 @@ export function ChatPage() {
   // `@container`: the conversation column's gutter (CHAT_GUTTER) widens with
   // THIS pane, which the user resizes independently of the browser window.
   const queuedTasks = c.pendingTask?.queued_tasks ?? [];
-  const statusBanner = c.isAgentAccessRevoked ? (
+  const iteratedBanner = chatIteratedBanner(c.currentSession, c.messages); // mouse9527/multica fork (M-473)
+  const statusBanner = iteratedBanner ? iteratedBanner : c.isAgentAccessRevoked ? (
     <AgentAccessRevokedBanner agentName={c.activeAgent?.name} />
   ) : c.noAgent ? (
     <NoAgentBanner />

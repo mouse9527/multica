@@ -138,7 +138,11 @@
     "confirm": "Continue",
     "cancel": "Cancel",
     "done": "Continued in {{title}}",
-    "failed": "Couldn't continue in a new chat: {{error}}"
+    "failed": "Couldn't continue in a new chat: {{error}}",
+    "moved_banner": "This chat continues in {{title}}",
+    "moved_banner_untitled": "This chat continues in a new chat",
+    "open_new": "Open new chat",
+    "send_archived": "Not sent: this chat was archived. Your message is kept as a draft."
   },
   "iterate_settings": {
     "title": "Chat iteration thresholds",

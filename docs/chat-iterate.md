@@ -20,6 +20,16 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
 
 加锁顺序和其它写这些行的路径一致：wakeup 触发先锁 wakeup 行再锁 chat；Router 分发先锁订阅再锁 chat。迭代按 wakeup → 订阅 → chat 的顺序加锁，新 chat 的 id 预先生成，所以 wakeup 和订阅可以在锁 chat 之前就指向它。
 
+## Owner 怎么知道换了 chat（M-473）
+
+- **新 chat 是未读的**：新 chat 的已读位置设在接续上下文之前，所以列表、侧栏和悬浮按钮上都会显示 1 条未读；旧 chat 置顶的，新 chat 也置顶（沿用旧 chat 的 `pinned_at`）。之前新 chat 的已读位置和接续上下文在同一个事务里都取 `now()`，两者相等，接续上下文被当成已读，新 chat 没有任何未读标记。
+- **回复提醒**：迭代提交后，新 chat 发一次和回合完成相同的回复提醒（`chat:reply_notification`），标题是新 chat 的标题，正文说明从哪个 chat 迁来、原因，以及有几轮没处理的消息一起移过来、会在这里回复（`BuildAlert`）。接续上下文本身是写给智能体的，不再拿它的第二行当提醒正文。提醒和普通回复提醒走同一条路：浏览器窗口在前台时不弹系统通知，用户把「对话回复」通知关掉时也不弹；不进 Inbox。接续上下文开头的「[接续上下文 · 系统生成 · 非 Owner 发言]」不是静默标记，静默只看回复第一行是不是 `[无需你处理]`，而且迭代的提醒不经过静默判断。
+- **旧 chat 的横幅**：打开一个被迭代归档的 chat，输入框上方显示「对话已移到"<新 chat 标题>"继续」和「打开新对话」按钮。新 chat 的 id 从旧 chat 最后一条迁移通知（`chat_iteration_notice`）里 `- 新 chat：<id>` 那一行读取（`NoticeNewChatLine`，前端 `parseChatIterationNotice`）；这一行的格式是前后端的约定，有测试固定。点按钮时，如果旧 chat 的输入框里有草稿、新 chat 还没有草稿，草稿（含附件）一起带过去。手动归档的 chat 没有迁移通知，不显示这个横幅。
+- **结转时正在发的消息**：
+  - 迭代前已经入队、还没被领取的回合（包括领取时迭代的那一轮），连同消息移到新 chat，在新 chat 里回复；旧 chat 刷新后这些消息从旧 chat 消失，迁移通知和横幅里说明它们移走了。
+  - 迭代时正在运行的回合会让迭代拒绝（见上），它在旧 chat 里回复完，回复会进入接续上下文；之后由回合结束或领取时的检查再迭代。
+  - 迭代事务进行中或之后才发到旧 chat 的消息，服务端拒绝（chat 已归档，返回 400/409），不落库。前端不再提示笼统的「发送失败」，而是提示「没有发送：这个对话已归档，消息保留为草稿」，并刷新会话列表，让归档状态和上面的横幅马上出来；草稿留在旧 chat 的输入框里，点横幅按钮带到新 chat 发送。
+
 ## 接续上下文
 
 只从数据库取，不读旧的大会话：
@@ -40,7 +50,7 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
   - 回合因 `agent_error.provider_server_error` 失败，上一轮也是同样的失败，并且这个 chat 最近一次有用量的回合估算上下文超过阈值 → 迭代。
   - 排队的回合随迭代一起移到新 chat；只有别的回合已被领取或正在运行时才不迭代，由下面的领取检查兜底。
 - **领取时兜底**：一轮 chat 被领取、准备续接会话时，如果这个 chat 最近一次有用量的回合估算上下文超过阈值，就在领取时迭代，并把这一轮移到新 chat，从新会话开始。迭代不了时（例如还有别的回合在运行），这一轮留在原 chat，但不续接原会话，改为带接续上下文从新会话开始。这一步覆盖回合结束时没能迁走的情况：越过阈值的回合结束时正好被领取的下一轮、上游错误后的重试、开关打开前就已经超阈值的 chat。如果领取的回合所在的 chat 已经被迭代归档（按上面的加锁规则不应发生），这一轮也不续接原会话，改为带接续上下文从新会话开始；手动归档的 chat 不受影响。
-  - 迭代后新 chat 发一次和回合完成相同的回复提醒（`chat:reply_notification`），通知 chat 创建人。
+  - 迭代后新 chat 发一次和回合完成相同的回复提醒（`chat:reply_notification`），通知 chat 创建人（见上面「Owner 怎么知道换了 chat」）。
 
 阈值（估算的上下文 token 数）：
 
@@ -59,6 +69,6 @@ IM 绑定、附件、草稿都不动。IM chat（有 `channel_chat_session_bindi
 
 ## 验证
 
-CI 里的测试：`server/internal/chatiterate/`（阈值、估算、接续上下文的组装；数据库测试覆盖迁移订阅和 wakeup、旧 chat 归档、事务失败时两边都不变、IM chat 和忙的 chat 被拒绝、阈值以下不触发、一次请求要多个工具不低估、连续上游错误触发、排队的回合随迭代移走、两个事务强制交错时刚被领取或正在领取的回合让迭代拒绝、领取时超阈值迭代或从新会话开始、已迭代 chat 里被领取的回合不续接、工作区阈值设置覆盖默认值和环境变量、不合法的设置被忽略）、`server/internal/handler/chat_iterate_settings_fork_test.go`（写入校验与 400、清除、其他 key 保留）、`server/internal/featureflags/chat_iterate_fork_test.go`、`packages/core/chat-iterate/`、`packages/views/chat-iterate/`。
+CI 里的测试：`server/internal/chatiterate/`（阈值、估算、接续上下文的组装；数据库测试覆盖迁移订阅和 wakeup、旧 chat 归档、事务失败时两边都不变、IM chat 和忙的 chat 被拒绝、阈值以下不触发、一次请求要多个工具不低估、连续上游错误触发、排队的回合随迭代移走、两个事务强制交错时刚被领取或正在领取的回合让迭代拒绝、领取时超阈值迭代或从新会话开始、已迭代 chat 里被领取的回合不续接、工作区阈值设置覆盖默认值和环境变量、不合法的设置被忽略）、`server/internal/handler/chat_iterate_settings_fork_test.go`（写入校验与 400、清除、其他 key 保留）、`server/internal/featureflags/chat_iterate_fork_test.go`、`packages/core/chat-iterate/`（含迁移通知的解析）、`packages/views/chat-iterate/`（含旧 chat 的横幅和归档后发送的提示）。新 chat 的未读和置顶、提醒正文由 `TestIterateOpensTheNewChatUnreadAndPinned`、`TestBuildAlertSaysWhereTheChatCameFromAndWhy` 和 `chat_iterate_fork_test.go` 覆盖。
 
 端到端（界面上点按钮、Super Agent 下一批次落进新 chat、长 chat 在阈值处自动换到新 chat）CI 覆盖不到，要部署后观察。
