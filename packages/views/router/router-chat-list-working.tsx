@@ -1,5 +1,6 @@
 // Added by the mouse9527/multica fork: the chat list's working indicator (M-363).
 // Modified for the mouse9527/multica fork: motion and one sync per workspace (M-366).
+// Modified for the mouse9527/multica fork: reduced motion follows the content's width (M-370).
 //
 // Beside a Super Agent chat's marker in the chat list: the agents at work in
 // the chat's scopes and on how many issues, as the chat header's working entry
@@ -13,7 +14,9 @@
 // The indicator opens and closes its width as runs start and end, and eases
 // to its new width when the agents or the count change, so the title beside
 // it moves rather than jumps (packages/ui/docs/motion.md). The state of the
-// first read is shown as it is.
+// first read is shown as it is. With reduced motion nothing moves, so the
+// width is not measured and written but left to follow the content: a
+// measured width lands a frame late and would show the old width once.
 
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
@@ -168,12 +171,12 @@ function WorkingIndicator({ issues }: { issues: RouterWorkingIssue[] }) {
       data-router-working-motion=""
       initial={reduceMotion ? false : { width: 0, opacity: 0 }}
       animate={{
-        width,
+        width: reduceMotion ? "auto" : width,
         opacity: 1,
         transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
       }}
       exit={{
-        width: reduceMotion ? width : 0,
+        width: reduceMotion ? "auto" : 0,
         opacity: 0,
         transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
       }}
