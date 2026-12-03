@@ -205,6 +205,74 @@ describe("working indicator in the chat list", () => {
       useAppearanceStore.getState().reset();
     }
   });
+
+  it("follows a count that changes right after it mounts with reduced motion, never showing the old width", async () => {
+    // The content is as wide as its count, and resizes are reported as they
+    // happen: what a browser does, which jsdom does not.
+    const contentWidth = (el: Element) => {
+      const n = el.querySelector("[data-router-working]")?.getAttribute("data-router-working");
+      return n ? 30 + 13 * Number(n) : 0;
+    };
+    const observers = new Set<{ el: Element; cb: ResizeObserverCallback }>();
+    const RealResizeObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      private entries: { el: Element; cb: ResizeObserverCallback }[] = [];
+      constructor(private cb: ResizeObserverCallback) {}
+      observe(el: Element) {
+        const o = { el, cb: this.cb };
+        this.entries.push(o);
+        observers.add(o);
+      }
+      unobserve() {}
+      disconnect() {
+        this.entries.forEach((o) => observers.delete(o));
+      }
+    } as unknown as typeof ResizeObserver;
+    const offsetWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return contentWidth(this);
+    });
+    useAppearanceStore.getState().set({ reduceMotion: true });
+    try {
+      state.chats = [routerChat("chat-1")];
+      const qc = show(<RouterChatListMarker sessionId="chat-1" />, [
+        { chat_session_id: "chat-1", issues: [issue("i1", [["a1", "Builder"]]), issue("i2", [["a1", "Builder"]])] },
+      ]);
+      const indicator = await screen.findByRole("img", { name: "Agents at work: Builder · Issues: 2" });
+      const box = indicator.closest<HTMLElement>("[data-router-working-motion]")!;
+      // Every width the indicator is given from here on.
+      const widths: string[] = [box.style.width];
+      const record = new MutationObserver(() => widths.push(box.style.width));
+      record.observe(box, { attributes: true, attributeFilter: ["style"] });
+
+      // Right after it mounts, the next read has one issue fewer.
+      act(() => {
+        qc.setQueryData(routerKeys.chatsWorking("ws-1"), [
+          { chat_session_id: "chat-1", issues: [issue("i1", [["a1", "Builder"]])] },
+        ]);
+      });
+      await screen.findByRole("img", { name: "Agents at work: Builder · Issues: 1" });
+      act(() => {
+        observers.forEach(({ el, cb }) =>
+          cb(
+            [{ target: el, borderBoxSize: [{ inlineSize: contentWidth(el), blockSize: 16 }] } as unknown as ResizeObserverEntry],
+            {} as ResizeObserver,
+          ),
+        );
+      });
+      // Let Motion's frames run.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+      record.disconnect();
+
+      // The indicator follows its content as it changes; it is never held at
+      // a measured width, so it cannot show the old one (56px) for a frame.
+      expect(widths.filter((w) => w !== "" && w !== "auto")).toEqual([]);
+      expect(box.style.width === "" || box.style.width === "auto").toBe(true);
+    } finally {
+      useAppearanceStore.getState().reset();
+      offsetWidth.mockRestore();
+      globalThis.ResizeObserver = RealResizeObserver;
+    }
+  });
 });
 
 describe("RouterChatListWorkingSync", () => {
