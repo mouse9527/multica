@@ -2,40 +2,28 @@
 
 package cli
 
-import "errors"
-
-// WithForbiddenServerMessage lets a command opt its 403 refusals out of the
-// generic "no access" copy when the server explained the refusal.
+// forbiddenWithServerReason renders a 403 whose body carries a recognizable
+// server message as the generic "no access" line followed by that message.
 //
-// FormatError keeps every 403 vague on purpose, and that stays the default.
-// Some refusals, though, are about the calling run rather than the resource:
-// an issue wakeup is refused when the run has no human originator, and the
-// generic copy then sends the reader looking for a missing workspace grant.
-// For such a command this keeps the generic line and appends the server's own
-// reason, plus hint when one is given.
+// The generic copy alone cannot tell a refusal about the calling run apart
+// from a missing grant: an issue wakeup is refused with "a human originator is
+// required" when the run has no human originator, and the generic line sent
+// the reader looking for workspace access instead. The server already chose
+// what to put in the body; this only stops the CLI from hiding it.
 //
-// Anything else is returned unchanged: a non-403 error, or a 403 whose body
-// carries no recognizable message (an HTML proxy page, an empty body), which
-// still renders as the generic copy alone. The wrapper preserves Unwrap(), so
-// ExitCodeFor still reports ExitAuth and --debug still shows the raw chain.
-func WithForbiddenServerMessage(err error, hint string) error {
-	var httpErr *HTTPError
-	if !errors.As(err, &httpErr) || httpErr.Kind() != KindForbidden {
-		return err
+// ok is false for anything else, including a 403 whose body has no message
+// (an HTML proxy page, an empty body), which keeps the generic copy alone.
+// Commands that wrap a 403 with WithUserMessage still take precedence.
+func forbiddenWithServerReason(httpErr *HTTPError, lang Language) (msg string, ok bool) {
+	if httpErr.Kind() != KindForbidden {
+		return "", false
 	}
 	reason := extractServerMessage(httpErr.Body)
 	if reason == "" {
-		return err
+		return "", false
 	}
-	lang := DetectLanguage()
-	msg := messageFor(KindForbidden, lang)
 	if lang == LangZH {
-		msg += " 服务端原因：" + reason
-	} else {
-		msg += " Server reason: " + reason
+		return messageFor(KindForbidden, lang) + " 服务端原因：" + reason, true
 	}
-	if hint != "" {
-		msg += " " + hint
-	}
-	return WithUserMessage(msg, err)
+	return messageFor(KindForbidden, lang) + " Server reason: " + reason, true
 }

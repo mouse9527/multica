@@ -39,7 +39,7 @@ func TestIssueWakeupCreateForbiddenShowsServerReason(t *testing.T) {
 		t.Fatal("create succeeded, want the server's refusal")
 	}
 	got := cli.FormatError(err, false)
-	for _, sub := range []string{"do not have permission", "a human originator is required", "multica issue wakeup create --help"} {
+	for _, sub := range []string{"do not have permission", "Server reason: a human originator is required"} {
 		if !strings.Contains(got, sub) {
 			t.Errorf("output = %q, missing %q", got, sub)
 		}
