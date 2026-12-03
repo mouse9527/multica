@@ -254,23 +254,28 @@ func loadOpenItemCards(ctx context.Context, q Querier, items []OpenItem) error {
 // attachHandoff writes the handoff into the input of the moved turn that
 // answers first, in the iteration's transaction, while the moved turns are
 // still locked, so no claim can read their input before it is there. That is
-// the turn being claimed, else the one the claim picks first (ClaimAgentTask:
-// priority, then age). A handoff another moved turn carries from an earlier
-// iteration leaves it: the row is dropped, and a turn whose only input was that
-// handoff is cancelled, as the first turn now asks for the same reply; so
-// exactly one turn asks for the owner's reply. It returns the
-// turns it cancelled, for the caller to announce after the commit.
-func attachHandoff(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID, turns []pgtype.UUID, content string) ([]db.AgentTaskQueue, error) {
+// the turn being claimed, else the queued turn the claim picks first
+// (ClaimAgentTask: queued only, priority, then age). A deferred turn (a retry
+// not due yet) is not claimable, so it never takes the handoff: when only
+// deferred turns moved, attachHandoff attaches nothing and the caller queues a
+// turn for the handoff. A handoff another moved turn carries from an earlier
+// iteration leaves it: the row is dropped, and a turn whose only input was
+// that handoff is cancelled, as another turn now asks for the same reply; so
+// exactly one turn asks for the owner's reply. It returns whether it attached
+// the handoff, and the turns it cancelled, for the caller to announce after
+// the commit.
+func attachHandoff(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID, turns []pgtype.UUID, content string) (bool, []db.AgentTaskQueue, error) {
 	if len(turns) == 0 {
-		return nil, nil
+		return false, nil, nil
 	}
 	var first pgtype.UUID
-	if err := tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT COALESCE(chat_input_task_id, id) FROM agent_task_queue
-		WHERE id = ANY($1::uuid[])
+		WHERE id = ANY($1::uuid[]) AND (id = $2 OR status = 'queued')
 		ORDER BY (id = $2) DESC NULLS LAST, priority DESC, created_at, id
-		LIMIT 1`, turns, claiming).Scan(&first); err != nil {
-		return nil, fmt.Errorf("pick the first moved turn: %w", err)
+		LIMIT 1`, turns, claiming).Scan(&first)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, fmt.Errorf("pick the first moved turn: %w", err)
 	}
 	// The other moved turns that carry a handoff, and whether it is all they
 	// carry.
@@ -280,13 +285,13 @@ func attachHandoff(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID,
 		           SELECT 1 FROM chat_message o
 		           WHERE o.task_id = COALESCE(t.chat_input_task_id, t.id) AND o.role = 'user' AND o.message_kind <> $2)
 		FROM agent_task_queue t
-		WHERE t.id = ANY($1::uuid[]) AND COALESCE(t.chat_input_task_id, t.id) <> $3
+		WHERE t.id = ANY($1::uuid[]) AND COALESCE(t.chat_input_task_id, t.id) IS DISTINCT FROM $3::uuid
 		  AND EXISTS (
 		      SELECT 1 FROM chat_message m
 		      WHERE m.task_id = COALESCE(t.chat_input_task_id, t.id) AND m.role = 'user' AND m.message_kind = $2)`,
 		turns, KindHandoff, first)
 	if err != nil {
-		return nil, fmt.Errorf("find moved chat handoffs: %w", err)
+		return false, nil, fmt.Errorf("find moved chat handoffs: %w", err)
 	}
 	type carrier struct {
 		id, owner pgtype.UUID
@@ -298,7 +303,7 @@ func attachHandoff(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID,
 		return c, err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("find moved chat handoffs: %w", err)
+		return false, nil, fmt.Errorf("find moved chat handoffs: %w", err)
 	}
 	q := db.New(tx)
 	var cancelled []db.AgentTaskQueue
@@ -306,28 +311,31 @@ func attachHandoff(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID,
 		if c.only {
 			task, err := q.CancelAgentTask(ctx, c.id)
 			if err != nil {
-				return nil, fmt.Errorf("cancel superseded handoff turn: %w", err)
+				return false, nil, fmt.Errorf("cancel superseded handoff turn: %w", err)
 			}
 			cancelled = append(cancelled, task)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM chat_message WHERE task_id = $1 AND role = 'user' AND message_kind = $2`, c.owner, KindHandoff); err != nil {
-			return nil, fmt.Errorf("drop superseded chat handoff: %w", err)
+			return false, nil, fmt.Errorf("drop superseded chat handoff: %w", err)
 		}
+	}
+	if !first.Valid {
+		return false, cancelled, nil
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE chat_message SET content = $3
 		WHERE chat_session_id = $1 AND task_id = $2 AND role = 'user' AND message_kind = $4`,
 		chatID, first, content, KindHandoff)
 	if err != nil {
-		return nil, fmt.Errorf("update chat handoff: %w", err)
+		return false, nil, fmt.Errorf("update chat handoff: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at)
 			VALUES ($1, $2, 'user', $3, $4, $5, clock_timestamp())`,
 			dbid.NewV7(), chatID, content, first, KindHandoff); err != nil {
-			return nil, fmt.Errorf("write chat handoff: %w", err)
+			return false, nil, fmt.Errorf("write chat handoff: %w", err)
 		}
 	}
-	return cancelled, nil
+	return true, cancelled, nil
 }

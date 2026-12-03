@@ -316,3 +316,83 @@ func TestTheHandoffGoesWithTheTurnClaimedFirst(t *testing.T) {
 		t.Fatalf("superseded handoff turn status %s, reported %d; want it cancelled and reported", status, len(again.SupersededTurns))
 	}
 }
+
+// A retry that is not due yet is not claimable, so it never takes the
+// handoff: the owner's queued turn does, and a handoff the retry shares with
+// its failed root from an earlier iteration is dropped. With only such a
+// retry waiting, a turn of its own carries the handoff (M-498, review round 3).
+func TestADeferredRetryNeverTakesTheHandoff(t *testing.T) {
+	e := newEnv(t)
+	inputKinds := func(owner string) string {
+		rows, err := pool.Query(e.ctx, `SELECT message_kind FROM chat_message WHERE task_id = $1 AND role = 'user' ORDER BY created_at, id`, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(kinds, ",")
+	}
+	// retry is a deferred retry of a failed turn whose input already carries
+	// a handoff from an earlier iteration.
+	retry := func(chat string) (root, id string) {
+		root = e.run(chat, "failed", "agent_error.provider_server_error")
+		e.fx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id = id WHERE id = $1`, root)
+		e.fx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, task_id, created_at) VALUES ($1, 'user', 'retry me', $2, clock_timestamp())`, chat, root)
+		e.fx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, 'user', 'earlier handoff', $2, $3, clock_timestamp())`, chat, root, KindHandoff)
+		id = e.run(chat, "deferred", "")
+		e.fx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id = $2, retry_of_task_id = $2, priority = 3, fire_at = now() + interval '1 hour' WHERE id = $1`, id, root)
+		return root, id
+	}
+
+	old := e.chat()
+	root, deferred := retry(old)
+	mine := e.queuedTurn(old, "owner question", "queued")
+	e.fx.Exec(t, `UPDATE agent_task_queue SET priority = 2 WHERE id = $1`, mine)
+	res, err := e.iterate(old)
+	if err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	newID := util.UUIDToString(res.New.ID)
+	if e.taskChat(deferred) != newID || e.taskChat(mine) != newID {
+		t.Fatal("both waiting turns move to the new chat")
+	}
+	if owner, content := e.handoffOf(newID); owner != mine || content != res.Handoff {
+		t.Fatalf("handoff owner = %s, want the owner's queued turn %s", owner, mine)
+	}
+	if kinds := inputKinds(root); kinds != "message" {
+		t.Fatalf("the retry's input kinds = %s, want its message without a handoff", kinds)
+	}
+	if res.HandoffTask.ID.Valid || len(res.SupersededTurns) != 0 {
+		t.Fatalf("handoff task %v, superseded %d; want neither", res.HandoffTask.ID.Valid, len(res.SupersededTurns))
+	}
+
+	// Only the retry waits: a turn of its own answers the owner first, and
+	// iterating again before it ran keeps exactly one handoff, on that turn
+	// (it is older than a queued owner message of the same priority).
+	lone := e.chat()
+	loneRoot, _ := retry(lone)
+	first, err := e.iterate(lone)
+	if err != nil || !first.HandoffTask.ID.Valid {
+		t.Fatalf("iterate with only a deferred retry: %v; want a handoff turn", err)
+	}
+	if kinds := inputKinds(loneRoot); kinds != "message" {
+		t.Fatalf("the retry's input kinds = %s, want its message without a handoff", kinds)
+	}
+	later := e.queuedTurn(util.UUIDToString(first.New.ID), "owner question", "queued")
+	e.fx.Exec(t, `UPDATE agent_task_queue SET priority = 2 WHERE id = $1`, later)
+	second, err := e.iterate(util.UUIDToString(first.New.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner, _ := e.handoffOf(util.UUIDToString(second.New.ID)); owner != util.UUIDToString(first.HandoffTask.ID) {
+		t.Fatalf("handoff owner = %s, want the handoff turn %s", owner, util.UUIDToString(first.HandoffTask.ID))
+	}
+	if kinds := inputKinds(later); kinds != "message" {
+		t.Fatalf("the owner's turn input kinds = %s, want its message alone", kinds)
+	}
+	if second.HandoffTask.ID.Valid || len(second.SupersededTurns) != 0 {
+		t.Fatal("the waiting handoff turn moved along; nothing else should be queued or cancelled")
+	}
+}

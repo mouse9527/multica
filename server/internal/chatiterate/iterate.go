@@ -117,9 +117,10 @@ var testHookBeforeCommit func() error
 //     being claimed) move to the new chat with the messages that are their
 //     input, placed right after the carryover, so no turn that comes after
 //     the threshold resumes the old session;
-//  8. the handoff (BuildHandoff) joins the input of the moved turn that
-//     answers first, or, when no turn moved, a turn is queued in the new chat
-//     with the handoff as its input.
+//  8. the handoff (BuildHandoff) joins the input of the moved turn that is
+//     claimed first, or, when no claimable turn moved (none, or only retries
+//     not due yet), a turn is queued in the new chat with the handoff as its
+//     input.
 //
 // Locks are taken in the order the other writers of these rows use: a firing
 // wakeup locks its row before the chat (ChatWakeupService.fire), and Router
@@ -137,9 +138,9 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 		return Result{}, errors.New("chat iteration: a task service is required to queue the new chat's first turn")
 	}
 	// Read before the transaction, like any chat enqueue (it may call out for
-	// the runtime overlay); used only when no waiting turn moves along to
-	// answer the owner. A claim's own turn always moves along, so a claim
-	// skips it.
+	// the runtime overlay); used only when no claimable turn moves along to
+	// answer the owner first. A claim's own turn always moves along and
+	// takes the handoff, so a claim skips it.
 	var prepared service.PreparedChatIterationHandoff
 	prepareErr := errors.New("no handoff turn was prepared for a claim")
 	if !in.ClaimingTaskID.Valid {
@@ -307,11 +308,14 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	if err := moveTurns(ctx, tx, old.ID, created.ID, res.Carryover.CreatedAt, turns, owners); err != nil {
 		return Result{}, err
 	}
-	if len(turns) > 0 {
-		if res.SupersededTurns, err = attachHandoff(ctx, tx, created.ID, in.ClaimingTaskID, turns, res.Handoff); err != nil {
-			return Result{}, err
-		}
-	} else {
+	attached, superseded, err := attachHandoff(ctx, tx, created.ID, in.ClaimingTaskID, turns, res.Handoff)
+	if err != nil {
+		return Result{}, err
+	}
+	res.SupersededTurns = superseded
+	if !attached {
+		// No moved turn is claimable now (none moved, or only retries not
+		// due yet): a turn of its own answers the owner first.
 		if prepareErr != nil {
 			return Result{}, fmt.Errorf("prepare the new chat's first turn: %w", prepareErr)
 		}
