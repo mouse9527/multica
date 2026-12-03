@@ -665,29 +665,56 @@ func TestIterateOpensTheNewChatUnreadAndPinned(t *testing.T) {
 }
 
 // A continued chat takes the old chat's place in its owner's chat list: chats
-// that were more recent than the old one stay above it, older ones below
-// (M-492).
+// that were more recent than the old one stay above it, older ones below. The
+// owner's messages still queued in the old chat move along without pushing the
+// new chat past a neighbour that was active between them and now (M-492).
 func TestIterateKeepsTheChatsPlaceInTheList(t *testing.T) {
 	e := newEnv(t)
 	at := func(chat, role, content, when string) {
 		e.fx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, created_at) VALUES ($1, $2, $3, now() - $4::interval)`, chat, role, content, when)
+	}
+	queuedAt := func(chat, content, when string) string {
+		id := e.run(chat, "queued", "")
+		e.fx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id = id WHERE id = $1`, id)
+		e.fx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, task_id, created_at) VALUES ($1, 'user', $2, $3, now() - $4::interval)`, chat, content, id, when)
+		return id
 	}
 	older := e.chat(testutil.Cols{"title": "older"})
 	at(older, "user", "older question", "3 hours")
 	old := e.chat()
 	at(old, "user", "question", "2 hours")
 	at(old, "assistant", "answer", "2 hours")
+	// Two messages the owner sent ten minutes apart, still queued.
+	first := queuedAt(old, "first follow-up", "60 minutes")
+	second := queuedAt(old, "second follow-up", "50 minutes")
+	// A chat active between the old chat's last message and now.
+	between := e.chat(testutil.Cols{"title": "between"})
+	at(between, "user", "between question", "45 minutes")
 	newer := e.chat(testutil.Cols{"title": "newer"})
-	at(newer, "user", "newer question", "1 hour")
+	at(newer, "user", "newer question", "10 minutes")
+
+	var oldActivity pgtype.Timestamptz
+	e.fx.QueryRow(t, `SELECT max(created_at) FROM chat_message WHERE chat_session_id = $1`, old).Scan(&oldActivity)
 
 	res, err := e.iterate(old)
 	if err != nil {
 		t.Fatalf("iterate: %v", err)
 	}
-	var oldActivity pgtype.Timestamptz
-	e.fx.QueryRow(t, `SELECT max(created_at) FROM chat_message WHERE chat_session_id = $1 AND message_kind <> $2`, old, KindNotice).Scan(&oldActivity)
+	if len(res.Turns) != 2 {
+		t.Fatalf("moved %d turns, want 2", len(res.Turns))
+	}
 	if !res.Carryover.CreatedAt.Time.Equal(oldActivity.Time) {
 		t.Errorf("carryover dated %v, want the old chat's latest activity %v", res.Carryover.CreatedAt.Time, oldActivity.Time)
+	}
+	// The moved messages follow the carryover in their order.
+	var inOrder bool
+	e.fx.QueryRow(t, `
+		SELECT c.created_at < a.created_at AND a.created_at < b.created_at
+		FROM chat_message c, chat_message a, chat_message b
+		WHERE c.id = $1 AND a.task_id = $2 AND a.role = 'user' AND b.task_id = $3 AND b.role = 'user'`,
+		util.UUIDToString(res.Carryover.ID), first, second).Scan(&inOrder)
+	if !inOrder {
+		t.Error("the moved messages are not after the carryover in the order they were sent")
 	}
 
 	rows, err := e.svc.Queries.ListChatSessionsByCreator(e.ctx, db.ListChatSessionsByCreatorParams{
@@ -703,9 +730,9 @@ func TestIterateKeepsTheChatsPlaceInTheList(t *testing.T) {
 			t.Errorf("new chat unread = %d, want 1 (the carryover)", row.UnreadCount)
 		}
 	}
-	want := []string{newer, util.UUIDToString(res.New.ID), older}
+	want := []string{newer, between, util.UUIDToString(res.New.ID), older}
 	if strings.Join(order, ",") != strings.Join(want, ",") {
-		t.Fatalf("chat list order = %v, want newer, the continuation, older %v", order, want)
+		t.Fatalf("chat list order = %v, want newer, between, the continuation, older %v", order, want)
 	}
 }
 
