@@ -438,3 +438,66 @@ func TestBuildNoticeNamesTheNewChatOnItsOwnLine(t *testing.T) {
 		t.Fatalf("notice %q does not name the new chat's title", notice)
 	}
 }
+
+// The web builds the owner's notice at the top of a new chat from the
+// carryover's head (packages/core/chat-iterate, parseChatIterationCarryover;
+// its test parses this same text), so these lines must stay as they are (M-492).
+func TestBuildCarryoverHeadIsWhatTheWebReads(t *testing.T) {
+	const oldID = "11111111-2222-7333-8444-000000000006"
+	m := Material{
+		OldTitle: "Mika（续 6）", OldChatID: oldID, AgentName: "Mika", SuperAgent: true, Subscriptions: 2,
+		Trigger: TriggerThreshold, EstimatedTokens: 312000, Threshold: 300000, Turns: 2,
+	}
+	got := BuildCarryover(m)
+	lines := strings.Split(got, "\n")
+	if lines[0] != CarryoverLabel || CarryoverLabel != "[接续上下文 · 系统生成 · 非 Owner 发言]" {
+		t.Fatalf("carryover does not open with its label: %q", lines[0])
+	}
+	if want := "从「Mika（续 6）」迭代而来（上下文约 312000 token，超过阈值 300000）。旧对话已归档为只读历史，这里是最近的对话和未结事项，接着做即可；不要重复已经完成的事。"; lines[1] != want {
+		t.Fatalf("second line = %q, want %q", lines[1], want)
+	}
+	if want := "\n" + CarryoverSourceLine + "「Mika（续 6）」（" + oldID + "），已归档\n"; !strings.Contains(got, want) || CarryoverSourceLine != "- 原 chat：" {
+		t.Fatalf("carryover %q has no source line %q", got, want)
+	}
+	if want := "\n" + CarryoverTurnsLine + " 2 轮已移到这里，它们的消息在这条之后\n"; !strings.Contains(got, want) || CarryoverTurnsLine != "- 原对话里还在排队的" {
+		t.Fatalf("carryover %q has no moved-turns line %q", got, want)
+	}
+
+	m.Turns = 0
+	if strings.Contains(BuildCarryover(m), CarryoverTurnsLine) {
+		t.Fatal("carryover names moved turns, but none moved")
+	}
+	m.Trigger = TriggerManual
+	if got := strings.Split(BuildCarryover(m), "\n")[1]; !strings.HasPrefix(got, "从「Mika（续 6）」迭代而来（手动迭代）。旧对话已归档") {
+		t.Fatalf("second line of a manual iteration = %q", got)
+	}
+}
+
+// The origin the web shows above a continued chat's composer is the
+// carryover's head: where the chat came from, why, and what moved along,
+// without the recent conversation (M-492).
+func TestCarryoverHeadKeepsOnlyTheSource(t *testing.T) {
+	const oldID = "11111111-2222-7333-8444-000000000006"
+	full := BuildCarryover(Material{
+		OldTitle: "Mika（续 6）", OldChatID: oldID, AgentName: "Mika", SuperAgent: true, Subscriptions: 1,
+		Trigger: TriggerThreshold, EstimatedTokens: 312000, Threshold: 300000, Turns: 1,
+		History: []HistoryMessage{{Role: "user", Content: strings.Repeat("long question ", 500), CreatedAt: time.Now()}},
+	})
+	head := carryoverHead(full)
+	if !strings.HasPrefix(full, head) {
+		t.Fatalf("head %q is not the start of the carryover", head)
+	}
+	for _, want := range []string{CarryoverLabel + "\n从「Mika（续 6）」迭代而来（", "\n" + CarryoverSourceLine + "「Mika（续 6）」（" + oldID + "），已归档\n", "\n" + CarryoverTurnsLine + " 1 轮"} {
+		if !strings.Contains(head, want) {
+			t.Errorf("head %q is missing %q", head, want)
+		}
+	}
+	for _, unwanted := range []string{"## 未结事项", "## 最近的对话", "long question"} {
+		if strings.Contains(head, unwanted) {
+			t.Errorf("head %q carries %q", head, unwanted)
+		}
+	}
+	if got := carryoverHead("no sections here"); got != "no sections here" {
+		t.Errorf("head of a text without sections = %q", got)
+	}
+}

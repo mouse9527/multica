@@ -18,6 +18,7 @@ import { useWSEvent } from "@multica/core/realtime";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
+import { chatIterationToastId } from "./follow-iterated-chat";
 
 /** How long the in-app notice stays, so a glance away does not miss it. */
 export const CHAT_ITERATION_TOAST_MS = 20_000;
@@ -49,6 +50,9 @@ export function useChatIterationAlert() {
       toast.info(t(($) => $.iterate.alert_title, { title: alert.title }), {
         description: alert.body,
         duration: CHAT_ITERATION_TOAST_MS,
+        // One notice per iteration: the window that follows the chat to its
+        // continuation says the same thing (M-492).
+        id: chatIterationToastId(alert.sessionId),
         ...(target ? { action: { label: t(($) => $.iterate.open_new), onClick: () => push(target) } } : {}),
       });
     },

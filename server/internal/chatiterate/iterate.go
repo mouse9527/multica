@@ -220,6 +220,12 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 		return Result{}, fmt.Errorf("clear session pointer: %w", err)
 	}
 
+	// Read before the notice is written and the waiting turns move out: this
+	// is where the old chat stood in its owner's chat list.
+	activity, err := lastActivity(ctx, tx, old.ID)
+	if err != nil {
+		return Result{}, err
+	}
 	if res.Carryover, err = qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
 		ID:            dbid.NewV7(),
 		ChatSessionID: created.ID,
@@ -228,6 +234,16 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 		MessageKind:   pgtype.Text{String: KindCarryover, Valid: true},
 	}); err != nil {
 		return Result{}, fmt.Errorf("write carryover: %w", err)
+	}
+	// The chat list orders chats by their latest message, so a carryover
+	// stamped now() would lift the new chat above chats that were more recent
+	// than the old one. Dating it at the old chat's latest activity puts the
+	// new chat where the old one was (M-492).
+	if activity.Valid && activity.Time.Before(res.Carryover.CreatedAt.Time) {
+		if _, err := tx.Exec(ctx, `UPDATE chat_message SET created_at = $2 WHERE id = $1`, res.Carryover.ID, activity); err != nil {
+			return Result{}, fmt.Errorf("date carryover: %w", err)
+		}
+		res.Carryover.CreatedAt = activity
 	}
 	// The new chat opens unread, and pinned when the old one was. Its read
 	// cursor and the carryover were both stamped with this transaction's
@@ -341,6 +357,15 @@ func waitingTurns(ctx context.Context, tx pgx.Tx, chatID, claiming pgtype.UUID) 
 // moveTurns moves turns to the new chat with their input messages, which keep
 // their order and are placed just after the carryover (at), so the new chat
 // reads carryover, question, answer.
+//
+// Each input lands a microsecond after the one before it, starting just after
+// the carryover, unless it was sent later than that. The carryover is dated at
+// the old chat's latest activity (M-492), which already counts every input
+// that the chat list counts, so the new chat's latest message stays where the
+// old chat stood: spreading the inputs by their original gaps would push the
+// last one past the old chat's activity by as much as the gaps add up to.
+// Inputs the list does not count (Router batches) may be later than the
+// carryover and keep their own time.
 func moveTurns(ctx context.Context, tx pgx.Tx, fromChatID, toChatID pgtype.UUID, at pgtype.Timestamptz, turns, owners []pgtype.UUID) error {
 	if len(turns) == 0 {
 		return nil
@@ -350,16 +375,38 @@ func moveTurns(ctx context.Context, tx pgx.Tx, fromChatID, toChatID pgtype.UUID,
 	}
 	if _, err := tx.Exec(ctx, `
 		WITH input AS (
-		    SELECT id, created_at - min(created_at) OVER () AS offset_from_first
+		    SELECT id, created_at, row_number() OVER (ORDER BY created_at, id) AS n
 		    FROM chat_message
 		    WHERE chat_session_id = $1 AND role = 'user' AND task_id = ANY($3::uuid[])
 		)
 		UPDATE chat_message m
-		SET chat_session_id = $2, created_at = $4::timestamptz + interval '1 millisecond' + input.offset_from_first
+		SET chat_session_id = $2,
+		    created_at = GREATEST(input.created_at, $4::timestamptz + input.n * interval '1 microsecond')
 		FROM input WHERE m.id = input.id`, fromChatID, toChatID, owners, at); err != nil {
 		return fmt.Errorf("move queued chat input: %w", err)
 	}
 	return nil
+}
+
+// lastActivity is the time of a chat's latest message as the chat list counts
+// it (ListChatSessionsByCreator's latest-message lateral: channel commands,
+// Router batches and the silent replies to them do not count), or an invalid
+// time for a chat without one.
+func lastActivity(ctx context.Context, q Querier, chatID pgtype.UUID) (pgtype.Timestamptz, error) {
+	var at pgtype.Timestamptz
+	err := q.QueryRow(ctx, `
+		SELECT max(m.created_at) FROM chat_message m
+		WHERE m.chat_session_id = $1
+		  AND m.message_kind != 'channel_command'
+		  AND m.message_kind != 'router_batch'
+		  AND NOT (m.message_kind = 'no_response' AND EXISTS (
+		      SELECT 1 FROM agent_task_queue t
+		      JOIN chat_message b ON b.task_id = COALESCE(t.chat_input_task_id, t.id)
+		      WHERE t.id = m.task_id AND b.role = 'user' AND b.message_kind = 'router_batch'))`, chatID).Scan(&at)
+	if err != nil {
+		return pgtype.Timestamptz{}, fmt.Errorf("read chat activity: %w", err)
+	}
+	return at, nil
 }
 
 // IsChannelChat reports whether a chat is connected to an external channel.

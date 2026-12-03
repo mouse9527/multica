@@ -143,7 +143,16 @@
     "moved_banner_untitled": "このチャットは新しいチャットで続いています",
     "open_new": "新しいチャットを開く",
     "send_archived": "送信されませんでした。このチャットはアーカイブされています。メッセージは下書きとして残っています。",
-    "alert_title": "チャットは {{title}} で続いています"
+    "alert_title": "チャットは {{title}} で続いています",
+    "followed": "{{title}} に移動しました。以前のチャットはアーカイブ済みです。ここで続けてください",
+    "followed_untitled": "新しいチャットに移動しました。以前のチャットはアーカイブ済みです。ここで続けてください",
+    "origin_title": "{{title}} からの続き",
+    "origin_title_untitled": "以前のチャットからの続き",
+    "origin_reason": "理由：{{reason}}。以前のチャットは読み取り専用の履歴としてアーカイブされました。",
+    "origin_moved": "未返信のメッセージ {{turns}} 件をここに移しました。このチャットで返信します。",
+    "origin_view_earlier": "以前のチャットを見る",
+    "origin_dismiss": "閉じる",
+    "origin_carryover": "エージェントに渡したコンテキスト"
   },
   "iterate_settings": {
     "title": "チャット引き継ぎのしきい値",

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
@@ -660,5 +661,110 @@ func TestIterateOpensTheNewChatUnreadAndPinned(t *testing.T) {
 	}
 	if again.New.PinnedAt.Valid {
 		t.Error("an unpinned chat's continuation is pinned")
+	}
+}
+
+// A continued chat takes the old chat's place in its owner's chat list: chats
+// that were more recent than the old one stay above it, older ones below. The
+// owner's messages still queued in the old chat move along without pushing the
+// new chat past a neighbour that was active between them and now (M-492).
+func TestIterateKeepsTheChatsPlaceInTheList(t *testing.T) {
+	e := newEnv(t)
+	at := func(chat, role, content, when string) {
+		e.fx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, created_at) VALUES ($1, $2, $3, now() - $4::interval)`, chat, role, content, when)
+	}
+	queuedAt := func(chat, content, when string) string {
+		id := e.run(chat, "queued", "")
+		e.fx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id = id WHERE id = $1`, id)
+		e.fx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, task_id, created_at) VALUES ($1, 'user', $2, $3, now() - $4::interval)`, chat, content, id, when)
+		return id
+	}
+	older := e.chat(testutil.Cols{"title": "older"})
+	at(older, "user", "older question", "3 hours")
+	old := e.chat()
+	at(old, "user", "question", "2 hours")
+	at(old, "assistant", "answer", "2 hours")
+	// Two messages the owner sent ten minutes apart, still queued.
+	first := queuedAt(old, "first follow-up", "60 minutes")
+	second := queuedAt(old, "second follow-up", "50 minutes")
+	// A chat active between the old chat's last message and now.
+	between := e.chat(testutil.Cols{"title": "between"})
+	at(between, "user", "between question", "45 minutes")
+	newer := e.chat(testutil.Cols{"title": "newer"})
+	at(newer, "user", "newer question", "10 minutes")
+
+	var oldActivity pgtype.Timestamptz
+	e.fx.QueryRow(t, `SELECT max(created_at) FROM chat_message WHERE chat_session_id = $1`, old).Scan(&oldActivity)
+
+	res, err := e.iterate(old)
+	if err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	if len(res.Turns) != 2 {
+		t.Fatalf("moved %d turns, want 2", len(res.Turns))
+	}
+	if !res.Carryover.CreatedAt.Time.Equal(oldActivity.Time) {
+		t.Errorf("carryover dated %v, want the old chat's latest activity %v", res.Carryover.CreatedAt.Time, oldActivity.Time)
+	}
+	// The moved messages follow the carryover in their order.
+	var inOrder bool
+	e.fx.QueryRow(t, `
+		SELECT c.created_at < a.created_at AND a.created_at < b.created_at
+		FROM chat_message c, chat_message a, chat_message b
+		WHERE c.id = $1 AND a.task_id = $2 AND a.role = 'user' AND b.task_id = $3 AND b.role = 'user'`,
+		util.UUIDToString(res.Carryover.ID), first, second).Scan(&inOrder)
+	if !inOrder {
+		t.Error("the moved messages are not after the carryover in the order they were sent")
+	}
+
+	rows, err := e.svc.Queries.ListChatSessionsByCreator(e.ctx, db.ListChatSessionsByCreatorParams{
+		WorkspaceID: util.MustParseUUID(e.ws), CreatorID: util.MustParseUUID(e.user),
+	})
+	if err != nil {
+		t.Fatalf("list chats: %v", err)
+	}
+	var order []string
+	for _, row := range rows {
+		order = append(order, util.UUIDToString(row.ID))
+		if row.ID == res.New.ID && row.UnreadCount != 1 {
+			t.Errorf("new chat unread = %d, want 1 (the carryover)", row.UnreadCount)
+		}
+	}
+	want := []string{newer, between, util.UUIDToString(res.New.ID), older}
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("chat list order = %v, want newer, between, the continuation, older %v", order, want)
+	}
+}
+
+// OriginOf names where a continued chat came from until the owner writes in
+// it; the turns that moved along were written before and do not count (M-492).
+func TestOriginOfAContinuedChat(t *testing.T) {
+	e := newEnv(t)
+	old := e.chat()
+	e.message(old, "user", "question")
+	e.queuedTurn(old, "sent while it moved", "queued")
+	if _, ok, err := OriginOf(e.ctx, e.svc.DB, util.MustParseUUID(old)); err != nil || ok {
+		t.Fatalf("origin of a chat that was not continued = %v, %v", ok, err)
+	}
+
+	res, err := e.iterate(old)
+	if err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	origin, ok, err := OriginOf(e.ctx, e.svc.DB, res.New.ID)
+	if err != nil || !ok {
+		t.Fatalf("origin of the continued chat = %v, %v", ok, err)
+	}
+	if origin.CarryoverID != res.Carryover.ID || !strings.Contains(origin.Head, CarryoverSourceLine+"「Mika」（"+old+"）") ||
+		!strings.Contains(origin.Head, CarryoverTurnsLine+" 1 轮") || strings.Contains(origin.Head, "## 最近的对话") {
+		t.Fatalf("origin = %+v", origin)
+	}
+	if origin.OwnerReplied {
+		t.Fatal("the moved turn counts as the owner writing in the new chat")
+	}
+
+	e.queuedTurn(util.UUIDToString(res.New.ID), "a new question", "queued")
+	if origin, _, _ = OriginOf(e.ctx, e.svc.DB, res.New.ID); !origin.OwnerReplied {
+		t.Fatal("the owner's message in the new chat does not count")
 	}
 }

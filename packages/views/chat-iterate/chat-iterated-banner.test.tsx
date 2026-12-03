@@ -1,4 +1,5 @@
 // Added by the mouse9527/multica fork: tell the owner where an iterated chat went (M-473).
+// Following the chat to its continuation by itself: M-492.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, renderHook, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -10,6 +11,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { getTestResources, renderWithI18n } from "../test/i18n";
 import en from "../locales/en/router.json";
 import { chatIteratedBanner, useChatArchivedSendFailure } from "./chat-iterated-banner";
+import { markChatIterationHandled, resetChatIterationFollowsForTest } from "./follow-iterated-chat";
 
 const store = vi.hoisted(() => ({
   inputDrafts: {} as Record<string, string>,
@@ -30,7 +32,7 @@ const store = vi.hoisted(() => ({
 vi.mock("@multica/core/chat", () => ({
   useChatStore: Object.assign((selector: (s: typeof store) => unknown) => selector(store), { getState: () => store }),
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 const OLD = "chat-old";
 const NEW = "11111111-2222-7333-8444-555555555555";
@@ -48,6 +50,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   store.inputDrafts = {};
   store.inputDraftAttachments = {};
+  resetChatIterationFollowsForTest();
 });
 
 describe("the continued-in-a-new-chat banner", () => {
@@ -58,6 +61,7 @@ describe("the continued-in-a-new-chat banner", () => {
   });
 
   it("names the new chat and opens it", () => {
+    markChatIterationHandled(OLD);
     show("archived");
     expect(screen.getByRole("status").textContent).toContain(
       en.iterate.moved_banner.replace("{{title}}", "Mika（续 7）"),
@@ -68,6 +72,7 @@ describe("the continued-in-a-new-chat banner", () => {
   });
 
   it("takes the draft typed in the archived chat along", () => {
+    markChatIterationHandled(OLD);
     store.inputDrafts[OLD] = "a message that never got sent";
     show("archived");
     fireEvent.click(screen.getByRole("button", { name: en.iterate.open_new }));
@@ -77,6 +82,7 @@ describe("the continued-in-a-new-chat banner", () => {
   });
 
   it("keeps a draft the new chat already has", () => {
+    markChatIterationHandled(OLD);
     store.inputDrafts[OLD] = "old draft";
     store.inputDrafts[NEW] = "new draft";
     show("archived");
@@ -84,6 +90,39 @@ describe("the continued-in-a-new-chat banner", () => {
     expect(store.inputDrafts[NEW]).toBe("new draft");
     expect(store.inputDrafts[OLD]).toBe("old draft");
     expect(store.setActiveSession).toHaveBeenCalledWith(NEW);
+  });
+});
+
+describe("following an iterated chat to its continuation", () => {
+  it("opens the new chat by itself the first time, with the draft, and says so", () => {
+    store.inputDrafts[OLD] = "typed before the move";
+    show("archived");
+    expect(store.setActiveSession).toHaveBeenCalledTimes(1);
+    expect(store.setActiveSession).toHaveBeenCalledWith(NEW);
+    expect(store.inputDrafts[NEW]).toBe("typed before the move");
+    expect(toast.info).toHaveBeenCalledWith(en.iterate.followed.replace("{{title}}", "Mika（续 7）"), {
+      id: `chat-iteration:${NEW}`,
+    });
+  });
+
+  it("does it once per chat, so the owner can go back to the old chat", () => {
+    show("archived").unmount();
+    vi.clearAllMocks();
+    show("archived");
+    expect(store.setActiveSession).not.toHaveBeenCalled();
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it("stays on a chat the owner opened on purpose", () => {
+    markChatIterationHandled(OLD);
+    show("archived");
+    expect(store.setActiveSession).not.toHaveBeenCalled();
+  });
+
+  it("leaves active chats and chats archived by hand alone", () => {
+    show("active");
+    show("archived", [reply]);
+    expect(store.setActiveSession).not.toHaveBeenCalled();
   });
 });
 

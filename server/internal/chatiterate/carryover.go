@@ -43,6 +43,20 @@ const (
 // hands it to the agent without an author.
 const CarryoverLabel = "[接续上下文 · 系统生成 · 非 Owner 发言]"
 
+// The web shows the owner where a new chat came from by reading the
+// carryover's head (packages/core/chat-iterate, parseChatIterationCarryover):
+// its second line ("从「<old title>」迭代而来（<why>）。…"), the source line
+// below, and the moved-turns line. Their wording is part of that contract and
+// is pinned by TestBuildCarryoverHeadIsWhatTheWebReads (M-492).
+const (
+	// CarryoverSourceLine opens the line naming the old chat:
+	// "- 原 chat：「<title>」（<id>），已归档".
+	CarryoverSourceLine = "- 原 chat："
+	// CarryoverTurnsLine opens the line counting the turns that moved along:
+	// "- 原对话里还在排队的 <n> 轮已移到这里，…".
+	CarryoverTurnsLine = "- 原对话里还在排队的"
+)
+
 // NoticeLabel opens the notice left in the old chat.
 const NoticeLabel = "[本对话已迭代到新 chat]"
 
@@ -106,7 +120,7 @@ func buildCarryover(m Material, keepBatches int) string {
 	if m.Fresh {
 		fmt.Fprintf(&b, "- 对话：「%s」（%s）\n", displayTitle(m.OldTitle), m.OldChatID)
 	} else {
-		fmt.Fprintf(&b, "- 原 chat：「%s」（%s），已归档\n", displayTitle(m.OldTitle), m.OldChatID)
+		fmt.Fprintf(&b, "%s「%s」（%s），已归档\n", CarryoverSourceLine, displayTitle(m.OldTitle), m.OldChatID)
 	}
 	if m.SuperAgent || m.Subscriptions > 0 {
 		where := "已迁到这里的"
@@ -119,7 +133,7 @@ func buildCarryover(m Material, keepBatches int) string {
 		fmt.Fprintf(&b, "- 已迁到这里的定时唤醒：%d 个\n", m.Wakeups)
 	}
 	if m.Turns > 0 {
-		fmt.Fprintf(&b, "- 原对话里还在排队的 %d 轮已移到这里，它们的消息在这条之后\n", m.Turns)
+		fmt.Fprintf(&b, "%s %d 轮已移到这里，它们的消息在这条之后\n", CarryoverTurnsLine, m.Turns)
 	}
 
 	recent, rest := splitRecent(m.History, RecentBudget)
