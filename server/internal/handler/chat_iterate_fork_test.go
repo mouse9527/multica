@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/chatiterate"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func iterateRequest(t *testing.T, sessionID string) *http.Request {
@@ -40,6 +42,18 @@ func TestIterateChatSession(t *testing.T) {
 	asRun.Header.Set("X-Task-ID", "00000000-0000-0000-0000-000000000001")
 	testutil.Call(t, testHandler.IterateChatSession, asRun).Want(http.StatusForbidden)
 
+	// The bus is shared with other tests: keep the alerts for this owner's
+	// chats and pick the new chat's below.
+	alerts := make(chan protocol.ChatReplyNotificationPayload, 16)
+	testHandler.Bus.Subscribe(protocol.EventChatReplyNotification, func(e events.Event) {
+		if p, ok := e.Payload.(protocol.ChatReplyNotificationPayload); ok && e.ChatSessionOwnerID == testUserID {
+			select {
+			case alerts <- p:
+			default:
+			}
+		}
+	})
+
 	var got IterateChatSessionResponse
 	testutil.Call(t, testHandler.IterateChatSession, iterateRequest(t, sessionID)).Want(http.StatusOK).JSON(&got)
 	if got.OldSession.ID != sessionID || got.OldSession.Status != "archived" {
@@ -48,6 +62,22 @@ func TestIterateChatSession(t *testing.T) {
 	if got.NewSession.ID == "" || got.NewSession.ID == sessionID || got.NewSession.Status != "active" ||
 		got.NewSession.AgentID != agentID || !strings.HasSuffix(got.NewSession.Title, "（续 2）") {
 		t.Fatalf("new session = %+v", got.NewSession)
+	}
+	// The owner is alerted to the new chat, with where it came from: not the
+	// carryover's text, which is written for the agent.
+	var alert *protocol.ChatReplyNotificationPayload
+	for len(alerts) > 0 {
+		if p := <-alerts; p.ChatSessionID == got.NewSession.ID {
+			alert = &p
+		}
+	}
+	if alert == nil {
+		t.Fatal("no reply alert for the new chat")
+	}
+	if alert.Title != got.NewSession.Title || alert.WorkspaceID != got.NewSession.WorkspaceID ||
+		!strings.Contains(alert.Body, "移到这里继续") || !strings.Contains(alert.Body, "手动迭代") ||
+		strings.Contains(alert.Body, chatiterate.CarryoverLabel) {
+		t.Fatalf("alert = %+v, want the new chat's title and where it came from", *alert)
 	}
 
 	// The archived chat is refused; the new one carries the conversation.

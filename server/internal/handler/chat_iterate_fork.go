@@ -11,7 +11,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -212,11 +211,7 @@ func (h *Handler) publishChatIteration(res chatiterate.Result, actorType, actorI
 			CreatedAt:     m.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
 		})
 	}
-	lines := strings.SplitN(res.Carryover.Content, "\n", 3)
-	body := ""
-	if len(lines) > 1 {
-		body = lines[1]
-	}
+	body := res.Alert
 	if runes := []rune(body); len(runes) > 200 {
 		body = string(runes[:200]) + "…"
 	}
