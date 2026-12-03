@@ -32,6 +32,7 @@ const (
 	maxBatchBytes      = 1500
 	maxReplyBytes      = 2000
 	maxCarriedReplies  = 5
+	maxCarriedBatches  = 3
 	maxOpenItems       = 20
 	maxTitleRunes      = 200
 	carryoverTimestamp = "2006-01-02 15:04"
@@ -85,6 +86,13 @@ type Material struct {
 // from what the database holds, never from the old provider session, which is
 // exactly what may be too large to read.
 func BuildCarryover(m Material) string {
+	return buildCarryover(m, maxCarriedBatches)
+}
+
+// buildCarryover renders the carryover keeping the text of at most
+// keepBatches event batches in the recent conversation; a negative
+// keepBatches keeps them all, as before M-450, so tests can compare.
+func buildCarryover(m Material, keepBatches int) string {
 	var b strings.Builder
 	b.WriteString(CarryoverLabel)
 	b.WriteString("\n")
@@ -141,7 +149,11 @@ func BuildCarryover(m Material) string {
 	if len(recent) == 0 {
 		b.WriteString("（没有可带过来的消息）\n")
 	}
-	for _, e := range foldQuietBatches(recent) {
+	entries, older := foldOlderBatches(foldQuietBatches(recent), keepBatches)
+	if older > 0 {
+		fmt.Fprintf(&b, "\n（更早 %d 条事件批次已折叠，只留最近 %d 条的原文；对它们的回复仍在原位）\n", older, keepBatches)
+	}
+	for _, e := range entries {
 		if e.folded > 0 {
 			fmt.Fprintf(&b, "\n（此处折叠 %d 条无需处理的事件批次）\n", e.folded)
 			continue
@@ -201,6 +213,45 @@ func foldQuietBatches(recent []HistoryMessage) []recentEntry {
 	}
 	flush()
 	return out
+}
+
+// foldOlderBatches keeps the text of the newest keep event batches that
+// foldQuietBatches left and drops the older ones, returning how many it
+// dropped (M-450). A batch truncated to 1500 bytes is mostly its fixed
+// preamble, and the reply that handled it, the open items and the owner's
+// messages all stay, so only the newest batches are worth their size. Quiet
+// folds are already counted by themselves and are neither counted again nor
+// counted toward keep. A batch that foldQuietBatches kept is never followed
+// directly by a fold (a run of batches before a quiet reply folds whole), so
+// dropping one never puts two folds side by side. A negative keep drops
+// nothing.
+func foldOlderBatches(entries []recentEntry, keep int) ([]recentEntry, int) {
+	if keep < 0 {
+		return entries, 0
+	}
+	drop := make([]bool, len(entries))
+	kept, dropped := 0, 0
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].folded > 0 || entries[i].msg.Kind != "router_batch" {
+			continue
+		}
+		if kept < keep {
+			kept++
+			continue
+		}
+		drop[i] = true
+		dropped++
+	}
+	if dropped == 0 {
+		return entries, 0
+	}
+	out := make([]recentEntry, 0, len(entries)-dropped)
+	for i, e := range entries {
+		if !drop[i] {
+			out = append(out, e)
+		}
+	}
+	return out, dropped
 }
 
 // quietBatchReply reports whether h is an agent reply that opens with the

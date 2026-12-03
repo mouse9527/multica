@@ -234,3 +234,170 @@ func TestFoldQuietBatchesLeavesOtherChatsAlone(t *testing.T) {
 		t.Fatal("no history must give no entries")
 	}
 }
+
+// batchTurn appends a batch answered by a reply the owner reads, or, with an
+// empty reply, a batch still waiting.
+func batchTurn(h []HistoryMessage, n int, reply string) []HistoryMessage {
+	base := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	at := func() time.Time { return base.Add(time.Duration(len(h)) * time.Minute) }
+	h = append(h, HistoryMessage{Role: "user", Kind: "router_batch", CreatedAt: at(),
+		Content: fmt.Sprintf("[Super Agent 事件批次 · 非 Owner 发言]\nbatch-%02d %s", n, strings.Repeat("b", 1400))})
+	if reply != "" {
+		h = append(h, HistoryMessage{Role: "assistant", Kind: "message", Content: reply, CreatedAt: at()})
+	}
+	return h
+}
+
+func countBatches(entries []recentEntry) (text, quiet int) {
+	for _, e := range entries {
+		switch {
+		case e.folded > 0:
+			quiet += e.folded
+		case e.msg.Kind == "router_batch":
+			text++
+		}
+	}
+	return text, quiet
+}
+
+// Up to three batches keep their text; a chat with none is left alone
+// (M-450).
+func TestFoldOlderBatchesKeepsThreeOrFewer(t *testing.T) {
+	for _, n := range []int{0, 1, 3} {
+		h := history(4, 100)
+		for i := 1; i <= n; i++ {
+			h = batchTurn(h, i, fmt.Sprintf("handled-%02d", i))
+		}
+		entries, older := foldOlderBatches(foldQuietBatches(h), maxCarriedBatches)
+		if older != 0 || len(entries) != len(h) {
+			t.Fatalf("%d batches: %d dropped, %d entries for %d messages", n, older, len(entries), len(h))
+		}
+		got := BuildCarryover(Material{OldTitle: "Mika", AgentName: "Mika", SuperAgent: true, History: h})
+		if strings.Contains(got, "条事件批次已折叠") {
+			t.Fatalf("%d batches must not fold:\n%s", n, got)
+		}
+		if got != buildCarryover(Material{OldTitle: "Mika", AgentName: "Mika", SuperAgent: true, History: h}, -1) {
+			t.Fatalf("%d batches must render as before M-450", n)
+		}
+		for i := 1; i <= n; i++ {
+			if !strings.Contains(got, fmt.Sprintf("batch-%02d", i)) {
+				t.Fatalf("batch-%02d is missing:\n%s", i, got)
+			}
+		}
+	}
+}
+
+// Beyond three, the older batches leave one count line; their replies, the
+// owner's messages and the open items stay (M-450).
+func TestBuildCarryoverFoldsOlderBatches(t *testing.T) {
+	h := history(2, 100)
+	h[0].Content = "owner-01 先看 M-20"
+	for i := 1; i <= 5; i++ {
+		h = batchTurn(h, i, fmt.Sprintf("handled-%02d", i))
+	}
+	m := Material{OldTitle: "Mika", OldChatID: "old-id", AgentName: "Mika", Trigger: TriggerThreshold,
+		SuperAgent: true, Subscriptions: 1, History: h,
+		OpenItems: []OpenItem{{Key: "M-20", Title: "Review", StatusName: "待你决定"}}}
+	got := BuildCarryover(m)
+	recent := got[strings.Index(got, "## 最近的对话"):]
+
+	for _, gone := range []string{"batch-01", "batch-02"} {
+		if strings.Contains(recent, gone) {
+			t.Errorf("%s should be folded:\n%s", gone, recent)
+		}
+	}
+	for _, kept := range []string{"owner-01 先看 M-20", "M-20 Review（待你决定）", "batch-03", "batch-04", "batch-05",
+		"handled-01", "handled-02", "handled-03", "handled-04", "handled-05"} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("%q should be kept:\n%s", kept, got)
+		}
+	}
+	line := "（更早 2 条事件批次已折叠，只留最近 3 条的原文；对它们的回复仍在原位）"
+	if strings.Count(recent, line) != 1 || strings.Index(recent, line) > strings.Index(recent, "owner-01") {
+		t.Errorf("want one count line before the conversation:\n%s", recent)
+	}
+	if strings.Contains(recent, "（此处折叠") {
+		t.Errorf("no batch was quiet:\n%s", recent)
+	}
+}
+
+// With quiet folds, each batch is counted once: in a quiet fold, in the
+// older count, or as kept text; quiet folds do not use up the three
+// (M-450 on top of M-423).
+func TestFoldOlderBatchesOnTopOfQuietFolds(t *testing.T) {
+	h := quietFoldHistory() // batches 1-8; 03, 06 and 08 are not quiet
+	h = append(h, HistoryMessage{Role: "assistant", Kind: "message", Content: "handled-08",
+		CreatedAt: h[len(h)-1].CreatedAt.Add(time.Minute)})
+	h = batchTurn(h, 9, "handled-09")
+	h = batchTurn(h, 10, "[无需你处理]\nquiet-10")
+
+	entries, older := foldOlderBatches(foldQuietBatches(h), maxCarriedBatches)
+	text, quiet := countBatches(entries)
+	if older != 1 || quiet != 6 || text != 3 {
+		t.Fatalf("older %d, quiet %d, text %d; want 1, 6, 3", older, quiet, text)
+	}
+	if older+quiet+text != 10 {
+		t.Fatalf("%d batches accounted for, want 10", older+quiet+text)
+	}
+
+	got := BuildCarryover(Material{OldTitle: "Mika", AgentName: "Mika", SuperAgent: true, History: h})
+	recent := got[strings.Index(got, "## 最近的对话"):]
+	for _, gone := range []string{"batch-03", "batch-01", "batch-10", "quiet-10"} {
+		if strings.Contains(recent, gone) {
+			t.Errorf("%s should be folded:\n%s", gone, recent)
+		}
+	}
+	for _, kept := range []string{"M-20 验收通过，请批准合并。", "owner-01", "reply-to-owner-01", "batch-06",
+		"（这一轮失败：agent_error.provider_server_error）", "batch-08", "handled-08", "batch-09", "handled-09"} {
+		if !strings.Contains(recent, kept) {
+			t.Errorf("%q should be kept:\n%s", kept, recent)
+		}
+	}
+	order := []string{
+		"（更早 1 条事件批次已折叠，只留最近 3 条的原文；对它们的回复仍在原位）",
+		"（此处折叠 2 条无需处理的事件批次）", "M-20 验收通过", "owner-01", "reply-to-owner-01",
+		"（此处折叠 2 条无需处理的事件批次）", "batch-06", "（此处折叠 1 条无需处理的事件批次）", "batch-08",
+		"handled-08", "batch-09", "handled-09", "（此处折叠 1 条无需处理的事件批次）",
+	}
+	at := 0
+	for _, want := range order {
+		i := strings.Index(recent[at:], want)
+		if i < 0 {
+			t.Fatalf("%q missing or out of order after byte %d:\n%s", want, at, recent)
+		}
+		at += i + len(want)
+	}
+	if n := strings.Count(recent, "（此处折叠"); n != 4 {
+		t.Errorf("%d quiet fold lines, want 4:\n%s", n, recent)
+	}
+}
+
+// sizeSample is a Super Agent chat like the ones M-258 measured: seven
+// batches, none quiet, each answered with a short reply.
+func sizeSample() Material {
+	h := []HistoryMessage{{Role: "user", Kind: "message", Content: "owner-01 今天先看 M-20 和 M-21",
+		CreatedAt: time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)}}
+	for i := 1; i <= 7; i++ {
+		h = batchTurn(h, i, fmt.Sprintf("handled-%02d：已转给审查，继续跟进。\n\n## 需要你处理\n目前没有。", i))
+	}
+	return Material{OldTitle: "Mika", OldChatID: "old-id", AgentName: "Mika", Trigger: TriggerThreshold,
+		EstimatedTokens: 320_000, Threshold: 300_000, SuperAgent: true, Subscriptions: 1, History: h,
+		OpenItems: []OpenItem{{Key: "M-20", Title: "Review the carryover", StatusName: "待你决定"}}}
+}
+
+// The same sample before and after M-450, in characters and bytes. The PR
+// quotes these numbers; the test pins them so CI proves them.
+func TestCarryoverSizeBeforeAndAfterOlderBatchFold(t *testing.T) {
+	before := buildCarryover(sizeSample(), -1)
+	after := BuildCarryover(sizeSample())
+	t.Logf("before: %d chars, %d bytes; after: %d chars, %d bytes",
+		utf8.RuneCountInString(before), len(before), utf8.RuneCountInString(after), len(after))
+	got := [4]int{utf8.RuneCountInString(before), len(before), utf8.RuneCountInString(after), len(after)}
+	if got != wantCarryoverSizes {
+		t.Fatalf("sizes (before chars, bytes, after chars, bytes) = %v, want %v", got, wantCarryoverSizes)
+	}
+}
+
+// wantCarryoverSizes is (before chars, before bytes, after chars, after bytes)
+// for sizeSample: four of the seven batches fold.
+var wantCarryoverSizes = [4]int{11276, 12084, 5368, 6144}
