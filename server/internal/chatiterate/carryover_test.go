@@ -472,3 +472,32 @@ func TestBuildCarryoverHeadIsWhatTheWebReads(t *testing.T) {
 		t.Fatalf("second line of a manual iteration = %q", got)
 	}
 }
+
+// The origin the web shows above a continued chat's composer is the
+// carryover's head: where the chat came from, why, and what moved along,
+// without the recent conversation (M-492).
+func TestCarryoverHeadKeepsOnlyTheSource(t *testing.T) {
+	const oldID = "11111111-2222-7333-8444-000000000006"
+	full := BuildCarryover(Material{
+		OldTitle: "Mika（续 6）", OldChatID: oldID, AgentName: "Mika", SuperAgent: true, Subscriptions: 1,
+		Trigger: TriggerThreshold, EstimatedTokens: 312000, Threshold: 300000, Turns: 1,
+		History: []HistoryMessage{{Role: "user", Content: strings.Repeat("long question ", 500), CreatedAt: time.Now()}},
+	})
+	head := carryoverHead(full)
+	if !strings.HasPrefix(full, head) {
+		t.Fatalf("head %q is not the start of the carryover", head)
+	}
+	for _, want := range []string{CarryoverLabel + "\n从「Mika（续 6）」迭代而来（", "\n" + CarryoverSourceLine + "「Mika（续 6）」（" + oldID + "），已归档\n", "\n" + CarryoverTurnsLine + " 1 轮"} {
+		if !strings.Contains(head, want) {
+			t.Errorf("head %q is missing %q", head, want)
+		}
+	}
+	for _, unwanted := range []string{"## 未结事项", "## 最近的对话", "long question"} {
+		if strings.Contains(head, unwanted) {
+			t.Errorf("head %q carries %q", head, unwanted)
+		}
+	}
+	if got := carryoverHead("no sections here"); got != "no sections here" {
+		t.Errorf("head of a text without sections = %q", got)
+	}
+}

@@ -151,6 +151,7 @@
     "origin_reason": "原因：{{reason}}。原對話已封存為唯讀歷史。",
     "origin_moved": "原對話裡還沒回覆的 {{turns}} 則訊息已移到這裡，會在這裡回覆。",
     "origin_view_earlier": "查看原對話",
+    "origin_dismiss": "關閉",
     "origin_carryover": "交給智慧代理的接續上下文"
   },
   "iterate_settings": {

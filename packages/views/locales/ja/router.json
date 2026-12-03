@@ -151,6 +151,7 @@
     "origin_reason": "理由：{{reason}}。以前のチャットは読み取り専用の履歴としてアーカイブされました。",
     "origin_moved": "未返信のメッセージ {{turns}} 件をここに移しました。このチャットで返信します。",
     "origin_view_earlier": "以前のチャットを見る",
+    "origin_dismiss": "閉じる",
     "origin_carryover": "エージェントに渡したコンテキスト"
   },
   "iterate_settings": {

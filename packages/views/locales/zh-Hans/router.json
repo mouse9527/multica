@@ -151,6 +151,7 @@
     "origin_reason": "原因：{{reason}}。原对话已归档为只读历史。",
     "origin_moved": "原对话里还没回复的 {{turns}} 条消息已移到这里，会在这里回复。",
     "origin_view_earlier": "查看原对话",
+    "origin_dismiss": "关闭",
     "origin_carryover": "交给智能体的接续上下文"
   },
   "iterate_settings": {

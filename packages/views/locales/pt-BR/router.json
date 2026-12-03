@@ -151,6 +151,7 @@
     "origin_reason": "Motivo: {{reason}}. O chat anterior foi arquivado como histórico somente leitura.",
     "origin_moved": "Mensagens sem resposta movidas para cá: {{turns}}. Elas são respondidas neste chat.",
     "origin_view_earlier": "Ver chat anterior",
+    "origin_dismiss": "Dispensar",
     "origin_carryover": "Contexto entregue ao agente"
   },
   "iterate_settings": {

@@ -151,6 +151,7 @@
     "origin_reason": "Raison : {{reason}}. La discussion précédente est archivée en lecture seule.",
     "origin_moved": "Messages sans réponse déplacés ici : {{turns}}. Ils reçoivent leur réponse dans cette discussion.",
     "origin_view_earlier": "Voir la discussion précédente",
+    "origin_dismiss": "Fermer",
     "origin_carryover": "Contexte transmis à l'agent"
   },
   "iterate_settings": {

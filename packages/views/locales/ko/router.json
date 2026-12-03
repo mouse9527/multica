@@ -151,6 +151,7 @@
     "origin_reason": "이유: {{reason}}. 이전 채팅은 읽기 전용 기록으로 보관되었습니다.",
     "origin_moved": "답변하지 않은 메시지 {{turns}}개를 여기로 옮겼습니다. 이 채팅에서 답변합니다.",
     "origin_view_earlier": "이전 채팅 보기",
+    "origin_dismiss": "닫기",
     "origin_carryover": "에이전트에 전달한 컨텍스트"
   },
   "iterate_settings": {
