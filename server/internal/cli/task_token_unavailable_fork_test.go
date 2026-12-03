@@ -8,8 +8,9 @@ import (
 )
 
 // TestFormatErrorTaskScoped503IsRetryable pins the client half of M-237: the
-// server answers 503 "auth backend unavailable" when it cannot look a task
-// token up, and that must read as a temporary server problem the agent can
+// server answers 503 "task token lookup unavailable" when it cannot look a
+// task token up (upstream #11964, which replaced the fork's server half in
+// M-459), and that must read as a temporary server problem the agent can
 // retry — never as the "token rejected, do not retry" copy reserved for a
 // task-scoped 401.
 func TestFormatErrorTaskScoped503IsRetryable(t *testing.T) {
@@ -17,7 +18,7 @@ func TestFormatErrorTaskScoped503IsRetryable(t *testing.T) {
 		Method:     "POST",
 		Path:       "/api/issues/x/comments",
 		StatusCode: 503,
-		Body:       `{"error":"auth backend unavailable"}`,
+		Body:       `{"error":"task token lookup unavailable"}`,
 		TaskScoped: true,
 	}
 
