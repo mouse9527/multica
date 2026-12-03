@@ -209,7 +209,7 @@
 - `packages/views/chat/components/chat-message-list.tsx`：Router 批次卡片那一行判断多了 `isChatIterationMessage`；它前面多一个判断（M-492）：`isChatIterationCarryover` 的消息交给 `ChatIterationOriginMessage`（新 chat 顶部写给 Owner 的通知），两行导入。
 - `packages/views/chat/components/chat-thread-list.tsx`（M-492）：一行导入、预览三元链前一行 `const iterationPreview = ...`，`no_response` 分支之后一个 `else if (iterationPreview)` 分支：新 chat 最后一条是接续上下文时，预览显示「从"<旧标题>"接着聊」而不是接续上下文的标签。上游改了预览分支链，这个分支跟着挪到普通预览之前。
 - `packages/core/package.json`：`./chat-iterate` 导出。
-- `packages/views/chat/chat-page.tsx`、`packages/views/chat/components/chat-window.tsx`（M-473）：各一行导入、一行 `chatIteratedBanner(...)` 调用，状态横幅的三元链最前面多了 `iteratedBanner ? iteratedBanner :`。M-492 又各加一行导入、一行 `useChatIterationOriginStrip(...)`（是 hook，要留在组件顶层、不能放进条件里），三元链最后的 `: null` 改成 `: originStrip`。
+- `packages/views/chat/chat-page.tsx`、`packages/views/chat/components/chat-window.tsx`（M-473）：各一行导入、一行 `chatIteratedBanner(...)` 调用，状态横幅的三元链最前面多了 `iteratedBanner ? iteratedBanner :`。M-492 又各加一行导入、一行 `useChatIterationOriginStrip(...)`（是 hook，要留在组件顶层、不能放进条件里），整条三元链包进 `withChatIterationOrigin(originStrip, ...)`（链的开头和结尾各改一处），提示条和链选出的状态横幅同时显示。
 - `server/cmd/server/main.go`（M-473）：`registerChatReplyNotifications` 之后一行 `registerChatIterationAlerts(...)`。
 - `server/cmd/server/listeners.go`（M-473）：`chatiterate` 的一行导入，`personalEvents` 里一项 `chatiterate.AlertEvent: true`，让迭代提醒不走工作区广播，只由 `registerChatIterationAlerts` 发给本人。上游如果改了 `personalEvents` 的结构或回复提醒的跨工作区投递方式（`registerChatReplyNotifications`），这两处跟着改。
 - `packages/views/chat/floating-chat.tsx`（M-473）：一行导入，`FloatingChat` 里在提前返回之前一行 `useChatIterationAlert()`。上游如果把 `FloatingChat` 改成不总是渲染，或者加了更早的返回，这一行要挪到仍然每页都执行的位置。
