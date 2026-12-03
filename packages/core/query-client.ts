@@ -1,3 +1,5 @@
+// Modified by the mouse9527/multica fork: server-side gcTime fix cherry-picked
+// from upstream multica-ai/multica#10437 (issue #8113) ahead of its merge.
 import { isServer, QueryClient } from "@tanstack/react-query";
 import { inboxQueryRetry, inboxQueryRetryDelay } from "./inbox/retry";
 import { setWorkspaceSlugLookup } from "./paths/workspace-slugs";
