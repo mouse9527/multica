@@ -67,10 +67,12 @@ func TestDaemonTokenReadCancellation(t *testing.T) {
 		want   int
 	}{
 		{"request and lookup cancelled", fmt.Errorf("lookup: %w", context.Canceled), true, 499},
-		{"independent lookup cancellation", context.Canceled, false, 401},
+		// Modified for the mouse9527/multica fork (M-244): a lookup that
+		// failed for any reason but a missing row is 503, not 401.
+		{"independent lookup cancellation", context.Canceled, false, 503},
 		{"unknown token", pgx.ErrNoRows, false, 401},
 		{"unknown token with disconnect", pgx.ErrNoRows, true, 401},
-		{"lookup deadline with disconnect", context.DeadlineExceeded, true, 401},
+		{"lookup deadline with disconnect", context.DeadlineExceeded, true, 503},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
