@@ -385,12 +385,17 @@ func TestLeanBriefFollowsUpstreamStatusRules(t *testing.T) {
 		"This issue's status map is in `[Project workflow]`",
 		"5. Before exiting, confirm the issue's status in `[Project workflow]` matches where things actually stand.",
 		"`[Project workflow]` is this issue's status map.",
-		issueStatusClosedRule,
+		issueStatusClosedRuleStatusMap,
 		issueStatusNoWriteRule,
 	} {
 		if !strings.Contains(statusMap, want) {
 			t.Errorf("status-map lean brief lacks %q", want)
 		}
+	}
+	// The status map picks closed statuses from the map (MUL-10467), as the
+	// upstream brief does; the catalog wording is for briefs without one.
+	if strings.Contains(statusMap, issueStatusClosedRule) {
+		t.Error("status-map lean brief carries the catalog closed-status rule")
 	}
 	if strings.Contains(statusMap, "`[Project workflow]` in the per-turn message is this issue's status contract") {
 		t.Error("status-map lean brief still carries the step-command rules")
