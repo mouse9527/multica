@@ -1,0 +1,169 @@
+# Evidence only (M-370): lives on the evidence/m-370-motion branch and is
+# never merged. Builds the API and the web app at main and at the PR head,
+# then samples the chat list's working indicator frame by frame in Chromium
+# (e2e/m370-motion-evidence.spec.ts from this commit).
+name: M-370 motion evidence
+
+on:
+  push:
+    branches: [evidence/m-370-motion]
+
+permissions:
+  contents: read
+
+jobs:
+  sample:
+    name: sample (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: main-ffc81c31
+            ref: ffc81c31605a2123cb75ba56d8ab33448e3191dd
+            expect: report
+            record: "0"
+          - name: pr-head-cf683ca0
+            ref: cf683ca0fd43c9cf8fb2477e46cde42081751614
+            expect: fixed
+            record: "1"
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: multica
+          POSTGRES_USER: multica
+          POSTGRES_PASSWORD: multica
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U multica -d multica"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://multica:multica@localhost:5432/multica?sslmode=disable
+      APP_ENV: test
+      MULTICA_DEV_VERIFICATION_CODE: "888888"
+      RATE_LIMIT_AUTH: "1000"
+      RATE_LIMIT_AUTH_VERIFY: "1000"
+      PORT: "8080"
+      FRONTEND_PORT: "3000"
+      FRONTEND_ORIGIN: http://localhost:3000
+      MULTICA_APP_URL: http://localhost:3000
+      PLAYWRIGHT_BASE_URL: http://localhost:3000
+      NEXT_TELEMETRY_DISABLED: "1"
+      M370_OUT: ${{ github.workspace }}/m370-out
+      M370_EXPECT: ${{ matrix.expect }}
+      M370_RECORD: ${{ matrix.record }}
+    steps:
+      - name: Checkout the tree under test
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+
+      - name: Take the sampling spec from the evidence commit
+        env:
+          EVIDENCE_SHA: ${{ github.sha }}
+        run: |
+          git fetch --no-tags --depth=1 https://github.com/${{ github.repository }}.git "$EVIDENCE_SHA"
+          git checkout FETCH_HEAD -- e2e/m370-motion-evidence.spec.ts
+          echo "tree under test: $(git rev-parse HEAD)  spec from: $EVIDENCE_SHA"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "~1.27.4"
+          check-latest: true
+          cache: false
+
+      - name: Restore Go module cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Pull the Playwright image
+        id: playwright
+        run: |
+          image="mcr.microsoft.com/playwright:v$(node -p 'require("@playwright/test/package.json").version')-noble"
+          docker pull --quiet "$image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+      - name: Build and migrate the API
+        working-directory: server
+        run: |
+          go build -o bin/server ./cmd/server
+          go run ./cmd/migrate up
+
+      - name: Build the web app
+        env:
+          NEXT_PUBLIC_API_URL: ""
+          NEXT_PUBLIC_WS_URL: ""
+          REMOTE_API_URL: ""
+        run: pnpm --filter @multica/web build
+
+      - name: Start the API and the web app
+        run: |
+          (cd server && nohup ./bin/server > "$RUNNER_TEMP/api.log" 2>&1 &)
+          (cd apps/web && PORT=3000 REMOTE_API_URL=http://localhost:8080 nohup node_modules/.bin/next start --port 3000 > "$RUNNER_TEMP/web.log" 2>&1 &)
+          for url in http://localhost:8080/health http://localhost:3000/; do
+            for _ in $(seq 1 60); do
+              curl -sf -o /dev/null "$url" && break
+              sleep 1
+            done
+            curl -sf -o /dev/null "$url" || { echo "$url did not answer within 60s"; exit 1; }
+          done
+
+      - name: Sample the indicator
+        env:
+          IMAGE: ${{ steps.playwright.outputs.image }}
+        run: >-
+          docker run --rm --network host --ipc host
+          -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE"
+          -e CI -e DATABASE_URL -e PORT -e FRONTEND_ORIGIN -e PLAYWRIGHT_BASE_URL -e MULTICA_DEV_VERIFICATION_CODE
+          -e M370_OUT -e M370_EXPECT -e M370_RECORD
+          "$IMAGE"
+          node_modules/.bin/playwright test e2e/m370-motion-evidence.spec.ts --reporter=list
+
+      - name: Encode GIFs
+        if: ${{ always() && matrix.record == '1' }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          mkdir -p "$RUNNER_TEMP/gifs"
+          for dir in "$M370_OUT"/*.frames; do
+            [ -f "$dir/frames.ffconcat" ] || continue
+            name="$(basename "$dir" .frames)"
+            (cd "$dir" && ffmpeg -y -loglevel error -f concat -safe 0 -i frames.ffconcat \
+              -vf "fps=35,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle" \
+              -loop 0 "$RUNNER_TEMP/gifs/$name.gif")
+            ls -l "$RUNNER_TEMP/gifs/$name.gif"
+          done
+
+      - name: Upload samples and GIFs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: m370-${{ matrix.name }}
+          path: |
+            ${{ env.M370_OUT }}/*.json
+            ${{ runner.temp }}/gifs/
+            ${{ runner.temp }}/api.log
+            ${{ runner.temp }}/web.log
+            test-results/
+          if-no-files-found: warn
+          retention-days: 30
