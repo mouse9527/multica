@@ -7,8 +7,9 @@
 daemon 每次运行都会把一份运行时 brief 写进工作目录（Claude 是 `CLAUDE.md`，Codex 等是 `AGENTS.md`）。lean 版是同一份 brief 的精简写法：段落标题、段落顺序、各任务类型（issue / chat / quick-create / autopilot）带哪些段都和上游一致，只把最长的几段改短，规则本身不删。
 
 - 代码：`server/internal/daemon/execenv/runtime_config_lean.go`。上游文件只有 `runtime_config.go` 的 `buildMetaSkillContent` 里一处钩子。
-- 改短的段：Background Task Safety、Available Commands（含 quick-create 版）、Issue Body Formatting、Comment Formatting、Workflow 的 step 1、2、4 和内置状态规则、Sub-issue Creation、Mentions、Attachments、Always Use CLI，以及 issue 类的 Output。
+- 改短的段：Background Task Safety、Available Commands（含 quick-create 版）、Shell Safety、Issue Body Formatting、Comment Formatting、Workflow 的 step 1、2、4 和内置状态规则、Sub-issue Creation、Mentions、Attachments、Always Use CLI，以及 issue 类的 Output。
 - 原样沿用上游：开头、Agent Identity、Requesting User、Workspace Context、Project Context、Instruction Precedence、项目 workflow 的状态规则、Skills、chat / quick-create / autopilot 的 Workflow 和 Output、状态命令那一行。工作区说明、项目说明、智能体说明逐字透传，不做任何压缩。
+- Antigravity 例外（M-459 起）：上游 MUL-10124 把 Antigravity 的 brief 拆成 `.agents/rules/` 下的多个规则文件，`InjectRuntimeConfig` 直接用上游装配器生成，不经过 `buildMetaSkillContent`，所以列入名单的 Antigravity 智能体拿到的仍是上游 brief（`TestLeanBriefDoesNotReachAntigravityRuleFiles`）。
 - 仓库列表（只在 lean 版里生效）：项目绑了 `github_repo` 资源时照旧全部列出；没有项目，或者项目没绑 repo（这时服务端给的是工作区全部 repo）时最多列 5 个，其余写成「…and N more in this workspace; `multica repo list` shows them all.」。服务端的 `task.Repos` 没动，所以没列出的 repo 照样能 `multica repo checkout`。
 - 「KEPT checkout」那段说明从 lean 版 brief 里拿掉，改由 `multica repo checkout` 在真的保留了旧 checkout 时输出（`server/cmd/multica/cmd_repo_kept_note.go`）。这一处对所有智能体生效：上游版 brief 里仍有这段，所以用上游版的智能体在保留 checkout 时会读到两遍，内容一致。
 

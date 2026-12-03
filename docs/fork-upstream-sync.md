@@ -92,6 +92,44 @@
 - **路由**：上游只新增 `DELETE /api/tasks/{taskId}/messages`，其余是加 `RequireHumanActor` 的重排，路径不变；跨工作区只读白名单默认拒绝，不受影响。
 - **上游删掉的 291 个 locale key**：fork 前端没有引用。
 
+## 2026-12-03 同步（M-459）
+
+合并基 `78fb71705`（M-343），上游 `6db5101ff`（含 v0.14.0），82 个提交。
+
+**文本冲突 4 个文件**：
+
+| 文件 | 解法 |
+|---|---|
+| `packages/views/issues/components/inline-comment-run.tsx` | 上游的「工具详情已隐藏」（`callDetailsHidden`）与 fork 的 API 重试行（M-316，`isAPIRetryEvent`）并存 |
+| `server/cmd/server/router.go` | 保留 fork 的 `WithCrossWorkspaceRead`（M-307）；`Auth` 用上游去掉 cloud PAT 校验器后的签名（#11872） |
+| `server/internal/featureflags/keys.go` | 上游的 `docsCompat` 与 fork 的前端开关并存 |
+| `server/internal/middleware/auth.go` | 取上游：`mat_` 和 `mul_` 分支的 401/503 拆分由上游自己实现（#9999、#11964），fork M-237 的 `rejectTokenLookupError` 调用去掉 |
+
+**令牌查库失败的处理只留一份**：
+
+- `Auth`（`mat_`、`mul_`）用上游实现，删掉 fork 的 `token_lookup_fork.go` 和它的测试。理由：上游已经做了同样的区分，上游文件里不再需要 fork 钩子；上游的 `TestAuth_PATLookupErrors`、`TestAuth_TaskTokenLookupFailure` 覆盖这个行为。行为对照：查不到 → 401，响应体仍是 `{"error":"invalid token"}`；其他查库错误 → 503；`mat_` 分支客户端取消 → 499（上游新增，fork 原来是 503）；`mul_` 分支客户端取消仍是 503，和 fork 原来一样。503 的响应体从 fork 的 `auth backend unavailable` 变成上游的 `task token lookup unavailable` / `pat lookup unavailable`；CLI 和 daemon 只看状态码，不看响应体。
+- `DaemonAuth`（`mdt_`、`mul_`）上游仍然一律 401，所以 M-244 的 `rejectDaemonTokenLookupError` 保留（401 / 503 / 499 不变），常量 `errAuthBackendUnavailable` 挪到 `daemon_token_lookup_fork.go`（跨工作区只读钩子也用它）。
+- #11900（领取任务时查智能体出错不再一律报 agent not found）只改日志文案，fork 没有代码依赖这段文字。
+
+**文本合并不报、需要单独修的**：
+
+- **`mcn_` 云端令牌移除**（#11872）：`auth.CloudPATPrefix`、`cloud_pat` 来源、`Auth`/`DaemonAuth` 的第三个参数都没了。fork 跟着改：密码登录路由的 `Auth` 调用、`AuthenticatedBySession` 的前缀表（`mcn_` 令牌本来也过不了 JWT 形状检查）、几个 fork 测试的调用签名；Evolution 应用测试里模拟 `cloud_pat` 来源的一段删掉（`Auth` 已经不会写出这个来源，`isMachineCredentialActor` 也不再认它）。OAuth MCP 测试里的 `mcn_` / `cloud_pat` 请求没有会话 JWT，仍然被 403，保留。
+- **lean brief**：上游新增 `## Shell Safety` 段（MUL-10466），把 stderr、Git 身份、stash 三条规则移出 Available Commands（quick-create 只保留 stderr 那条）；整段替换描述要带 `--description-base-revision` 的规则挪到 `issue update` 那一行（MUL-10469）；`in_review` 不再说会推进阶段（MUL-10465）；`--status todo` 的子任务要等依赖完成或关闭才开始。lean 版逐条跟上，`TestLeanBriefFollowsUpstreamSync1203` 检查这些段内规则。关闭/重复的规则（MUL-10467）lean 用的是共享常量，自动跟上。
+- **Antigravity 不再走 lean**：上游 MUL-10124 把 Antigravity 的 brief 拆成 `.agents/rules/` 下的规则文件，`InjectRuntimeConfig` 直接用上游装配器，不经过 `buildMetaSkillContent` 的 lean 钩子。名单里的 Antigravity 智能体拿到上游 brief，`TestLeanBriefDoesNotReachAntigravityRuleFiles` 固定这一点。
+- **上游新增 pt-BR**（#11623）：locale 一致性测试和 `LocaleResources` 要求每种语言都有全部命名空间，补了 fork 的 `router`、`passwordauth`、`evolution`、`mcpoauth` 四个命名空间和 `agents.transcript.kind_retry`（M-316）的 pt-BR 文案，注册方式同 `es.ts`。以后 fork 加 locale key，pt-BR 也要加。
+
+**看过、不用改的**：
+
+- **迁移 762**：只用 `CREATE OR REPLACE VIEW` 改 `effective_issue_blocker` 视图：同级子任务之间，阶段已经排好先后的手工阻塞边，按 `stage` 显示（不再作为可删除的手工边）；视图返回的 (issue, blocker) 对不变。不改表、不动存量数据。down 还原成 746 的定义。
+- **迁移 763**：新建表 `workspace_object_purge`，不改已有表。只有删除工作区的事务会写这张表（`RecordWorkspaceObjectPurge`），提交后立即清一遍对象存储里 `workspaces/<workspace_id>/` 前缀，一小时后再清一遍，然后删行；服务启动的 `WorkspaceObjectPurger` 每分钟只处理表里已有的行（重试失败、接管过期租约）。所以它只会删已删除工作区的对象，不会在启动或定时任务里碰到现存工作区。#11956 删掉了处理历史遗留前缀的一次性命令，这次同步不带这个命令。down 是 `DROP TABLE`。编号与 fork 9000–9030 不冲突。
+- **Docs 全面开放**（#11882）：`docs_v1` 开关删了，Docs 对所有人可用，brief 里会出现 `multica doc` 命令和 doc 提及（lean 版同样跟着 `DocsEnabled`）。fork 没有引用 `DocsV1Enabled`。
+- **collab 回调换端口**（#11904）：配置了 `COLLAB_SECRET` 时，后端另起一个监听（默认 `:8096`，`COLLAB_CALLBACK_ADDR`）给 collab 服务读写文档，collab 的 `MULTICA_API_URL` 要指向这个端口；`COLLAB_MAX_SOCKETS_PER_CLIENT` 默认 100。没开 collab 时不起这个监听。交部署任务确认。
+- **访客上限**（#11909）：`guest_count` 门限只由 Cloud 下发，没有时为 `off`，自建实例行为不变。
+- **计费试用界面**（#11916）：在默认关闭的 `billing_workspace_subscriptions` 后面，自建实例不显示。
+- **任务消息异步提交**（#11961）：只关这条语句的 `synchronous_commit`，影响的是崩溃时的持久性，不影响可见性；fork 的 chat 迭代按 `task_message` 计数不受影响。
+- **内容过滤**（#11982）：新增失败原因 `provider_content_filter`，fork 的 Claude API 重试放弃前缀（M-312）不含这个字段，不冲突。
+- **fork 钩子位置**：`forkPrepareHandoffRun`、`WorkflowHandoff`、`forkSupersedeForComment`、`forkFoldCoveredRuns`、`forkAutoIterateChat`、`forkChatIterationClaim` 都还在原位，上下文顺序没变。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：
