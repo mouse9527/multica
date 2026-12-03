@@ -1,0 +1,161 @@
+{
+  "menu": {
+    "setup": "Tornar Super Agent",
+    "settings": "Configurações do Super Agent"
+  },
+  "badge": "Super Agent",
+  "dialog": {
+    "title_setup": "Tornar Super Agent",
+    "title_settings": "Configurações do Super Agent",
+    "description": "A atividade das tarefas nestes escopos chega em lotes a este chat para {{agent}}, que só avisa você do que precisa da sua atenção.",
+    "archived": "Restaure este chat para torná-lo um Super Agent."
+  },
+  "status": {
+    "running": "Ativo",
+    "paused": "Pausado",
+    "reason": {
+      "manual": "Pausado manualmente",
+      "rate": "Limite de execuções por hora atingido",
+      "agent_unavailable": "Agente, chat ou projeto indisponível"
+    }
+  },
+  "scopes": {
+    "title": "Escopos",
+    "project": "Projeto",
+    "issue_tree": "Árvore de tarefas",
+    "add_project": "Adicionar projeto",
+    "add_issue_tree": "Adicionar árvore de tarefas",
+    "project_placeholder": "Escolha um projeto",
+    "picker_title": "Escolha a tarefa raiz",
+    "picker_description": "O Super Agent acompanha esta tarefa e todas as suas subtarefas.",
+    "empty": "Adicione um projeto ou uma árvore de tarefas.",
+    "board": "Quadro {{identifier}}",
+    "board_hint": "Cada projeto recebe uma tarefa de quadro que registra as execuções do Super Agent.",
+    "remove": "Remover escopo",
+    "unknown": "Indisponível"
+  },
+  "events": {
+    "title": "Eventos",
+    "issue_created": "Tarefa criada",
+    "status_changed": "Status alterado",
+    "assignee_changed": "Responsável alterado",
+    "comment_created": "Novo comentário",
+    "task_failed": "Execução falhou"
+  },
+  "batching": {
+    "title": "Agrupamento",
+    "debounce": "Período de espera (segundos)",
+    "max_wait": "Espera máxima (segundos)",
+    "max_runs": "Alertar acima de execuções por hora",
+    "invalid": "Os segundos devem ficar entre 10 e 86400, a espera máxima deve ser pelo menos igual ao período de espera, e o alerta de execuções por hora deve ficar entre 1 e 60."
+  },
+  "health": {
+    "title": "Saúde",
+    "capture_miss": "Capturas perdidas",
+    "reconciled": "Verificado até",
+    "never": "Ainda não",
+    "last_run": "Última execução",
+    "no_runs": "Nenhuma execução ainda",
+    "run_events": "Eventos: {{count}}",
+    "outcome": {
+      "running": "Em andamento",
+      "completed": "Concluída",
+      "failed": "Falhou"
+    }
+  },
+  "held": {
+    "title": "Itens tratados pelo Super Agent",
+    "empty": "Aparece quando o Super Agent filtrar itens da caixa de entrada."
+  },
+  "actions": {
+    "create": "Tornar Super Agent",
+    "save": "Salvar",
+    "pause": "Pausar",
+    "resume": "Retomar",
+    "release": "Liberar Super Agent",
+    "cancel": "Cancelar"
+  },
+  "release": {
+    "title": "Liberar este Super Agent?",
+    "description": "O chat deixa de receber a atividade das tarefas.",
+    "delete": "Excluir as inscrições",
+    "keep": "Manter as inscrições, pausadas",
+    "confirm": "Liberar",
+    "keep_hint": "Para usá-las de novo, torne um chat Super Agent com os mesmos escopos; elas são recuperadas e retomadas."
+  },
+  "board": {
+    "title": "Quadro do Super Agent · {{chat}}",
+    "description": "Registra as execuções do Super Agent no chat “{{chat}}”. Criado pelas configurações do Super Agent."
+  },
+  "toast": {
+    "created": "Super Agent configurado",
+    "scope_failed": "Não foi possível adicionar {{scope}}: {{error}}",
+    "saved": "Configurações do Super Agent salvas",
+    "paused": "Super Agent pausado",
+    "resumed": "Super Agent retomado",
+    "released": "Super Agent liberado",
+    "failed": "Não foi possível atualizar o Super Agent: {{error}}",
+    "scope_taken": "{{scope}} já pertence ao Super Agent de outro chat. Libere esse Super Agent ou remova o escopo de lá primeiro.",
+    "deleted": "Inscrição excluída"
+  },
+  "list": {
+    "tab": "Super Agents",
+    "empty": "Nenhum Super Agent ainda. Para criar um, abra o menu de um chat e escolha Tornar Super Agent.",
+    "agent": "Agente",
+    "scopes": "Escopos",
+    "status": "Status",
+    "last_run": "Última execução",
+    "untitled": "Chat sem título",
+    "unbound_title": "Inscrições fora de um Super Agent",
+    "unbound_hint": "Mantidas quando um Super Agent foi liberado. Tornar um chat Super Agent com o mesmo escopo recupera a inscrição.",
+    "delete": "Excluir",
+    "delete_title": "Excluir esta inscrição?",
+    "delete_description": "Os eventos capturados por ela também são excluídos."
+  },
+  "marker": {
+    "label": "Super Agent · Escopos: {{scopes}} · {{status}}",
+    "scope_project": "Projeto {{name}}",
+    "scope_issue_tree": "{{identifier}} {{name}}",
+    "scope_paused": "{{scope}} (pausado)",
+    "paused": "Pausado ({{reasons}})",
+    "separator": ", "
+  },
+  "overlap": {
+    "title": "Outros Super Agents já recebem eventos destes escopos",
+    "item": "{{scope}}: {{agent}} ({{other}}) recebe {{n}} das tarefas dele.",
+    "examples": "Por exemplo, {{issues}}.",
+    "hint": "Os dois Super Agents agiriam sobre as mesmas tarefas. Para adicionar estes escopos mesmo assim, escolha {{action}} novamente."
+  },
+  "covering": {
+    "label": "Super Agent",
+    "none": "Nenhum",
+    "superseded": "Um escopo mais restrito deste agente recebe os eventos"
+  },
+  "iterate": {
+    "menu": "Continuar em um novo chat",
+    "title": "Continuar em um novo chat?",
+    "description": "Este chat é arquivado como histórico somente leitura. Um novo chat com o mesmo agente começa a partir das mensagens recentes, e os escopos e as retomadas do Super Agent passam para ele.",
+    "confirm": "Continuar",
+    "cancel": "Cancelar",
+    "done": "Continuado em {{title}}",
+    "failed": "Não foi possível continuar em um novo chat: {{error}}"
+  },
+  "iterate_settings": {
+    "title": "Limites para continuar chats",
+    "description": "Um chat cujo contexto ultrapassa o limite continua em um novo chat. Uma alteração vale a partir do próximo turno do chat.",
+    "super_agent": "Chats de Super Agent",
+    "chat": "Outros chats",
+    "hint": "{{min}}–{{max}} tokens. Vazio usa o limite do servidor.",
+    "placeholder": "Padrão do servidor",
+    "reset": "Restaurar padrão",
+    "invalid": "Digite um número inteiro de {{min}} a {{max}}.",
+    "failed": "Não foi possível salvar o limite: {{error}}"
+  },
+  "working": {
+    "title": "Agentes trabalhando",
+    "button": "Agentes trabalhando: {{agents}} · Tarefas: {{n}}",
+    "button_none": "Nenhum agente trabalhando",
+    "empty": "Nenhum agente está trabalhando em uma tarefa destes escopos.",
+    "loading": "Carregando..."
+  }
+}

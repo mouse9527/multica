@@ -926,6 +926,7 @@
     "kind_tool": "Ferramenta",
     "kind_thinking": "Raciocínio",
     "kind_error": "Erro",
+    "kind_retry": "Tentando novamente",
     "group_calls_one": "{{count}} chamada",
     "group_calls_other": "{{count}} chamadas",
     "step_running": "Ainda em execução",
