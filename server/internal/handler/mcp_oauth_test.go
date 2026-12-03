@@ -499,7 +499,7 @@ func TestMCPOAuthSessionGuardMatchesTheAuthMiddleware(t *testing.T) {
 	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM personal_access_token WHERE id = $1`, patID) })
 	session := mcpOAuthSession(t, ownerID, time.Hour, auth.JWTSecret())
 
-	serve := middleware.Auth(testHandler.Queries, nil, nil, nil)(mcpOAuthRouter()).ServeHTTP
+	serve := middleware.Auth(testHandler.Queries, nil, nil)(mcpOAuthRouter()).ServeHTTP
 	send := func(how, token, method, path string, body any) *testutil.Response {
 		t.Helper()
 		req := newRequest(method, path, body)

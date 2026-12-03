@@ -35,7 +35,7 @@ const (
 // realAuth is the production session middleware, so the tests see the
 // credential kinds exactly as the server does.
 func realAuth() func(http.Handler) http.Handler {
-	return middleware.Auth(testHandler.Queries, nil, nil, nil)
+	return middleware.Auth(testHandler.Queries, nil, nil)
 }
 
 // pwSession returns a login session JWT for an existing user.

@@ -49,7 +49,7 @@ func TestDaemonAuth_TokenLookupFailureStatus(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			queries := db.New(failingDBTX{err: tc.err})
-			handler := DaemonAuth(queries, nil, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler := DaemonAuth(queries, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				t.Fatal("next handler must not run when the token lookup failed")
 			}))
 
