@@ -646,11 +646,6 @@ func TestIterateOpensTheNewChatUnreadAndPinned(t *testing.T) {
 	if !found {
 		t.Fatalf("new chat %s is not in its owner's chat list", newID)
 	}
-	for _, want := range []string{"「Mika」", "手动迭代", "还没处理的 1 轮已一起移过来"} {
-		if !strings.Contains(res.Alert, want) {
-			t.Errorf("alert %q is missing %q", res.Alert, want)
-		}
-	}
 
 	// An unpinned chat continues unpinned.
 	plain := e.chat()
@@ -711,8 +706,9 @@ func TestIterateKeepsTheChatsPlaceInTheList(t *testing.T) {
 	e.fx.QueryRow(t, `
 		SELECT c.created_at < a.created_at AND a.created_at < b.created_at
 		FROM chat_message c, chat_message a, chat_message b
-		WHERE c.id = $1 AND a.task_id = $2 AND a.role = 'user' AND b.task_id = $3 AND b.role = 'user'`,
-		util.UUIDToString(res.Carryover.ID), first, second).Scan(&inOrder)
+		WHERE c.id = $1 AND a.task_id = $2 AND a.role = 'user' AND b.task_id = $3 AND b.role = 'user'
+		  AND a.message_kind <> $4 AND b.message_kind <> $4`,
+		util.UUIDToString(res.Carryover.ID), first, second, KindHandoff).Scan(&inOrder)
 	if !inOrder {
 		t.Error("the moved messages are not after the carryover in the order they were sent")
 	}

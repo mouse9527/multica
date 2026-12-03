@@ -143,7 +143,6 @@
     "moved_banner_untitled": "Este chat continua em um novo chat",
     "open_new": "Abrir novo chat",
     "send_archived": "Não enviado: este chat foi arquivado. Sua mensagem ficou como rascunho.",
-    "alert_title": "O chat continua em {{title}}",
     "followed": "Movido para {{title}}: o chat anterior foi arquivado, continue aqui",
     "followed_untitled": "Movido para o novo chat: o chat anterior foi arquivado, continue aqui",
     "origin_title": "Continuação de {{title}}",

@@ -97,7 +97,7 @@ func (h *Handler) IterateChatSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to continue the chat in a new chat")
 		return
 	}
-	h.publishChatIteration(res, "member", userID)
+	h.publishChatIteration(r.Context(), res, "member", userID)
 	writeJSON(w, http.StatusOK, IterateChatSessionResponse{
 		OldSession: chatSessionToResponse(res.Old),
 		NewSession: chatSessionToResponse(res.New),
@@ -167,7 +167,7 @@ func (h *Handler) forkAutoIterateChat(ctx context.Context, task *db.AgentTaskQue
 	slog.Info("chat iteration: chat continued in a new chat", "task_id", uuidToString(task.ID),
 		"old_chat_session_id", uuidToString(res.Old.ID), "new_chat_session_id", uuidToString(res.New.ID),
 		"subscriptions", len(res.Subscriptions), "wakeups", len(res.Wakeups))
-	h.publishChatIteration(res, "system", "")
+	h.publishChatIteration(ctx, res, "system", "")
 }
 
 // forkChatIterationClaim runs at the end of a chat claim. A turn that starts
@@ -202,7 +202,10 @@ func (h *Handler) forkChatIterationClaim(ctx context.Context, task *db.AgentTask
 		resp.ChatSessionID = uuidToString(decision.Result.New.ID)
 		slog.Info("chat iteration: claimed turn moved to a new chat", "task_id", uuidToString(task.ID),
 			"old_chat_session_id", uuidToString(decision.Result.Old.ID), "new_chat_session_id", resp.ChatSessionID)
-		h.publishChatIteration(decision.Result, "system", "")
+		h.publishChatIteration(ctx, decision.Result, "system", "")
+		// The handoff joined this turn's input in the iteration, after the
+		// claim had read it (M-498).
+		resp.ChatMessage = chatiterate.WithCarryover(resp.ChatMessage, decision.Result.Handoff)
 	case chatiterate.ClaimFresh:
 		slog.Info("chat iteration: claimed turn starts a fresh session", "task_id", uuidToString(task.ID), "chat_session_id", uuidToString(cs.ID))
 	default:
@@ -215,10 +218,12 @@ func (h *Handler) forkChatIterationClaim(ctx context.Context, task *db.AgentTask
 }
 
 // publishChatIteration tells the chat's owner, after the commit: the old chat
-// is archived, the new chat exists, both carry their new message, and the
-// owner gets an alert for the new chat that names where it came from, in
-// every workspace they have open (chatiterate.AlertEvent).
-func (h *Handler) publishChatIteration(res chatiterate.Result, actorType, actorID string) {
+// is archived, the new chat exists, and both carry their new message. The
+// owner is not alerted here: the new chat's agent writes them its first reply,
+// which raises the chat's ordinary reply alert (M-498). When no turn moved to
+// carry the handoff that asks for that reply, a turn is queued for it; this is
+// best effort, like the iteration's other follow-ups.
+func (h *Handler) publishChatIteration(ctx context.Context, res chatiterate.Result, actorType, actorID string) {
 	workspaceID := uuidToString(res.New.WorkspaceID)
 	ownerID := uuidToString(res.New.CreatorID)
 	oldID := uuidToString(res.Old.ID)
@@ -257,18 +262,15 @@ func (h *Handler) publishChatIteration(res chatiterate.Result, actorType, actorI
 			CreatedAt:     m.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
 		})
 	}
-	body := res.Alert
-	if runes := []rune(body); len(runes) > 200 {
-		body = string(runes[:200]) + "…"
+	if res.HandoffAttached || res.Handoff == "" || h.TaskService == nil {
+		return
 	}
-	publish(chatiterate.AlertEvent, newID, chatiterate.AlertPayload{
-		ChatReplyNotificationPayload: protocol.ChatReplyNotificationPayload{
-			WorkspaceID:   workspaceID,
-			ChatSessionID: newID,
-			MessageID:     uuidToString(res.Carryover.ID),
-			Title:         res.New.Title,
-			Body:          body,
-		},
-		IteratedFromChatSessionID: oldID,
-	})
+	handoff, err := h.TaskService.StartChatIterationHandoff(ctx, res.New.ID, res.Handoff)
+	if err != nil {
+		slog.Warn("chat iteration: could not start the new chat's first reply", "chat_session_id", newID, "error", err)
+		return
+	}
+	if handoff.Task.ID.Valid {
+		slog.Info("chat iteration: queued the new chat's first reply", "chat_session_id", newID, "task_id", uuidToString(handoff.Task.ID))
+	}
 }

@@ -2266,7 +2266,8 @@ func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) C
 func visibleChatMessages(messages []db.ChatMessage) []db.ChatMessage {
 	visible := make([]db.ChatMessage, 0, len(messages))
 	for _, message := range messages {
-		if message.MessageKind == protocol.ChatMessageKindOnboardingKickoff {
+		if message.MessageKind == protocol.ChatMessageKindOnboardingKickoff ||
+			message.MessageKind == protocol.ChatMessageKindChatIterationHandoff { // mouse9527/multica fork (M-498)
 			continue
 		}
 		visible = append(visible, message)

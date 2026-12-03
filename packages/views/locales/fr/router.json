@@ -143,7 +143,6 @@
     "moved_banner_untitled": "Cette discussion continue dans une nouvelle discussion",
     "open_new": "Ouvrir la nouvelle discussion",
     "send_archived": "Non envoyé : cette discussion a été archivée. Votre message est conservé en brouillon.",
-    "alert_title": "La discussion continue dans {{title}}",
     "followed": "Déplacé vers {{title}} : la discussion précédente est archivée, continuez ici",
     "followed_untitled": "Déplacé vers la nouvelle discussion : la précédente est archivée, continuez ici",
     "origin_title": "Suite de {{title}}",

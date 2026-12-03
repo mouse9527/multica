@@ -82,9 +82,12 @@ type Result struct {
 	// Turns are the chat turns that moved to the new chat: the queued ones,
 	// and the claiming one when there is one.
 	Turns []pgtype.UUID
-	// Alert is the body of the owner's alert for the new chat: where it came
-	// from and why (see BuildAlert).
-	Alert string
+	// Handoff is the input that asks the new chat's agent for its first reply
+	// to the owner (BuildHandoff). When turns moved, it is already written into
+	// the input of the one that answers first (HandoffAttached); otherwise the
+	// caller queues a turn for it, so the owner always hears from the agent.
+	Handoff         string
+	HandoffAttached bool
 }
 
 // testHookBeforeCommit lets a test fail the transaction after every write.
@@ -104,7 +107,9 @@ var testHookBeforeCommit func() error
 //  7. the turns still waiting in the old chat (queued, deferred, and the one
 //     being claimed) move to the new chat with the messages that are their
 //     input, placed right after the carryover, so no turn that comes after
-//     the threshold resumes the old session.
+//     the threshold resumes the old session;
+//  8. the handoff (BuildHandoff) joins the input of the moved turn that
+//     answers first, when one moved.
 //
 // Locks are taken in the order the other writers of these rows use: a firing
 // wakeup locks its row before the chat (ChatWakeupService.fire), and Router
@@ -179,6 +184,13 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	material.Trigger, material.EstimatedTokens, material.Threshold = in.Trigger, in.EstimatedTokens, in.Threshold
 	material.Wakeups = len(res.Wakeups)
 	material.Turns = len(res.Turns)
+	if material.OwnerAsks, err = loadOwnerAsks(ctx, tx, old.ID); err != nil {
+		return Result{}, err
+	}
+	if err := loadOpenItemCards(ctx, tx, material.OpenItems); err != nil {
+		return Result{}, err
+	}
+	res.Handoff = BuildHandoff(material)
 
 	if _, err := qtx.LockWorkspaceForChatSessionCreate(ctx, old.WorkspaceID); err != nil {
 		return Result{}, fmt.Errorf("lock workspace: %w", err)
@@ -266,6 +278,11 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	if err := moveTurns(ctx, tx, old.ID, created.ID, res.Carryover.CreatedAt, turns, owners); err != nil {
 		return Result{}, err
 	}
+	first, err := attachHandoff(ctx, tx, created.ID, in.ClaimingTaskID, turns, res.Handoff)
+	if err != nil {
+		return Result{}, err
+	}
+	res.HandoffAttached = first.Valid
 	if err := qtx.TouchChatSession(ctx, created.ID); err != nil {
 		return Result{}, fmt.Errorf("touch chat session: %w", err)
 	}
@@ -284,7 +301,6 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	if res.New, err = s.Queries.GetChatSession(ctx, created.ID); err != nil {
 		return Result{}, fmt.Errorf("reload new chat: %w", err)
 	}
-	res.Alert = BuildAlert(material)
 	return res, nil
 }
 
@@ -390,8 +406,8 @@ func moveTurns(ctx context.Context, tx pgx.Tx, fromChatID, toChatID pgtype.UUID,
 
 // lastActivity is the time of a chat's latest message as the chat list counts
 // it (ListChatSessionsByCreator's latest-message lateral: channel commands,
-// Router batches and the silent replies to them do not count), or an invalid
-// time for a chat without one.
+// Router batches, handoffs and the silent replies to batches do not count), or
+// an invalid time for a chat without one.
 func lastActivity(ctx context.Context, q Querier, chatID pgtype.UUID) (pgtype.Timestamptz, error) {
 	var at pgtype.Timestamptz
 	err := q.QueryRow(ctx, `
@@ -399,6 +415,7 @@ func lastActivity(ctx context.Context, q Querier, chatID pgtype.UUID) (pgtype.Ti
 		WHERE m.chat_session_id = $1
 		  AND m.message_kind != 'channel_command'
 		  AND m.message_kind != 'router_batch'
+		  AND m.message_kind != 'chat_iteration_handoff'
 		  AND NOT (m.message_kind = 'no_response' AND EXISTS (
 		      SELECT 1 FROM agent_task_queue t
 		      JOIN chat_message b ON b.task_id = COALESCE(t.chat_input_task_id, t.id)
@@ -463,10 +480,10 @@ func (s *Service) loadMaterial(ctx context.Context, q Querier, old db.ChatSessio
 		SELECT role, left(content, $3), message_kind, COALESCE(failure_reason, ''), created_at
 		FROM chat_message
 		WHERE chat_session_id = $1
-		  AND message_kind NOT IN ('no_response', 'channel_command', 'onboarding_kickoff', $4, $5)
+		  AND message_kind NOT IN ('no_response', 'channel_command', 'onboarding_kickoff', $4, $5, $7)
 		  AND NOT (role = 'user' AND task_id IS NOT NULL AND task_id = ANY(COALESCE($6::uuid[], '{}'::uuid[])))
 		ORDER BY created_at DESC, id DESC
-		LIMIT $2`, old.ID, historyLimit, maxMessageBytes, KindCarryover, KindNotice, inputOwners)
+		LIMIT $2`, old.ID, historyLimit, maxMessageBytes, KindCarryover, KindNotice, inputOwners, KindHandoff)
 	if err != nil {
 		return Material{}, fmt.Errorf("load chat history: %w", err)
 	}
@@ -499,8 +516,8 @@ func (s *Service) loadMaterial(ctx context.Context, q Querier, old db.ChatSessio
 // nothing off). Newest change first.
 func openItems(ctx context.Context, q Querier, workspaceID pgtype.UUID, subscriptions []string) ([]OpenItem, error) {
 	rows, err := q.Query(ctx, `
-		SELECT key, title, status, status_name, project_workflow FROM (
-		    SELECT DISTINCT ON (i.id)
+		SELECT id, key, title, status, status_name, project_workflow FROM (
+		    SELECT DISTINCT ON (i.id) i.id,
 		           w.issue_prefix || '-' || i.number AS key, i.title, i.status,
 		           COALESCE(st.name, i.status) AS status_name,
 		           COALESCE(p.workflow_id::text, '') AS project_workflow, i.updated_at
@@ -526,7 +543,7 @@ func openItems(ctx context.Context, q Querier, workspaceID pgtype.UUID, subscrip
 	}
 	cands, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (candidate, error) {
 		var c candidate
-		err := r.Scan(&c.item.Key, &c.item.Title, &c.status, &c.item.StatusName, &c.workflow)
+		err := r.Scan(&c.item.IssueID, &c.item.Key, &c.item.Title, &c.status, &c.item.StatusName, &c.workflow)
 		return c, err
 	})
 	if err != nil {

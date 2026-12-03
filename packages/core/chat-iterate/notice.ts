@@ -67,37 +67,3 @@ export function isChatSessionArchivedError(err: unknown): boolean {
     err.message === "chat session is archived"
   );
 }
-
-/** The reply alert the server raises for an iterated chat's continuation. */
-export interface ChatIterationAlert {
-  workspaceId: string;
-  /** The new chat. */
-  sessionId: string;
-  /** The archived chat it continues. */
-  fromSessionId: string;
-  messageId: string;
-  title: string;
-  body: string;
-}
-
-/**
- * Reads a `chat:reply_notification` payload as an iteration alert. The server
- * adds `iterated_from_chat_session_id` to the alert it raises for a new chat
- * (handler.ChatIterationAlertPayload); any other reply alert returns null.
- */
-export function parseChatIterationAlert(payload: unknown): ChatIterationAlert | null {
-  if (!payload || typeof payload !== "object") return null;
-  const p = payload as Record<string, unknown>;
-  const str = (key: string) => (typeof p[key] === "string" ? (p[key] as string) : "");
-  const fromSessionId = str("iterated_from_chat_session_id");
-  const sessionId = str("chat_session_id");
-  if (!fromSessionId || !sessionId) return null;
-  return {
-    workspaceId: str("workspace_id"),
-    sessionId,
-    fromSessionId,
-    messageId: str("message_id"),
-    title: str("title"),
-    body: str("body"),
-  };
-}

@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/agentrouter"
 )
 
@@ -71,9 +73,13 @@ type HistoryMessage struct {
 
 // OpenItem is an issue in a Super Agent's scope that waits on a person.
 type OpenItem struct {
+	IssueID    pgtype.UUID
 	Key        string
 	Title      string
 	StatusName string
+	// LatestComment is the issue's newest comment, usually the decision card
+	// the owner is asked to answer; only the handoff reads it (M-498).
+	LatestComment string
 }
 
 // Material is everything the carryover message is built from.
@@ -94,6 +100,9 @@ type Material struct {
 	Fresh     bool
 	History   []HistoryMessage
 	OpenItems []OpenItem
+	// OwnerAsks is the last "需要你处理" section the agent wrote in the old
+	// chat, in full; only the handoff reads it (M-498).
+	OwnerAsks string
 }
 
 // BuildCarryover renders the first message of the new chat. It is built only
@@ -288,18 +297,6 @@ func BuildNotice(newTitle, newChatID string, m Material) string {
 		notice += fmt.Sprintf("- 还在排队的 %d 轮连同它们的消息已移到新 chat。\n", m.Turns)
 	}
 	return notice
-}
-
-// BuildAlert renders the body of the alert the chat's owner gets for the new
-// chat, whose title is the alert's title: where the conversation came from,
-// why it moved, and the turns that will be answered there. The carryover is
-// written for the agent, so it is not reused here.
-func BuildAlert(m Material) string {
-	alert := fmt.Sprintf("对话已从「%s」移到这里继续（%s），原对话已归档。", displayTitle(m.OldTitle), triggerText(m))
-	if m.Turns > 0 {
-		alert += fmt.Sprintf("还没处理的 %d 轮已一起移过来，会在这里回复。", m.Turns)
-	}
-	return alert
 }
 
 func triggerText(m Material) string {
