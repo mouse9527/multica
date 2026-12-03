@@ -23,6 +23,8 @@ export const ChatIterationOriginResponseSchema = z.object({
     .catch(null),
 });
 
+type ChatIterationOriginResponse = z.infer<typeof ChatIterationOriginResponseSchema>;
+
 export interface ChatSessionOrigin extends ChatIterationOrigin {
   /** The carryover message the origin was read from. */
   messageId: string;
@@ -35,7 +37,8 @@ export async function getChatSessionOrigin(wsId: string, sessionId: string): Pro
   const raw = await api.request(`/api/chat/sessions/${encodeURIComponent(sessionId)}/iteration-origin`, {
     headers: { "X-Workspace-Slug": "", "X-Workspace-ID": wsId },
   });
-  const { origin } = parseWithFallback(
+  // Typed from the schema: inferred from the fallback, origin would be null only.
+  const { origin } = parseWithFallback<ChatIterationOriginResponse>(
     raw,
     ChatIterationOriginResponseSchema,
     { origin: null },

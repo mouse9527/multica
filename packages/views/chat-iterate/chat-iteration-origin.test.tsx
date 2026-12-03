@@ -40,7 +40,7 @@ function message(content: string): ChatMessage {
     task_id: null,
     created_at: "2026-12-03T10:28:48Z",
     message_kind: "chat_iteration",
-  } as ChatMessage;
+  } as unknown as ChatMessage;
 }
 
 beforeEach(() => {
