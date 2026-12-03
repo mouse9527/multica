@@ -179,8 +179,9 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 				}
 				dt, err := queries.GetDaemonTokenByHash(r.Context(), hash)
 				if err != nil {
-					slog.Warn("daemon_auth: invalid daemon token", "path", r.URL.Path, "error", err)
-					writeError(w, http.StatusUnauthorized, "invalid daemon token")
+					// Modified for the mouse9527/multica fork (M-244): 401
+					// only for an unknown token, 503 when the lookup failed.
+					rejectDaemonTokenLookupError(w, r, "daemon token", "invalid daemon token", err)
 					return
 				}
 
@@ -291,12 +292,10 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 				}
 				pat, err := queries.GetPersonalAccessTokenByHash(r.Context(), hash)
 				if err != nil {
-					if r.Context().Err() == context.Canceled && errors.Is(err, context.Canceled) {
-						w.WriteHeader(StatusClientClosedRequest)
-						return
-					}
-					slog.Warn("daemon_auth: invalid PAT", "path", r.URL.Path, "error", err)
-					writeError(w, http.StatusUnauthorized, "invalid token")
+					// Modified for the mouse9527/multica fork (M-244): same
+					// split as the mdt_ branch above; the helper keeps the
+					// 499 for a request the client cancelled.
+					rejectDaemonTokenLookupError(w, r, "PAT", "invalid token", err)
 					return
 				}
 
