@@ -171,7 +171,8 @@ func (h *Handler) forkChatIterationClaim(ctx context.Context, task *db.AgentTask
 
 // publishChatIteration tells the chat's owner, after the commit: the old chat
 // is archived, the new chat exists, both carry their new message, and the
-// new chat raises a reply alert that names where it came from.
+// owner gets an alert for the new chat that names where it came from, in
+// every workspace they have open (chatiterate.AlertEvent).
 func (h *Handler) publishChatIteration(res chatiterate.Result, actorType, actorID string) {
 	workspaceID := uuidToString(res.New.WorkspaceID)
 	ownerID := uuidToString(res.New.CreatorID)
@@ -215,7 +216,7 @@ func (h *Handler) publishChatIteration(res chatiterate.Result, actorType, actorI
 	if runes := []rune(body); len(runes) > 200 {
 		body = string(runes[:200]) + "…"
 	}
-	publish(protocol.EventChatReplyNotification, newID, ChatIterationAlertPayload{
+	publish(chatiterate.AlertEvent, newID, chatiterate.AlertPayload{
 		ChatReplyNotificationPayload: protocol.ChatReplyNotificationPayload{
 			WorkspaceID:   workspaceID,
 			ChatSessionID: newID,
@@ -225,15 +226,4 @@ func (h *Handler) publishChatIteration(res chatiterate.Result, actorType, actorI
 		},
 		IteratedFromChatSessionID: oldID,
 	})
-}
-
-// ChatIterationAlertPayload is the reply alert raised for an iterated chat's
-// continuation. On the wire it is a chat:reply_notification with one more
-// field, so every client shows it the way it shows a reply alert (a system
-// notification while the app is in the background); the web also reads the
-// extra field to show an in-app notice while the app is in the foreground,
-// where system notifications are suppressed.
-type ChatIterationAlertPayload struct {
-	protocol.ChatReplyNotificationPayload
-	IteratedFromChatSessionID string `json:"iterated_from_chat_session_id"`
 }

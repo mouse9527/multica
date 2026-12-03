@@ -209,6 +209,8 @@
 - `packages/views/chat/components/chat-message-list.tsx`：Router 批次卡片那一行判断多了 `isChatIterationMessage`。
 - `packages/core/package.json`：`./chat-iterate` 导出。
 - `packages/views/chat/chat-page.tsx`、`packages/views/chat/components/chat-window.tsx`（M-473）：各一行导入、一行 `chatIteratedBanner(...)` 调用，状态横幅的三元链最前面多了 `iteratedBanner ? iteratedBanner :`。
+- `server/cmd/server/main.go`（M-473）：`registerChatReplyNotifications` 之后一行 `registerChatIterationAlerts(...)`。
+- `server/cmd/server/listeners.go`（M-473）：`chatiterate` 的一行导入，`personalEvents` 里一项 `chatiterate.AlertEvent: true`，让迭代提醒不走工作区广播，只由 `registerChatIterationAlerts` 发给本人。上游如果改了 `personalEvents` 的结构或回复提醒的跨工作区投递方式（`registerChatReplyNotifications`），这两处跟着改。
 - `packages/views/chat/floating-chat.tsx`（M-473）：一行导入，`FloatingChat` 里在提前返回之前一行 `useChatIterationAlert()`。上游如果把 `FloatingChat` 改成不总是渲染，或者加了更早的返回，这一行要挪到仍然每页都执行的位置。
 - `packages/views/chat/components/use-chat-controller.ts`（M-473）：一行导入、一行 `useChatArchivedSendFailure(wsId)`，`handleSend` 里 `sendChatMessage` 失败的 `catch` 开头一行 `if (handleArchivedSend(err)) return false;`，以及 `handleSend` 依赖数组里的 `handleArchivedSend`。上游改了发送失败的处理位置，钩子跟着挪。
 

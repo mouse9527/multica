@@ -622,6 +622,7 @@ func main() {
 	registerActivityListeners(bus, queries)
 	registerNotificationListeners(bus, queries)
 	registerChatReplyNotifications(bus, broadcaster, &membershipChecker{queries: queries})
+	registerChatIterationAlerts(bus, broadcaster, &membershipChecker{queries: queries}) // mouse9527/multica fork (M-473)
 	registerIssueUnreadListeners(bus, queries)
 	inboxTrimmer := inbox.NewTrimmer(queries, bus)
 	inboxTrimmer.Subscribe(bus)

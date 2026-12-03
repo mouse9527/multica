@@ -15,7 +15,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func iterateRequest(t *testing.T, sessionID string) *http.Request {
@@ -45,9 +44,9 @@ func TestIterateChatSession(t *testing.T) {
 
 	// The bus is shared with other tests: keep the alerts for this owner's
 	// chats and pick the new chat's below.
-	alerts := make(chan ChatIterationAlertPayload, 16)
-	testHandler.Bus.Subscribe(protocol.EventChatReplyNotification, func(e events.Event) {
-		if p, ok := e.Payload.(ChatIterationAlertPayload); ok && e.ChatSessionOwnerID == testUserID {
+	alerts := make(chan chatiterate.AlertPayload, 16)
+	testHandler.Bus.Subscribe(chatiterate.AlertEvent, func(e events.Event) {
+		if p, ok := e.Payload.(chatiterate.AlertPayload); ok && e.ChatSessionOwnerID == testUserID {
 			select {
 			case alerts <- p:
 			default:
@@ -66,7 +65,7 @@ func TestIterateChatSession(t *testing.T) {
 	}
 	// The owner is alerted to the new chat, with where it came from: not the
 	// carryover's text, which is written for the agent.
-	var alert *ChatIterationAlertPayload
+	var alert *chatiterate.AlertPayload
 	for len(alerts) > 0 {
 		if p := <-alerts; p.ChatSessionID == got.NewSession.ID {
 			alert = &p
