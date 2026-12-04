@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -31,13 +32,18 @@ func getWorkspaceMcpServerConfigForTest(t *testing.T, serverID string, mutate fu
 	return w, resp
 }
 
-func compactJSONForTest(t *testing.T, raw []byte) string {
+// sameJSONForTest compares two JSON documents by value: the stored entry is
+// jsonb, which does not keep the key order it was written with.
+func sameJSONForTest(t *testing.T, a, b []byte) bool {
 	t.Helper()
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, raw); err != nil {
-		t.Fatalf("compact %s: %v", raw, err)
+	var va, vb any
+	if err := json.Unmarshal(a, &va); err != nil {
+		t.Fatalf("decode %s: %v", a, err)
 	}
-	return buf.String()
+	if err := json.Unmarshal(b, &vb); err != nil {
+		t.Fatalf("decode %s: %v", b, err)
+	}
+	return reflect.DeepEqual(va, vb)
 }
 
 // The edit dialog opens on the saved entry, credentials included, and saving
@@ -66,9 +72,8 @@ func TestGetWorkspaceMcpServerConfig_ReturnsSavedEntryAndRoundTrips(t *testing.T
 	if got.ID != created.ID || got.Name != "linear-edit" || got.Transport != "http" {
 		t.Fatalf("unexpected identity: %+v", got)
 	}
-	want := compactJSONForTest(t, []byte(entry))
-	if have := compactJSONForTest(t, got.Config); have != want {
-		t.Fatalf("config = %s, want the saved entry %s", have, want)
+	if !sameJSONForTest(t, got.Config, []byte(entry)) {
+		t.Fatalf("config = %s, want the saved entry %s", got.Config, entry)
 	}
 
 	// Save exactly what was read back, as the dialog does when nothing changed.
@@ -85,8 +90,8 @@ func TestGetWorkspaceMcpServerConfig_ReturnsSavedEntryAndRoundTrips(t *testing.T
 	if w.Code != http.StatusOK {
 		t.Fatalf("re-read: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
-	if have := compactJSONForTest(t, again.Config); have != want {
-		t.Fatalf("after an unchanged save config = %s, want %s", have, want)
+	if !sameJSONForTest(t, again.Config, []byte(entry)) {
+		t.Fatalf("after an unchanged save config = %s, want %s", again.Config, entry)
 	}
 }
 

@@ -101,6 +101,12 @@ func (h *Handler) mcpServerTransport(workspaceID, serverID pgtype.UUID, plain, s
 	return mcpTransportOf(config)
 }
 
+// workspaceMcpServerEntry opens one library entry for the settings edit dialog.
+// mouse9527/multica fork (M-535).
+func (h *Handler) workspaceMcpServerEntry(server db.WorkspaceMcpServer) (json.RawMessage, error) {
+	return h.workspaceMcpServerConfig(server.WorkspaceID, server.ID, server.Config, server.ConfigSealed)
+}
+
 func (h *Handler) workspaceMcpServerTransport(server db.WorkspaceMcpServer) string {
 	return h.mcpServerTransport(server.WorkspaceID, server.ID, server.Config, server.ConfigSealed)
 }

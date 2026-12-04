@@ -58,7 +58,7 @@ func (h *Handler) GetWorkspaceMcpServerConfig(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusInternalServerError, "failed to read the MCP server")
 		return
 	}
-	config, err := h.workspaceMcpServerConfig(server.WorkspaceID, server.ID, server.Config, server.ConfigSealed)
+	config, err := h.workspaceMcpServerEntry(server)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read the MCP server")
 		return
