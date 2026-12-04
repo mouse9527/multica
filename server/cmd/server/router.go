@@ -2058,6 +2058,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// adds it to their own agent through the agent routes.
 					r.With(handler.RequireHumanActor).Post("/mcp-servers", h.CreateWorkspaceMcpServer)
 					r.With(handler.RequireHumanActor).Put("/mcp-servers/{serverId}", h.UpdateWorkspaceMcpServer)
+					// mouse9527/multica fork: the saved entry, for the edit dialog (M-535).
+					r.With(handler.RequireHumanActor).Get("/mcp-servers/{serverId}/config", h.GetWorkspaceMcpServerConfig)
 					r.With(handler.RequireHumanActor).Delete("/mcp-servers/{serverId}", h.DeleteWorkspaceMcpServer)
 					r.With(handler.RequireHumanActor).Post("/share-links", h.CreateShareLink)
 					r.With(handler.RequireHumanActor).Delete("/share-links/{linkId}", h.RevokeShareLink)

@@ -141,7 +141,8 @@ func (h *Handler) requireWorkspaceMcpWriter(w http.ResponseWriter, r *http.Reque
 }
 
 // WorkspaceMcpServerRequest carries one server entry. `config` is the object
-// that sits under a name in `mcpServers`; it is write-only and never returned.
+// that sits under a name in `mcpServers`; only GetWorkspaceMcpServerConfig
+// (mouse9527/multica fork, M-535) returns it, to owners and admins.
 type WorkspaceMcpServerRequest struct {
 	Name   string          `json:"name"`
 	Config json.RawMessage `json:"config"`
