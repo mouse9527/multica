@@ -184,7 +184,7 @@ Cada atribuição tem sua própria chave de ativação, permitindo desativar um 
 
 Na lista **Configurações → Servidores MCP**, cada servidor mostra "Usado por N agentes" ou "Não atribuído a nenhum agente". Tenha em mente:
 
-- **A configuração é somente escrita.** Depois de salva, URLs, comandos, cabeçalhos e valores de ambiente nunca mais são exibidos para ninguém, nem mesmo para proprietários. Para alterá-los, clique em **Substituir configuração** e informe uma nova configuração completa. Renomear mantém a configuração e todas as atribuições.
+- **Só owners e admins veem a configuração.** A lista mostra nomes e transportes. Para alterar um servidor, clique em **Editar configuração**: o formulário abre com a URL, o comando, os cabeçalhos e os valores de ambiente salvos, incluindo tokens e chaves, e o que você não mexer é salvo como estava. Só `owner` e `admin` do espaço de trabalho podem abri-lo. Renomear mantém a configuração e todas as atribuições.
 - **Excluir afeta todos os agentes.** Remover um servidor em Configurações também o remove de todos os agentes aos quais estava atribuído, a partir da próxima execução de cada um. Para impedir que apenas um agente o utilize, desative ou remova o servidor na aba **MCP** daquele agente.
 - **Permissões.** Membros podem ver a lista, mas não podem adicionar nem alterar servidores. Atribuir ou remover um servidor em um agente exige ser o proprietário do agente ou `owner` / `admin` do espaço de trabalho. Um agente não pode adicionar servidores nem alterar atribuições pela CLI durante uma execução.
 

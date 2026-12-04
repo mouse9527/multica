@@ -184,7 +184,7 @@ Each assignment has its own switch, so you can turn a server off for one agent w
 
 In the **Settings → MCP servers** list, each server shows "Used by N agents" or "Not assigned to any agent". Keep in mind:
 
-- **Configuration is write-only.** Once saved, URLs, commands, headers, and environment values are never shown again, to anyone, owners included. To change them, click **Replace configuration** and enter a complete new configuration. Renaming keeps the configuration and every assignment.
+- **Only owners and admins see the configuration.** The list shows names and transports. To change a server, click **Edit configuration**: the form opens on the saved URL, command, headers, and environment values, tokens and keys included, and anything you leave alone is saved as it was. Only workspace `owner`s and `admin`s can open it. Renaming keeps the configuration and every assignment.
 - **Deleting affects every agent.** Removing a server in Settings also removes it from every agent it was assigned to, starting with each agent's next run. To stop just one agent from using it, switch it off or remove it on that agent's **MCP** tab.
 - **Permissions.** Members can see the list but can't add or change servers. Assigning or removing a server on an agent takes that agent's owner or a workspace `owner` or `admin`. An agent can't add servers or change assignments through the CLI while it runs.
 
