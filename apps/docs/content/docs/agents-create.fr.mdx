@@ -182,7 +182,7 @@ Chaque assignation a son propre interrupteur : vous pouvez désactiver un serveu
 
 Dans la liste **Paramètres → Serveurs MCP**, chaque serveur indique « Utilisé par N agents » ou « Attribué à aucun agent ». À savoir :
 
-- **La configuration est en écriture seule.** Une fois enregistrées, les URL, commandes, en-têtes et valeurs d'environnement ne sont plus jamais affichés, à personne, owners compris. Pour les changer, cliquez sur **Remplacer la configuration** et saisissez une configuration complète. Renommer conserve la configuration et toutes les assignations.
+- **Seuls les owners et admins voient la configuration.** La liste affiche les noms et les transports. Pour modifier un serveur, cliquez sur **Modifier la configuration** : le formulaire s'ouvre sur l'URL, la commande, les en-têtes et les valeurs d'environnement enregistrés, jetons et clés compris, et ce que vous ne touchez pas est enregistré tel quel. Seuls les `owner` et `admin` de l'espace de travail peuvent l'ouvrir. Renommer conserve la configuration et toutes les assignations.
 - **La suppression touche tous les agents.** Supprimer un serveur dans les paramètres le retire aussi de tous les agents auxquels il était assigné, à partir de leur prochaine exécution. Pour qu'un seul agent cesse de l'utiliser, désactivez-le ou retirez-le dans l'onglet **MCP** de cet agent.
 - **Permissions.** Les membres voient la liste mais ne peuvent ni ajouter ni modifier de serveur. Assigner ou retirer un serveur sur un agent demande d'être owner de cet agent, ou `owner` ou `admin` de l'espace de travail. Un agent en cours d'exécution ne peut ni ajouter de serveur ni changer les assignations via le CLI.
 

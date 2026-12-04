@@ -64,7 +64,36 @@ type McpFormState = {
   auth: McpFormAuth;
   oauth: McpOAuthFormValue;
   extras: Record<string, unknown>;
+  shape: McpFormShape;
 };
+
+/**
+ * mouse9527/multica fork (M-535): how a saved entry spells the fields the form
+ * edits, so saving writes them back the same way instead of in the form's own
+ * spelling. A new entry has no saved spelling and gets the form's.
+ */
+type McpFormShape = {
+  /** The saved `type`; null when the entry had none, undefined for a new entry. */
+  type: string | null | undefined;
+  /** The transport the saved entry was on; its spelling applies only to it. */
+  transport: FormTransport | undefined;
+  envKey: "env" | "environment";
+  /** The saved `command` was an argv array with no separate `args`. */
+  commandArray: boolean;
+  /** Keys the saved entry carried, kept even when emptied in the form. */
+  present: { args: boolean; env: boolean; headers: boolean };
+};
+
+const newEntryShape = (): McpFormShape => ({
+  type: undefined,
+  transport: undefined,
+  envKey: "env",
+  commandArray: false,
+  present: { args: false, env: false, headers: false },
+});
+
+const STDIO_TYPES = new Set(["local", "stdio"]);
+const HTTP_TYPES = new Set(["remote", "http", "streamable-http"]);
 
 const emptyForm = (): McpFormState => ({
   transport: "stdio",
@@ -76,6 +105,7 @@ const emptyForm = (): McpFormState => ({
   auth: "none",
   oauth: emptyOAuthForm(),
   extras: {},
+  shape: newEntryShape(),
 });
 
 function pairsFromRecord(value: unknown): KeyValue[] {
@@ -119,24 +149,69 @@ function formFromConfig(config: Record<string, unknown>, oauthAvailable = false)
   const headers = pairsFromRecord(config.headers);
   const oauth = oauthAvailable ? oauthFormAuthFromConfig(config) : null;
   if (oauth) delete extras.auth;
+  const envKey =
+    config.env === undefined && config.environment !== undefined ? "environment" : "env";
   return {
     transport,
     command,
     args,
-    env: pairsFromRecord(config.env ?? config.environment),
+    env: pairsFromRecord(config[envKey]),
     url: typeof config.url === "string" ? config.url : "",
     headers,
     auth: oauth ? "oauth" : headers.length > 0 ? "headers" : "none",
     oauth: oauth ?? emptyOAuthForm(),
     extras,
+    shape: {
+      type: typeof config.type === "string" ? config.type : null,
+      transport,
+      envKey,
+      commandArray: Array.isArray(config.command) && config.args === undefined,
+      present: {
+        args: config.args !== undefined,
+        env: config[envKey] !== undefined,
+        headers: config.headers !== undefined,
+      },
+    },
   };
 }
 
-function recordFromPairs(pairs: KeyValue[]): Record<string, string> | undefined {
+function recordFromPairs(pairs: KeyValue[], keepEmpty = false): Record<string, string> | undefined {
   const entries = pairs
     .map(({ key, value }) => [key.trim(), value] as const)
     .filter(([key]) => key !== "");
-  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+  return entries.length > 0 || keepEmpty ? Object.fromEntries(entries) : undefined;
+}
+
+/** JSON equality that ignores object key order. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => sameJson(item, b[index]))
+    );
+  }
+  if (isRecord(a) || isRecord(b)) {
+    if (!isRecord(a) || !isRecord(b)) return false;
+    const keys = Object.keys(a);
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && sameJson(a[key], b[key]))
+    );
+  }
+  return a === b;
+}
+
+/**
+ * mouse9527/multica fork (M-535): whether saving the entry from the form,
+ * untouched, writes back exactly what was saved. Anything the form would drop
+ * or respell — fields of the other transport, non-string values, both env
+ * spellings, OAuth settings it does not show — fails this, and the entry opens
+ * in the JSON editor, which saves it as written.
+ */
+function formRoundTrips(config: Record<string, unknown>, oauthAvailable: boolean): boolean {
+  return sameJson(configFromForm(formFromConfig(config, oauthAvailable), oauthAvailable), config);
 }
 
 /**
@@ -184,13 +259,24 @@ function formCanExpressConfig(config: Record<string, unknown>): boolean {
 
 function configFromForm(form: McpFormState, oauthAvailable = false): Record<string, unknown> {
   const config = { ...form.extras };
+  // mouse9527/multica fork (M-535): a saved entry keeps its own spelling.
+  const { shape } = form;
+  const sameTransport = shape.transport === form.transport;
+  const savedType = shape.type?.trim().toLowerCase() ?? "";
   if (form.transport === "stdio") {
-    config.command = form.command.trim();
-    if (form.args.length > 0) config.args = form.args;
-    const env = recordFromPairs(form.env);
-    if (env) config.env = env;
+    if (shape.type && STDIO_TYPES.has(savedType)) config.type = shape.type;
+    const command = form.command.trim();
+    if (shape.commandArray && sameTransport) {
+      config.command = [command, ...form.args];
+    } else {
+      config.command = command;
+      if (form.args.length > 0 || (shape.present.args && sameTransport)) config.args = form.args;
+    }
+    const env = recordFromPairs(form.env, shape.present.env && sameTransport);
+    if (env) config[shape.envKey] = env;
   } else {
-    config.type = "http";
+    if (shape.type && HTTP_TYPES.has(savedType)) config.type = shape.type;
+    else if (!(shape.type === null && sameTransport)) config.type = "http";
     config.url = form.url.trim();
     if (oauthAvailable && form.auth === "oauth") {
       // An OAuth entry carries no credential of its own: the token is the
@@ -200,7 +286,7 @@ function configFromForm(form: McpFormState, oauthAvailable = false): Record<stri
     } else {
       const headers =
         !oauthAvailable || form.auth === "headers"
-          ? recordFromPairs(form.headers)
+          ? recordFromPairs(form.headers, shape.present.headers && sameTransport)
           : undefined;
       if (headers) config.headers = headers;
     }
@@ -230,12 +316,12 @@ function parseServerJson(text: string):
  * entry whose transport the form cannot express. When the caller could not read
  * the saved config back, the safe summary's transport is the only signal.
  */
-function formSupportsServer(server: ManagedMcpServer): boolean {
+function formSupportsServer(server: ManagedMcpServer, oauthAvailable: boolean): boolean {
   if (server.container === "mcp") return false;
   // With a saved entry in hand, judge the entry itself; the summary transport
   // is only a fallback for callers that could not read one back.
   return Object.keys(server.config).length > 0
-    ? formCanExpressConfig(server.config)
+    ? formCanExpressConfig(server.config) && formRoundTrips(server.config, oauthAvailable)
     : formCanExpressTransport(server.transport);
 }
 
@@ -324,17 +410,24 @@ export function McpServerDialog({
           : { ...emptyForm(), transport: server.transport === "stdio" ? "stdio" : "http" },
     );
     setJsonText(JSON.stringify(config, null, 2));
-    setMode(server && !formSupportsServer(server) ? "json" : "form");
+    setMode(server && !formSupportsServer(server, oauthAvailable) ? "json" : "form");
     setSaveAttempted(false);
     setSavedEntry(null);
     setSavedEntryChanged(false);
   }, [oauthAvailable, open, replacementMode, server]);
 
+  const jsonResult = useMemo(() => parseServerJson(jsonText), [jsonText]);
   // The form is unavailable — not merely unselected — for entries it cannot
   // represent, so switching to it cannot rewrite them either.
-  const formAvailable = replacementMode || !server || formSupportsServer(server);
-
-  const jsonResult = useMemo(() => parseServerJson(jsonText), [jsonText]);
+  // mouse9527/multica fork (M-535): the same holds for the JSON draft being
+  // edited — a draft the form would drop or respell stays in JSON. A draft
+  // that does not parse switches as before, keeping the last form state.
+  const draftFitsForm =
+    mode !== "json" ||
+    !jsonResult.ok ||
+    (formCanExpressConfig(jsonResult.value) && formRoundTrips(jsonResult.value, oauthAvailable));
+  const formAvailable =
+    (replacementMode || !server || formSupportsServer(server, oauthAvailable)) && draftFitsForm;
   // Existing entries can originate from a runtime or API with a broader name
   // grammar. Configuration edits must retain that identity verbatim; only
   // newly entered names go through the create/rename validation below.
@@ -403,6 +496,7 @@ export function McpServerDialog({
 
   const handleModeChange = (next: string | number | null) => {
     if (next !== "form" && next !== "json") return;
+    if (next === "form" && !formAvailable) return;
     if (next === "json" && mode === "form") {
       setJsonText(JSON.stringify(configFromForm(form, oauthAvailable), null, 2));
     } else if (next === "form" && mode === "json" && jsonResult.ok) {

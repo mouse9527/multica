@@ -107,17 +107,20 @@ var workspaceMcpCmd = &cobra.Command{
 		"is given to NO agent: it reaches an agent only when someone assigns it " +
 		"to that agent ('multica agent mcp add'), which also carries a per-agent " +
 		"on/off toggle. Same shape as workspace skills.\n\n" +
-		"The stored configuration is write-only: reads return the server names " +
-		"and transports, never the urls, commands, headers, or env.",
+		// mouse9527/multica fork: owners and admins read an entry to edit it (M-535).
+		"Listing returns the server names and transports, never the urls, " +
+		"commands, headers, or env; owners and admins see a stored entry only " +
+		"when they edit it in Settings.",
 }
 
 var workspaceMcpListCmd = &cobra.Command{
 	Use:   "list [workspace-id|slug|prefix]",
 	Short: "List the workspace's MCP servers",
+	// mouse9527/multica fork: owners and admins read an entry to edit it (M-535).
 	Long: "Lists the workspace MCP library by name and transport. The stored " +
-		"configuration itself is write-only and is never returned — to anyone, " +
-		"including owners — because MCP entries routinely embed API tokens and a " +
-		"session URL is a credential on its own.",
+		"configuration itself is not listed, because MCP entries routinely embed " +
+		"API tokens and a session URL is a credential on its own; owners and " +
+		"admins see it only when they edit the entry in Settings.",
 	Args: cobra.MaximumNArgs(1),
 	RunE: runWorkspaceMcpList,
 }
