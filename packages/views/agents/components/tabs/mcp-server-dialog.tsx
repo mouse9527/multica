@@ -182,11 +182,37 @@ function recordFromPairs(pairs: KeyValue[], keepEmpty = false): Record<string, s
   return entries.length > 0 || keepEmpty ? Object.fromEntries(entries) : undefined;
 }
 
-const isStringArray = (value: unknown): boolean =>
-  Array.isArray(value) && value.every((item) => typeof item === "string");
+/** JSON equality that ignores object key order. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => sameJson(item, b[index]))
+    );
+  }
+  if (isRecord(a) || isRecord(b)) {
+    if (!isRecord(a) || !isRecord(b)) return false;
+    const keys = Object.keys(a);
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && sameJson(a[key], b[key]))
+    );
+  }
+  return a === b;
+}
 
-const isStringRecord = (value: unknown): boolean =>
-  isRecord(value) && Object.values(value).every((item) => typeof item === "string");
+/**
+ * mouse9527/multica fork (M-535): whether saving the entry from the form,
+ * untouched, writes back exactly what was saved. Anything the form would drop
+ * or respell — fields of the other transport, non-string values, both env
+ * spellings, OAuth settings it does not show — fails this, and the entry opens
+ * in the JSON editor, which saves it as written.
+ */
+function formRoundTrips(config: Record<string, unknown>, oauthAvailable: boolean): boolean {
+  return sameJson(configFromForm(formFromConfig(config, oauthAvailable), oauthAvailable), config);
+}
 
 /**
  * The guided form can only express two transports, and saving from it REWRITES
@@ -222,24 +248,6 @@ const FORM_EXPRESSIBLE_TYPES = new Set([
  * explicit value, not the display bucket.
  */
 function formCanExpressConfig(config: Record<string, unknown>): boolean {
-  // mouse9527/multica fork (M-535): values the form would drop or respell
-  // (non-string items, both env spellings, an argv command beside `args`)
-  // leave the entry to the JSON editor, which saves it as written.
-  if (config.type !== undefined && typeof config.type !== "string") return false;
-  if (config.url !== undefined && typeof config.url !== "string") return false;
-  if (
-    config.command !== undefined &&
-    typeof config.command !== "string" &&
-    !isStringArray(config.command)
-  ) {
-    return false;
-  }
-  if (Array.isArray(config.command) && config.args !== undefined) return false;
-  if (config.args !== undefined && !isStringArray(config.args)) return false;
-  if (config.env !== undefined && config.environment !== undefined) return false;
-  for (const key of ["env", "environment", "headers"]) {
-    if (config[key] !== undefined && !isStringRecord(config[key])) return false;
-  }
   const type =
     typeof config.type === "string" ? config.type.trim().toLowerCase() : "";
   if (type !== "") return FORM_EXPRESSIBLE_TYPES.has(type);
@@ -308,12 +316,12 @@ function parseServerJson(text: string):
  * entry whose transport the form cannot express. When the caller could not read
  * the saved config back, the safe summary's transport is the only signal.
  */
-function formSupportsServer(server: ManagedMcpServer): boolean {
+function formSupportsServer(server: ManagedMcpServer, oauthAvailable: boolean): boolean {
   if (server.container === "mcp") return false;
   // With a saved entry in hand, judge the entry itself; the summary transport
   // is only a fallback for callers that could not read one back.
   return Object.keys(server.config).length > 0
-    ? formCanExpressConfig(server.config)
+    ? formCanExpressConfig(server.config) && formRoundTrips(server.config, oauthAvailable)
     : formCanExpressTransport(server.transport);
 }
 
@@ -402,7 +410,7 @@ export function McpServerDialog({
           : { ...emptyForm(), transport: server.transport === "stdio" ? "stdio" : "http" },
     );
     setJsonText(JSON.stringify(config, null, 2));
-    setMode(server && !formSupportsServer(server) ? "json" : "form");
+    setMode(server && !formSupportsServer(server, oauthAvailable) ? "json" : "form");
     setSaveAttempted(false);
     setSavedEntry(null);
     setSavedEntryChanged(false);
@@ -410,7 +418,8 @@ export function McpServerDialog({
 
   // The form is unavailable — not merely unselected — for entries it cannot
   // represent, so switching to it cannot rewrite them either.
-  const formAvailable = replacementMode || !server || formSupportsServer(server);
+  const formAvailable =
+    replacementMode || !server || formSupportsServer(server, oauthAvailable);
 
   const jsonResult = useMemo(() => parseServerJson(jsonText), [jsonText]);
   // Existing entries can originate from a runtime or API with a broader name

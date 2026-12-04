@@ -630,8 +630,23 @@ describe("McpTab", () => {
   });
 
   // Values the form cannot show leave the entry to the JSON editor rather than
-  // being dropped on save.
+  // being dropped on save, and the visual editor stays unavailable for them.
   it.each([
+    [
+      "environment values on an HTTP entry",
+      {
+        type: "http",
+        url: "https://linear.example/mcp",
+        headers: { Authorization: "Bearer sk-live-linear" },
+        env: { API_KEY: "k-1" },
+        timeout: 30,
+      },
+    ],
+    [
+      "a URL and headers on a STDIO entry",
+      { command: "tool", url: "https://a.example/mcp", headers: { "X-Key": "k" } },
+    ],
+    ["untrimmed values", { command: " tool ", env: { " KEY": "v" } }],
     ["a non-string header", { type: "http", url: "https://a.example/mcp", headers: { "X-Retries": 3 } }],
     ["a non-string argument", { command: "tool", args: ["--port", 8080] }],
     ["both environment spellings", { command: "tool", env: { A: "1" }, environment: { B: "2" } }],
@@ -646,6 +661,10 @@ describe("McpTab", () => {
       "MCP server JSON configuration",
     )) as HTMLTextAreaElement;
     expect(JSON.parse(jsonInput.value)).toEqual(saved);
+    expect(screen.getByRole("tab", { name: "Visual editor" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(mockUpdate).toHaveBeenCalledWith({ serverId: "srv-1", config: saved }),
