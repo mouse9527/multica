@@ -64,7 +64,36 @@ type McpFormState = {
   auth: McpFormAuth;
   oauth: McpOAuthFormValue;
   extras: Record<string, unknown>;
+  shape: McpFormShape;
 };
+
+/**
+ * mouse9527/multica fork (M-535): how a saved entry spells the fields the form
+ * edits, so saving writes them back the same way instead of in the form's own
+ * spelling. A new entry has no saved spelling and gets the form's.
+ */
+type McpFormShape = {
+  /** The saved `type`; null when the entry had none, undefined for a new entry. */
+  type: string | null | undefined;
+  /** The transport the saved entry was on; its spelling applies only to it. */
+  transport: FormTransport | undefined;
+  envKey: "env" | "environment";
+  /** The saved `command` was an argv array with no separate `args`. */
+  commandArray: boolean;
+  /** Keys the saved entry carried, kept even when emptied in the form. */
+  present: { args: boolean; env: boolean; headers: boolean };
+};
+
+const newEntryShape = (): McpFormShape => ({
+  type: undefined,
+  transport: undefined,
+  envKey: "env",
+  commandArray: false,
+  present: { args: false, env: false, headers: false },
+});
+
+const STDIO_TYPES = new Set(["local", "stdio"]);
+const HTTP_TYPES = new Set(["remote", "http", "streamable-http"]);
 
 const emptyForm = (): McpFormState => ({
   transport: "stdio",
@@ -76,6 +105,7 @@ const emptyForm = (): McpFormState => ({
   auth: "none",
   oauth: emptyOAuthForm(),
   extras: {},
+  shape: newEntryShape(),
 });
 
 function pairsFromRecord(value: unknown): KeyValue[] {
@@ -119,25 +149,44 @@ function formFromConfig(config: Record<string, unknown>, oauthAvailable = false)
   const headers = pairsFromRecord(config.headers);
   const oauth = oauthAvailable ? oauthFormAuthFromConfig(config) : null;
   if (oauth) delete extras.auth;
+  const envKey =
+    config.env === undefined && config.environment !== undefined ? "environment" : "env";
   return {
     transport,
     command,
     args,
-    env: pairsFromRecord(config.env ?? config.environment),
+    env: pairsFromRecord(config[envKey]),
     url: typeof config.url === "string" ? config.url : "",
     headers,
     auth: oauth ? "oauth" : headers.length > 0 ? "headers" : "none",
     oauth: oauth ?? emptyOAuthForm(),
     extras,
+    shape: {
+      type: typeof config.type === "string" ? config.type : null,
+      transport,
+      envKey,
+      commandArray: Array.isArray(config.command) && config.args === undefined,
+      present: {
+        args: config.args !== undefined,
+        env: config[envKey] !== undefined,
+        headers: config.headers !== undefined,
+      },
+    },
   };
 }
 
-function recordFromPairs(pairs: KeyValue[]): Record<string, string> | undefined {
+function recordFromPairs(pairs: KeyValue[], keepEmpty = false): Record<string, string> | undefined {
   const entries = pairs
     .map(({ key, value }) => [key.trim(), value] as const)
     .filter(([key]) => key !== "");
-  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+  return entries.length > 0 || keepEmpty ? Object.fromEntries(entries) : undefined;
 }
+
+const isStringArray = (value: unknown): boolean =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+const isStringRecord = (value: unknown): boolean =>
+  isRecord(value) && Object.values(value).every((item) => typeof item === "string");
 
 /**
  * The guided form can only express two transports, and saving from it REWRITES
@@ -173,6 +222,24 @@ const FORM_EXPRESSIBLE_TYPES = new Set([
  * explicit value, not the display bucket.
  */
 function formCanExpressConfig(config: Record<string, unknown>): boolean {
+  // mouse9527/multica fork (M-535): values the form would drop or respell
+  // (non-string items, both env spellings, an argv command beside `args`)
+  // leave the entry to the JSON editor, which saves it as written.
+  if (config.type !== undefined && typeof config.type !== "string") return false;
+  if (config.url !== undefined && typeof config.url !== "string") return false;
+  if (
+    config.command !== undefined &&
+    typeof config.command !== "string" &&
+    !isStringArray(config.command)
+  ) {
+    return false;
+  }
+  if (Array.isArray(config.command) && config.args !== undefined) return false;
+  if (config.args !== undefined && !isStringArray(config.args)) return false;
+  if (config.env !== undefined && config.environment !== undefined) return false;
+  for (const key of ["env", "environment", "headers"]) {
+    if (config[key] !== undefined && !isStringRecord(config[key])) return false;
+  }
   const type =
     typeof config.type === "string" ? config.type.trim().toLowerCase() : "";
   if (type !== "") return FORM_EXPRESSIBLE_TYPES.has(type);
@@ -184,13 +251,24 @@ function formCanExpressConfig(config: Record<string, unknown>): boolean {
 
 function configFromForm(form: McpFormState, oauthAvailable = false): Record<string, unknown> {
   const config = { ...form.extras };
+  // mouse9527/multica fork (M-535): a saved entry keeps its own spelling.
+  const { shape } = form;
+  const sameTransport = shape.transport === form.transport;
+  const savedType = shape.type?.trim().toLowerCase() ?? "";
   if (form.transport === "stdio") {
-    config.command = form.command.trim();
-    if (form.args.length > 0) config.args = form.args;
-    const env = recordFromPairs(form.env);
-    if (env) config.env = env;
+    if (shape.type && STDIO_TYPES.has(savedType)) config.type = shape.type;
+    const command = form.command.trim();
+    if (shape.commandArray && sameTransport) {
+      config.command = [command, ...form.args];
+    } else {
+      config.command = command;
+      if (form.args.length > 0 || (shape.present.args && sameTransport)) config.args = form.args;
+    }
+    const env = recordFromPairs(form.env, shape.present.env && sameTransport);
+    if (env) config[shape.envKey] = env;
   } else {
-    config.type = "http";
+    if (shape.type && HTTP_TYPES.has(savedType)) config.type = shape.type;
+    else if (!(shape.type === null && sameTransport)) config.type = "http";
     config.url = form.url.trim();
     if (oauthAvailable && form.auth === "oauth") {
       // An OAuth entry carries no credential of its own: the token is the
@@ -200,7 +278,7 @@ function configFromForm(form: McpFormState, oauthAvailable = false): Record<stri
     } else {
       const headers =
         !oauthAvailable || form.auth === "headers"
-          ? recordFromPairs(form.headers)
+          ? recordFromPairs(form.headers, shape.present.headers && sameTransport)
           : undefined;
       if (headers) config.headers = headers;
     }

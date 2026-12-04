@@ -43,6 +43,7 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 vi.mock("@multica/core/workspace/mcp-server-config", () => ({
+  WorkspaceMcpServerConfigError: class WorkspaceMcpServerConfigError extends Error {},
   workspaceMcpServerConfigOptions: (wsId: string, serverId: string) => ({
     queryKey: ["workspaces", wsId, "mcp-servers", serverId, "config"],
     queryFn: () => mockGetConfig(wsId, serverId),
@@ -112,11 +113,11 @@ describe("McpTab", () => {
     mockCreate.mockResolvedValue({});
     mockUpdate.mockResolvedValue({});
     mockDelete.mockResolvedValue({});
-    mockGetConfig.mockImplementation(async (_wsId: string, serverId: string) =>
-      SAVED_CONFIGS[serverId] === undefined
-        ? null
-        : { id: serverId, name: "", transport: "", config: SAVED_CONFIGS[serverId] },
-    );
+    mockGetConfig.mockImplementation(async (_wsId: string, serverId: string) => {
+      const config = SAVED_CONFIGS[serverId];
+      if (config === undefined) throw new Error("MCP server not found");
+      return { id: serverId, name: "", transport: "", config };
+    });
   });
 
   it("shows each transport as visible text beside its labeled icon", async () => {
@@ -137,22 +138,6 @@ describe("McpTab", () => {
     expect(editButton).toHaveTextContent(/^$/);
     await user.hover(editButton);
     expect(await screen.findByText("Edit configuration", { exact: true })).toBeVisible();
-  });
-
-  it.each([
-    ["linear", "Server URL", "https://mcp.example.com/mcp"],
-    ["local-tool", "Command", "npx"],
-  ])("provides a connection example when replacing %s on a backend that cannot read it back", async (name, label, example) => {
-    const user = userEvent.setup();
-    mockGetConfig.mockResolvedValue(null);
-    render(<McpTab />, { wrapper: Wrapper });
-
-    await user.click(
-      screen.getByRole("button", { name: `Edit configuration ${name}` }),
-    );
-
-    expect(screen.getByLabelText(label)).toHaveValue("");
-    expect(screen.getByLabelText(label)).toHaveAttribute("placeholder", example);
   });
 
   it("adds a server to the library", async () => {
@@ -445,36 +430,6 @@ describe("McpTab", () => {
     );
   });
 
-  it("replaces the full config from a blank form on a backend that cannot read it back", async () => {
-    const user = userEvent.setup();
-    mockGetConfig.mockResolvedValue(null);
-    render(<McpTab />, { wrapper: Wrapper });
-
-    await user.click(
-      screen.getAllByRole("button", {
-        name: /^Edit configuration /,
-      })[0]!,
-    );
-
-    expect(
-      screen.getByRole("heading", { name: "Replace configuration for linear" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByLabelText("Server name")).toBeNull();
-    expect(screen.queryByText("Name", { exact: true })).toBeNull();
-    expect(screen.getByRole("dialog")).toHaveTextContent("linear");
-    expect(screen.getByLabelText("Server URL")).toHaveValue("");
-
-    await user.type(screen.getByLabelText("Server URL"), "https://linear-v2.example");
-    await user.click(screen.getByRole("button", { name: "Replace configuration" }));
-
-    await waitFor(() =>
-      expect(mockUpdate).toHaveBeenCalledWith({
-        serverId: "srv-1",
-        config: { type: "http", url: "https://linear-v2.example" },
-      }),
-    );
-  });
-
   it("keeps an in-progress edit when the settings page rerenders", async () => {
     const user = userEvent.setup();
     const view = render(<McpTab />, { wrapper: Wrapper });
@@ -492,54 +447,6 @@ describe("McpTab", () => {
 
     expect(urlInput).toHaveValue("https://draft.example/mcp");
   });
-
-  // An older backend cannot read the entry back, but the safe summary still
-  // knows the transport — so the blank replacement form opens on the right one.
-  it("opens the replacement form on the server's own transport", async () => {
-    const user = userEvent.setup();
-    mockGetConfig.mockResolvedValue(null);
-    render(<McpTab />, { wrapper: Wrapper });
-
-    // Row 1 is the stdio server.
-    await user.click(
-      screen.getAllByRole("button", {
-        name: /^Edit configuration /,
-      })[1]!,
-    );
-
-    expect(screen.getByRole("button", { name: /^STDIO/ })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    expect(screen.getByLabelText("Command")).toHaveValue("");
-  });
-
-  // Unknown transports start in JSON because that best reflects the inventory,
-  // but replacement is explicit, so the user may intentionally switch to the
-  // visual editor and replace it with STDIO or HTTP.
-  it.each(["sse", "websocket"])(
-    "starts a %s replacement in JSON while keeping the visual editor available",
-    async (transport) => {
-      const user = userEvent.setup();
-      mockGetConfig.mockResolvedValue(null);
-      data.servers = [server({ name: "streamy", transport })];
-      render(<McpTab />, { wrapper: Wrapper });
-
-      await user.click(
-        screen.getByRole("button", { name: /^Edit configuration / }),
-      );
-
-      expect(screen.getByRole("tab", { name: "JSON" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
-      expect(screen.getByRole("tab", { name: "Visual editor" })).toHaveAttribute(
-        "aria-disabled",
-        "false",
-      );
-      expect(screen.queryByLabelText("Server URL")).toBeNull();
-    },
-  );
 
   // mouse9527/multica fork (M-535): editing opens on the saved entry,
   // credentials in clear, and fields left alone are saved back unchanged.
@@ -626,16 +533,123 @@ describe("McpTab", () => {
     );
   });
 
-  it("does not open the editor when the saved entry cannot be read", async () => {
+  // A failed read never falls back to a blank form: saving one would replace
+  // the entry with only what was typed into it.
+  it.each([
+    ["the server refuses", new Error("insufficient permissions"), "insufficient permissions"],
+    ["the entry is gone", new Error("MCP server not found"), "MCP server not found"],
+    ["the response is unreadable", "config-error", "Could not load the saved configuration"],
+  ])("does not open the editor when %s", async (_case, failure, message) => {
     const user = userEvent.setup();
-    mockGetConfig.mockRejectedValue(new Error("insufficient permissions"));
+    const { WorkspaceMcpServerConfigError } = await import(
+      "@multica/core/workspace/mcp-server-config"
+    );
+    mockGetConfig.mockRejectedValue(
+      failure === "config-error" ? new WorkspaceMcpServerConfigError() : failure,
+    );
     render(<McpTab />, { wrapper: Wrapper });
 
     await user.click(screen.getByRole("button", { name: "Edit configuration linear" }));
 
-    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith("insufficient permissions"));
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(message));
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mockUpdate).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Edit configuration linear" })).not.toBeDisabled();
+  });
+
+  // Saved entries spelled differently from the form's own output keep their
+  // spelling: the type, the `environment` key, an argv command, empty maps.
+  it.each([
+    [
+      "a streamable-http entry",
+      { type: "streamable-http", url: "https://a.example/mcp", headers: { "X-Key": "k" } },
+    ],
+    [
+      "an entry without a type",
+      { url: "https://a.example/mcp" },
+    ],
+    [
+      "an entry with an `environment` map",
+      { command: "tool", args: ["--stdio"], environment: { API_KEY: "sk-env" } },
+    ],
+    [
+      "an argv-command local entry",
+      { type: "local", command: ["npx", "-y", "tool"], environment: { API_KEY: "sk-env" } },
+    ],
+    [
+      "a stdio entry with empty lists and maps",
+      { type: "stdio", command: "tool", args: [], env: {} },
+    ],
+  ])("saves %s back unchanged", async (_case, saved) => {
+    const user = userEvent.setup();
+    mockGetConfig.mockResolvedValue({ id: "srv-1", name: "linear", transport: "", config: saved });
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration linear" }));
+    await screen.findByRole("heading", { name: "Edit configuration for linear" });
+    expect(screen.queryByLabelText("MCP server JSON configuration")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({ serverId: "srv-1", config: saved }),
+    );
+  });
+
+  it("keeps a streamable-http type when only the URL changes", async () => {
+    const user = userEvent.setup();
+    const saved = { type: "streamable-http", url: "https://a.example/mcp", headers: { "X-Key": "k" } };
+    mockGetConfig.mockResolvedValue({ id: "srv-1", name: "linear", transport: "http", config: saved });
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration linear" }));
+    const urlInput = await screen.findByLabelText("Server URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://b.example/mcp");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({
+        serverId: "srv-1",
+        config: { ...saved, url: "https://b.example/mcp" },
+      }),
+    );
+  });
+
+  it("shows the saved spelling when switching to JSON", async () => {
+    const user = userEvent.setup();
+    const saved = { type: "local", command: ["npx", "tool"], environment: { API_KEY: "sk-env" } };
+    mockGetConfig.mockResolvedValue({ id: "srv-2", name: "local-tool", transport: "stdio", config: saved });
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration local-tool" }));
+    await screen.findByLabelText("Command");
+    await user.click(screen.getByRole("tab", { name: "JSON" }));
+
+    const jsonInput = screen.getByLabelText("MCP server JSON configuration") as HTMLTextAreaElement;
+    expect(JSON.parse(jsonInput.value)).toEqual(saved);
+  });
+
+  // Values the form cannot show leave the entry to the JSON editor rather than
+  // being dropped on save.
+  it.each([
+    ["a non-string header", { type: "http", url: "https://a.example/mcp", headers: { "X-Retries": 3 } }],
+    ["a non-string argument", { command: "tool", args: ["--port", 8080] }],
+    ["both environment spellings", { command: "tool", env: { A: "1" }, environment: { B: "2" } }],
+  ])("opens an entry with %s in JSON", async (_case, saved) => {
+    const user = userEvent.setup();
+    mockGetConfig.mockResolvedValue({ id: "srv-1", name: "linear", transport: "", config: saved });
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration linear" }));
+
+    const jsonInput = (await screen.findByLabelText(
+      "MCP server JSON configuration",
+    )) as HTMLTextAreaElement;
+    expect(JSON.parse(jsonInput.value)).toEqual(saved);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({ serverId: "srv-1", config: saved }),
+    );
   });
 
   it("removes a server after confirmation", async () => {

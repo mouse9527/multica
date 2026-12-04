@@ -49,7 +49,10 @@ import {
 // mouse9527/multica fork: client secrets of pre-registered OAuth clients (M-295).
 import { useWorkspaceMcpOAuthClientSecret } from "../../mcp-oauth/mcp-oauth-client-secret";
 // mouse9527/multica fork: the edit dialog opens on the saved entry (M-535).
-import { workspaceMcpServerConfigOptions } from "@multica/core/workspace/mcp-server-config";
+import {
+  WorkspaceMcpServerConfigError,
+  workspaceMcpServerConfigOptions,
+} from "@multica/core/workspace/mcp-server-config";
 
 /**
  * The workspace MCP server library (GH #6062).
@@ -92,11 +95,10 @@ export function McpTab() {
   const [editingServer, setEditingServer] = useState<WorkspaceMcpServer | null>(
     null,
   );
-  // The saved entry of the server being edited; null replaces it from a blank
-  // form (a backend without the read endpoint).
-  const [editingConfig, setEditingConfig] = useState<Record<string, unknown> | null>(
-    null,
-  );
+  // The saved entry of the server being edited. The editor opens only once it
+  // has been read in full: saving a form that started blank would replace the
+  // entry with whatever was typed into it.
+  const [editingConfig, setEditingConfig] = useState<Record<string, unknown>>({});
   const [loadingConfigId, setLoadingConfigId] = useState<string | null>(null);
   const [renamingServer, setRenamingServer] =
     useState<WorkspaceMcpServer | null>(null);
@@ -108,15 +110,13 @@ export function McpTab() {
   );
 
   // The dialog is shared with the agent MCP tab, which also hands it the
-  // saved entry to prefill. Without one (an older backend) the edit starts
-  // from an empty form and REPLACES the entry; the transport then comes from
-  // the safe summary so the form opens on the right one.
+  // saved entry to prefill.
   const dialogServer: ManagedMcpServer | null = useMemo(
     () =>
       editingServer
         ? {
             name: editingServer.name,
-            config: editingConfig ?? {},
+            config: editingConfig,
             container: "mcpServers",
             transport: editingServer.transport,
             // The library has no per-agent toggle; this field only feeds the
@@ -136,11 +136,13 @@ export function McpTab() {
         workspaceMcpServerConfigOptions(wsId, server.id),
       );
       setEditingServer(server);
-      setEditingConfig(saved ? saved.config : null);
+      setEditingConfig(saved.config);
       setEditorOpen(true);
     } catch (error) {
       toast.error(
-        error instanceof Error && error.message
+        error instanceof Error &&
+          error.message &&
+          !(error instanceof WorkspaceMcpServerConfigError)
           ? error.message
           : t(($) => $.mcp.load_config_failed_toast),
       );
@@ -263,7 +265,7 @@ export function McpTab() {
               onClick={() => {
                 cancelRename();
                 setEditingServer(null);
-                setEditingConfig(null);
+                setEditingConfig({});
                 setEditorOpen(true);
               }}
             >
@@ -355,7 +357,6 @@ export function McpTab() {
         open={editorOpen}
         server={dialogServer}
         existingNames={existingNames}
-        replacementMode={editingServer !== null && editingConfig === null}
         hideNameWhenEditing
         oauthAvailable={oauthAvailable}
         oauthClientSecretSet={oauthClientSecret.isSet(editingServer?.name)}
