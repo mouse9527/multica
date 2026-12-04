@@ -671,6 +671,55 @@ describe("McpTab", () => {
     );
   });
 
+  // A JSON draft is held to the same rule as a saved entry: one the form would
+  // drop or respell stays in JSON, so a field just typed there is saved.
+  it("keeps a JSON draft the form cannot hold in JSON and saves its new fields", async () => {
+    const user = userEvent.setup();
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration linear" }));
+    await screen.findByLabelText("Server URL");
+    await user.click(screen.getByRole("tab", { name: "JSON" }));
+    const draft = { ...LINEAR_CONFIG, env: { API_KEY: "k-new" } };
+    fireEvent.change(screen.getByLabelText("MCP server JSON configuration"), {
+      target: { value: JSON.stringify(draft) },
+    });
+
+    const visual = screen.getByRole("tab", { name: "Visual editor" });
+    expect(visual).toHaveAttribute("aria-disabled", "true");
+    await user.click(visual);
+    expect(screen.getByRole("tab", { name: "JSON" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByLabelText("Server URL")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({ serverId: "srv-1", config: draft }),
+    );
+  });
+
+  it("returns a JSON draft the form can hold to the form, edits included", async () => {
+    const user = userEvent.setup();
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration linear" }));
+    await screen.findByLabelText("Server URL");
+    await user.click(screen.getByRole("tab", { name: "JSON" }));
+    const draft = { ...LINEAR_CONFIG, url: "https://draft.example/mcp" };
+    fireEvent.change(screen.getByLabelText("MCP server JSON configuration"), {
+      target: { value: JSON.stringify(draft) },
+    });
+
+    const visual = screen.getByRole("tab", { name: "Visual editor" });
+    expect(visual).toHaveAttribute("aria-disabled", "false");
+    await user.click(visual);
+    expect(screen.getByLabelText("Server URL")).toHaveValue("https://draft.example/mcp");
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({ serverId: "srv-1", config: draft }),
+    );
+  });
+
   it("removes a server after confirmation", async () => {
     const user = userEvent.setup();
     render(<McpTab />, { wrapper: Wrapper });

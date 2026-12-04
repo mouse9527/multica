@@ -416,12 +416,18 @@ export function McpServerDialog({
     setSavedEntryChanged(false);
   }, [oauthAvailable, open, replacementMode, server]);
 
+  const jsonResult = useMemo(() => parseServerJson(jsonText), [jsonText]);
   // The form is unavailable — not merely unselected — for entries it cannot
   // represent, so switching to it cannot rewrite them either.
+  // mouse9527/multica fork (M-535): the same holds for the JSON draft being
+  // edited — a draft the form would drop or respell stays in JSON. A draft
+  // that does not parse switches as before, keeping the last form state.
+  const draftFitsForm =
+    mode !== "json" ||
+    !jsonResult.ok ||
+    (formCanExpressConfig(jsonResult.value) && formRoundTrips(jsonResult.value, oauthAvailable));
   const formAvailable =
-    replacementMode || !server || formSupportsServer(server, oauthAvailable);
-
-  const jsonResult = useMemo(() => parseServerJson(jsonText), [jsonText]);
+    (replacementMode || !server || formSupportsServer(server, oauthAvailable)) && draftFitsForm;
   // Existing entries can originate from a runtime or API with a broader name
   // grammar. Configuration edits must retain that identity verbatim; only
   // newly entered names go through the create/rename validation below.
@@ -490,6 +496,7 @@ export function McpServerDialog({
 
   const handleModeChange = (next: string | number | null) => {
     if (next !== "form" && next !== "json") return;
+    if (next === "form" && !formAvailable) return;
     if (next === "json" && mode === "form") {
       setJsonText(JSON.stringify(configFromForm(form, oauthAvailable), null, 2));
     } else if (next === "form" && mode === "json" && jsonResult.ok) {
