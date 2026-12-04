@@ -4,10 +4,12 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/logger"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -46,7 +48,14 @@ func (h *Handler) GetWorkspaceMcpServerConfig(w http.ResponseWriter, r *http.Req
 		WorkspaceID: idUUID,
 	})
 	if err != nil {
-		writeError(w, http.StatusNotFound, "MCP server not found")
+		// Only a missing row is "not found": the dialog must never mistake a
+		// failed read for an entry it can start over from blank.
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "MCP server not found")
+			return
+		}
+		slog.Warn("read workspace mcp server failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
+		writeError(w, http.StatusInternalServerError, "failed to read the MCP server")
 		return
 	}
 	config, err := h.workspaceMcpServerConfig(server.WorkspaceID, server.ID, server.Config, server.ConfigSealed)
