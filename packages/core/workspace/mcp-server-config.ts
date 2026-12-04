@@ -7,42 +7,48 @@
 
 import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
-import { api, ApiError, parseWithFallback } from "../api";
+import { api } from "../api";
 import { workspaceKeys } from "./queries";
 
 export const WorkspaceMcpServerConfigSchema = z.object({
   id: z.string().default(""),
   name: z.string().default(""),
   transport: z.string().default("unknown"),
-  config: z.record(z.string(), z.unknown()).catch({}),
+  // No fallback: the dialog saves what it opened on, so an entry it could not
+  // read in full must not open at all.
+  config: z
+    .record(z.string(), z.unknown())
+    .refine((config) => Object.keys(config).length > 0),
 });
 
 export type WorkspaceMcpServerConfig = z.infer<typeof WorkspaceMcpServerConfigSchema>;
 
+/** The response could not be read as a saved entry. Carries no response data. */
+export class WorkspaceMcpServerConfigError extends Error {
+  constructor() {
+    super("The saved MCP server configuration could not be read");
+    this.name = "WorkspaceMcpServerConfigError";
+  }
+}
+
 /**
- * The saved entry of one library server, or null when the backend has no
- * endpoint for it (a server older than M-535 answers 404 for every id; the
- * caller then falls back to replacing the entry from a blank form).
+ * The saved entry of one library server. Any failure throws, a 404 included,
+ * so the caller never opens an editor that would replace the entry with what
+ * it failed to read.
+ *
+ * Deliberately not `parseWithFallback`: that logs the received payload on a
+ * validation failure, and this payload holds the entry's credentials.
  */
 export async function getWorkspaceMcpServerConfig(
   wsId: string,
   serverId: string,
-): Promise<WorkspaceMcpServerConfig | null> {
-  let raw: unknown;
-  try {
-    raw = await api.request(
-      `/api/workspaces/${encodeURIComponent(wsId)}/mcp-servers/${encodeURIComponent(serverId)}/config`,
-    );
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 404) return null;
-    throw err;
-  }
-  return parseWithFallback(
-    raw,
-    WorkspaceMcpServerConfigSchema,
-    { id: serverId, name: "", transport: "unknown", config: {} },
-    { endpoint: "GET /api/workspaces/{id}/mcp-servers/{serverId}/config" },
+): Promise<WorkspaceMcpServerConfig> {
+  const raw = await api.request(
+    `/api/workspaces/${encodeURIComponent(wsId)}/mcp-servers/${encodeURIComponent(serverId)}/config`,
   );
+  const parsed = WorkspaceMcpServerConfigSchema.safeParse(raw);
+  if (!parsed.success) throw new WorkspaceMcpServerConfigError();
+  return parsed.data;
 }
 
 /** Always fetched fresh and dropped from the cache once nothing reads it. */
@@ -52,5 +58,6 @@ export function workspaceMcpServerConfigOptions(wsId: string, serverId: string) 
     queryFn: () => getWorkspaceMcpServerConfig(wsId, serverId),
     staleTime: 0,
     gcTime: 0,
+    retry: false,
   });
 }
