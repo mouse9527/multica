@@ -12,6 +12,9 @@ import enAgents from "../../locales/en/agents.json";
 const mockCreate = vi.hoisted(() => vi.fn());
 const mockUpdate = vi.hoisted(() => vi.fn());
 const mockDelete = vi.hoisted(() => vi.fn());
+// mouse9527/multica fork (M-535): the saved entry the edit dialog opens on.
+const mockGetConfig = vi.hoisted(() => vi.fn());
+const mockToastError = vi.hoisted(() => vi.fn());
 
 const server = (over: Record<string, unknown>) => ({
   id: "srv-1",
@@ -33,7 +36,17 @@ vi.mock("@tanstack/react-query", () => ({
   queryOptions: <T,>(options: T) => options,
   useQuery: () => ({ data: data.servers, isLoading: data.isLoading }),
   // mouse9527/multica fork: the OAuth client secret hooks (M-295) take the client.
-  useQueryClient: () => ({ invalidateQueries: vi.fn(), fetchQuery: vi.fn() }),
+  useQueryClient: () => ({
+    invalidateQueries: vi.fn(),
+    fetchQuery: (options: { queryFn?: () => unknown }) => options.queryFn?.(),
+  }),
+}));
+
+vi.mock("@multica/core/workspace/mcp-server-config", () => ({
+  workspaceMcpServerConfigOptions: (wsId: string, serverId: string) => ({
+    queryKey: ["workspaces", wsId, "mcp-servers", serverId, "config"],
+    queryFn: () => mockGetConfig(wsId, serverId),
+  }),
 }));
 
 vi.mock("@multica/core/workspace/queries", () => ({
@@ -55,7 +68,7 @@ vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({ role: data.role, isLoading: false }),
 }));
 
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: mockToastError } }));
 
 import { McpTab } from "./mcp-tab";
 
@@ -71,6 +84,22 @@ function Wrapper({ children }: { children: ReactNode }) {
   );
 }
 
+const LINEAR_CONFIG = {
+  type: "http",
+  url: "https://linear.example/mcp",
+  headers: { Authorization: "Bearer sk-live-linear" },
+  timeout: 30,
+};
+const LOCAL_TOOL_CONFIG = {
+  command: "local-tool",
+  args: ["--stdio"],
+  env: { API_KEY: "sk-live-local" },
+};
+const SAVED_CONFIGS: Record<string, Record<string, unknown>> = {
+  "srv-1": LINEAR_CONFIG,
+  "srv-2": LOCAL_TOOL_CONFIG,
+};
+
 describe("McpTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -83,6 +112,11 @@ describe("McpTab", () => {
     mockCreate.mockResolvedValue({});
     mockUpdate.mockResolvedValue({});
     mockDelete.mockResolvedValue({});
+    mockGetConfig.mockImplementation(async (_wsId: string, serverId: string) =>
+      SAVED_CONFIGS[serverId] === undefined
+        ? null
+        : { id: serverId, name: "", transport: "", config: SAVED_CONFIGS[serverId] },
+    );
   });
 
   it("shows each transport as visible text beside its labeled icon", async () => {
@@ -97,23 +131,24 @@ describe("McpTab", () => {
     expect(screen.getByText("Streamable HTTP")).toBeVisible();
     expect(screen.getByText("STDIO")).toBeVisible();
     expect(screen.getByText("Disabled")).toBeVisible();
-    const replaceButton = screen.getByRole("button", {
-      name: "Replace configuration linear",
+    const editButton = screen.getByRole("button", {
+      name: "Edit configuration linear",
     });
-    expect(replaceButton).toHaveTextContent(/^$/);
-    await user.hover(replaceButton);
-    expect(await screen.findByText("Replace configuration", { exact: true })).toBeVisible();
+    expect(editButton).toHaveTextContent(/^$/);
+    await user.hover(editButton);
+    expect(await screen.findByText("Edit configuration", { exact: true })).toBeVisible();
   });
 
   it.each([
     ["linear", "Server URL", "https://mcp.example.com/mcp"],
     ["local-tool", "Command", "npx"],
-  ])("provides a connection example when replacing %s", async (name, label, example) => {
+  ])("provides a connection example when replacing %s on a backend that cannot read it back", async (name, label, example) => {
     const user = userEvent.setup();
+    mockGetConfig.mockResolvedValue(null);
     render(<McpTab />, { wrapper: Wrapper });
 
     await user.click(
-      screen.getByRole("button", { name: `Replace configuration ${name}` }),
+      screen.getByRole("button", { name: `Edit configuration ${name}` }),
     );
 
     expect(screen.getByLabelText(label)).toHaveValue("");
@@ -410,13 +445,14 @@ describe("McpTab", () => {
     );
   });
 
-  it("replaces the full config without sending a name change", async () => {
+  it("replaces the full config from a blank form on a backend that cannot read it back", async () => {
     const user = userEvent.setup();
+    mockGetConfig.mockResolvedValue(null);
     render(<McpTab />, { wrapper: Wrapper });
 
     await user.click(
       screen.getAllByRole("button", {
-        name: /^Replace configuration /,
+        name: /^Edit configuration /,
       })[0]!,
     );
 
@@ -439,16 +475,17 @@ describe("McpTab", () => {
     );
   });
 
-  it("keeps an in-progress replacement when the settings page rerenders", async () => {
+  it("keeps an in-progress edit when the settings page rerenders", async () => {
     const user = userEvent.setup();
     const view = render(<McpTab />, { wrapper: Wrapper });
 
     await user.click(
       screen.getAllByRole("button", {
-        name: /^Replace configuration /,
+        name: /^Edit configuration /,
       })[0]!,
     );
-    const urlInput = screen.getByLabelText("Server URL");
+    const urlInput = await screen.findByLabelText("Server URL");
+    await user.clear(urlInput);
     await user.type(urlInput, "https://draft.example/mcp");
 
     view.rerender(<McpTab />);
@@ -456,16 +493,17 @@ describe("McpTab", () => {
     expect(urlInput).toHaveValue("https://draft.example/mcp");
   });
 
-  // The saved entry cannot be read back, but the safe summary still knows the
-  // transport — so the blank replacement form opens on the right one.
+  // An older backend cannot read the entry back, but the safe summary still
+  // knows the transport — so the blank replacement form opens on the right one.
   it("opens the replacement form on the server's own transport", async () => {
     const user = userEvent.setup();
+    mockGetConfig.mockResolvedValue(null);
     render(<McpTab />, { wrapper: Wrapper });
 
     // Row 1 is the stdio server.
     await user.click(
       screen.getAllByRole("button", {
-        name: /^Replace configuration /,
+        name: /^Edit configuration /,
       })[1]!,
     );
 
@@ -483,11 +521,12 @@ describe("McpTab", () => {
     "starts a %s replacement in JSON while keeping the visual editor available",
     async (transport) => {
       const user = userEvent.setup();
+      mockGetConfig.mockResolvedValue(null);
       data.servers = [server({ name: "streamy", transport })];
       render(<McpTab />, { wrapper: Wrapper });
 
       await user.click(
-        screen.getByRole("button", { name: /^Replace configuration / }),
+        screen.getByRole("button", { name: /^Edit configuration / }),
       );
 
       expect(screen.getByRole("tab", { name: "JSON" })).toHaveAttribute(
@@ -501,6 +540,103 @@ describe("McpTab", () => {
       expect(screen.queryByLabelText("Server URL")).toBeNull();
     },
   );
+
+  // mouse9527/multica fork (M-535): editing opens on the saved entry,
+  // credentials in clear, and fields left alone are saved back unchanged.
+  it("opens the editor on the saved HTTP entry, credentials included", async () => {
+    const user = userEvent.setup();
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration linear" }));
+
+    expect(mockGetConfig).toHaveBeenCalledWith("workspace-1", "srv-1");
+    expect(
+      await screen.findByRole("heading", { name: "Edit configuration for linear" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Server name")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Streamable HTTP/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByLabelText("Server URL")).toHaveValue("https://linear.example/mcp");
+    expect(screen.getByLabelText("HTTP headers: Header name 1")).toHaveValue("Authorization");
+    expect(screen.getByLabelText("HTTP headers: Value 1")).toHaveValue("Bearer sk-live-linear");
+  });
+
+  it("opens the editor on the saved STDIO entry, environment values included", async () => {
+    const user = userEvent.setup();
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration local-tool" }));
+
+    expect(await screen.findByLabelText("Command")).toHaveValue("local-tool");
+    expect(screen.getByLabelText("Startup arguments 1")).toHaveValue("--stdio");
+    expect(screen.getByLabelText("Environment variables: Variable name 1")).toHaveValue("API_KEY");
+    expect(screen.getByLabelText("Environment variables: Value 1")).toHaveValue("sk-live-local");
+  });
+
+  it.each([
+    ["linear", "srv-1", LINEAR_CONFIG],
+    ["local-tool", "srv-2", LOCAL_TOOL_CONFIG],
+  ])("saves an unchanged %s entry back exactly as it was", async (name, serverId, saved) => {
+    const user = userEvent.setup();
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: `Edit configuration ${name}` }));
+    await user.click(await screen.findByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({ serverId, config: saved }),
+    );
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("keeps every field it was not asked to change", async () => {
+    const user = userEvent.setup();
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration linear" }));
+    const urlInput = await screen.findByLabelText("Server URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://linear-v2.example/mcp");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({
+        serverId: "srv-1",
+        config: { ...LINEAR_CONFIG, url: "https://linear-v2.example/mcp" },
+      }),
+    );
+  });
+
+  it("opens an entry the form cannot express in JSON, verbatim", async () => {
+    const user = userEvent.setup();
+    const sse = { type: "sse", url: "https://sse.example/mcp", headers: { "X-Key": "k-sse" } };
+    data.servers = [server({ id: "srv-sse", name: "streamy", transport: "sse" })];
+    mockGetConfig.mockResolvedValue({ id: "srv-sse", name: "streamy", transport: "sse", config: sse });
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration streamy" }));
+
+    const jsonInput = await screen.findByLabelText("MCP server JSON configuration");
+    expect(JSON.parse((jsonInput as HTMLTextAreaElement).value)).toEqual(sse);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({ serverId: "srv-sse", config: sse }),
+    );
+  });
+
+  it("does not open the editor when the saved entry cannot be read", async () => {
+    const user = userEvent.setup();
+    mockGetConfig.mockRejectedValue(new Error("insufficient permissions"));
+    render(<McpTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration linear" }));
+
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith("insufficient permissions"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit configuration linear" })).not.toBeDisabled();
+  });
 
   it("removes a server after confirmation", async () => {
     const user = userEvent.setup();
@@ -523,8 +659,9 @@ describe("McpTab", () => {
     expect(screen.queryByRole("button", { name: /Add server/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Rename server/ })).toBeNull();
     expect(
-      screen.queryByRole("button", { name: /^Replace configuration / }),
+      screen.queryByRole("button", { name: /^Edit configuration / }),
     ).toBeNull();
+    expect(mockGetConfig).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Remove server/ })).toBeNull();
     expect(
       screen.getByText(/Only workspace owners and admins/),

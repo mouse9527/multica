@@ -635,11 +635,11 @@
   "mcp": {
     "description": "Tras añadir un servidor, asígnalo desde la pestaña MCP de un agente.",
     "servers_title": "Servidores compartidos",
-    "write_only_note": "Por seguridad, las URL, comandos, cabeceras y valores de entorno guardados no se vuelven a mostrar. Para cambiarlos, introduce una configuración nueva completa. Al renombrar se conservan la configuración actual y las asignaciones a agentes.",
+    "config_access_note": "Solo los propietarios y administradores del espacio de trabajo pueden ver las configuraciones guardadas, incluidos tokens y claves.",
     "add_server": "Añadir servidor",
     "rename_server": "Renombrar servidor",
     "rename_action": "Renombrar",
-    "replace_config": "Reemplazar configuración",
+    "edit_config": "Editar configuración",
     "rename_save": "Guardar nombre",
     "rename_cancel": "Cancelar cambio de nombre",
     "rename_required": "Introduce un nombre de servidor.",
@@ -658,6 +658,7 @@
     "renamed_toast": "Servidor MCP compartido renombrado",
     "removed_toast": "Servidor MCP compartido eliminado",
     "save_failed_toast": "No se ha podido guardar el servidor MCP compartido",
+    "load_config_failed_toast": "No se ha podido cargar la configuración guardada",
     "rename_failed_toast": "No se ha podido renombrar el servidor MCP compartido",
     "remove_failed_toast": "No se ha podido eliminar el servidor MCP compartido"
   },

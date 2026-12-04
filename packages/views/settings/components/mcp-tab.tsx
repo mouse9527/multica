@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { ArrowRight, Blocks, Loader2, Plug, Plus, Server } from "@multica/ui/icons";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -48,6 +48,8 @@ import {
 } from "../../mcp-oauth/mcp-oauth-rows";
 // mouse9527/multica fork: client secrets of pre-registered OAuth clients (M-295).
 import { useWorkspaceMcpOAuthClientSecret } from "../../mcp-oauth/mcp-oauth-client-secret";
+// mouse9527/multica fork: the edit dialog opens on the saved entry (M-535).
+import { workspaceMcpServerConfigOptions } from "@multica/core/workspace/mcp-server-config";
 
 /**
  * The workspace MCP server library (GH #6062).
@@ -58,11 +60,11 @@ import { useWorkspaceMcpOAuthClientSecret } from "../../mcp-oauth/mcp-oauth-clie
  *    like a workspace skill: an agent owner assigns it on the agent's own MCP
  *    tab, where it also gets a per-agent on/off toggle. Nothing here reaches an
  *    agent implicitly.
- *  - The stored configuration is WRITE-ONLY. The API returns names and
- *    transports, never urls / commands / headers / env, so there is no
- *    "current value" to prefill and replacing a server means supplying its
- *    complete configuration again. Renaming stays separate and never touches
- *    the write-only entry.
+ *  - The list carries names and transports only. Editing a server reads its
+ *    saved entry, credentials included, from an owner/admin-only endpoint
+ *    and opens the dialog on it, so fields left alone are saved back as they
+ *    were (mouse9527/multica fork, M-535). Renaming stays separate and never
+ *    touches the entry.
  */
 export function McpTab() {
   const { t } = useT("settings");
@@ -76,6 +78,7 @@ export function McpTab() {
   const createServer = useCreateWorkspaceMcpServer(wsId);
   const updateServer = useUpdateWorkspaceMcpServer(wsId);
   const deleteServer = useDeleteWorkspaceMcpServer(wsId);
+  const queryClient = useQueryClient();
   const oauthAvailable = useMcpOAuthAvailable();
   const oauthClientSecret = useWorkspaceMcpOAuthClientSecret(wsId, oauthAvailable);
 
@@ -89,6 +92,12 @@ export function McpTab() {
   const [editingServer, setEditingServer] = useState<WorkspaceMcpServer | null>(
     null,
   );
+  // The saved entry of the server being edited; null replaces it from a blank
+  // form (a backend without the read endpoint).
+  const [editingConfig, setEditingConfig] = useState<Record<string, unknown> | null>(
+    null,
+  );
+  const [loadingConfigId, setLoadingConfigId] = useState<string | null>(null);
   const [renamingServer, setRenamingServer] =
     useState<WorkspaceMcpServer | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -98,16 +107,16 @@ export function McpTab() {
     null,
   );
 
-  // The dialog is shared with the agent MCP tab, which hands it the saved
-  // entry to prefill. Here there is nothing to prefill — an edit always
-  // starts from an empty form and REPLACES the entry. The transport still
-  // comes from the safe summary so the form opens on the right one.
+  // The dialog is shared with the agent MCP tab, which also hands it the
+  // saved entry to prefill. Without one (an older backend) the edit starts
+  // from an empty form and REPLACES the entry; the transport then comes from
+  // the safe summary so the form opens on the right one.
   const dialogServer: ManagedMcpServer | null = useMemo(
     () =>
       editingServer
         ? {
             name: editingServer.name,
-            config: {},
+            config: editingConfig ?? {},
             container: "mcpServers",
             transport: editingServer.transport,
             // The library has no per-agent toggle; this field only feeds the
@@ -115,8 +124,30 @@ export function McpTab() {
             enabled: true,
           }
         : null,
-    [editingServer],
+    [editingConfig, editingServer],
   );
+
+  const startEdit = async (server: WorkspaceMcpServer) => {
+    if (loadingConfigId) return;
+    cancelRename();
+    setLoadingConfigId(server.id);
+    try {
+      const saved = await queryClient.fetchQuery(
+        workspaceMcpServerConfigOptions(wsId, server.id),
+      );
+      setEditingServer(server);
+      setEditingConfig(saved ? saved.config : null);
+      setEditorOpen(true);
+    } catch (error) {
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : t(($) => $.mcp.load_config_failed_toast),
+      );
+    } finally {
+      setLoadingConfigId(null);
+    }
+  };
 
   const handleSaveServer = async (
     name: string,
@@ -223,15 +254,16 @@ export function McpTab() {
       <ToolSourcesOverview />
       <SettingsSection
         title={t(($) => $.mcp.servers_title)}
-        description={t(($) => $.mcp.write_only_note)}
+        description={t(($) => $.mcp.config_access_note)}
         action={
           canManage ? (
             <Button
               size="sm"
-              disabled={renamePending}
+              disabled={renamePending || loadingConfigId !== null}
               onClick={() => {
                 cancelRename();
                 setEditingServer(null);
+                setEditingConfig(null);
                 setEditorOpen(true);
               }}
             >
@@ -280,7 +312,7 @@ export function McpTab() {
                     ) : undefined
                   }
                   canManage={canManage}
-                  actionsDisabled={renamePending}
+                  actionsDisabled={renamePending || loadingConfigId !== null}
                   rename={
                     renamingServer?.id === server.id
                       ? {
@@ -301,17 +333,13 @@ export function McpTab() {
                     renameAria: t(($) => $.mcp.rename_server),
                     renameSave: t(($) => $.mcp.rename_save),
                     renameCancel: t(($) => $.mcp.rename_cancel),
-                    configure: t(($) => $.mcp.replace_config),
-                    configureAria: t(($) => $.mcp.replace_config),
+                    configure: t(($) => $.mcp.edit_config),
+                    configureAria: t(($) => $.mcp.edit_config),
                     remove: t(($) => $.mcp.remove_action),
                     removeAria: t(($) => $.mcp.remove_server),
                   }}
                   onRenameStart={() => startRename(server)}
-                  onConfigure={() => {
-                    cancelRename();
-                    setEditingServer(server);
-                    setEditorOpen(true);
-                  }}
+                  onConfigure={() => void startEdit(server)}
                   onRemove={() => {
                     cancelRename();
                     setDeletingServer(server);
@@ -327,7 +355,8 @@ export function McpTab() {
         open={editorOpen}
         server={dialogServer}
         existingNames={existingNames}
-        replacementMode={editingServer !== null}
+        replacementMode={editingServer !== null && editingConfig === null}
+        hideNameWhenEditing
         oauthAvailable={oauthAvailable}
         oauthClientSecretSet={oauthClientSecret.isSet(editingServer?.name)}
         onSaveOAuthClientSecret={oauthAvailable && canManage ? oauthClientSecret.save : undefined}

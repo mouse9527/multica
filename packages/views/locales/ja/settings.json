@@ -629,11 +629,11 @@
   "mcp": {
     "description": "追加後、エージェントの MCP タブで割り当てます。",
     "servers_title": "共有サーバー",
-    "write_only_note": "機密情報を保護するため、保存した URL、コマンド、ヘッダー、環境変数は再表示されません。変更する場合は、新しい設定をすべて入力してください。名前だけを変更しても、現在の設定とエージェントへの割り当ては維持されます。",
+    "config_access_note": "保存した設定（トークンやキーを含む）を表示できるのは、ワークスペースのオーナーと管理者のみです。",
     "add_server": "サーバーを追加",
     "rename_server": "サーバー名を変更",
     "rename_action": "名前を変更",
-    "replace_config": "設定を置き換え",
+    "edit_config": "設定を編集",
     "rename_save": "名前を保存",
     "rename_cancel": "名前の変更をキャンセル",
     "rename_required": "サーバー名を入力してください。",
@@ -652,6 +652,7 @@
     "renamed_toast": "共有 MCP サーバーの名前を変更しました",
     "removed_toast": "共有 MCP サーバーを削除しました",
     "save_failed_toast": "共有 MCP サーバーを保存できませんでした",
+    "load_config_failed_toast": "保存した設定を読み込めませんでした",
     "rename_failed_toast": "共有 MCP サーバーの名前を変更できませんでした",
     "remove_failed_toast": "共有 MCP サーバーを削除できませんでした"
   },

@@ -80,7 +80,8 @@ describe("MCP locale contracts", () => {
       expect(agentT(($) => $.tab_body.mcp_config.dialog_replace_action)).toBe(
         replace,
       );
-      expect(settingsT(($) => $.mcp.replace_config)).toBe(replace);
+      // mouse9527/multica fork: the library edits the saved entry (M-535).
+      expect(settingsT(($) => $.mcp.edit_config)).toBe(edit);
       expect(new Set([rename, edit, replace]).size).toBe(3);
     },
   );

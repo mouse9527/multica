@@ -635,11 +635,11 @@
   "mcp": {
     "description": "Depois de adicionar um servidor, atribua-o na aba MCP de um agente.",
     "servers_title": "Servidores compartilhados",
-    "write_only_note": "Por segurança, URLs, comandos, cabeçalhos e valores de ambiente salvos não são exibidos novamente. Para alterá-los, insira uma nova configuração completa. Renomear mantém a configuração atual e as atribuições de agentes.",
+    "config_access_note": "Somente proprietários e administradores do espaço de trabalho podem ver as configurações salvas, incluindo tokens e chaves.",
     "add_server": "Adicionar servidor",
     "rename_server": "Renomear servidor",
     "rename_action": "Renomear",
-    "replace_config": "Substituir configuração",
+    "edit_config": "Editar configuração",
     "rename_save": "Salvar nome",
     "rename_cancel": "Cancelar renomeação",
     "rename_required": "Informe um nome para o servidor.",
@@ -658,6 +658,7 @@
     "renamed_toast": "Servidor MCP compartilhado renomeado",
     "removed_toast": "Servidor MCP compartilhado removido",
     "save_failed_toast": "Não foi possível salvar o servidor MCP compartilhado",
+    "load_config_failed_toast": "Não foi possível carregar a configuração salva",
     "rename_failed_toast": "Não foi possível renomear o servidor MCP compartilhado",
     "remove_failed_toast": "Não foi possível remover o servidor MCP compartilhado"
   },

@@ -635,11 +635,11 @@
   "mcp": {
     "description": "After adding a server, assign it from an agent's MCP tab.",
     "servers_title": "Shared servers",
-    "write_only_note": "For security, saved URLs, commands, headers, and environment values aren't shown again. To change them, enter a complete new configuration. Renaming keeps the current configuration and agent assignments.",
+    "config_access_note": "Saved configurations, including tokens and keys, are visible only to workspace owners and admins.",
     "add_server": "Add server",
     "rename_server": "Rename server",
     "rename_action": "Rename",
-    "replace_config": "Replace configuration",
+    "edit_config": "Edit configuration",
     "rename_save": "Save name",
     "rename_cancel": "Cancel rename",
     "rename_required": "Enter a server name.",
@@ -658,6 +658,7 @@
     "renamed_toast": "Shared MCP server renamed",
     "removed_toast": "Shared MCP server removed",
     "save_failed_toast": "Could not save the shared MCP server",
+    "load_config_failed_toast": "Could not load the saved configuration",
     "rename_failed_toast": "Could not rename the shared MCP server",
     "remove_failed_toast": "Could not remove the shared MCP server"
   },
