@@ -20,12 +20,14 @@ package main
 // spawns the detached background daemon, which writes daemon.log and
 // daemon.err.log — with three differences that matter for a login entry:
 //
-//   - a daemon of this profile that is already running (or starting) is a
-//     success, not an error, so a second launcher (the user's own scheduled
-//     task, a repeated Run) exits 0 and leaves the running daemon alone;
-//   - a failed start is retried with backoff for autostartLoginRetryWindow,
-//     because at login the network or a proxy is often not up yet and the
-//     daemon exits when its first workspace sync cannot reach the server;
+//   - a daemon of this profile that is already running is a success, not an
+//     error, so a second launcher (the user's own scheduled task, a repeated
+//     Run) exits 0 and leaves the running daemon alone; one that is still
+//     starting is waited on until it is running or gone;
+//   - a start that leaves no running daemon is retried with backoff for
+//     autostartLoginRetryWindow, because at login the network or a proxy is
+//     often not up yet and the daemon exits when startup cannot reach the
+//     server;
 //   - each outcome is appended to daemon.log, since the launcher's own
 //     console has no window anyone could read.
 //
@@ -43,6 +45,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"unicode/utf16"
 
 	"github.com/spf13/cobra"
 )
@@ -55,6 +58,9 @@ const (
 	autostartLoginRetryInitialDelay = 10 * time.Second
 	autostartLoginRetryMaxDelay     = time.Minute
 	autostartLoginRetryWindow       = 30 * time.Minute
+	// autostartLoginPollInterval paces the wait on a daemon that reports
+	// "starting".
+	autostartLoginPollInterval = 2 * time.Second
 )
 
 var daemonAutostartRunCmd = &cobra.Command{
@@ -72,11 +78,17 @@ func init() {
 // Seams for tests: the launcher's view of the running daemon, the start
 // itself, the credential check, and time.
 var (
-	autostartLoginRunningPID = autostartRunningDaemonPID
-	autostartLoginStart      = runDaemonBackground
-	autostartLoginAuth       = requireDaemonAuth
-	autostartLoginNow        = time.Now
-	autostartLoginSleep      = time.Sleep
+	autostartLoginDaemon = autostartDaemonHealth
+	autostartLoginStart  = runDaemonBackground
+	autostartLoginAuth   = requireDaemonAuth
+	autostartLoginNow    = time.Now
+	autostartLoginSleep  = time.Sleep
+)
+
+// Health states the launcher acts on; any other answer reads as "no daemon".
+const (
+	loginDaemonRunning  = "running"
+	loginDaemonStarting = "starting"
 )
 
 func runDaemonAutostartRun(cmd *cobra.Command, _ []string) error {
@@ -92,56 +104,79 @@ func runDaemonAutostartRun(cmd *cobra.Command, _ []string) error {
 	return err
 }
 
-// startDaemonFromLogin starts the profile's background daemon unless one is
-// already up, retrying failed starts until autostartLoginRetryWindow ends.
+// startDaemonFromLogin brings the profile's daemon to "running". A daemon
+// that is starting — ours, or one another launcher spawned — is waited on
+// until it is ready or gone, because a daemon can still exit after
+// `daemon start` stops waiting for it (its readiness wait ends at 45s while
+// startup continues). Whenever no daemon is left, the start is retried with
+// backoff until autostartLoginRetryWindow ends.
 func startDaemonFromLogin(cmd *cobra.Command, profile string, logger *slog.Logger) error {
 	deadline := autostartLoginNow().Add(autostartLoginRetryWindow)
 	delay := autostartLoginRetryInitialDelay
 	for attempt := 1; ; attempt++ {
-		if pid, ok := autostartLoginRunningPID(profile); ok {
+		pid, status := awaitLoginDaemon(profile, deadline)
+		switch status {
+		case loginDaemonRunning:
 			logger.Info("autostart: daemon already running; nothing to start", "pid", pid)
 			return nil
+		case loginDaemonStarting:
+			return fmt.Errorf("daemon (pid %d) is still starting after %s", pid, autostartLoginRetryWindow)
 		}
 		if err := autostartLoginAuth(profile); err != nil {
 			return err
 		}
 		logger.Info("autostart: starting daemon", "attempt", attempt)
 		err := autostartLoginStart(cmd)
-		if err == nil {
-			// runDaemonBackground also returns nil for a daemon that is
-			// still starting when its readiness wait ends; that daemon keeps
-			// running and reports its own outcome in daemon.log.
-			pid, _ := autostartLoginRunningPID(profile)
-			logger.Info("autostart: daemon started", "pid", pid)
+
+		pid, status = awaitLoginDaemon(profile, deadline)
+		switch status {
+		case loginDaemonRunning:
+			// Ours, or another launcher's that won the race for the
+			// profile lock; either way the profile has its daemon.
+			logger.Info("autostart: daemon running", "pid", pid)
 			return nil
+		case loginDaemonStarting:
+			return fmt.Errorf("daemon (pid %d) is still starting after %s", pid, autostartLoginRetryWindow)
 		}
-		// Another launcher may have won the race for the profile lock.
-		if pid, ok := autostartLoginRunningPID(profile); ok {
-			logger.Info("autostart: daemon already running; nothing to start", "pid", pid)
-			return nil
+		if err == nil {
+			err = errors.New("the daemon exited before it was ready")
 		}
 		if autostartLoginNow().Add(delay).After(deadline) {
 			return fmt.Errorf("daemon did not start within %s: %w", autostartLoginRetryWindow, err)
 		}
-		logger.Warn("autostart: daemon start failed; retrying", "attempt", attempt, "retry_in", delay, "error", err)
+		logger.Warn("autostart: daemon not running; retrying", "attempt", attempt, "retry_in", delay, "error", err)
 		autostartLoginSleep(delay)
 		delay = min(delay*2, autostartLoginRetryMaxDelay)
 	}
 }
 
-// autostartRunningDaemonPID reports the PID of this profile's daemon when one
-// answers its health endpoint as running or starting. A daemon of another
-// profile on the same port does not count (see daemonIdentityMismatch).
-func autostartRunningDaemonPID(profile string) (int, bool) {
+// awaitLoginDaemon polls while the profile's daemon reports "starting" and
+// returns the first other answer, or "starting" once deadline has passed.
+func awaitLoginDaemon(profile string, deadline time.Time) (int, string) {
+	for {
+		pid, status := autostartLoginDaemon(profile)
+		if status != loginDaemonStarting || !autostartLoginNow().Before(deadline) {
+			return pid, status
+		}
+		autostartLoginSleep(autostartLoginPollInterval)
+	}
+}
+
+// autostartDaemonHealth reports this profile's daemon PID and health status
+// ("running" or "starting"), or an empty status when none answers. A daemon
+// of another profile on the same port does not count (see
+// daemonIdentityMismatch).
+func autostartDaemonHealth(profile string) (int, string) {
 	port := resolveHealthPort(profile)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	health := checkDaemonHealthOnPort(ctx, port)
 	if !daemonAlive(health) || daemonIdentityMismatch(health, profile, port) != nil {
-		return 0, false
+		return 0, ""
 	}
 	pid, _ := health["pid"].(float64)
-	return int(pid), true
+	status, _ := health["status"].(string)
+	return int(pid), status
 }
 
 // autostartLoginLogger writes launcher records to the profile's daemon.log.
@@ -191,4 +226,37 @@ func windowsAutostartRunArgs(profile string) []string {
 func windowsHiddenAutostartCommand(conhost, exe, profile string) string {
 	args := append([]string{"--headless", exe}, windowsAutostartRunArgs(profile)...)
 	return windowsAutostartCommand(autostartSpec{Exe: conhost, Args: args})
+}
+
+// windowsRunCommandMaxLen is the longest Run value Windows documents as
+// runnable: commands are limited to MAX_PATH (260) characters, which counts
+// the terminating null.
+const windowsRunCommandMaxLen = 259
+
+// windowsHiddenAutostartCommandWithin renders the Run value and keeps it
+// within windowsRunCommandMaxLen. The launcher adds about 40 characters to
+// the old foreground command, so an install path that fit before may not fit
+// now; the executable's 8.3 short form (shortPath, empty when the volume has
+// none) is tried before giving up. Over the limit even then, nothing is
+// returned: an entry Windows may skip at login must not be reported as
+// enabled, and a refresh then leaves the existing value as it is.
+func windowsHiddenAutostartCommandWithin(conhost, exe, profile string, shortPath func(string) string) (string, error) {
+	command := windowsHiddenAutostartCommand(conhost, exe, profile)
+	if windowsCommandLen(command) <= windowsRunCommandMaxLen {
+		return command, nil
+	}
+	if short := shortPath(exe); short != "" && short != exe {
+		if c := windowsHiddenAutostartCommand(conhost, short, profile); windowsCommandLen(c) <= windowsRunCommandMaxLen {
+			return c, nil
+		}
+	}
+	return "", fmt.Errorf("the login command for %s is %d characters, but Windows runs login (Run key) commands of at most %d; "+
+		"install multica under a shorter path and run 'multica daemon autostart enable' again",
+		exe, windowsCommandLen(command), windowsRunCommandMaxLen)
+}
+
+// windowsCommandLen counts a command line the way Windows does, in UTF-16
+// code units.
+func windowsCommandLen(s string) int {
+	return len(utf16.Encode([]rune(s)))
 }
