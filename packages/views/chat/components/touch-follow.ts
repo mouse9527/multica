@@ -19,6 +19,9 @@
 // holds them in place when a row above is measured. Once the gesture
 // settles, whatever the distance changed beyond the reader's movement is the
 // system's, and only that is pinned back.
+//
+// When in doubt, movement is the reader's: over-crediting can at worst
+// release the follow early, while under-crediting pulls the reader back.
 
 import {
   FOLLOW_EDGE_THRESHOLD,
@@ -55,9 +58,11 @@ export interface TouchFollow {
   reset(): void;
 }
 
-interface Anchor {
-  el: Element;
-  top: number;
+interface Sample {
+  // Every rendered row's top, rows on screen first, then the rest in order.
+  rows: Map<Element, number>;
+  scrollTop: number;
+  distance: number;
 }
 
 export function createTouchFollow(
@@ -71,29 +76,45 @@ export function createTouchFollow(
   let lastActivityAt = -TOUCH_SETTLE_MS;
   let startDistance = 0;
   let readerMoved = 0;
-  let anchor: Anchor | null = null;
+  let last: Sample | null = null;
 
   const distance = () =>
     Math.max(0, scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight);
 
-  // The topmost row still on screen.
-  const pickAnchor = (): Anchor | null => {
+  const takeSample = (): Sample => {
     const viewportTop = scrollEl.getBoundingClientRect().top;
+    const onScreen: [Element, number][] = [];
+    const offScreen: [Element, number][] = [];
     for (const row of Array.from(scrollEl.querySelectorAll(ROW_SELECTOR))) {
       const rect = row.getBoundingClientRect();
-      if (rect.bottom > viewportTop) return { el: row, top: rect.top };
+      (rect.bottom > viewportTop ? onScreen : offScreen).push([row, rect.top]);
     }
-    return null;
+    return {
+      rows: new Map([...onScreen, ...offScreen]),
+      scrollTop: scrollEl.scrollTop,
+      distance: distance(),
+    };
   };
 
-  // How far the rows on screen moved since the last sample; positive = down,
-  // which is the list scrolling away from the live end. Re-anchors every
-  // sample so a row Virtuoso unmounts mid-flick never breaks the chain.
+  // How far the rows moved since the last sample; positive = down, which is
+  // the list scrolling away from the live end.
+  //
+  // Measured on a row rendered in both samples, preferring the topmost one on
+  // screen: Virtuoso holds those in place when a row above is measured, while
+  // a row in the overscan above the viewport can move with its own size. A
+  // fast flick can carry every row out of the rendered window between two
+  // samples; then the movement is estimated from the scroll geometry, taking
+  // whichever reading credits the reader more.
   const sample = (): number => {
-    const prev = anchor;
-    const moved = prev && prev.el.isConnected ? prev.el.getBoundingClientRect().top - prev.top : 0;
-    anchor = pickAnchor();
-    return moved;
+    const prev = last;
+    const next = takeSample();
+    last = next;
+    if (!prev) return 0;
+    for (const [row, top] of next.rows) {
+      const before = prev.rows.get(row);
+      if (before !== undefined) return top - before;
+    }
+    return Math.max(prev.scrollTop - next.scrollTop, next.distance - prev.distance);
   };
 
   const inFlight = () => pending && (held || now() - lastActivityAt < TOUCH_SETTLE_MS);
@@ -120,7 +141,7 @@ export function createTouchFollow(
         pending = true;
         startDistance = distance();
         readerMoved = 0;
-        anchor = pickAnchor();
+        last = takeSample();
       }
       held = true;
       fingerMoved = false;
@@ -144,7 +165,7 @@ export function createTouchFollow(
       if (!pending || inFlight()) return null;
       observe();
       pending = false;
-      anchor = null;
+      last = null;
       const settled = distance();
       const pinBack =
         follow.isFollowing() && settled - startDistance - readerMoved > SHIFT_SLACK_PX;
@@ -155,7 +176,7 @@ export function createTouchFollow(
       pending = false;
       held = false;
       fingerMoved = false;
-      anchor = null;
+      last = null;
     },
   };
 }
