@@ -234,6 +234,65 @@ describe("createLiveEndFollow", () => {
     expect(follow.isFollowing()).toBe(true);
   });
 
+  // Growth the touch window held off must still be pinned once the touch
+  // settles: a reply's final chunk has no later resize to re-evaluate it.
+  it("decides a pin that touch deferred once the touch settles", () => {
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.touchStart();
+    follow.input(30); // a drag on a nested scroller: the list never moves
+    follow.endInputFrame();
+    follow.touchEnd();
+    tick(100);
+    expect(follow.onResize(150)).toBe(false); // the final chunk lands
+    expect(follow.deferredPinIn()).toBe(200);
+    expect(follow.settleDeferredPin(150)).toBe(false); // still in flight
+    tick(200);
+    expect(follow.settleDeferredPin(150)).toBe(true);
+    expect(follow.deferredPinIn()).toBeNull();
+  });
+
+  it("waits for the finger to lift before deciding a deferred pin", () => {
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.touchStart();
+    expect(follow.onResize(150)).toBe(false);
+    expect(follow.deferredPinIn()).toBeNull();
+    follow.touchEnd();
+    expect(follow.deferredPinIn()).toBe(0);
+    expect(follow.settleDeferredPin(150)).toBe(true);
+  });
+
+  it("does not defer a resize that leaves the distance where the reader put it", () => {
+    // A row above measured mid-flick: pinning on it later would pull the
+    // reader back from where their own swipe left them.
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.touchStart();
+    follow.input(20);
+    expect(follow.onScroll(20)).toBe(false);
+    follow.touchEnd();
+    tick(16);
+    expect(follow.onResize(20)).toBe(false);
+    expect(follow.deferredPinIn()).toBeNull();
+  });
+
+  it("drops a deferred pin once the reader's flick releases the follow", () => {
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.touchStart();
+    follow.input(20);
+    expect(follow.onScroll(20)).toBe(false);
+    follow.touchEnd();
+    tick(16);
+    expect(follow.onResize(170)).toBe(false); // deferred
+    tick(16);
+    expect(follow.onScroll(300)).toBe(false); // momentum: 150px taken, released
+    tick(400);
+    expect(follow.settleDeferredPin(300)).toBe(false);
+    expect(follow.isFollowing()).toBe(false);
+  });
+
   it("releases for wheel notches spaced past the intent window", () => {
     // A discrete mouse wheel at reading pace: one notch per event, far more
     // than the window apart. Attributed displacement accumulates across

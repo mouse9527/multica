@@ -89,8 +89,20 @@ export interface LiveEndFollow {
   /**
    * The live end moved without a scroll (content grew, viewport resized).
    * Never attributes displacement to the reader; returns whether to pin back.
+   * Growth that lands while a touch holds the pin off is remembered: see
+   * `deferredPinIn` / `settleDeferredPin`.
    */
   onResize(distance: number): boolean;
+  /**
+   * Milliseconds until a pin that touch deferred can be decided, or null when
+   * nothing is deferred or a finger is still down (decide after `touchEnd`).
+   */
+  deferredPinIn(): number | null;
+  /**
+   * Decides a deferred pin once touch has settled; returns whether to pin
+   * back. Keeps it deferred while touch is still in flight.
+   */
+  settleDeferredPin(distance: number): boolean;
 }
 
 export function createLiveEndFollow(now: () => number = () => Date.now()): LiveEndFollow {
@@ -122,6 +134,11 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
   // the window has nothing to draw on.
   let motionSource: "touch" | "input" | null = null;
   let motionCarry = 0;
+  // The live end moved away while touch held the pin off. Nothing else would
+  // re-evaluate that pin once the touch settles, so the newest output would
+  // stay below the fold until the next resize (a reply's final chunk has no
+  // next resize).
+  let deferredPin = false;
 
   const inputFresh = () => now() - lastInputAt < MOTION_SETTLE_WINDOW_MS;
   const motionFresh = () => now() - lastMotionAt < MOTION_SETTLE_WINDOW_MS;
@@ -143,14 +160,15 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
   // reader's flick dead.
   const touchMotion = () => motionSource === "touch" && motionFresh();
 
+  const touchInFlight = () => touchHeld || touchClaim() || touchMotion();
+  const touchSettlesAt = () =>
+    Math.max(
+      touchMoved ? lastTouchAt : -MOTION_SETTLE_WINDOW_MS,
+      motionSource === "touch" ? lastMotionAt : -MOTION_SETTLE_WINDOW_MS,
+    ) + MOTION_SETTLE_WINDOW_MS;
+
   const pinVerdict = (distance: number): boolean =>
-    following &&
-    !mouseHeld &&
-    !scrollbarDrag &&
-    !touchHeld &&
-    !touchClaim() &&
-    !touchMotion() &&
-    distance > 0;
+    following && !mouseHeld && !scrollbarDrag && !touchInFlight() && distance > 0;
 
   return {
     setActive(a: boolean) {
@@ -167,6 +185,7 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
       touchHeld = false;
       touchMoved = false;
       lastTouchAt = -MOTION_SETTLE_WINDOW_MS;
+      deferredPin = false;
       motionDirection = 0;
       motionSource = null;
       motionCarry = 0;
@@ -342,10 +361,34 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
         // The caller pins to the live end; record the destination so the
         // pin's own scroll (or its absence under test) reads as no movement.
         lastDistance = 0;
+        deferredPin = false;
         return true;
+      }
+      // Only the live end moving away is deferred. A row above being measured
+      // leaves the distance as it was, and pinning on it later would pull a
+      // reader back from where their own swipe left them.
+      if (
+        distance > lastDistance &&
+        following &&
+        !mouseHeld &&
+        !scrollbarDrag &&
+        touchInFlight()
+      ) {
+        deferredPin = true;
       }
       lastDistance = distance;
       return false;
+    },
+    deferredPinIn() {
+      if (!active || !deferredPin || touchHeld) return null;
+      return Math.max(0, touchSettlesAt() - now());
+    },
+    settleDeferredPin(distance: number): boolean {
+      if (!active || !deferredPin || touchInFlight()) return false;
+      deferredPin = false;
+      if (!pinVerdict(distance)) return false;
+      lastDistance = 0;
+      return true;
     },
   };
 }

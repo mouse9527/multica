@@ -230,12 +230,57 @@ export function useStickToBottom(
     };
   }, [active, scrollEl, hasReachedLiveEnd, settleMs]);
 
+  // The list geometry the latch last judged. A scroll event can be the first
+  // to see the content grow (it may land before Virtuoso's height callback or
+  // the ResizeObserver), and the distance it reports would then fold that
+  // growth into the reader's own movement.
+  const seenRef = useRef({ scrollTop: 0, extent: 0 });
+  const syncSeen = useCallback(() => {
+    if (!scrollEl) return;
+    seenRef.current = {
+      scrollTop: scrollEl.scrollTop,
+      extent: scrollEl.scrollHeight - scrollEl.clientHeight,
+    };
+  }, [scrollEl]);
+
+  // A pin touch deferred is decided once the touch settles (see
+  // `LiveEndFollow.deferredPinIn`).
+  const deferredTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearDeferredPin = useCallback(() => {
+    if (deferredTimerRef.current === null) return;
+    clearTimeout(deferredTimerRef.current);
+    deferredTimerRef.current = null;
+  }, []);
+  const scheduleDeferredPin = useCallback(() => {
+    clearDeferredPin();
+    if (!scrollEl) return;
+    const check = () => {
+      deferredTimerRef.current = null;
+      if (!activeRef.current) return;
+      if (follow.settleDeferredPin(distanceFromBottom(scrollEl))) {
+        pin();
+        syncSeen();
+        return;
+      }
+      const next = follow.deferredPinIn();
+      if (next !== null) deferredTimerRef.current = setTimeout(check, next);
+    };
+    const wait = follow.deferredPinIn();
+    if (wait !== null) deferredTimerRef.current = setTimeout(check, wait);
+  }, [scrollEl, follow, pin, syncSeen, clearDeferredPin]);
+
   // Content grew or the viewport resized — displacement with no scroll event,
   // so it can never promote staged reader input.
   const onResize = useCallback(() => {
     if (!activeRef.current || !scrollEl) return;
-    if (follow.onResize(distanceFromBottom(scrollEl))) pin();
-  }, [scrollEl, follow, pin]);
+    syncSeen();
+    if (follow.onResize(distanceFromBottom(scrollEl))) {
+      pin();
+      syncSeen();
+    } else {
+      scheduleDeferredPin();
+    }
+  }, [scrollEl, follow, pin, syncSeen, scheduleDeferredPin]);
 
   useEffect(() => {
     if (!active || !scrollEl) return;
@@ -281,6 +326,7 @@ export function useStickToBottom(
       touchId = null;
       lastTouchY = null;
       follow.touchEnd();
+      scheduleDeferredPin();
     };
     // No target guard: this container is not focusable, so scroll keys always
     // arrive from a focused row control, and the browser answers them by
@@ -306,6 +352,7 @@ export function useStickToBottom(
       follow.pointerUp();
     };
     let atEdge = isAtLiveEnd(scrollEl);
+    syncSeen();
     const onScroll = () => {
       if (!activeRef.current) return;
       const nowAtEdge = isAtLiveEnd(scrollEl);
@@ -313,8 +360,29 @@ export function useStickToBottom(
         atEdge = nowAtEdge;
         follow.onAtEdgeChange(nowAtEdge);
       }
+      // Content that grew at the end while the list did not move toward it is
+      // the live end moving away: report it as a resize first, measured from
+      // where the list was, so the scroll is judged on the list's own movement
+      // alone. When the list moved toward the end along with the growth, that
+      // is Virtuoso holding the rows on screen in place as a row above is
+      // measured, and the distance already nets it out.
+      const seen = seenRef.current;
+      const extent = scrollEl.scrollHeight - scrollEl.clientHeight;
+      const grewAtEnd = extent > seen.extent && scrollEl.scrollTop <= seen.scrollTop;
+      syncSeen();
+      if (grewAtEnd) {
+        if (follow.onResize(Math.max(0, extent - seen.scrollTop))) {
+          pin();
+          syncSeen();
+          return;
+        }
+        scheduleDeferredPin();
+      }
       // The list itself moved: this is what promotes staged input.
-      if (follow.onScroll(distanceFromBottom(scrollEl))) pin();
+      if (follow.onScroll(distanceFromBottom(scrollEl))) {
+        pin();
+        syncSeen();
+      }
     };
 
     // The composer growing (or banners appearing) shrinks the container's box
@@ -334,6 +402,7 @@ export function useStickToBottom(
 
     return () => {
       if (inputFrame !== null) cancelAnimationFrame(inputFrame);
+      clearDeferredPin();
       follow.endInputFrame();
       observer.disconnect();
       scrollEl.removeEventListener("scroll", onScroll);
@@ -350,7 +419,7 @@ export function useStickToBottom(
       follow.pointerUp();
       follow.touchEnd();
     };
-  }, [active, scrollEl, follow, pin, onResize]);
+  }, [active, scrollEl, follow, pin, onResize, syncSeen, scheduleDeferredPin, clearDeferredPin]);
 
   return useMemo(
     () => ({

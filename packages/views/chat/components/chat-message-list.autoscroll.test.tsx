@@ -106,6 +106,16 @@ function gestureSettles() {
   now += 301;
 }
 
+// For tests that run under `vi.useFakeTimers({ toFake: ["setTimeout",
+// "clearTimeout"] })`: the settle window passes and a pin touch deferred is
+// decided.
+function touchSettles() {
+  now += 301;
+  act(() => {
+    vi.advanceTimersByTime(301);
+  });
+}
+
 beforeEach(() => {
   observers = [];
   animationFrames = new Map();
@@ -148,6 +158,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -175,6 +186,14 @@ interface Scroller {
    * rendering frame — touch scrolling runs off the main thread (iOS).
    */
   touchMoveScrollsLate(clientY: number, scrollPx: number): void;
+  /** Moves that finger over a nested scroller: the list does not move. */
+  touchMoveWithoutScroll(clientY: number): void;
+  /**
+   * The newest row grows by `growPx` and touch momentum scrolls the list up
+   * by `scrollPx`; the scroll event sees both before Virtuoso reports the
+   * new height.
+   */
+  growWhileMomentumScrollsUp(growPx: number, scrollPx: number): void;
   touchEnd(): void;
   /**
    * A row above the viewport is mounted and measured `px` taller than its
@@ -325,6 +344,17 @@ function scroller(el: HTMLElement, initialContent = 2000): Scroller {
       });
       state.scrollTop -= scrollPx;
       scrollEvent();
+    },
+    touchMoveWithoutScroll(clientY) {
+      act(() => {
+        el.dispatchEvent(touchEvent("touchmove", clientY));
+      });
+    },
+    growWhileMomentumScrollsUp(growPx, scrollPx) {
+      state.contentHeight += growPx;
+      state.scrollTop -= scrollPx;
+      scrollEvent();
+      contentChanged();
     },
     touchEnd() {
       act(() => {
@@ -784,6 +814,39 @@ describe("ChatMessageList auto-scroll", () => {
     expect(scroll.pinCalls()).toHaveLength(0);
     expect(scroll.distanceFromBottom()).toBe(145);
     expect(scroll.scrollTop).toBe(parked + 120);
+  });
+
+  it("brings a final chunk that lands just after a nested-scroller drag into view once the touch settles", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { scroll, streamChunk } = renderStreamingChat();
+
+    scroll.touchStart(100);
+    scroll.touchMoveWithoutScroll(130);
+    scroll.touchEnd();
+    streamChunk(1);
+    scroll.grow(150);
+    expect(scroll.distanceFromBottom()).toBe(150); // held off while the touch settles
+
+    touchSettles();
+
+    expect(scroll.distanceFromBottom()).toBe(0);
+  });
+
+  it("does not count growth at the end as the reader's swipe when a scroll sees it first", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { scroll, streamChunk, followsAtBottom } = renderStreamingChat();
+
+    scroll.touchStart(100);
+    scroll.touchMove(120, 20);
+    scroll.touchEnd();
+    streamChunk(1);
+    scroll.growWhileMomentumScrollsUp(150, 5); // the reader took 25px, not 175px
+    streamChunk(2);
+    expect(followsAtBottom()).toBe("auto");
+
+    touchSettles();
+
+    expect(scroll.distanceFromBottom()).toBe(0);
   });
 
   it("stays at the bottom while rows above and the newest row settle their heights", () => {
