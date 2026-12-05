@@ -201,6 +201,18 @@ interface Scroller {
    * the content), then reports the new total height.
    */
   rowAboveMeasured(px: number): void;
+  /**
+   * The newest row grows by `growPx` and touch momentum scrolls the list up
+   * by `scrollPx`; Virtuoso's height callback sees both before the scroll
+   * event does.
+   */
+  growSeenBeforeMomentumScroll(growPx: number, scrollPx: number): void;
+  /**
+   * In one frame a row above is measured `abovePx` taller (Virtuoso holds the
+   * rows on screen in place), the newest row grows by `endPx`, and momentum
+   * scrolls the list up by `scrollPx`.
+   */
+  rowAboveAndEndGrowWhileMomentumScrollsUp(abovePx: number, endPx: number, scrollPx: number): void;
   /** Touch momentum scrolls the list after the finger lifts. */
   touchMomentumScrollsUp(px: number): void;
   /** Reader wheel input landing `fromBottom` px above the live end. */
@@ -223,10 +235,28 @@ interface Scroller {
 }
 
 function scroller(el: HTMLElement, initialContent = 2000): Scroller {
-  const state = { scrollTop: 0, contentHeight: initialContent, viewportHeight: VIEWPORT };
+  // mouse9527/multica fork (M-555): `rowTop` is where the rows start in the
+  // content. The rows' boxes follow from it and `scrollTop`, so they move on
+  // screen only when the list scrolls, or when a row above changes size
+  // without compensation.
+  const state = {
+    scrollTop: 0,
+    contentHeight: initialContent,
+    viewportHeight: VIEWPORT,
+    rowTop: 0,
+  };
   // Open at the bottom, matching Virtuoso's `initialTopMostItemIndex: LAST`.
   state.scrollTop = Math.max(0, state.contentHeight - state.viewportHeight);
   let directScrollTopWrites = 0;
+
+  const originalRect = Element.prototype.getBoundingClientRect;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: Element,
+  ) {
+    if (!this.matches('[data-mc="chat-message"]')) return originalRect.call(this);
+    const top = state.rowTop - state.scrollTop;
+    return { top, bottom: top + state.contentHeight - state.rowTop } as DOMRect;
+  });
 
   Object.defineProperties(el, {
     scrollHeight: { configurable: true, get: () => state.contentHeight },
@@ -362,8 +392,22 @@ function scroller(el: HTMLElement, initialContent = 2000): Scroller {
       });
     },
     rowAboveMeasured(px) {
+      state.rowTop += px;
       state.contentHeight += px;
       state.scrollTop += px;
+      scrollEvent();
+      contentChanged();
+    },
+    growSeenBeforeMomentumScroll(growPx, scrollPx) {
+      state.contentHeight += growPx;
+      state.scrollTop -= scrollPx;
+      contentChanged();
+      scrollEvent();
+    },
+    rowAboveAndEndGrowWhileMomentumScrollsUp(abovePx, endPx, scrollPx) {
+      state.rowTop += abovePx;
+      state.contentHeight += abovePx + endPx;
+      state.scrollTop += abovePx - scrollPx;
       scrollEvent();
       contentChanged();
     },
@@ -791,62 +835,135 @@ describe("ChatMessageList auto-scroll", () => {
     expect(scroll.distanceFromBottom()).toBe(0);
   });
 
-  // M-555: on iOS a reader flicking up from the bottom was pulled straight
-  // back. The drag's scrolls landed after their touch frame, so none counted
-  // as the reader's, and the first momentum scroll — or a row above being
-  // measured as it came into range — pinned the list to the bottom.
-  it("leaves a flick alone when its scrolls land late and rows above are measured", () => {
-    const { scroll } = renderStreamingChat({ contentHeight: 4000 });
+  // mouse9527/multica fork (M-555): on iOS a reader flicking up from the
+  // bottom was pulled straight back. The drag's scrolls landed after their
+  // touch frame, so none counted as the reader's, and the first momentum
+  // scroll — or a row above being measured as it came into range — pinned the
+  // list to the bottom. A touch gesture is now judged by how far the rows on
+  // screen moved.
+  describe("touch gestures (M-555)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
 
-    scroll.touchStart(100);
-    scroll.touchMoveScrollsLate(110, 10);
-    scroll.touchMoveScrollsLate(125, 15);
-    scroll.touchEnd();
-    scroll.touchMomentumScrollsUp(30);
-    scroll.rowAboveMeasured(240);
-    scroll.touchMomentumScrollsUp(40);
-    scroll.rowAboveMeasured(180);
-    scroll.touchMomentumScrollsUp(50);
-    const parked = scroll.scrollTop;
-    gestureSettles();
-    scroll.rowAboveMeasured(120);
+    it("leaves a flick alone when its scrolls land late and rows above are measured", () => {
+      const { scroll } = renderStreamingChat({ contentHeight: 4000 });
 
-    expect(scroll.pinCalls()).toHaveLength(0);
-    expect(scroll.distanceFromBottom()).toBe(145);
-    expect(scroll.scrollTop).toBe(parked + 120);
-  });
+      scroll.touchStart(100);
+      scroll.touchMoveScrollsLate(110, 10);
+      scroll.touchMoveScrollsLate(125, 15);
+      scroll.touchEnd();
+      scroll.touchMomentumScrollsUp(30);
+      scroll.rowAboveMeasured(240);
+      scroll.touchMomentumScrollsUp(40);
+      scroll.rowAboveMeasured(180);
+      scroll.touchMomentumScrollsUp(50);
+      const parked = scroll.scrollTop;
+      touchSettles();
+      scroll.rowAboveMeasured(120);
 
-  it("brings a final chunk that lands just after a nested-scroller drag into view once the touch settles", () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const { scroll, streamChunk } = renderStreamingChat();
+      expect(scroll.pinCalls()).toHaveLength(0);
+      expect(scroll.distanceFromBottom()).toBe(145);
+      expect(scroll.scrollTop).toBe(parked + 120);
+    });
 
-    scroll.touchStart(100);
-    scroll.touchMoveWithoutScroll(130);
-    scroll.touchEnd();
-    streamChunk(1);
-    scroll.grow(150);
-    expect(scroll.distanceFromBottom()).toBe(150); // held off while the touch settles
+    it("credits a quick flick whose scrolls all land after the finger lifts", () => {
+      const { scroll, streamChunk, followsAtBottom } = renderStreamingChat({ contentHeight: 4000 });
 
-    touchSettles();
+      scroll.touchStart(100);
+      scroll.touchMoveWithoutScroll(110);
+      scroll.touchMoveWithoutScroll(130);
+      scroll.touchEnd();
+      scroll.touchMomentumScrollsUp(30);
+      scroll.touchMomentumScrollsUp(60);
+      scroll.touchMomentumScrollsUp(60);
+      touchSettles();
+      streamChunk(1);
+      scroll.grow(180);
 
-    expect(scroll.distanceFromBottom()).toBe(0);
-  });
+      expect(followsAtBottom()).toBe("false");
+      expect(scroll.pinCalls()).toHaveLength(0);
+      expect(scroll.distanceFromBottom()).toBe(330);
+    });
 
-  it("does not count growth at the end as the reader's swipe when a scroll sees it first", () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const { scroll, streamChunk, followsAtBottom } = renderStreamingChat();
+    it("leaves a short swipe where it ended when rows above are measured after it", () => {
+      const { scroll, streamChunk } = renderStreamingChat({ contentHeight: 4000 });
 
-    scroll.touchStart(100);
-    scroll.touchMove(120, 20);
-    scroll.touchEnd();
-    streamChunk(1);
-    scroll.growWhileMomentumScrollsUp(150, 5); // the reader took 25px, not 175px
-    streamChunk(2);
-    expect(followsAtBottom()).toBe("auto");
+      scroll.touchStart(100);
+      scroll.touchMove(160, 60);
+      scroll.touchEnd();
+      touchSettles();
+      scroll.rowAboveMeasured(200);
 
-    touchSettles();
+      expect(scroll.pinCalls()).toHaveLength(0);
+      expect(scroll.distanceFromBottom()).toBe(60);
 
-    expect(scroll.distanceFromBottom()).toBe(0);
+      // Still following: a streamed chunk brings the reader back down.
+      streamChunk(1);
+      scroll.grow(150);
+      expect(scroll.distanceFromBottom()).toBe(0);
+    });
+
+    it("brings a final chunk that lands just after a nested-scroller drag into view once the touch settles", () => {
+      const { scroll, streamChunk } = renderStreamingChat();
+
+      scroll.touchStart(100);
+      scroll.touchMoveWithoutScroll(130);
+      scroll.touchEnd();
+      streamChunk(1);
+      scroll.grow(150);
+      expect(scroll.distanceFromBottom()).toBe(150); // held off while the touch settles
+
+      touchSettles();
+
+      expect(scroll.distanceFromBottom()).toBe(0);
+    });
+
+    it("does not count growth at the end as the reader's swipe when a scroll sees it first", () => {
+      const { scroll, streamChunk, followsAtBottom } = renderStreamingChat();
+
+      scroll.touchStart(100);
+      scroll.touchMove(120, 20);
+      scroll.touchEnd();
+      scroll.growWhileMomentumScrollsUp(150, 5); // the reader took 25px, not 175px
+      streamChunk(1);
+      expect(followsAtBottom()).toBe("auto");
+
+      touchSettles();
+
+      expect(scroll.distanceFromBottom()).toBe(0);
+    });
+
+    it("counts the reader's swipe when the height callback sees it before the scroll does", () => {
+      const { scroll, streamChunk, followsAtBottom } = renderStreamingChat();
+
+      scroll.touchStart(100);
+      scroll.touchMove(120, 20);
+      scroll.touchEnd();
+      scroll.growSeenBeforeMomentumScroll(150, 110); // the reader took 130px
+      streamChunk(1);
+      expect(followsAtBottom()).toBe("false");
+
+      touchSettles();
+
+      expect(scroll.pinCalls()).toHaveLength(0);
+      expect(scroll.distanceFromBottom()).toBe(280);
+    });
+
+    it("keeps following when a row above, the newest row and a swipe all move in one frame", () => {
+      const { scroll, streamChunk, followsAtBottom } = renderStreamingChat();
+
+      scroll.touchStart(100);
+      scroll.touchMove(120, 20);
+      scroll.touchEnd();
+      scroll.rowAboveAndEndGrowWhileMomentumScrollsUp(80, 150, 5); // the reader took 25px
+      streamChunk(1);
+      expect(followsAtBottom()).toBe("auto");
+
+      touchSettles();
+
+      expect(scroll.distanceFromBottom()).toBe(0);
+    });
   });
 
   it("stays at the bottom while rows above and the newest row settle their heights", () => {

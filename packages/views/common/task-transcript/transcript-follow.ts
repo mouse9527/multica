@@ -22,11 +22,12 @@
 // - While following, displacement not attributed to the reader is pinned
 //   straight back to the live end (`onScroll` / `onResize` return the
 //   verdict) — immediately, with no intent-window timer for a final event to
-//   hide behind — but never during an active touch, while a touch's scrolls or
-//   momentum are still landing, or while the mouse is held down (text
-//   selection autoscroll must not be fought).
-// - Touch is the exception to the per-frame claim: a moving finger claims the
-//   surface's movement until shortly after it lifts (see `touchClaim`).
+//   hide behind — but never during an active touch or while the mouse is held
+//   down (text selection autoscroll must not be fought).
+// - A pin only corrects displacement the reader did not take. Where the
+//   reader's own motion left the list is its resting distance, and a scroll
+//   or resize that keeps the list there (a row above measured and compensated
+//   for) is not pinned back to the live end (mouse9527/multica fork, M-555).
 // - Arriving back within the edge zone re-engages a released follow. While
 //   still following, that arrival is usually our own pin and erases nothing.
 //
@@ -89,20 +90,14 @@ export interface LiveEndFollow {
   /**
    * The live end moved without a scroll (content grew, viewport resized).
    * Never attributes displacement to the reader; returns whether to pin back.
-   * Growth that lands while a touch holds the pin off is remembered: see
-   * `deferredPinIn` / `settleDeferredPin`.
    */
   onResize(distance: number): boolean;
   /**
-   * Milliseconds until a pin that touch deferred can be decided, or null when
-   * nothing is deferred or a finger is still down (decide after `touchEnd`).
+   * mouse9527/multica fork (M-555): the surface judged a gesture itself
+   * (chat/components/touch-follow.ts) and the list rests at `distance` by the
+   * reader's choice. Takes it as the baseline, with no verdict.
    */
-  deferredPinIn(): number | null;
-  /**
-   * Decides a deferred pin once touch has settled; returns whether to pin
-   * back. Keeps it deferred while touch is still in flight.
-   */
-  settleDeferredPin(distance: number): boolean;
+  resync(distance: number): void;
 }
 
 export function createLiveEndFollow(now: () => number = () => Date.now()): LiveEndFollow {
@@ -118,13 +113,12 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
   // fast stream accumulate into a release instead of losing every round.
   let awayTaken = 0;
   let lastDistance = 0;
+  // mouse9527/multica fork (M-555): where the reader's own motion last left
+  // the list; 0 after a pin. See the header.
+  let restDistance = 0;
   let mouseHeld = false;
   let scrollbarDrag = false;
   let touchHeld = false;
-  // Whether the current (or just-lifted) touch has moved, and when it last
-  // moved or lifted. See `touchClaim`.
-  let touchMoved = false;
-  let lastTouchAt = -MOTION_SETTLE_WINDOW_MS;
   let motionDirection: -1 | 0 | 1 = 0;
   let lastMotionAt = -MOTION_SETTLE_WINDOW_MS;
   // What set the current motion running, and how much of the claim behind it
@@ -134,41 +128,31 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
   // the window has nothing to draw on.
   let motionSource: "touch" | "input" | null = null;
   let motionCarry = 0;
-  // The live end moved away while touch held the pin off. Nothing else would
-  // re-evaluate that pin once the touch settles, so the newest output would
-  // stay below the fold until the next resize (a reply's final chunk has no
-  // next resize).
-  let deferredPin = false;
 
   const inputFresh = () => now() - lastInputAt < MOTION_SETTLE_WINDOW_MS;
   const motionFresh = () => now() - lastMotionAt < MOTION_SETTLE_WINDOW_MS;
 
   const withinCarry = (amount: number) => amount <= motionCarry + roundingSlack(motionCarry);
 
-  // A moving finger claims whatever the surface does, not just the movement
-  // that lands in the same rendering frame as its touchmove. Touch scrolling
-  // runs off the main thread (on iOS in another process), so the scroll a
-  // touchmove causes can be dispatched a frame or more after the wiring has
-  // dropped that frame's claim, and a quick flick's scrolls can all arrive
-  // after touchend. Requiring the per-frame claim there left every drag
-  // unattributed, and the first momentum scroll was pinned back (M-555).
-  // The surface must still move for this to count: a touch on a nested
-  // scroller never scrolls the list.
-  const touchClaim = () => touchMoved && now() - lastTouchAt < MOTION_SETTLE_WINDOW_MS;
-  // Momentum a touch set going. Content resizes keep landing while it coasts
-  // (rows above mount and are measured), and pinning on them stopped the
-  // reader's flick dead.
-  const touchMotion = () => motionSource === "touch" && motionFresh();
-
-  const touchInFlight = () => touchHeld || touchClaim() || touchMotion();
-  const touchSettlesAt = () =>
-    Math.max(
-      touchMoved ? lastTouchAt : -MOTION_SETTLE_WINDOW_MS,
-      motionSource === "touch" ? lastMotionAt : -MOTION_SETTLE_WINDOW_MS,
-    ) + MOTION_SETTLE_WINDOW_MS;
-
   const pinVerdict = (distance: number): boolean =>
-    following && !mouseHeld && !scrollbarDrag && !touchInFlight() && distance > 0;
+    following &&
+    !mouseHeld &&
+    !scrollbarDrag &&
+    !touchHeld &&
+    distance > 0 &&
+    distance - restDistance >= SCROLL_ROUNDING_PX;
+  // The reader's own motion put the list here.
+  const readerRests = (distance: number): false => {
+    restDistance = distance;
+    return false;
+  };
+  // A verdict on displacement the reader did not take. Not pinning leaves the
+  // resting distance where it was, unless the list came closer than it.
+  const settleVerdict = (distance: number): boolean => {
+    const pin = pinVerdict(distance);
+    restDistance = pin ? 0 : Math.min(restDistance, distance);
+    return pin;
+  };
 
   return {
     setActive(a: boolean) {
@@ -180,12 +164,10 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
       towardBudget = 0;
       awayTaken = 0;
       lastDistance = 0;
+      restDistance = 0;
       mouseHeld = false;
       scrollbarDrag = false;
       touchHeld = false;
-      touchMoved = false;
-      lastTouchAt = -MOTION_SETTLE_WINDOW_MS;
-      deferredPin = false;
       motionDirection = 0;
       motionSource = null;
       motionCarry = 0;
@@ -204,10 +186,6 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
         towardBudget = 0;
       }
       lastInputAt = now();
-      if (touchHeld && delta !== 0) {
-        touchMoved = true;
-        lastTouchAt = lastInputAt;
-      }
       if (delta > 0) awayBudget += delta;
       else towardBudget -= delta;
     },
@@ -216,13 +194,9 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
       towardBudget = 0;
     },
     touchStart() {
-      if (!active) return;
-      touchHeld = true;
-      touchMoved = false;
+      if (active) touchHeld = true;
     },
     touchEnd() {
-      // Scrolls already caused by the drag may still be on their way.
-      if (touchHeld && touchMoved) lastTouchAt = now();
       touchHeld = false;
     },
     pointerDown(onScroller: boolean) {
@@ -254,7 +228,7 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
       // user's displacement, so the plain threshold applies.
       if (scrollbarDrag) {
         if (distance > FOLLOW_EDGE_THRESHOLD) following = false;
-        return false;
+        return readerRests(distance);
       }
       // Motion already confirmed in this direction continues without a new
       // claim. Touch coasts freely — momentum is not proportional to finger
@@ -274,7 +248,7 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
           awayTaken += moved;
           lastMotionAt = now();
           if (following && awayTaken > FOLLOW_EDGE_THRESHOLD) following = false;
-          return false;
+          return readerRests(distance);
         }
       } else if (moved < 0 && motionDirection === -1 && (touchHeld || motionFresh())) {
         if (inputFresh() && towardBudget > 0) {
@@ -294,30 +268,8 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
             motionSource = null;
             motionCarry = 0;
           }
-          return false;
+          return readerRests(distance);
         }
-      }
-      if (moved !== 0 && touchClaim()) {
-        awayBudget = 0;
-        towardBudget = 0;
-        motionSource = "touch";
-        motionCarry = 0;
-        lastMotionAt = now();
-        if (moved > 0) {
-          awayTaken += moved;
-          motionDirection = 1;
-          if (following && awayTaken > FOLLOW_EDGE_THRESHOLD) following = false;
-        } else {
-          awayTaken = Math.max(0, awayTaken + moved);
-          motionDirection = -1;
-          if (distance === 0) {
-            following = true;
-            awayTaken = 0;
-            motionDirection = 0;
-            motionSource = null;
-          }
-        }
-        return false;
       }
       if (moved > 0 && inputFresh() && awayBudget > 0) {
         const attributed = Math.min(awayBudget, moved);
@@ -332,7 +284,7 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
           motionCarry = awayBudget;
           lastMotionAt = now();
           if (following && awayTaken > FOLLOW_EDGE_THRESHOLD) following = false;
-          return false;
+          return readerRests(distance);
         }
       } else if (moved < 0 && inputFresh() && towardBudget > 0) {
         const attributed = Math.min(towardBudget, -moved);
@@ -350,45 +302,31 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
             awayTaken = 0;
             motionDirection = 0;
           }
-          return false;
+          return readerRests(distance);
         }
       }
-      return pinVerdict(distance);
+      return settleVerdict(distance);
     },
     onResize(distance: number): boolean {
       if (!active) return false;
-      if (pinVerdict(distance)) {
+      if (settleVerdict(distance)) {
         // The caller pins to the live end; record the destination so the
         // pin's own scroll (or its absence under test) reads as no movement.
         lastDistance = 0;
-        deferredPin = false;
         return true;
-      }
-      // Only the live end moving away is deferred. A row above being measured
-      // leaves the distance as it was, and pinning on it later would pull a
-      // reader back from where their own swipe left them.
-      if (
-        distance > lastDistance &&
-        following &&
-        !mouseHeld &&
-        !scrollbarDrag &&
-        touchInFlight()
-      ) {
-        deferredPin = true;
       }
       lastDistance = distance;
       return false;
     },
-    deferredPinIn() {
-      if (!active || !deferredPin || touchHeld) return null;
-      return Math.max(0, touchSettlesAt() - now());
-    },
-    settleDeferredPin(distance: number): boolean {
-      if (!active || !deferredPin || touchInFlight()) return false;
-      deferredPin = false;
-      if (!pinVerdict(distance)) return false;
-      lastDistance = 0;
-      return true;
+    resync(distance: number) {
+      if (!active) return;
+      lastDistance = distance;
+      restDistance = distance;
+      awayBudget = 0;
+      towardBudget = 0;
+      motionDirection = 0;
+      motionSource = null;
+      motionCarry = 0;
     },
   };
 }

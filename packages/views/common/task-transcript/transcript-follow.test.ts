@@ -156,141 +156,39 @@ describe("createLiveEndFollow", () => {
     expect(follow.onScroll(300)).toBe(false);
   });
 
-  // M-555: touch scrolling runs off the main thread, so on iOS the scroll a
-  // touchmove causes can land after the wiring dropped that frame's claim,
-  // and a quick flick's scrolls can all land after the finger lifts.
-  it("credits a touch drag whose scroll lands after its frame's claim was dropped", () => {
+  // mouse9527/multica fork (M-555): a pin corrects only displacement the
+  // reader did not take.
+  it("leaves the list where the reader's own scroll left it while nothing moves it away", () => {
     const { follow, tick } = makeFollow();
     tick(1000);
-    follow.touchStart();
-    follow.input(40);
-    follow.endInputFrame();
-    tick(16);
-    expect(follow.onScroll(40)).toBe(false);
-    follow.touchEnd();
-    tick(16);
-    expect(follow.onScroll(100)).toBe(false); // momentum, not pinned back
-    tick(16);
-    expect(follow.onScroll(160)).toBe(false);
-    expect(follow.isFollowing()).toBe(false);
-  });
-
-  it("credits a quick flick whose scrolls all land after the finger lifts", () => {
-    const { follow, tick } = makeFollow();
-    tick(1000);
-    follow.touchStart();
-    follow.input(30);
-    follow.endInputFrame();
-    follow.touchEnd();
-    tick(16);
-    expect(follow.onScroll(30)).toBe(false);
-    tick(16);
-    expect(follow.onScroll(90)).toBe(false);
-    tick(16);
-    expect(follow.onScroll(150)).toBe(false);
-    expect(follow.isFollowing()).toBe(false);
-  });
-
-  it("does not pin a content resize while touch momentum coasts, and pins again once it settles", () => {
-    const { follow, tick } = makeFollow();
-    tick(1000);
-    follow.touchStart();
-    follow.input(20);
-    expect(follow.onScroll(20)).toBe(false);
-    follow.touchEnd();
-    tick(16);
+    follow.input(60);
     expect(follow.onScroll(60)).toBe(false);
-    tick(16);
-    // A row above mounts and is measured mid-flick.
-    expect(follow.onResize(60)).toBe(false);
-    tick(16);
-    expect(follow.onScroll(95)).toBe(false);
-    expect(follow.isFollowing()).toBe(true); // 95px is inside the zone
-
-    tick(400); // the flick has settled
-    expect(follow.onResize(275)).toBe(true); // a streamed chunk still pins
-  });
-
-  it("a held finger that never moved does not claim a system shift", () => {
-    const { follow, tick } = makeFollow();
-    tick(1000);
-    follow.touchStart();
-    expect(follow.onScroll(300)).toBe(false); // held: no pin, but not credited
-    follow.touchEnd();
-    expect(follow.isFollowing()).toBe(true);
-    expect(follow.onResize(480)).toBe(true);
-  });
-
-  it("a touch the surface never consumed leaves growth to the pin once it settles", () => {
-    // A drag on a nested scroller: touchmoves bubble, the list never moves.
-    const { follow, tick } = makeFollow();
-    tick(1000);
-    follow.touchStart();
-    follow.input(50);
     follow.endInputFrame();
-    follow.touchEnd();
-    tick(301);
-    expect(follow.onResize(180)).toBe(true);
-    expect(follow.isFollowing()).toBe(true);
-  });
-
-  // Growth the touch window held off must still be pinned once the touch
-  // settles: a reply's final chunk has no later resize to re-evaluate it.
-  it("decides a pin that touch deferred once the touch settles", () => {
-    const { follow, tick } = makeFollow();
-    tick(1000);
-    follow.touchStart();
-    follow.input(30); // a drag on a nested scroller: the list never moves
-    follow.endInputFrame();
-    follow.touchEnd();
-    tick(100);
-    expect(follow.onResize(150)).toBe(false); // the final chunk lands
-    expect(follow.deferredPinIn()).toBe(200);
-    expect(follow.settleDeferredPin(150)).toBe(false); // still in flight
-    tick(200);
-    expect(follow.settleDeferredPin(150)).toBe(true);
-    expect(follow.deferredPinIn()).toBeNull();
-  });
-
-  it("waits for the finger to lift before deciding a deferred pin", () => {
-    const { follow, tick } = makeFollow();
-    tick(1000);
-    follow.touchStart();
-    expect(follow.onResize(150)).toBe(false);
-    expect(follow.deferredPinIn()).toBeNull();
-    follow.touchEnd();
-    expect(follow.deferredPinIn()).toBe(0);
-    expect(follow.settleDeferredPin(150)).toBe(true);
-  });
-
-  it("does not defer a resize that leaves the distance where the reader put it", () => {
-    // A row above measured mid-flick: pinning on it later would pull the
-    // reader back from where their own swipe left them.
-    const { follow, tick } = makeFollow();
-    tick(1000);
-    follow.touchStart();
-    follow.input(20);
-    expect(follow.onScroll(20)).toBe(false);
-    follow.touchEnd();
-    tick(16);
-    expect(follow.onResize(20)).toBe(false);
-    expect(follow.deferredPinIn()).toBeNull();
-  });
-
-  it("drops a deferred pin once the reader's flick releases the follow", () => {
-    const { follow, tick } = makeFollow();
-    tick(1000);
-    follow.touchStart();
-    follow.input(20);
-    expect(follow.onScroll(20)).toBe(false);
-    follow.touchEnd();
-    tick(16);
-    expect(follow.onResize(170)).toBe(false); // deferred
-    tick(16);
-    expect(follow.onScroll(300)).toBe(false); // momentum: 150px taken, released
     tick(400);
-    expect(follow.settleDeferredPin(300)).toBe(false);
-    expect(follow.isFollowing()).toBe(false);
+    // A row above is measured and compensated for: the list holds still.
+    expect(follow.onScroll(60)).toBe(false);
+    expect(follow.onResize(60)).toBe(false);
+    expect(follow.onResize(240)).toBe(true); // growth at the end still pins
+  });
+
+  it("lowers the resting distance when the list comes closer on its own", () => {
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.input(100);
+    expect(follow.onScroll(100)).toBe(false);
+    follow.endInputFrame();
+    tick(400);
+    expect(follow.onResize(40)).toBe(false); // content below shrank
+    expect(follow.onResize(100)).toBe(true); // and grew back: the system's 60px
+  });
+
+  it("takes a distance the surface judged itself as the reader's resting place", () => {
+    const { follow } = makeFollow();
+    follow.resync(80);
+    expect(follow.onScroll(80)).toBe(false);
+    expect(follow.onResize(80)).toBe(false);
+    expect(follow.isFollowing()).toBe(true);
+    expect(follow.onResize(260)).toBe(true);
   });
 
   it("releases for wheel notches spaced past the intent window", () => {

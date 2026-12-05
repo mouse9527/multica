@@ -8,6 +8,9 @@ import {
   type LiveEndFollow,
 } from "../../common/task-transcript/transcript-follow";
 
+// mouse9527/multica fork (M-555): touch gestures are judged by touch-follow.ts.
+import { createTouchFollow, type TouchFollow } from "./touch-follow";
+
 // Bottom-stick for the chat list.
 //
 // Virtuoso's `followOutput` only fires when the ITEM COUNT changes. A
@@ -230,57 +233,45 @@ export function useStickToBottom(
     };
   }, [active, scrollEl, hasReachedLiveEnd, settleMs]);
 
-  // The list geometry the latch last judged. A scroll event can be the first
-  // to see the content grow (it may land before Virtuoso's height callback or
-  // the ResizeObserver), and the distance it reports would then fold that
-  // growth into the reader's own movement.
-  const seenRef = useRef({ scrollTop: 0, extent: 0 });
-  const syncSeen = useCallback(() => {
-    if (!scrollEl) return;
-    seenRef.current = {
-      scrollTop: scrollEl.scrollTop,
-      extent: scrollEl.scrollHeight - scrollEl.clientHeight,
+  // mouse9527/multica fork (M-555): while a touch gesture owns the list, its
+  // scrolls and resizes go to touch-follow.ts instead of the latch, and the
+  // gesture is settled when it stops (or at the next event after that).
+  const touchRef = useRef<TouchFollow | null>(null);
+  const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchOwnsList = useCallback((): boolean => {
+    const touch = touchRef.current;
+    if (!touch) return false;
+    if (touch.inFlight()) {
+      touch.observe();
+      return true;
+    }
+    if (!touch.settle()) return false;
+    pin();
+    return true;
+  }, [pin]);
+  const scheduleTouchSettle = useCallback(() => {
+    if (touchTimerRef.current !== null) clearTimeout(touchTimerRef.current);
+    touchTimerRef.current = null;
+    const arm = () => {
+      const wait = touchRef.current?.settleIn() ?? null;
+      if (wait === null) return;
+      touchTimerRef.current = setTimeout(() => {
+        touchTimerRef.current = null;
+        if (!activeRef.current) return;
+        touchOwnsList();
+        arm();
+      }, wait);
     };
-  }, [scrollEl]);
-
-  // A pin touch deferred is decided once the touch settles (see
-  // `LiveEndFollow.deferredPinIn`).
-  const deferredTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearDeferredPin = useCallback(() => {
-    if (deferredTimerRef.current === null) return;
-    clearTimeout(deferredTimerRef.current);
-    deferredTimerRef.current = null;
-  }, []);
-  const scheduleDeferredPin = useCallback(() => {
-    clearDeferredPin();
-    if (!scrollEl) return;
-    const check = () => {
-      deferredTimerRef.current = null;
-      if (!activeRef.current) return;
-      if (follow.settleDeferredPin(distanceFromBottom(scrollEl))) {
-        pin();
-        syncSeen();
-        return;
-      }
-      const next = follow.deferredPinIn();
-      if (next !== null) deferredTimerRef.current = setTimeout(check, next);
-    };
-    const wait = follow.deferredPinIn();
-    if (wait !== null) deferredTimerRef.current = setTimeout(check, wait);
-  }, [scrollEl, follow, pin, syncSeen, clearDeferredPin]);
+    arm();
+  }, [touchOwnsList]);
 
   // Content grew or the viewport resized — displacement with no scroll event,
   // so it can never promote staged reader input.
   const onResize = useCallback(() => {
     if (!activeRef.current || !scrollEl) return;
-    syncSeen();
-    if (follow.onResize(distanceFromBottom(scrollEl))) {
-      pin();
-      syncSeen();
-    } else {
-      scheduleDeferredPin();
-    }
-  }, [scrollEl, follow, pin, syncSeen, scheduleDeferredPin]);
+    if (touchOwnsList()) return;
+    if (follow.onResize(distanceFromBottom(scrollEl))) pin();
+  }, [scrollEl, follow, pin, touchOwnsList]);
 
   useEffect(() => {
     if (!active || !scrollEl) return;
@@ -302,8 +293,9 @@ export function useStickToBottom(
         e.deltaMode === 1 ? LINE_SCROLL_PX : e.deltaMode === 2 ? scrollEl.clientHeight : 1;
       stageInput(-e.deltaY * scale);
     };
+    const touchFollow = createTouchFollow(scrollEl, follow);
+    touchRef.current = touchFollow;
     let touchId: number | null = null;
-    let lastTouchY: number | null = null;
     const trackedTouch = (touches: TouchList) =>
       Array.from(touches).find((touch) => touch.identifier === touchId);
     const onTouchStart = (e: TouchEvent) => {
@@ -311,22 +303,16 @@ export function useStickToBottom(
       const touch = e.changedTouches[0] ?? e.touches[0];
       if (!touch) return;
       touchId = touch.identifier;
-      lastTouchY = touch.clientY;
-      follow.touchStart();
+      touchFollow.touchStart();
     };
     const onTouchMove = (e: TouchEvent) => {
-      const touch = trackedTouch(e.touches);
-      if (!touch) return;
-      // Finger moving down scrolls the content up (away from the live end).
-      if (lastTouchY !== null) stageInput(touch.clientY - lastTouchY);
-      lastTouchY = touch.clientY;
+      if (trackedTouch(e.touches)) touchFollow.touchMove();
     };
     const onTouchEnd = (e: TouchEvent) => {
       if (touchId === null || trackedTouch(e.touches)) return;
       touchId = null;
-      lastTouchY = null;
-      follow.touchEnd();
-      scheduleDeferredPin();
+      touchFollow.touchEnd();
+      scheduleTouchSettle();
     };
     // No target guard: this container is not focusable, so scroll keys always
     // arrive from a focused row control, and the browser answers them by
@@ -352,7 +338,6 @@ export function useStickToBottom(
       follow.pointerUp();
     };
     let atEdge = isAtLiveEnd(scrollEl);
-    syncSeen();
     const onScroll = () => {
       if (!activeRef.current) return;
       const nowAtEdge = isAtLiveEnd(scrollEl);
@@ -360,29 +345,9 @@ export function useStickToBottom(
         atEdge = nowAtEdge;
         follow.onAtEdgeChange(nowAtEdge);
       }
-      // Content that grew at the end while the list did not move toward it is
-      // the live end moving away: report it as a resize first, measured from
-      // where the list was, so the scroll is judged on the list's own movement
-      // alone. When the list moved toward the end along with the growth, that
-      // is Virtuoso holding the rows on screen in place as a row above is
-      // measured, and the distance already nets it out.
-      const seen = seenRef.current;
-      const extent = scrollEl.scrollHeight - scrollEl.clientHeight;
-      const grewAtEnd = extent > seen.extent && scrollEl.scrollTop <= seen.scrollTop;
-      syncSeen();
-      if (grewAtEnd) {
-        if (follow.onResize(Math.max(0, extent - seen.scrollTop))) {
-          pin();
-          syncSeen();
-          return;
-        }
-        scheduleDeferredPin();
-      }
+      if (touchOwnsList()) return;
       // The list itself moved: this is what promotes staged input.
-      if (follow.onScroll(distanceFromBottom(scrollEl))) {
-        pin();
-        syncSeen();
-      }
+      if (follow.onScroll(distanceFromBottom(scrollEl))) pin();
     };
 
     // The composer growing (or banners appearing) shrinks the container's box
@@ -402,7 +367,10 @@ export function useStickToBottom(
 
     return () => {
       if (inputFrame !== null) cancelAnimationFrame(inputFrame);
-      clearDeferredPin();
+      if (touchTimerRef.current !== null) clearTimeout(touchTimerRef.current);
+      touchTimerRef.current = null;
+      touchFollow.reset();
+      touchRef.current = null;
       follow.endInputFrame();
       observer.disconnect();
       scrollEl.removeEventListener("scroll", onScroll);
@@ -419,7 +387,7 @@ export function useStickToBottom(
       follow.pointerUp();
       follow.touchEnd();
     };
-  }, [active, scrollEl, follow, pin, onResize, syncSeen, scheduleDeferredPin, clearDeferredPin]);
+  }, [active, scrollEl, follow, pin, onResize, touchOwnsList, scheduleTouchSettle]);
 
   return useMemo(
     () => ({
