@@ -27,9 +27,15 @@ func platformDaemonUnderOwnSystemdUnit(string) bool { return false }
 // platformWriteAutostart sets the profile's Run value. The HKCU hive needs
 // no elevation, and the value is rewritten only when the command line
 // actually changed — a no-op refresh on every `daemon start`.
+// Modified by the mouse9527/multica fork: the value runs the hidden-console
+// launcher (cmd_daemon_autostart_login.go), and an older foreground value is
+// rewritten to it by the same comparison.
 func platformWriteAutostart(profile string, spec autostartSpec) (autostartState, bool, error) {
 	name := windowsRunValueName(profile)
-	command := windowsAutostartCommand(spec)
+	command, err := windowsLoginRunCommand(profile, spec)
+	if err != nil {
+		return autostartState{}, false, err
+	}
 
 	// QUERY_VALUE rides along with SET_VALUE because the idempotence check
 	// below reads the current value through this same handle — a handle

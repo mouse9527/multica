@@ -87,7 +87,7 @@ multica daemon autostart status
 multica daemon autostart disable
 ```
 
-登録されるのはそのプロファイルの `multica daemon start --foreground` で、ログイン時に OS が起動します。Windows では現在のユーザーの Run レジストリ値、macOS では `~/Library/LaunchAgents` の LaunchAgent、Linux では systemd のユーザーユニットを使い、systemd のユーザーセッションがない場合は XDG autostart のエントリを使います。名前付きプロファイルでは `--profile <name>` を付けます。プロファイルごとに個別に登録されます。
+macOS と Linux で登録されるのはそのプロファイルの `multica daemon start --foreground` で、ログイン時に OS が起動します。macOS では `~/Library/LaunchAgents` の LaunchAgent、Linux では systemd のユーザーユニットを使い、systemd のユーザーセッションがない場合は XDG autostart のエントリを使います。Windows では現在のユーザーの Run レジストリ値を使い、非表示のコンソール（`conhost.exe --headless`）からデーモンをバックグラウンドで起動します。ターミナルウィンドウは開かず、ログは `daemon.log` に書き込まれ、デーモンがすでに動いていれば何もしません。サーバーにまだ接続できない間は最大 30 分間起動を再試行します。インストール先のパスが長すぎてこのコマンドに収まらない場合（Windows のログインコマンドは最大 260 文字）は、代わりに `multica` を直接実行し、ログイン時にコンソールウィンドウが一瞬表示されるだけです。古い CLI が登録したエントリは、次にデーモンが起動したときに更新されます。名前付きプロファイルでは `--profile <name>` を付けます。プロファイルごとに個別に登録されます。
 
 - 登録を作るのは `enable` だけです。`multica daemon start` が自分で登録することはなく、未登録のときに 1 行のヒントを出すだけです。Multica が作った登録がある場合は、その中の実行ファイルのパスを更新するので、CLI を更新・移動しても `enable` をやり直す必要はありません。
 - macOS と Linux では、ログインセッションに渡るのは `enable` 実行時のシェルの `PATH` だけです。シェルで export したほかの変数（API キー、`HTTPS_PROXY` など）は引き継がれません。デーモンの設定は `multica config set` で保存し、ほかの変数はユーザー環境に置いてください。

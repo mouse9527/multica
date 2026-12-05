@@ -87,7 +87,7 @@ multica daemon autostart status
 multica daemon autostart disable
 ```
 
-登記的命令是這個 profile 的 `multica daemon start --foreground`，由系統在登入時拉起：Windows 寫入當前使用者的 Run 登入檔項，macOS 寫入 `~/Library/LaunchAgents` 下的 LaunchAgent，Linux 寫入 systemd 使用者單元，沒有 systemd 使用者會話時改用 XDG autostart 條目。使用命名 profile 時加 `--profile <name>`，每個 profile 單獨登記。
+在 macOS 和 Linux 上，登記的命令是這個 profile 的 `multica daemon start --foreground`，由系統在登入時拉起：macOS 寫入 `~/Library/LaunchAgents` 下的 LaunchAgent，Linux 寫入 systemd 使用者單元，沒有 systemd 使用者會話時改用 XDG autostart 條目。Windows 寫入當前使用者的 Run 登入檔項，透過隱藏的主控台（`conhost.exe --headless`）在背景啟動 daemon：不會開啟終端視窗，日誌寫進 `daemon.log`，已有 daemon 在執行時不做任何事，暫時連不上伺服器時最多重試 30 分鐘。安裝路徑太長、放不下這條命令時（Windows 登入命令最長 260 個字元），改為直接執行 `multica`，登入時主控台視窗只會一閃而過。舊版 CLI 登記的條目會在 daemon 下次啟動時自動更新。使用命名 profile 時加 `--profile <name>`，每個 profile 單獨登記。
 
 - 只有 `enable` 會建立登記。`multica daemon start` 不會自己登記，只在沒有登記時提示一行；已有 Multica 建立的登記時，它會順手更新其中的可執行檔案路徑，升級或挪動 CLI 後不必重新 `enable`。
 - 在 macOS 和 Linux 上，登入會話只帶上 `enable` 時 shell 裡的 `PATH`，shell 匯出的其他變數（API key、`HTTPS_PROXY` 等）都不會帶過去。守護程序配置用 `multica config set` 持久化，其他變數放進使用者級環境。

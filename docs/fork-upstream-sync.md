@@ -214,3 +214,15 @@
 - `packages/views/chat/components/use-chat-controller.ts`（M-473）：一行导入、一行 `useChatArchivedSendFailure(wsId)`，`handleSend` 里 `sendChatMessage` 失败的 `catch` 开头一行 `if (handleArchivedSend(err)) return false;`，以及 `handleSend` 依赖数组里的 `handleArchivedSend`。上游改了发送失败的处理位置，钩子跟着挪。
 
 同步时要看的语义点：`chatiterate` 手写 SQL 直接读写 `chat_session`（`status`、`session_id`、`work_dir`、`last_read_at`、`pinned_at`、`created_at`）、`chat_message`（`message_kind`、`created_at`；`lastActivity` 照抄了 `ListChatSessionsByCreator` 里取最新消息的过滤条件，上游改了会话列表的排序或这个过滤，要跟着改）、`chat_wakeup`（`status`、`updated_at`）、`agent_task_queue`（非终态取值 `queued`、`deferred`、`dispatched`、`waiting_local_directory`、`running`，`chat_input_task_id`）、`task_usage`、`task_message.type`（`tool_result` 之后出现 `text` / `thinking` / `tool_use` 算一次新的模型请求）、`channel_chat_session_binding`、`lark_chat_session_binding`。上游给任务加了新的非终态、改了 wakeup 触发时的加锁顺序（目前是 wakeup 行 → chat 行）或 `fire` 的快照比较字段，要对照 `Iterate` 的加锁顺序和「忙」判断；上游给 chat 加了新的挂载对象（按 `chat_session_id` 指向会话的表），要决定是否随迭代迁移。
+
+## Windows 自启动改为无窗口后台启动（M-564）
+
+逻辑在 fork 文件里：`server/cmd/multica/cmd_daemon_autostart_login.go`（隐藏子命令 `daemon autostart run`、Run 值的拼装、登录时的重试）和 `cmd_daemon_autostart_login_windows.go`（取 System32 下的 `conhost.exe`）。Run 值是 `<System32>\conhost.exe --headless "<multica.exe>" daemon autostart run [--profile <name>]`。上游文件里的钩子：
+
+- `server/cmd/multica/cmd_daemon_autostart_windows.go`：`platformWriteAutostart` 用 `windowsLoginRunCommand(profile, spec)` 代替上游的 `windowsAutostartCommand(spec)`。旧的 `--foreground` 值和新值不同，靠同一个比较被改写，所以 `daemon start` 的自愈会顺手迁移老登记。
+- `server/cmd/multica/cmd_daemon_autostart.go`：文件头注释和 `daemonAutostartCmd` 的 `Long` 里 Windows 的说法。
+- `server/cmd/multica/cmd_daemon_autostart_windows_test.go`：期望值改成新 Run 值，多了一段老值迁移。
+
+Run 值不超过 259 个字符（Run 键命令上限 MAX_PATH）：超长时先改用可执行文件的 8.3 短路径，还超长就去掉 conhost，直接登记 `"<multica.exe>" daemon autostart run`（比旧的 `--foreground` 命令短，所以凡是旧值放得下的安装都能迁移）。启动器在 Windows 上先把自己转成脱离控制台的子进程（`cmd_daemon_autostart_login_windows.go` 的 `detachAutostartLauncher`，非 Windows 是 `cmd_daemon_autostart_login_other.go` 里的空实现），这种登记只会让控制台窗口闪一下。连直接登记都放不下才报错、不写入。启动器把「仍在启动」的 daemon 等到就绪或退出，退出了就在 30 分钟窗口内重试。
+
+同步时要看的语义点：`daemon autostart run` 直接调用上游的 `runDaemonBackground`、`requireDaemonAuth`、`resolveHealthPort`、`checkDaemonHealthOnPort`、`daemonIdentityMismatch`。上游如果改了后台启动在「已在运行」「仍在启动」时的返回值，要对照 `startDaemonFromLogin` 的判断；上游如果自己把 Windows 自启动改成不挂窗口，删掉 fork 的钩子，保留登录重试的需求再看怎么合。

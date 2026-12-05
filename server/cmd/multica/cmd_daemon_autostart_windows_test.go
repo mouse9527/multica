@@ -33,7 +33,23 @@ func TestWindowsAutostartRegistryRoundTrip(t *testing.T) {
 		Args: autostartArgs("staging"),
 	}
 
-	// First registration reports a change and lands in the registry.
+	// Modified by the mouse9527/multica fork: a value written by an older
+	// CLI (the foreground daemon) is rewritten to the hidden launcher.
+	legacy := windowsAutostartCommand(spec)
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, testKey, registry.SET_VALUE)
+	if err != nil {
+		t.Fatalf("create test key: %v", err)
+	}
+	if err := key.SetStringValue(windowsRunValueName("staging"), legacy); err != nil {
+		key.Close()
+		t.Fatalf("seed legacy value: %v", err)
+	}
+	key.Close()
+	if read, err := platformReadAutostart("staging"); err != nil || read.Command != legacy {
+		t.Fatalf("legacy read = %+v, %v; want command %q", read, err, legacy)
+	}
+
+	// The first write reports a change and lands in the registry.
 	state, changed, err := platformWriteAutostart("staging", spec)
 	if err != nil {
 		t.Fatalf("platformWriteAutostart = %v", err)
@@ -47,7 +63,13 @@ func TestWindowsAutostartRegistryRoundTrip(t *testing.T) {
 	if !strings.Contains(state.Location, `Multica (staging)`) {
 		t.Errorf("location = %q, want it to name the profile's value", state.Location)
 	}
-	wantCommand := windowsAutostartCommand(spec)
+	wantCommand, err := windowsLoginRunCommand("staging", spec)
+	if err != nil {
+		t.Fatalf("windowsLoginRunCommand = %v", err)
+	}
+	if !strings.Contains(wantCommand, `\conhost.exe --headless `) || strings.Contains(wantCommand, "--foreground") {
+		t.Errorf("Run value = %q, want the headless launcher", wantCommand)
+	}
 	if state.Command != wantCommand {
 		t.Errorf("command = %q, want %q", state.Command, wantCommand)
 	}
@@ -74,7 +96,7 @@ func TestWindowsAutostartRegistryRoundTrip(t *testing.T) {
 		t.Fatalf("path change: changed=%v err=%v, want a rewrite", changed, err)
 	}
 	read, _ = platformReadAutostart("staging")
-	if !strings.HasPrefix(read.Command, `D:\tools\multica.exe `) {
+	if !strings.Contains(read.Command, ` D:\tools\multica.exe `) {
 		t.Errorf("command after move = %q, want the new executable", read.Command)
 	}
 
