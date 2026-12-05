@@ -87,7 +87,7 @@ multica daemon autostart status
 multica daemon autostart disable
 ```
 
-macOS와 Linux에서 등록되는 명령은 해당 프로필의 `multica daemon start --foreground`이며 로그인할 때 OS가 실행합니다. macOS에서는 `~/Library/LaunchAgents`의 LaunchAgent, Linux에서는 systemd 사용자 유닛을 쓰고, systemd 사용자 세션이 없으면 XDG autostart 항목을 씁니다. Windows에서는 현재 사용자의 Run 레지스트리 값을 쓰며, 숨겨진 콘솔(`conhost.exe --headless`)을 통해 데몬을 백그라운드에서 시작합니다. 터미널 창이 열리지 않고, 로그는 `daemon.log`에 기록되며, 데몬이 이미 실행 중이면 아무것도 하지 않습니다. 아직 서버에 연결할 수 없으면 최대 30분 동안 시작을 다시 시도합니다. 이전 CLI가 등록한 항목은 다음에 데몬이 시작될 때 갱신됩니다. 이름 있는 프로필은 `--profile <name>`을 붙이며, 프로필마다 따로 등록됩니다.
+macOS와 Linux에서 등록되는 명령은 해당 프로필의 `multica daemon start --foreground`이며 로그인할 때 OS가 실행합니다. macOS에서는 `~/Library/LaunchAgents`의 LaunchAgent, Linux에서는 systemd 사용자 유닛을 쓰고, systemd 사용자 세션이 없으면 XDG autostart 항목을 씁니다. Windows에서는 현재 사용자의 Run 레지스트리 값을 쓰며, 숨겨진 콘솔(`conhost.exe --headless`)을 통해 데몬을 백그라운드에서 시작합니다. 터미널 창이 열리지 않고, 로그는 `daemon.log`에 기록되며, 데몬이 이미 실행 중이면 아무것도 하지 않습니다. 아직 서버에 연결할 수 없으면 최대 30분 동안 시작을 다시 시도합니다. 설치 경로가 너무 길어 이 명령에 들어가지 않으면(Windows 로그인 명령은 최대 260자) 대신 `multica`를 직접 실행하며, 로그인할 때 콘솔 창이 잠깐 나타났다 사라집니다. 이전 CLI가 등록한 항목은 다음에 데몬이 시작될 때 갱신됩니다. 이름 있는 프로필은 `--profile <name>`을 붙이며, 프로필마다 따로 등록됩니다.
 
 - 등록을 만드는 것은 `enable`뿐입니다. `multica daemon start`는 스스로 등록하지 않고, 등록이 없을 때 한 줄짜리 안내만 출력합니다. Multica가 만든 등록이 있으면 그 안의 실행 파일 경로를 갱신하므로 CLI를 업그레이드하거나 옮겨도 `enable`을 다시 할 필요가 없습니다.
 - macOS와 Linux에서는 `enable`할 때 셸의 `PATH`만 로그인 세션으로 전달됩니다. 셸에서 export한 다른 변수(API 키, `HTTPS_PROXY` 등)는 전달되지 않습니다. 데몬 설정은 `multica config set`으로 저장하고 다른 변수는 사용자 환경에 두세요.

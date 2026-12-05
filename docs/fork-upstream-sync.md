@@ -223,6 +223,6 @@
 - `server/cmd/multica/cmd_daemon_autostart.go`：文件头注释和 `daemonAutostartCmd` 的 `Long` 里 Windows 的说法。
 - `server/cmd/multica/cmd_daemon_autostart_windows_test.go`：期望值改成新 Run 值，多了一段老值迁移。
 
-Run 值不超过 259 个字符（Run 键命令上限 MAX_PATH）：超长时改用可执行文件的 8.3 短路径，仍超长就报错，不写入，自愈也保留原值。启动器把「仍在启动」的 daemon 等到就绪或退出，退出了就在 30 分钟窗口内重试。
+Run 值不超过 259 个字符（Run 键命令上限 MAX_PATH）：超长时先改用可执行文件的 8.3 短路径，还超长就去掉 conhost，直接登记 `"<multica.exe>" daemon autostart run`（比旧的 `--foreground` 命令短，所以凡是旧值放得下的安装都能迁移）。启动器在 Windows 上先把自己转成脱离控制台的子进程（`cmd_daemon_autostart_login_windows.go` 的 `detachAutostartLauncher`，非 Windows 是 `cmd_daemon_autostart_login_other.go` 里的空实现），这种登记只会让控制台窗口闪一下。连直接登记都放不下才报错、不写入。启动器把「仍在启动」的 daemon 等到就绪或退出，退出了就在 30 分钟窗口内重试。
 
 同步时要看的语义点：`daemon autostart run` 直接调用上游的 `runDaemonBackground`、`requireDaemonAuth`、`resolveHealthPort`、`checkDaemonHealthOnPort`、`daemonIdentityMismatch`。上游如果改了后台启动在「已在运行」「仍在启动」时的返回值，要对照 `startDaemonFromLogin` 的判断；上游如果自己把 Windows 自启动改成不挂窗口，删掉 fork 的钩子，保留登录重试的需求再看怎么合。

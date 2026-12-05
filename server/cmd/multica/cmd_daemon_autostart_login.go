@@ -31,6 +31,13 @@ package main
 //   - each outcome is appended to daemon.log, since the launcher's own
 //     console has no window anyone could read.
 //
+// The launcher first hands its work to a detached copy of itself and exits
+// (detachAutostartLauncher, Windows only). That matters for the fallback
+// Run value without conhost, used when an install path is too long for the
+// Run key's 260-character limit (windowsHiddenAutostartCommandWithin):
+// Windows opens a console for it, and the console closes as soon as the
+// first process exits.
+//
 // Missing credentials are not retried: they need `multica login`, not time.
 //
 // macOS and Linux keep the upstream foreground registration; their
@@ -83,6 +90,7 @@ var (
 	autostartLoginAuth   = requireDaemonAuth
 	autostartLoginNow    = time.Now
 	autostartLoginSleep  = time.Sleep
+	autostartLoginDetach = detachAutostartLauncher
 )
 
 // Health states the launcher acts on; any other answer reads as "no daemon".
@@ -97,6 +105,13 @@ func runDaemonAutostartRun(cmd *cobra.Command, _ []string) error {
 	}
 	profile := resolveProfile(cmd)
 	logger := autostartLoginLogger(profile)
+	// A launcher started without the hidden console owns a visible one;
+	// hand the work to a detached copy and let the window close.
+	if detached, err := autostartLoginDetach(profile); err != nil {
+		logger.Warn("autostart: could not detach the launcher; continuing in this console", "error", err)
+	} else if detached {
+		return nil
+	}
 	err := startDaemonFromLogin(cmd, profile, logger)
 	if err != nil {
 		logger.Error("autostart: daemon not started", "error", err)
@@ -234,12 +249,22 @@ func windowsHiddenAutostartCommand(conhost, exe, profile string) string {
 const windowsRunCommandMaxLen = 259
 
 // windowsHiddenAutostartCommandWithin renders the Run value and keeps it
-// within windowsRunCommandMaxLen. The launcher adds about 40 characters to
-// the old foreground command, so an install path that fit before may not fit
-// now; the executable's 8.3 short form (shortPath, empty when the volume has
-// none) is tried before giving up. Over the limit even then, nothing is
-// returned: an entry Windows may skip at login must not be reported as
-// enabled, and a refresh then leaves the existing value as it is.
+// within windowsRunCommandMaxLen. The conhost launcher adds about 40
+// characters to the old foreground command, so for a long install path it
+// tries, in order:
+//
+//  1. conhost --headless with the executable as given;
+//  2. the same with the executable's 8.3 short form (shortPath, empty when
+//     the volume keeps no short names);
+//  3. the executable started directly with `daemon autostart run`. This is
+//     shorter than the old foreground command, so every install whose old
+//     value fit can migrate. Windows opens a console for it, but the
+//     launcher moves itself to a detached process at once
+//     (detachAutostartLauncher), so the window only flashes and closing it
+//     does not touch the daemon.
+//
+// When even the direct form does not fit nothing is returned: an entry
+// Windows may skip at login must not be reported as enabled.
 func windowsHiddenAutostartCommandWithin(conhost, exe, profile string, shortPath func(string) string) (string, error) {
 	command := windowsHiddenAutostartCommand(conhost, exe, profile)
 	if windowsCommandLen(command) <= windowsRunCommandMaxLen {
@@ -250,9 +275,19 @@ func windowsHiddenAutostartCommandWithin(conhost, exe, profile string, shortPath
 			return c, nil
 		}
 	}
+	direct := windowsDirectAutostartCommand(exe, profile)
+	if windowsCommandLen(direct) <= windowsRunCommandMaxLen {
+		return direct, nil
+	}
 	return "", fmt.Errorf("the login command for %s is %d characters, but Windows runs login (Run key) commands of at most %d; "+
 		"install multica under a shorter path and run 'multica daemon autostart enable' again",
-		exe, windowsCommandLen(command), windowsRunCommandMaxLen)
+		exe, windowsCommandLen(direct), windowsRunCommandMaxLen)
+}
+
+// windowsDirectAutostartCommand is the Run value without the hidden console:
+// the executable runs the launcher itself.
+func windowsDirectAutostartCommand(exe, profile string) string {
+	return windowsAutostartCommand(autostartSpec{Exe: exe, Args: windowsAutostartRunArgs(profile)})
 }
 
 // windowsCommandLen counts a command line the way Windows does, in UTF-16

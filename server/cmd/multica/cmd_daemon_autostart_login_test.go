@@ -56,17 +56,12 @@ func TestWindowsHiddenAutostartCommandWithinLimit(t *testing.T) {
 
 	exe := exeForCommandLen(t, windowsRunCommandMaxLen)
 	got, err := windowsHiddenAutostartCommandWithin(testConhost, exe, "", noShort)
-	if err != nil || windowsCommandLen(got) != windowsRunCommandMaxLen {
-		t.Fatalf("command at the limit: len=%d err=%v, want it accepted", windowsCommandLen(got), err)
+	if err != nil || got != windowsHiddenAutostartCommand(testConhost, exe, "") {
+		t.Fatalf("command at the limit: got %q err=%v, want the conhost command", got, err)
 	}
 
+	// One over: the short name keeps the hidden console.
 	exe = exeForCommandLen(t, windowsRunCommandMaxLen+1)
-	if got, err := windowsHiddenAutostartCommandWithin(testConhost, exe, "", noShort); err == nil {
-		t.Fatalf("command one over the limit accepted: %s", got)
-	} else if !strings.Contains(err.Error(), "shorter path") {
-		t.Errorf("error = %v, want it to tell the user what to do", err)
-	}
-
 	const short = `C:\MULTIC~1.EXE`
 	got, err = windowsHiddenAutostartCommandWithin(testConhost, exe, "", func(p string) string {
 		if p != exe {
@@ -77,12 +72,60 @@ func TestWindowsHiddenAutostartCommandWithinLimit(t *testing.T) {
 	if err != nil || got != windowsHiddenAutostartCommand(testConhost, short, "") {
 		t.Fatalf("over the limit with a short name: got %q err=%v, want the short-name command", got, err)
 	}
+
+	// No short name: the executable runs the launcher directly.
+	got, err = windowsHiddenAutostartCommandWithin(testConhost, exe, "", noShort)
+	if err != nil || got != windowsDirectAutostartCommand(exe, "") {
+		t.Fatalf("over the limit without a short name: got %q err=%v, want the direct command", got, err)
+	}
+	if got != `"`+exe+`" daemon autostart run` && got != exe+` daemon autostart run` {
+		t.Errorf("direct command = %q", got)
+	}
+
+	// Too long even directly: refused, never written over the limit.
+	exe = `C:\` + strings.Repeat("a", windowsRunCommandMaxLen) + `.exe`
+	if got, err := windowsHiddenAutostartCommandWithin(testConhost, exe, "", noShort); err == nil {
+		t.Fatalf("over-long direct command accepted: %s", got)
+	} else if !strings.Contains(err.Error(), "shorter path") {
+		t.Errorf("error = %v, want it to tell the user what to do", err)
+	}
 }
 
-// An install path the foreground value could still hold (here a 200-character
-// path with spaces under a named profile) is migrated through its 8.3 name
-// when the launcher command would be too long, and refused rather than
-// written over the limit when the volume has no short names.
+// Every install whose old foreground value fit the Run key gets a new value
+// that fits too, with or without 8.3 names: the direct command is shorter
+// than the old one. Swept over path lengths, with and without spaces, for
+// the default and a named profile.
+func TestWindowsRunValueMigratesEveryFittingInstall(t *testing.T) {
+	t.Parallel()
+	noShort := func(string) string { return "" }
+
+	for _, profile := range []string{"", "staging", "my lab"} {
+		for _, base := range []string{`C:\`, `C:\Program Files\`} {
+			for n := 1; n <= windowsRunCommandMaxLen; n++ {
+				exe := base + strings.Repeat("a", n) + `\multica.exe`
+				legacy := windowsAutostartCommand(autostartSpec{Exe: exe, Args: autostartArgs(profile)})
+				if windowsCommandLen(legacy) > windowsRunCommandMaxLen {
+					break
+				}
+				got, err := windowsHiddenAutostartCommandWithin(testConhost, exe, profile, noShort)
+				if err != nil {
+					t.Fatalf("profile %q, %d-character legacy value: %v", profile, windowsCommandLen(legacy), err)
+				}
+				if l := windowsCommandLen(got); l > windowsRunCommandMaxLen {
+					t.Fatalf("profile %q: new value is %d characters: %s", profile, l, got)
+				}
+				if strings.Contains(got, "--foreground") || !strings.Contains(got, "daemon autostart run") {
+					t.Fatalf("profile %q: new value does not run the launcher: %s", profile, got)
+				}
+			}
+		}
+	}
+}
+
+// The reviewer's case: a 200-character install path with spaces under a
+// named profile. The old value (246 characters) fits; the conhost command
+// (284) does not. It migrates through the 8.3 name when the volume has one,
+// and to the direct command when it does not.
 func TestWindowsLongInstallPathMigration(t *testing.T) {
 	t.Parallel()
 
@@ -95,8 +138,8 @@ func TestWindowsLongInstallPathMigration(t *testing.T) {
 	if windowsCommandLen(legacy) > windowsRunCommandMaxLen {
 		t.Fatalf("legacy command is %d characters; the case needs one that fit", windowsCommandLen(legacy))
 	}
-	if direct := windowsHiddenAutostartCommand(testConhost, exe, "staging"); windowsCommandLen(direct) <= windowsRunCommandMaxLen {
-		t.Fatalf("launcher command is %d characters; the case needs one over the limit", windowsCommandLen(direct))
+	if hidden := windowsHiddenAutostartCommand(testConhost, exe, "staging"); windowsCommandLen(hidden) <= windowsRunCommandMaxLen {
+		t.Fatalf("launcher command is %d characters; the case needs one over the limit", windowsCommandLen(hidden))
 	}
 
 	const short = `C:\PROGRA~1\MULTIC~1\multica.exe`
@@ -108,8 +151,15 @@ func TestWindowsLongInstallPathMigration(t *testing.T) {
 		t.Errorf("migrated command = %q, want %q", got, want)
 	}
 
-	if got, err := windowsHiddenAutostartCommandWithin(testConhost, exe, "staging", func(string) string { return "" }); err == nil {
-		t.Errorf("no short name: got %q, want an error instead of an over-long value", got)
+	got, err = windowsHiddenAutostartCommandWithin(testConhost, exe, "staging", func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("migration without a short name: %v", err)
+	}
+	if want := windowsDirectAutostartCommand(exe, "staging"); got != want {
+		t.Errorf("migrated command = %q, want %q", got, want)
+	}
+	if windowsCommandLen(got) >= windowsCommandLen(legacy) {
+		t.Errorf("direct command (%d) is not shorter than the legacy one (%d)", windowsCommandLen(got), windowsCommandLen(legacy))
 	}
 }
 
@@ -479,5 +529,41 @@ func TestAutostartRunningDaemonPIDReadsHealth(t *testing.T) {
 	pid, status := autostartDaemonHealth("")
 	if pid != 4242 || status != loginDaemonRunning {
 		t.Fatalf("autostartDaemonHealth = %d, %q; want 4242, running", pid, status)
+	}
+}
+
+// A launcher that handed its work to a detached copy exits at once without
+// starting anything itself.
+func TestAutostartRunExitsAfterDetaching(t *testing.T) {
+	h := &loginHarness{}
+	newLoginHarness(t, h)
+	orig := autostartLoginDetach
+	autostartLoginDetach = func(string) (bool, error) { return true, nil }
+	t.Cleanup(func() { autostartLoginDetach = orig })
+
+	if err := runDaemonAutostartRun(&cobra.Command{}, nil); err != nil {
+		t.Fatalf("run = %v, want nil", err)
+	}
+	if h.probes != 0 || h.starts != 0 {
+		t.Errorf("probes=%d starts=%d, want the detached copy to do the work", h.probes, h.starts)
+	}
+}
+
+// A failed detach is logged and the launcher carries on in its own process.
+func TestAutostartRunContinuesWhenDetachFails(t *testing.T) {
+	h := &loginHarness{status: runningAfter(1)}
+	newLoginHarness(t, h)
+	orig := autostartLoginDetach
+	autostartLoginDetach = func(string) (bool, error) { return false, errors.New("access denied") }
+	t.Cleanup(func() { autostartLoginDetach = orig })
+
+	if err := runDaemonAutostartRun(&cobra.Command{}, nil); err != nil {
+		t.Fatalf("run = %v, want nil", err)
+	}
+	if h.starts != 1 {
+		t.Errorf("start calls = %d, want 1", h.starts)
+	}
+	if log := h.log(t); !strings.Contains(log, "could not detach") {
+		t.Errorf("daemon.log does not record the failed detach:\n%s", log)
 	}
 }
