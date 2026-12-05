@@ -22,8 +22,11 @@
 // - While following, displacement not attributed to the reader is pinned
 //   straight back to the live end (`onScroll` / `onResize` return the
 //   verdict) — immediately, with no intent-window timer for a final event to
-//   hide behind — but never during an active touch or while the mouse is held
-//   down (text selection autoscroll must not be fought).
+//   hide behind — but never during an active touch, while a touch's scrolls or
+//   momentum are still landing, or while the mouse is held down (text
+//   selection autoscroll must not be fought).
+// - Touch is the exception to the per-frame claim: a moving finger claims the
+//   surface's movement until shortly after it lifts (see `touchClaim`).
 // - Arriving back within the edge zone re-engages a released follow. While
 //   still following, that arrival is usually our own pin and erases nothing.
 //
@@ -106,6 +109,10 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
   let mouseHeld = false;
   let scrollbarDrag = false;
   let touchHeld = false;
+  // Whether the current (or just-lifted) touch has moved, and when it last
+  // moved or lifted. See `touchClaim`.
+  let touchMoved = false;
+  let lastTouchAt = -MOTION_SETTLE_WINDOW_MS;
   let motionDirection: -1 | 0 | 1 = 0;
   let lastMotionAt = -MOTION_SETTLE_WINDOW_MS;
   // What set the current motion running, and how much of the claim behind it
@@ -121,8 +128,29 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
 
   const withinCarry = (amount: number) => amount <= motionCarry + roundingSlack(motionCarry);
 
+  // A moving finger claims whatever the surface does, not just the movement
+  // that lands in the same rendering frame as its touchmove. Touch scrolling
+  // runs off the main thread (on iOS in another process), so the scroll a
+  // touchmove causes can be dispatched a frame or more after the wiring has
+  // dropped that frame's claim, and a quick flick's scrolls can all arrive
+  // after touchend. Requiring the per-frame claim there left every drag
+  // unattributed, and the first momentum scroll was pinned back (M-555).
+  // The surface must still move for this to count: a touch on a nested
+  // scroller never scrolls the list.
+  const touchClaim = () => touchMoved && now() - lastTouchAt < MOTION_SETTLE_WINDOW_MS;
+  // Momentum a touch set going. Content resizes keep landing while it coasts
+  // (rows above mount and are measured), and pinning on them stopped the
+  // reader's flick dead.
+  const touchMotion = () => motionSource === "touch" && motionFresh();
+
   const pinVerdict = (distance: number): boolean =>
-    following && !mouseHeld && !scrollbarDrag && !touchHeld && distance > 0;
+    following &&
+    !mouseHeld &&
+    !scrollbarDrag &&
+    !touchHeld &&
+    !touchClaim() &&
+    !touchMotion() &&
+    distance > 0;
 
   return {
     setActive(a: boolean) {
@@ -137,6 +165,8 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
       mouseHeld = false;
       scrollbarDrag = false;
       touchHeld = false;
+      touchMoved = false;
+      lastTouchAt = -MOTION_SETTLE_WINDOW_MS;
       motionDirection = 0;
       motionSource = null;
       motionCarry = 0;
@@ -155,6 +185,10 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
         towardBudget = 0;
       }
       lastInputAt = now();
+      if (touchHeld && delta !== 0) {
+        touchMoved = true;
+        lastTouchAt = lastInputAt;
+      }
       if (delta > 0) awayBudget += delta;
       else towardBudget -= delta;
     },
@@ -163,9 +197,13 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
       towardBudget = 0;
     },
     touchStart() {
-      if (active) touchHeld = true;
+      if (!active) return;
+      touchHeld = true;
+      touchMoved = false;
     },
     touchEnd() {
+      // Scrolls already caused by the drag may still be on their way.
+      if (touchHeld && touchMoved) lastTouchAt = now();
       touchHeld = false;
     },
     pointerDown(onScroller: boolean) {
@@ -239,6 +277,28 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
           }
           return false;
         }
+      }
+      if (moved !== 0 && touchClaim()) {
+        awayBudget = 0;
+        towardBudget = 0;
+        motionSource = "touch";
+        motionCarry = 0;
+        lastMotionAt = now();
+        if (moved > 0) {
+          awayTaken += moved;
+          motionDirection = 1;
+          if (following && awayTaken > FOLLOW_EDGE_THRESHOLD) following = false;
+        } else {
+          awayTaken = Math.max(0, awayTaken + moved);
+          motionDirection = -1;
+          if (distance === 0) {
+            following = true;
+            awayTaken = 0;
+            motionDirection = 0;
+            motionSource = null;
+          }
+        }
+        return false;
       }
       if (moved > 0 && inputFresh() && awayBudget > 0) {
         const attributed = Math.min(awayBudget, moved);

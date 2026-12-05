@@ -170,7 +170,18 @@ interface Scroller {
   touchStart(clientY: number): void;
   /** Moves that finger and then scrolls the list up by `scrollPx`. */
   touchMove(clientY: number, scrollPx: number): void;
+  /**
+   * Moves that finger, and the scroll it causes lands only after the next
+   * rendering frame — touch scrolling runs off the main thread (iOS).
+   */
+  touchMoveScrollsLate(clientY: number, scrollPx: number): void;
   touchEnd(): void;
+  /**
+   * A row above the viewport is mounted and measured `px` taller than its
+   * estimate. Virtuoso keeps the rows on screen in place (scrollTop moves with
+   * the content), then reports the new total height.
+   */
+  rowAboveMeasured(px: number): void;
   /** Touch momentum scrolls the list after the finger lifts. */
   touchMomentumScrollsUp(px: number): void;
   /** Reader wheel input landing `fromBottom` px above the live end. */
@@ -305,10 +316,26 @@ function scroller(el: HTMLElement, initialContent = 2000): Scroller {
       state.scrollTop -= scrollPx;
       scrollEvent();
     },
+    touchMoveScrollsLate(clientY, scrollPx) {
+      act(() => {
+        el.dispatchEvent(touchEvent("touchmove", clientY));
+      });
+      act(() => {
+        renderFrame();
+      });
+      state.scrollTop -= scrollPx;
+      scrollEvent();
+    },
     touchEnd() {
       act(() => {
         el.dispatchEvent(touchEvent("touchend"));
       });
+    },
+    rowAboveMeasured(px) {
+      state.contentHeight += px;
+      state.scrollTop += px;
+      scrollEvent();
+      contentChanged();
     },
     touchMomentumScrollsUp(px) {
       state.scrollTop -= px;
@@ -732,6 +759,43 @@ describe("ChatMessageList auto-scroll", () => {
     scroll.grow(180);
 
     expect(scroll.distanceFromBottom()).toBe(0);
+  });
+
+  // M-555: on iOS a reader flicking up from the bottom was pulled straight
+  // back. The drag's scrolls landed after their touch frame, so none counted
+  // as the reader's, and the first momentum scroll — or a row above being
+  // measured as it came into range — pinned the list to the bottom.
+  it("leaves a flick alone when its scrolls land late and rows above are measured", () => {
+    const { scroll } = renderStreamingChat({ contentHeight: 4000 });
+
+    scroll.touchStart(100);
+    scroll.touchMoveScrollsLate(110, 10);
+    scroll.touchMoveScrollsLate(125, 15);
+    scroll.touchEnd();
+    scroll.touchMomentumScrollsUp(30);
+    scroll.rowAboveMeasured(240);
+    scroll.touchMomentumScrollsUp(40);
+    scroll.rowAboveMeasured(180);
+    scroll.touchMomentumScrollsUp(50);
+    const parked = scroll.scrollTop;
+    gestureSettles();
+    scroll.rowAboveMeasured(120);
+
+    expect(scroll.pinCalls()).toHaveLength(0);
+    expect(scroll.distanceFromBottom()).toBe(145);
+    expect(scroll.scrollTop).toBe(parked + 120);
+  });
+
+  it("stays at the bottom while rows above and the newest row settle their heights", () => {
+    const { scroll } = renderStreamingChat({ contentHeight: 4000 });
+
+    scroll.rowAboveMeasured(240);
+    scroll.grow(36); // a reference card in the newest message loads
+    scroll.rowAboveMeasured(-40);
+    scroll.grow(12);
+
+    expect(scroll.distanceFromBottom()).toBe(0);
+    expect(scroll.directScrollTopWrites()).toBe(0);
   });
 
   it("releases on incremental upward scrolling during a fast stream", () => {

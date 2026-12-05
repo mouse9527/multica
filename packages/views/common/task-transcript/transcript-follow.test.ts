@@ -156,6 +156,84 @@ describe("createLiveEndFollow", () => {
     expect(follow.onScroll(300)).toBe(false);
   });
 
+  // M-555: touch scrolling runs off the main thread, so on iOS the scroll a
+  // touchmove causes can land after the wiring dropped that frame's claim,
+  // and a quick flick's scrolls can all land after the finger lifts.
+  it("credits a touch drag whose scroll lands after its frame's claim was dropped", () => {
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.touchStart();
+    follow.input(40);
+    follow.endInputFrame();
+    tick(16);
+    expect(follow.onScroll(40)).toBe(false);
+    follow.touchEnd();
+    tick(16);
+    expect(follow.onScroll(100)).toBe(false); // momentum, not pinned back
+    tick(16);
+    expect(follow.onScroll(160)).toBe(false);
+    expect(follow.isFollowing()).toBe(false);
+  });
+
+  it("credits a quick flick whose scrolls all land after the finger lifts", () => {
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.touchStart();
+    follow.input(30);
+    follow.endInputFrame();
+    follow.touchEnd();
+    tick(16);
+    expect(follow.onScroll(30)).toBe(false);
+    tick(16);
+    expect(follow.onScroll(90)).toBe(false);
+    tick(16);
+    expect(follow.onScroll(150)).toBe(false);
+    expect(follow.isFollowing()).toBe(false);
+  });
+
+  it("does not pin a content resize while touch momentum coasts, and pins again once it settles", () => {
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.touchStart();
+    follow.input(20);
+    expect(follow.onScroll(20)).toBe(false);
+    follow.touchEnd();
+    tick(16);
+    expect(follow.onScroll(60)).toBe(false);
+    tick(16);
+    // A row above mounts and is measured mid-flick.
+    expect(follow.onResize(60)).toBe(false);
+    tick(16);
+    expect(follow.onScroll(95)).toBe(false);
+    expect(follow.isFollowing()).toBe(true); // 95px is inside the zone
+
+    tick(400); // the flick has settled
+    expect(follow.onResize(275)).toBe(true); // a streamed chunk still pins
+  });
+
+  it("a held finger that never moved does not claim a system shift", () => {
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.touchStart();
+    expect(follow.onScroll(300)).toBe(false); // held: no pin, but not credited
+    follow.touchEnd();
+    expect(follow.isFollowing()).toBe(true);
+    expect(follow.onResize(480)).toBe(true);
+  });
+
+  it("a touch the surface never consumed leaves growth to the pin once it settles", () => {
+    // A drag on a nested scroller: touchmoves bubble, the list never moves.
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.touchStart();
+    follow.input(50);
+    follow.endInputFrame();
+    follow.touchEnd();
+    tick(301);
+    expect(follow.onResize(180)).toBe(true);
+    expect(follow.isFollowing()).toBe(true);
+  });
+
   it("releases for wheel notches spaced past the intent window", () => {
     // A discrete mouse wheel at reading pace: one notch per event, far more
     // than the window apart. Attributed displacement accumulates across
