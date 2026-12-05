@@ -533,6 +533,9 @@ function renderStreamingChat({
           chatKeys.taskMessages(TASK_ID),
           (old = []) => [...old, taskMsg(seq, `chunk ${seq} `)],
         );
+        // mouse9527/multica fork (M-555): Query notifies its observers from a
+        // zero-delay timeout; under fake timers let it run so the list renders.
+        if (vi.isFakeTimers()) vi.advanceTimersByTime(0);
       });
     },
   };

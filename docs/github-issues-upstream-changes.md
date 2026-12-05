@@ -88,7 +88,7 @@
 
 - `server/migrations/9000_*`–`9003_*`：GitHub 原生 issue 的建表迁移（功能已撤回，表暂留）；`server/cmd/migrate/github_issue_migrations.go`：这几个迁移的并发建索引清理；`server/internal/migrations/github_issue_tables_migration_test.go`：迁移往返与工作区清理测试；`server/pkg/db/queries/github_issue.sql` 与 `server/pkg/db/generated/github_issue.sql.go`：只剩工作区清理查询。
 - `server/internal/testutil/ddl.go` 及测试：测试里的 DDL 不卡住并行运行的其他测试包（M-24）。
-- `packages/views/chat/components/touch-follow.ts`：chat 列表的触摸手势判断，按屏幕上行的位移计算用户滑了多少，手势结束后只把系统造成的位移拉回底部（M-555）。
+- `packages/views/chat/components/touch-follow.ts` 及测试：chat 列表的触摸手势判断，按屏幕上行的位移计算用户滑了多少，手势结束后只把系统造成的位移拉回底部（M-555）。
 - `.github/workflows/build-image.yml`：fork 的镜像构建（M-58 起 `latest` 只随最新的 `-mouse.N` tag 移动）。
 - `.github/workflows/release-fork.yml`、`.goreleaser.fork.yml`、`scripts/fork-release-is-newest*.sh`：fork 的二进制发布与 `latest` 判断（M-58）；`scripts/fork-release-verify*.sh`：发布闸门，代替 `release` Environment 的人工审批（M-297）；`scripts/fork-macos-sign*.sh`、`scripts/fork-install-rcodesign.sh`、`.github/workflows/fork-macos-sign.yml`：发布时给 darwin 二进制签名（M-99）；`scripts/fork-install-macos*.sh`：macOS 上核对签名身份后安装 Release 二进制（M-99）；`server/internal/cli/update_fork*.go`、`server/internal/daemon/auto_update_fork_test.go`、`server/cmd/multica/cmd_update_fork_test.go`：从 fork Release 更新（M-58）。
 - `docs/fork-release.md`：发布与 runner 更新说明（M-58）。
