@@ -24,6 +24,9 @@ package main
 // The registered command runs the FOREGROUND daemon on purpose: launchd,
 // systemd, and a login session all supervise one long-lived process, whereas
 // the background launcher would spawn a child and sit polling for up to 45s.
+// Modified by the mouse9527/multica fork: except on Windows, where the Run
+// value starts the background daemon through a hidden console
+// (cmd_daemon_autostart_login.go).
 
 import (
 	"bytes"
@@ -152,14 +155,18 @@ var syncDaemonAutostart = syncDaemonAutostartDefault
 
 // command wiring
 
+// Modified by the mouse9527/multica fork: the Windows entry is described
+// separately (cmd_daemon_autostart_login.go).
 var daemonAutostartCmd = &cobra.Command{
 	Use:   "autostart",
 	Short: "Manage boot autostart for this profile's daemon",
 	Long: "Manage whether this profile's daemon starts automatically at login/boot.\n\n" +
 		"Registration is opt-in: only 'multica daemon autostart enable' creates it. The OS entry " +
-		"re-runs 'multica daemon start --foreground' for this profile — a Run key on Windows, a " +
-		"launchd LaunchAgent on macOS, a systemd user unit (or an XDG autostart entry when systemd " +
-		"is unavailable) on Linux. 'multica daemon start' never registers on its own; it only hints " +
+		"re-runs 'multica daemon start --foreground' for this profile — a launchd LaunchAgent on " +
+		"macOS, a systemd user unit (or an XDG autostart entry when systemd is unavailable) on Linux. " +
+		"On Windows a Run key starts the background daemon without a console window, logging to " +
+		"daemon.log and retrying while the server is unreachable. " +
+		"'multica daemon start' never registers on its own; it only hints " +
 		"and refreshes an existing Multica-created entry. 'daemon stop' stops the daemon for now and " +
 		"does not remove the registration.",
 }
