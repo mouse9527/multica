@@ -156,6 +156,41 @@ describe("createLiveEndFollow", () => {
     expect(follow.onScroll(300)).toBe(false);
   });
 
+  // mouse9527/multica fork (M-555): a pin corrects only displacement the
+  // reader did not take.
+  it("leaves the list where the reader's own scroll left it while nothing moves it away", () => {
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.input(60);
+    expect(follow.onScroll(60)).toBe(false);
+    follow.endInputFrame();
+    tick(400);
+    // A row above is measured and compensated for: the list holds still.
+    expect(follow.onScroll(60)).toBe(false);
+    expect(follow.onResize(60)).toBe(false);
+    expect(follow.onResize(240)).toBe(true); // growth at the end still pins
+  });
+
+  it("lowers the resting distance when the list comes closer on its own", () => {
+    const { follow, tick } = makeFollow();
+    tick(1000);
+    follow.input(100);
+    expect(follow.onScroll(100)).toBe(false);
+    follow.endInputFrame();
+    tick(400);
+    expect(follow.onResize(40)).toBe(false); // content below shrank
+    expect(follow.onResize(100)).toBe(true); // and grew back: the system's 60px
+  });
+
+  it("takes a distance the surface judged itself as the reader's resting place", () => {
+    const { follow } = makeFollow();
+    follow.resync(80);
+    expect(follow.onScroll(80)).toBe(false);
+    expect(follow.onResize(80)).toBe(false);
+    expect(follow.isFollowing()).toBe(true);
+    expect(follow.onResize(260)).toBe(true);
+  });
+
   it("releases for wheel notches spaced past the intent window", () => {
     // A discrete mouse wheel at reading pace: one notch per event, far more
     // than the window apart. Attributed displacement accumulates across

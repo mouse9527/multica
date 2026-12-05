@@ -8,6 +8,9 @@ import {
   type LiveEndFollow,
 } from "../../common/task-transcript/transcript-follow";
 
+// mouse9527/multica fork (M-555): touch gestures are judged by touch-follow.ts.
+import { createTouchFollow, type TouchFollow } from "./touch-follow";
+
 // Bottom-stick for the chat list.
 //
 // Virtuoso's `followOutput` only fires when the ITEM COUNT changes. A
@@ -230,12 +233,45 @@ export function useStickToBottom(
     };
   }, [active, scrollEl, hasReachedLiveEnd, settleMs]);
 
+  // mouse9527/multica fork (M-555): while a touch gesture owns the list, its
+  // scrolls and resizes go to touch-follow.ts instead of the latch, and the
+  // gesture is settled when it stops (or at the next event after that).
+  const touchRef = useRef<TouchFollow | null>(null);
+  const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchOwnsList = useCallback((): boolean => {
+    const touch = touchRef.current;
+    if (!touch) return false;
+    if (touch.inFlight()) {
+      touch.observe();
+      return true;
+    }
+    if (!touch.settle()) return false;
+    pin();
+    return true;
+  }, [pin]);
+  const scheduleTouchSettle = useCallback(() => {
+    if (touchTimerRef.current !== null) clearTimeout(touchTimerRef.current);
+    touchTimerRef.current = null;
+    const arm = () => {
+      const wait = touchRef.current?.settleIn() ?? null;
+      if (wait === null) return;
+      touchTimerRef.current = setTimeout(() => {
+        touchTimerRef.current = null;
+        if (!activeRef.current) return;
+        touchOwnsList();
+        arm();
+      }, wait);
+    };
+    arm();
+  }, [touchOwnsList]);
+
   // Content grew or the viewport resized — displacement with no scroll event,
   // so it can never promote staged reader input.
   const onResize = useCallback(() => {
     if (!activeRef.current || !scrollEl) return;
+    if (touchOwnsList()) return;
     if (follow.onResize(distanceFromBottom(scrollEl))) pin();
-  }, [scrollEl, follow, pin]);
+  }, [scrollEl, follow, pin, touchOwnsList]);
 
   useEffect(() => {
     if (!active || !scrollEl) return;
@@ -257,8 +293,9 @@ export function useStickToBottom(
         e.deltaMode === 1 ? LINE_SCROLL_PX : e.deltaMode === 2 ? scrollEl.clientHeight : 1;
       stageInput(-e.deltaY * scale);
     };
+    const touchFollow = createTouchFollow(scrollEl, follow);
+    touchRef.current = touchFollow;
     let touchId: number | null = null;
-    let lastTouchY: number | null = null;
     const trackedTouch = (touches: TouchList) =>
       Array.from(touches).find((touch) => touch.identifier === touchId);
     const onTouchStart = (e: TouchEvent) => {
@@ -266,21 +303,16 @@ export function useStickToBottom(
       const touch = e.changedTouches[0] ?? e.touches[0];
       if (!touch) return;
       touchId = touch.identifier;
-      lastTouchY = touch.clientY;
-      follow.touchStart();
+      touchFollow.touchStart();
     };
     const onTouchMove = (e: TouchEvent) => {
-      const touch = trackedTouch(e.touches);
-      if (!touch) return;
-      // Finger moving down scrolls the content up (away from the live end).
-      if (lastTouchY !== null) stageInput(touch.clientY - lastTouchY);
-      lastTouchY = touch.clientY;
+      if (trackedTouch(e.touches)) touchFollow.touchMove();
     };
     const onTouchEnd = (e: TouchEvent) => {
       if (touchId === null || trackedTouch(e.touches)) return;
       touchId = null;
-      lastTouchY = null;
-      follow.touchEnd();
+      touchFollow.touchEnd();
+      scheduleTouchSettle();
     };
     // No target guard: this container is not focusable, so scroll keys always
     // arrive from a focused row control, and the browser answers them by
@@ -313,6 +345,7 @@ export function useStickToBottom(
         atEdge = nowAtEdge;
         follow.onAtEdgeChange(nowAtEdge);
       }
+      if (touchOwnsList()) return;
       // The list itself moved: this is what promotes staged input.
       if (follow.onScroll(distanceFromBottom(scrollEl))) pin();
     };
@@ -334,6 +367,10 @@ export function useStickToBottom(
 
     return () => {
       if (inputFrame !== null) cancelAnimationFrame(inputFrame);
+      if (touchTimerRef.current !== null) clearTimeout(touchTimerRef.current);
+      touchTimerRef.current = null;
+      touchFollow.reset();
+      touchRef.current = null;
       follow.endInputFrame();
       observer.disconnect();
       scrollEl.removeEventListener("scroll", onScroll);
@@ -350,7 +387,7 @@ export function useStickToBottom(
       follow.pointerUp();
       follow.touchEnd();
     };
-  }, [active, scrollEl, follow, pin, onResize]);
+  }, [active, scrollEl, follow, pin, onResize, touchOwnsList, scheduleTouchSettle]);
 
   return useMemo(
     () => ({
