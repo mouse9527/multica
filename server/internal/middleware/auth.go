@@ -36,6 +36,10 @@ func rejectDeniedUser(w http.ResponseWriter, r *http.Request, userID, email, aut
 			w.Write([]byte(auth.AccountDeletedBody))
 			return true
 		}
+		// Modified for the mouse9527/multica fork (M-644): a cancelled request answers 499.
+		if writeClientClosedIfCancelled(w, r, err) {
+			return true
+		}
 		slog.Error("auth: account state check failed", "path", r.URL.Path, "user_id", userID, "error", err)
 		writeError(w, http.StatusServiceUnavailable, "failed to verify account access")
 		return true
@@ -61,6 +65,10 @@ func rejectDeniedUser(w http.ResponseWriter, r *http.Request, userID, email, aut
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
 			w.Write([]byte(auth.AccessNotAllowedBody))
+			return true
+		}
+		// Modified for the mouse9527/multica fork (M-644): a cancelled request answers 499.
+		if writeClientClosedIfCancelled(w, r, err) {
 			return true
 		}
 		slog.Error("auth: access allowlist check failed", "path", r.URL.Path, "user_id", userID, "error", err)
