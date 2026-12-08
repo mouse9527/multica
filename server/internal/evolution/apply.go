@@ -431,6 +431,9 @@ func commentEventPayload(c db.Comment) map[string]any {
 		"source_task_id":   util.UUIDToPtr(c.SourceTaskID),
 		"deleted_at":       util.TimestampToPtr(c.DeletedAt),
 		"quick_action_id":  util.UUIDToPtr(c.QuickActionID),
+		"pinned_at":        util.TimestampToPtr(c.PinnedAt),
+		"pinned_by_type":   util.TextToPtr(c.PinnedByType),
+		"pinned_by_id":     util.UUIDToPtr(c.PinnedByID),
 		"reactions":        []any{},
 		"attachments":      []any{},
 	}
