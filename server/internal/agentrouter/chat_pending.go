@@ -296,15 +296,7 @@ var pendingBus atomic.Pointer[events.Bus]
 // It also re-arms their due timers (scheduleDue), so every change that moves a
 // batch's due time, or frees a batch to go, reaches the timers.
 func announcePending(ctx context.Context, q Querier, subscriptionIDs []string) {
-	announcePendingExcept(ctx, q, subscriptionIDs, nil)
-}
-
-// announcePendingExcept is announcePending for a settle that handed back
-// released, a failed turn's events: they do not make a batch due at once
-// (see DueTimers.schedule), and go out with the next dispatch pass, or with
-// newer events when those become due.
-func announcePendingExcept(ctx context.Context, q Querier, subscriptionIDs, released []string) {
-	scheduleDue(ctx, q, subscriptionIDs, released)
+	scheduleDue(ctx, q, subscriptionIDs)
 	if pendingBus.Load() == nil || len(subscriptionIDs) == 0 {
 		return
 	}

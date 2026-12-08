@@ -41,10 +41,17 @@ import (
 // open, the agent cannot take the run yet, another dispatch holds the lock)
 // is not retried by the timer. Settling the open turn announces the
 // subscription again, which fires the timer at once; TaskEnded settles a turn
-// as soon as its run ends rather than at the next pass. A turn that failed
-// hands its events back, and those alone never fire a timer: the batch is
-// retried at the dispatch pass's pace, as before, or together with newer
-// events when those become due.
+// as soon as its run ends rather than at the next pass.
+//
+// A turn that failed or was cancelled hands its events back, and a timer
+// never resends them: a batch that keeps failing fast would otherwise go out
+// again right after each settle instead of once a dispatch pass. While the
+// subscription's latest batch is a failed one, timers judge only the events
+// captured after it (afterFailedBatchSQL), both when arming and when the
+// dispatch re-checks the batch: handed-back events alone arm nothing, and
+// they cannot make a newer event skip its debounce or reach max_wait early.
+// A newer event that becomes due takes them along; the dispatch pass, whose
+// rule is unchanged, sends them otherwise.
 type DueTimers struct {
 	d      *Dispatcher
 	base   context.Context
@@ -83,12 +90,22 @@ func NewDueTimers(base context.Context, d *Dispatcher) *DueTimers {
 // are not dispatched into chats.
 var activeDueTimers atomic.Pointer[DueTimers]
 
+// afterFailedBatchSQL holds for an event e of subscription s that a due
+// timer counts: one captured after s's latest batch when that batch failed
+// (its settle set outcome 'failed', for a failed or cancelled turn), and any
+// event otherwise. An event whose capture committed after the failed batch
+// but was stamped before it counts as handed back; the dispatch pass sends
+// it.
+const afterFailedBatchSQL = `e.created_at > COALESCE((
+		        SELECT CASE WHEN dp.outcome = 'failed' THEN dp.created_at END
+		        FROM router_dispatch dp WHERE dp.subscription_id = s.id
+		        ORDER BY dp.created_at DESC, dp.id DESC LIMIT 1), '-infinity'::timestamptz)`
+
 // scheduleDue re-arms the timers of subscriptionIDs, when this process has
-// timers. A batch already due fires at once; events in released (handed back
-// by a failed turn) do not count toward when it is due.
-func scheduleDue(ctx context.Context, q Querier, subscriptionIDs, released []string) {
+// timers. A batch already due fires at once.
+func scheduleDue(ctx context.Context, q Querier, subscriptionIDs []string) {
 	if t := activeDueTimers.Load(); t != nil {
-		t.schedule(ctx, q, subscriptionIDs, true, released)
+		t.Schedule(ctx, q, subscriptionIDs, true)
 	}
 }
 
@@ -96,21 +113,13 @@ func scheduleDue(ctx context.Context, q Querier, subscriptionIDs, released []str
 // subscription bound to the same chat (one turn's end can free them all),
 // that has a batch on its way: it fires when the batch becomes due. With
 // overdue false, a batch already due gets no timer: the caller has just
-// tried it. A subscription with nothing on its way loses its timer.
+// tried it. A subscription with nothing on its way loses its timer, and so
+// does one whose only pending events a failed batch handed back.
 func (t *DueTimers) Schedule(ctx context.Context, q Querier, subscriptionIDs []string, overdue bool) {
-	t.schedule(ctx, q, subscriptionIDs, overdue, nil)
-}
-
-// schedule is Schedule leaving the events in exclude out of the due time: a
-// subscription whose only pending events are in exclude gets no timer.
-func (t *DueTimers) schedule(ctx context.Context, q Querier, subscriptionIDs []string, overdue bool, exclude []string) {
 	if len(subscriptionIDs) == 0 {
 		return
 	}
 	seq := t.seq.Add(1)
-	if exclude == nil {
-		exclude = []string{}
-	}
 	rows, err := q.Query(ctx, `
 		WITH ids AS (
 		    SELECT unnest($1::uuid[]) AS id
@@ -129,9 +138,9 @@ func (t *DueTimers) schedule(ctx context.Context, q Querier, subscriptionIDs []s
 		    SELECT min(e.created_at) AS first_at, max(e.created_at) AS last_at
 		    FROM router_event e
 		    WHERE e.subscription_id = s.id AND e.consumed_task_id IS NULL AND NOT e.is_self
-		      AND NOT (e.id = ANY($2::uuid[]))
+		      AND `+afterFailedBatchSQL+`
 		) p ON p.first_at IS NOT NULL
-		WHERE s.enabled AND s.paused_reason IS NULL AND s.anchor_issue_id IS NOT NULL`, subscriptionIDs, exclude)
+		WHERE s.enabled AND s.paused_reason IS NULL AND s.anchor_issue_id IS NOT NULL`, subscriptionIDs)
 	if err != nil {
 		t.logger.Debug("router: arming due timers failed; dispatch passes send the batches", "error", err)
 		return
@@ -307,7 +316,9 @@ func (t *DueTimers) settleWorkspace(ctx context.Context, workspaceID string) {
 // event among them for debounce_seconds, or the first of them waited
 // max_wait_seconds. The batch is read under the dispatch's locks, so an event
 // committed after it is neither judged nor sent. A batch cut at
-// maxBatchEvents is judged on the events it takes.
+// maxBatchEvents is judged on the events it takes. Events a failed batch
+// handed back are left out, as when arming (afterFailedBatchSQL): a batch of
+// only those is never due for a timer.
 func batchDue(ctx context.Context, q Querier, subscriptionID string, eventIDs []string) (bool, error) {
 	var due bool
 	err := q.QueryRow(ctx, `
@@ -315,7 +326,8 @@ func batchDue(ctx context.Context, q Querier, subscriptionID string, eventIDs []
 		    SELECT max(e.created_at) <= now() - make_interval(secs => s.debounce_seconds)
 		        OR min(e.created_at) <= now() - make_interval(secs => s.max_wait_seconds)
 		    FROM router_event e
-		    WHERE e.subscription_id = s.id AND e.id = ANY($2::uuid[])), false)
+		    WHERE e.subscription_id = s.id AND e.id = ANY($2::uuid[])
+		      AND `+afterFailedBatchSQL+`), false)
 		FROM router_subscription s WHERE s.id = $1::uuid`, subscriptionID, eventIDs).Scan(&due)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil

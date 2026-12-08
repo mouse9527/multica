@@ -253,15 +253,13 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 	if err != nil {
 		return 0, false, err
 	}
-	var released []string
+	released := 0
 	if !completed {
-		rows, err := tx.Query(ctx, `UPDATE router_event SET consumed_task_id = NULL WHERE consumed_task_id = $1::uuid RETURNING id::text`, taskID)
+		tag, err := tx.Exec(ctx, `UPDATE router_event SET consumed_task_id = NULL WHERE consumed_task_id = $1::uuid`, taskID)
 		if err != nil {
 			return 0, false, err
 		}
-		if released, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
-			return 0, false, err
-		}
+		released = int(tag.RowsAffected())
 		// The hold rows the failed batch listed are listed again.
 		if _, err := tx.Exec(ctx, `UPDATE router_hold SET dispatch_task_id = NULL WHERE dispatch_task_id = $1::uuid`, taskID); err != nil {
 			return 0, false, err
@@ -271,11 +269,10 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 		return 0, false, err
 	}
 	// The chat's next batch is no longer held back, and a failed one is
-	// pending again. The failed batch's own events are not sent again at
-	// once: a turn that keeps failing fast would otherwise be retried in a
-	// tight loop rather than once a dispatch pass.
-	announcePendingExcept(ctx, d.Store.DB, []string{subID}, released)
-	return len(released), true, nil
+	// pending again. A due timer does not resend the failed batch's events
+	// (see afterFailedBatchSQL): the dispatch pass retries them.
+	announcePending(ctx, d.Store.DB, []string{subID})
+	return released, true, nil
 }
 
 // dueSub is a subscription whose batch is due.

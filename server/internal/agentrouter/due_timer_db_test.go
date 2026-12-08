@@ -367,17 +367,20 @@ func TestAnOlderScheduleDoesNotCancelANewerTimer(t *testing.T) {
 	eventually(t, 5*time.Second, "batch sent when due", func() bool { return runs.count() == 1 })
 }
 
-// TestAFailedTurnIsRetriedAtThePassesPace: the events of a turn that failed
-// do not go out again the moment it settles, as a turn that keeps failing
-// fast would then be retried in a tight loop; the next dispatch pass sends
-// them, or a newer event's due time does, together with it.
+// TestAFailedTurnIsRetriedAtThePassesPace: the events a failed turn hands
+// back are never resent by a timer, however long they have waited. An own
+// event riding along arms nothing; an ordinary newer event still waits its
+// own debounce (the handed-back events' max_wait does not cut it short) and
+// then takes them along; and the dispatch pass retries them as before.
 func TestAFailedTurnIsRetriedAtThePassesPace(t *testing.T) {
 	e, d, runs, sub, chat, root := newChatPendingEnv(t)
 	timers := useDueTimers(t, d)
-	e.setBatching(sub.ID, 1, 600)
+	e.setBatching(sub.ID, 2, 600)
 
 	e.publishComment(e.comment(root))
 	eventually(t, 5*time.Second, "first batch", func() bool { return runs.count() == 1 })
+	// The batch's events have waited far beyond max_wait.
+	e.age(sub.ID)
 	fail := func(i int) {
 		t.Helper()
 		task := runs.call(i).task
@@ -387,25 +390,49 @@ func TestAFailedTurnIsRetriedAtThePassesPace(t *testing.T) {
 		eventually(t, 5*time.Second, "failed turn settled", func() bool { return e.openDispatches(e.agentA) == 0 })
 	}
 	fail(0)
-	time.Sleep(1500 * time.Millisecond)
-	if runs.count() != 1 {
-		t.Fatalf("the failed batch was sent again at once: %+v", runs.calls)
+	time.Sleep(time.Second)
+	if runs.count() != 1 || timers.armed(sub.ID) {
+		t.Fatalf("the failed batch was resent or armed at once: runs %+v, armed %v", runs.calls, timers.armed(sub.ID))
 	}
 	if got := e.chatPending(chat); got.Count != 1 || got.Blocked {
 		t.Fatalf("pending after the failed turn = %+v, want its event back and not blocked", got)
 	}
-	// The dispatch pass retries it.
-	e.tick(d)
-	if runs.count() != 2 {
-		t.Fatalf("runs after the pass = %d, want the batch retried", runs.count())
+
+	// The failed turn's own comment rides along with the next batch and
+	// re-arms the timers, but arms nothing.
+	e.publishComment(e.ownComment(sub, root, runs.call(0).task))
+	time.Sleep(time.Second)
+	if runs.count() != 1 || timers.armed(sub.ID) {
+		t.Fatalf("an own event resent the failed batch: runs %+v, armed %v", runs.calls, timers.armed(sub.ID))
 	}
 
-	// That turn fails too; a newer event takes the handed-back one along when
-	// it becomes due, without a pass.
-	fail(1)
+	// An ordinary event waits its debounce, then takes the handed-back event
+	// along.
+	start := time.Now()
 	e.publishComment(e.comment(root))
-	eventually(t, 5*time.Second, "batch sent with the newer event", func() bool { return runs.count() == 3 })
-	if note := runs.call(2).note; !strings.Contains(note, ": 2 new event(s).") {
+	if !timers.armed(sub.ID) {
+		t.Fatal("no timer for the newer event")
+	}
+	time.Sleep(time.Second)
+	if runs.count() != 1 {
+		t.Fatalf("the newer event skipped its debounce: %+v", runs.calls)
+	}
+	eventually(t, 5*time.Second, "batch sent with the newer event", func() bool { return runs.count() == 2 })
+	if took := time.Since(start); took < 2*time.Second {
+		t.Fatalf("sent after %s, before the newer event's 2s debounce", took)
+	}
+	if note := runs.call(1).note; !strings.Contains(note, ": 2 new event(s).") {
 		t.Fatalf("batch does not carry the handed-back and the newer event:\n%s", note)
+	}
+
+	// That turn fails too: no timer, and the dispatch pass retries it.
+	fail(1)
+	time.Sleep(500 * time.Millisecond)
+	if runs.count() != 2 {
+		t.Fatalf("the failed batch was resent at once: %+v", runs.calls)
+	}
+	e.tick(d)
+	if runs.count() != 3 {
+		t.Fatalf("runs after the pass = %d, want the batch retried", runs.count())
 	}
 }
