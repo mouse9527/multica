@@ -4,6 +4,7 @@ package agentrouter
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,12 @@ import (
 // scheduled one, which checks under its locks that the batch is still due, so
 // a timer armed before a later event never sends half a batch.
 //
+// Every Schedule call takes a sequence number before it reads, and a
+// subscription's timer only follows a call newer than the last one applied
+// to it: a call that read before a later change cannot cancel or move back
+// the timer the later change armed. Each change announces after it commits,
+// so the newest call read the newest state.
+//
 // The timers are an accelerator only. The dispatch pass is unchanged and
 // still sends whatever a timer missed: a timer lost to a restart, a batch
 // whose events another replica captured, a turn that settled elsewhere.
@@ -34,14 +41,22 @@ import (
 // open, the agent cannot take the run yet, another dispatch holds the lock)
 // is not retried by the timer. Settling the open turn announces the
 // subscription again, which fires the timer at once; TaskEnded settles a turn
-// as soon as its run ends rather than at the next pass.
+// as soon as its run ends rather than at the next pass. A turn that failed
+// hands its events back, and those alone never fire a timer: the batch is
+// retried at the dispatch pass's pace, as before, or together with newer
+// events when those become due.
 type DueTimers struct {
 	d      *Dispatcher
 	base   context.Context
 	logger *slog.Logger
 
-	mu      sync.Mutex
-	timers  map[string]*dueEntry
+	seq atomic.Uint64
+
+	mu     sync.Mutex
+	timers map[string]*dueEntry
+	// applied is, per subscription, the sequence number of the newest
+	// Schedule call applied to it.
+	applied map[string]uint64
 	stopped bool
 }
 
@@ -59,7 +74,7 @@ const (
 // NewDueTimers returns timers that dispatch through d. Every timer stops when
 // base is done.
 func NewDueTimers(base context.Context, d *Dispatcher) *DueTimers {
-	t := &DueTimers{d: d, base: base, logger: d.Logger, timers: map[string]*dueEntry{}}
+	t := &DueTimers{d: d, base: base, logger: d.Logger, timers: map[string]*dueEntry{}, applied: map[string]uint64{}}
 	context.AfterFunc(base, t.Stop)
 	return t
 }
@@ -69,10 +84,11 @@ func NewDueTimers(base context.Context, d *Dispatcher) *DueTimers {
 var activeDueTimers atomic.Pointer[DueTimers]
 
 // scheduleDue re-arms the timers of subscriptionIDs, when this process has
-// timers. A batch already due fires at once.
-func scheduleDue(ctx context.Context, q Querier, subscriptionIDs []string) {
+// timers. A batch already due fires at once; events in released (handed back
+// by a failed turn) do not count toward when it is due.
+func scheduleDue(ctx context.Context, q Querier, subscriptionIDs, released []string) {
 	if t := activeDueTimers.Load(); t != nil {
-		t.Schedule(ctx, q, subscriptionIDs, true)
+		t.schedule(ctx, q, subscriptionIDs, true, released)
 	}
 }
 
@@ -82,8 +98,18 @@ func scheduleDue(ctx context.Context, q Querier, subscriptionIDs []string) {
 // overdue false, a batch already due gets no timer: the caller has just
 // tried it. A subscription with nothing on its way loses its timer.
 func (t *DueTimers) Schedule(ctx context.Context, q Querier, subscriptionIDs []string, overdue bool) {
+	t.schedule(ctx, q, subscriptionIDs, overdue, nil)
+}
+
+// schedule is Schedule leaving the events in exclude out of the due time: a
+// subscription whose only pending events are in exclude gets no timer.
+func (t *DueTimers) schedule(ctx context.Context, q Querier, subscriptionIDs []string, overdue bool, exclude []string) {
 	if len(subscriptionIDs) == 0 {
 		return
+	}
+	seq := t.seq.Add(1)
+	if exclude == nil {
+		exclude = []string{}
 	}
 	rows, err := q.Query(ctx, `
 		WITH ids AS (
@@ -103,8 +129,9 @@ func (t *DueTimers) Schedule(ctx context.Context, q Querier, subscriptionIDs []s
 		    SELECT min(e.created_at) AS first_at, max(e.created_at) AS last_at
 		    FROM router_event e
 		    WHERE e.subscription_id = s.id AND e.consumed_task_id IS NULL AND NOT e.is_self
+		      AND NOT (e.id = ANY($2::uuid[]))
 		) p ON p.first_at IS NOT NULL
-		WHERE s.enabled AND s.paused_reason IS NULL AND s.anchor_issue_id IS NOT NULL`, subscriptionIDs)
+		WHERE s.enabled AND s.paused_reason IS NULL AND s.anchor_issue_id IS NOT NULL`, subscriptionIDs, exclude)
 	if err != nil {
 		t.logger.Debug("router: arming due timers failed; dispatch passes send the batches", "error", err)
 		return
@@ -122,25 +149,42 @@ func (t *DueTimers) Schedule(ctx context.Context, q Querier, subscriptionIDs []s
 		t.logger.Debug("router: arming due timers failed; dispatch passes send the batches", "error", err)
 		return
 	}
+	if testHookScheduleRead != nil {
+		testHookScheduleRead(subscriptionIDs)
+	}
 	armed := make(map[string]bool, len(found))
 	for _, x := range found {
 		if x.wait <= 0 && !overdue {
 			continue
 		}
 		armed[x.id] = true
-		t.arm(x.id, time.Duration(max(x.wait, 0)*float64(time.Second))+dueSlack)
+		t.arm(x.id, seq, time.Duration(max(x.wait, 0)*float64(time.Second))+dueSlack)
 	}
 	for _, id := range subscriptionIDs {
 		if !armed[id] {
-			t.cancel(id)
+			t.cancel(id, seq)
 		}
 	}
 }
 
-func (t *DueTimers) arm(id string, wait time.Duration) {
+// testHookScheduleRead, when set by a test, runs in Schedule after it read
+// the due times and before it applies them.
+var testHookScheduleRead func(subscriptionIDs []string)
+
+// newer records seq as the newest call applied to id, and reports whether it
+// is newer than every call applied before. t.mu must be held.
+func (t *DueTimers) newer(id string, seq uint64) bool {
+	if seq < t.applied[id] {
+		return false
+	}
+	t.applied[id] = seq
+	return true
+}
+
+func (t *DueTimers) arm(id string, seq uint64, wait time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.stopped {
+	if t.stopped || !t.newer(id, seq) {
 		return
 	}
 	if old := t.timers[id]; old != nil {
@@ -151,9 +195,12 @@ func (t *DueTimers) arm(id string, wait time.Duration) {
 	t.timers[id] = e
 }
 
-func (t *DueTimers) cancel(id string) {
+func (t *DueTimers) cancel(id string, seq uint64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if !t.newer(id, seq) {
+		return
+	}
 	if old := t.timers[id]; old != nil {
 		old.timer.Stop()
 		delete(t.timers, id)
@@ -255,21 +302,23 @@ func (t *DueTimers) settleWorkspace(ctx context.Context, workspaceID string) {
 	}
 }
 
-// batchDue reports whether the subscription's batch is due, by the same rule
-// as dueSubscriptions.
-func batchDue(ctx context.Context, q Querier, subscriptionID string) (bool, error) {
+// batchDue reports whether a batch of the subscription's events eventIDs is
+// due, by the rule of dueSubscriptions applied to exactly those events: no
+// event among them for debounce_seconds, or the first of them waited
+// max_wait_seconds. The batch is read under the dispatch's locks, so an event
+// committed after it is neither judged nor sent. A batch cut at
+// maxBatchEvents is judged on the events it takes.
+func batchDue(ctx context.Context, q Querier, subscriptionID string, eventIDs []string) (bool, error) {
 	var due bool
 	err := q.QueryRow(ctx, `
-		SELECT EXISTS (
-		    SELECT 1
-		    FROM router_subscription s
-		    JOIN LATERAL (
-		        SELECT min(e.created_at) AS first_at, max(e.created_at) AS last_at
-		        FROM router_event e
-		        WHERE e.subscription_id = s.id AND e.consumed_task_id IS NULL AND NOT e.is_self
-		    ) p ON p.first_at IS NOT NULL
-		    WHERE s.id = $1::uuid
-		      AND (p.last_at <= now() - make_interval(secs => s.debounce_seconds)
-		           OR p.first_at <= now() - make_interval(secs => s.max_wait_seconds)))`, subscriptionID).Scan(&due)
+		SELECT COALESCE((
+		    SELECT max(e.created_at) <= now() - make_interval(secs => s.debounce_seconds)
+		        OR min(e.created_at) <= now() - make_interval(secs => s.max_wait_seconds)
+		    FROM router_event e
+		    WHERE e.subscription_id = s.id AND e.id = ANY($2::uuid[])), false)
+		FROM router_subscription s WHERE s.id = $1::uuid`, subscriptionID, eventIDs).Scan(&due)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
 	return due, err
 }

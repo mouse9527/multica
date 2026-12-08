@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -285,5 +286,126 @@ func TestADispatchPassSendsWhatALostTimerMissed(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if runs.count() != 1 {
 		t.Fatalf("runs = %+v, want the batch sent once", runs.calls)
+	}
+}
+
+// TestAnEventDuringTheTimersDispatchIsNotSentEarly: an event that commits
+// after the timer's dispatch took its locks but before it read the batch
+// makes the batch not due: nothing is sent, the timer is armed for the new
+// due time, and the batch then goes out whole.
+func TestAnEventDuringTheTimersDispatchIsNotSentEarly(t *testing.T) {
+	e, d, runs, sub, _, root := newChatPendingEnv(t)
+	// Not this process's timers: capture arms nothing, and the test fires the
+	// timer's dispatch itself.
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	timers := NewDueTimers(ctx, d)
+	// max_wait far beyond the aged event's wait, so only the debounce decides.
+	e.setBatching(sub.ID, 2, 86400)
+	e.publishComment(e.comment(root))
+	e.age(sub.ID)
+
+	var once atomic.Bool
+	testHookBeforeLoadBatch = func(id string) {
+		if id == sub.ID && once.CompareAndSwap(false, true) {
+			e.publishComment(e.comment(root))
+		}
+	}
+	t.Cleanup(func() { testHookBeforeLoadBatch = nil })
+
+	timers.sendDue(e.ctx, sub.ID)
+	if !once.Load() {
+		t.Fatal("the dispatch never read the batch")
+	}
+	if runs.count() != 0 {
+		t.Fatalf("sent with an event from during the dispatch: %+v", runs.calls)
+	}
+	if !timers.armed(sub.ID) {
+		t.Fatal("no timer for the new due time")
+	}
+	eventually(t, 5*time.Second, "batch sent at the new due time", func() bool { return runs.count() == 1 })
+	if note := runs.call(0).note; !strings.Contains(note, ": 2 new event(s).") {
+		t.Fatalf("batch does not carry both events:\n%s", note)
+	}
+}
+
+// TestAnOlderScheduleDoesNotCancelANewerTimer: a Schedule call that read the
+// queue before an event was captured, and applies its result after the
+// capture armed a timer, leaves that timer alone.
+func TestAnOlderScheduleDoesNotCancelANewerTimer(t *testing.T) {
+	e, d, runs, sub, _, root := newChatPendingEnv(t)
+	timers := useDueTimers(t, d)
+	e.setBatching(sub.ID, 1, 600)
+
+	reached, held := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	testHookScheduleRead = func(ids []string) {
+		// Only the first call, the one that read an empty queue, waits.
+		if first.CompareAndSwap(false, true) {
+			close(reached)
+			<-held
+		}
+	}
+	t.Cleanup(func() { testHookScheduleRead = nil })
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		timers.Schedule(e.ctx, pool, []string{sub.ID}, true)
+	}()
+	<-reached
+	// The capture's own Schedule call reads the event and arms the timer.
+	e.publishComment(e.comment(root))
+	if !timers.armed(sub.ID) {
+		t.Fatal("the capture armed no timer")
+	}
+	close(held)
+	<-done
+	if !timers.armed(sub.ID) {
+		t.Fatal("the older call cancelled the newer timer")
+	}
+	eventually(t, 5*time.Second, "batch sent when due", func() bool { return runs.count() == 1 })
+}
+
+// TestAFailedTurnIsRetriedAtThePassesPace: the events of a turn that failed
+// do not go out again the moment it settles, as a turn that keeps failing
+// fast would then be retried in a tight loop; the next dispatch pass sends
+// them, or a newer event's due time does, together with it.
+func TestAFailedTurnIsRetriedAtThePassesPace(t *testing.T) {
+	e, d, runs, sub, chat, root := newChatPendingEnv(t)
+	timers := useDueTimers(t, d)
+	e.setBatching(sub.ID, 1, 600)
+
+	e.publishComment(e.comment(root))
+	eventually(t, 5*time.Second, "first batch", func() bool { return runs.count() == 1 })
+	fail := func(i int) {
+		t.Helper()
+		task := runs.call(i).task
+		e.setTask(task, "failed")
+		timers.TaskEnded(events.Event{Type: protocol.EventTaskFailed, WorkspaceID: e.ws,
+			Payload: map[string]any{"task_id": task}})
+		eventually(t, 5*time.Second, "failed turn settled", func() bool { return e.openDispatches(e.agentA) == 0 })
+	}
+	fail(0)
+	time.Sleep(1500 * time.Millisecond)
+	if runs.count() != 1 {
+		t.Fatalf("the failed batch was sent again at once: %+v", runs.calls)
+	}
+	if got := e.chatPending(chat); got.Count != 1 || got.Blocked {
+		t.Fatalf("pending after the failed turn = %+v, want its event back and not blocked", got)
+	}
+	// The dispatch pass retries it.
+	e.tick(d)
+	if runs.count() != 2 {
+		t.Fatalf("runs after the pass = %d, want the batch retried", runs.count())
+	}
+
+	// That turn fails too; a newer event takes the handed-back one along when
+	// it becomes due, without a pass.
+	fail(1)
+	e.publishComment(e.comment(root))
+	eventually(t, 5*time.Second, "batch sent with the newer event", func() bool { return runs.count() == 3 })
+	if note := runs.call(2).note; !strings.Contains(note, ": 2 new event(s).") {
+		t.Fatalf("batch does not carry the handed-back and the newer event:\n%s", note)
 	}
 }

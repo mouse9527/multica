@@ -253,13 +253,15 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 	if err != nil {
 		return 0, false, err
 	}
-	released := 0
+	var released []string
 	if !completed {
-		tag, err := tx.Exec(ctx, `UPDATE router_event SET consumed_task_id = NULL WHERE consumed_task_id = $1::uuid`, taskID)
+		rows, err := tx.Query(ctx, `UPDATE router_event SET consumed_task_id = NULL WHERE consumed_task_id = $1::uuid RETURNING id::text`, taskID)
 		if err != nil {
 			return 0, false, err
 		}
-		released = int(tag.RowsAffected())
+		if released, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return 0, false, err
+		}
 		// The hold rows the failed batch listed are listed again.
 		if _, err := tx.Exec(ctx, `UPDATE router_hold SET dispatch_task_id = NULL WHERE dispatch_task_id = $1::uuid`, taskID); err != nil {
 			return 0, false, err
@@ -269,9 +271,11 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 		return 0, false, err
 	}
 	// The chat's next batch is no longer held back, and a failed one is
-	// pending again.
-	announcePending(ctx, d.Store.DB, []string{subID})
-	return released, true, nil
+	// pending again. The failed batch's own events are not sent again at
+	// once: a turn that keeps failing fast would otherwise be retried in a
+	// tight loop rather than once a dispatch pass.
+	announcePendingExcept(ctx, d.Store.DB, []string{subID}, released)
+	return len(released), true, nil
 }
 
 // dueSub is a subscription whose batch is due.
@@ -371,11 +375,6 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 	if due.Chat != "" && chatID != due.Chat {
 		return outcomeWaiting, "", nil
 	}
-	if due.WhenDue {
-		if ok, err := batchDue(ctx, tx, sub.ID); err != nil || !ok {
-			return outcomeWaiting, "", err
-		}
-	}
 	if chatID != "" {
 		if locked, err := tryLock(ctx, tx, "router:chat:", chatID); err != nil || !locked {
 			return outcomeWaiting, "", err
@@ -423,12 +422,23 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 		return outcomeWaiting, "", err
 	}
 
+	if testHookBeforeLoadBatch != nil {
+		testHookBeforeLoadBatch(sub.ID)
+	}
 	batch, err := loadBatch(ctx, tx, sub.ID)
 	if err != nil {
 		return outcomeWaiting, "", err
 	}
 	if !batch.hasOthers() {
 		return outcomeWaiting, "", tx.Commit(ctx)
+	}
+	// Judged on the events this batch takes, not on a read before it:
+	// capture does not lock the subscription, so an event can commit between
+	// any earlier check and loadBatch.
+	if due.WhenDue {
+		if ok, err := batchDue(ctx, tx, sub.ID, batch.otherIDs()); err != nil || !ok {
+			return outcomeWaiting, "", err
+		}
 	}
 	if held, notice, err := d.selfLoopBrake(ctx, tx, sub, batch, agentName, agentOwner); err != nil || held {
 		if err != nil {
@@ -564,6 +574,10 @@ func (d *Dispatcher) alertBusy(ctx context.Context, tx pgx.Tx, sub dispatchSub, 
 // testHookBeforeEnqueue, when set by a test, runs with the dispatch's locks
 // held, just before the run is queued.
 var testHookBeforeEnqueue func(subscriptionID string)
+
+// testHookBeforeLoadBatch, when set by a test, runs with the dispatch's locks
+// held, just before the batch is read.
+var testHookBeforeLoadBatch func(subscriptionID string)
 
 // testHookAfterEnqueue, when set by a test, runs after the run is queued and
 // the batch recorded, just before the commit; an error it returns fails the
@@ -739,6 +753,15 @@ type batch struct {
 }
 
 func (b batch) hasOthers() bool { return len(b.events) > 0 }
+
+// otherIDs lists the events others caused, which decide when the batch is due.
+func (b batch) otherIDs() []string {
+	out := make([]string, len(b.events))
+	for i, e := range b.events {
+		out[i] = e.ID
+	}
+	return out
+}
 
 func (b batch) ids() []string {
 	out := make([]string, 0, len(b.events)+len(b.selfIDs))
