@@ -268,7 +268,7 @@ Run 值不超过 259 个字符（Run 键命令上限 MAX_PATH）：超长时先�
 
 ## Super Agent chat 的待发事件（M-659）
 
-逻辑在 fork 文件里（说明见 `docs/router.md`「chat 里的待发事件和立即发送」）：`server/internal/agentrouter/chat_pending.go`、`server/internal/handler/agent_router_chat_pending.go`、`packages/core/router/pending.ts`、`packages/core/router/pending-helpers.ts`、`packages/views/router/router-chat-pending.tsx`、`apps/mobile/data/queries/router-pending.ts`、`apps/mobile/components/chat/router-pending-bar.tsx`。没有迁移。`agentrouter` 里的 `capture.go`、`reconcile.go`、`dispatch.go`、`register.go` 都是 fork 文件，在事件写入、批次投出、回合结算之后调用 `announcePending`。上游文件里的钩子：
+逻辑在 fork 文件里（说明见 `docs/router.md`「chat 里的待发事件和立即发送」）：`server/internal/agentrouter/chat_pending.go`、`server/internal/handler/agent_router_chat_pending.go`、`packages/core/router/pending.ts`、`packages/core/router/pending-helpers.ts`、`packages/views/router/router-chat-pending.tsx`、`apps/mobile/data/queries/router-pending.ts`、`apps/mobile/components/chat/router-pending-bar.tsx`。没有迁移。`agentrouter` 里的 `capture.go`、`reconcile.go`、`dispatch.go`、`chat.go`、`store.go`、`register.go` 和 `server/internal/chatiterate/iterate.go` 都是 fork 文件，在事件写入、批次投出、回合结算、订阅暂停 / 恢复 / 删除 / 改绑和 chat 迭代之后推送。chat 批次在调度事务里入队（`server/internal/service/router_chat_run.go` 的 `EnqueueRouterChatRunInTx`，也是 fork 文件）：上游 `TaskService` 的 `TxStarter` 接口被 `pgx.Tx` 满足（savepoint），上游如果改了这个接口或 `broadcastTaskEvent` / `NotifyTaskEnqueued` 的签名，要一起调整。上游文件里的钩子：
 
 - `packages/views/chat/chat-page.tsx`：一行导入，`<ChatQueue>` 和 `<ChatInput>` 之间一行 `<RouterChatPendingBar sessionId={c.activeSessionId} />`。`router_chat` 关闭时它不读查询也不取工作区上下文。
 - `packages/core/types/events.ts`：`WSEventType` 多一个 `"chat:router_pending"`，`WSEventPayloadMap` 多一行 `{ chat_session_id: string }`。

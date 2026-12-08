@@ -466,10 +466,12 @@ chat 列表里，Super Agent chat 的条目在 Super Agent 标记旁边显示：
 
 **接口**（只有 chat 的创建者能用，别人和未知 chat 返回 404；「立即发送」只接受人类请求，智能体令牌返回 403）：
 
-- `GET /api/router/chats/{id}/pending`：`{chat_session_id, count, events: [{id, subscription_id, kind, issue_id, issue_identifier, issue_title, actor_type, actor_id, actor_name, from_status, to_status, to_assignee_type, to_assignee_id, to_assignee_name, occurred_at}], due_at, estimated_at, blocked, dispatch_interval_seconds}`。只算会投进这个 chat 的事件：绑定在这个 chat、启用、没暂停、有锚点 issue 的订阅，chat 仍是活跃的、仍属于订阅的智能体；不含 Super Agent 自己的事件（`is_self`，批次里本来也不显示）；调用者看不到的私有项目里的事件不列也不计。`events` 只列最早的 50 条，`count` 是全部。`due_at` 是最早到期的批次的到期时间，`estimated_at` 再加一个调度间隔（最晚被调度取走的时间）；`blocked` 表示这个 chat 上一批的回合还没结束，下一批要等它。
-- `POST /api/router/chats/{id}/pending/send`：`{dispatched, pending}`。先结算已结束的回合，再对每条有待发事件的订阅走调度同一个 `dispatchOne`，所以批次内容、格式、锁和结算都和自动投递一样。同一批只投一次：调度和手动同时触发时，各自要拿订阅和 chat 的咨询锁、只消费还没被消费的事件，拿不到锁或事件已被消费的一方什么都不发（`dispatched: 0`）；上一批回合还开着时也不发，`pending.blocked` 为 true，页面提示「Super Agent 还在处理上一批」。本进程没有向 chat 投递的调度器时返回 503。
+- `GET /api/router/chats/{id}/pending`：`{chat_session_id, count, events: [{id, subscription_id, kind, issue_id, issue_identifier, issue_title, actor_type, actor_id, actor_name, from_status, to_status, to_assignee_type, to_assignee_id, to_assignee_name, occurred_at}], due_at, estimated_at, blocked, dispatch_interval_seconds}`。只算会投进这个 chat 的事件：绑定在这个 chat、启用、没暂停、有锚点 issue 的订阅，chat 仍是活跃的、仍属于订阅的智能体；不含 Super Agent 自己的事件（`is_self`，批次里本来也不显示）；调用者看不到的私有项目里的事件不列也不计。`events` 只列最早的 50 条，`count` 是全部。`due_at` 是最早到期的批次的到期时间（看不到的事件也计入，和调度一样），`estimated_at` 再加一个调度间隔（最晚被调度取走的时间）；`blocked` 表示这个 chat 上一批的回合还没结束，下一批要等它。列表、到期时间和 `blocked` 出自同一条 SQL，是同一时刻的快照：有事件就一定有 `due_at`。
+- `POST /api/router/chats/{id}/pending/send`：`{dispatched, pending}`。先结算已结束的回合，再对每条有待发事件的订阅走调度同一个 `dispatchOne`，所以批次内容、格式、锁和结算都和自动投递一样。同一批只投一次：调度和手动同时触发时，各自要拿订阅和 chat 的咨询锁、只消费还没被消费的事件，拿不到锁或事件已被消费的一方什么都不发（`dispatched: 0`）；上一批回合还开着时也不发，`pending.blocked` 为 true，页面提示「Super Agent 还在处理上一批」。拿到订阅的行锁后会再核对它仍绑在这个 chat 上：列出之后被解绑或改绑到别的 chat 的订阅不发（不会变成锚点运行，也不会替这个 chat 的请求投进别的 chat），留给调度。本进程没有向 chat 投递的调度器时返回 503。
 
-**实时性**：不轮询。事件被捕获（监听器或 reconcile 补上的）、批次投出、回合结算、订阅被调度自动暂停时，服务端向这个 chat 的创建者推 `chat:router_pending`（只带 `chat_session_id`，按 `chat:` 前缀只发给创建者），前端收到就重读；重连时重读。唯一的定时器：到了 `estimated_at` 之后 5 秒再读一次（防止投出时的推送丢了），同一个预计时间不会再设第二次。倒计时在前端每秒本地算。
+**chat 批次恰好投一次**：chat 回合（任务和批次消息）写在调度事务的 savepoint 里（`TaskService.EnqueueRouterChatRunInTx`），和 `router_dispatch` 记录、事件的 `consumed_task_id` 同一次提交：提交前失败（请求被取消、提交失败）时回合和消费一起回滚，事件留在队列里，下次只投一次。通知 daemon 和 chat 客户端的推送放在提交之后。调度和「立即发送」都走这条路径。锚点运行仍由上游的入队自己提交，见下面「已知局限（S2）」。
+
+**实时性**：不轮询。事件被捕获（监听器或 reconcile 补上的）、批次投出、回合结算、订阅被调度自动暂停或解除暂停，以及订阅被手动暂停、恢复、删除、改设置、绑定或改绑 chat（改绑时旧 chat 和新 chat 都推）、chat 迭代把订阅搬到新 chat 时，服务端向这个 chat 的创建者推 `chat:router_pending`（只带 `chat_session_id`，按 `chat:` 前缀只发给创建者），前端收到就重读；重连时重读。重读前先取消还没返回的那次读取，再重新读，免得推送前发出的首次读取把旧结果写进缓存。唯一的定时器：到了 `estimated_at` 之后 5 秒再读一次（防止投出时的推送丢了），同一个预计时间不会再设第二次。倒计时在前端每秒本地算。
 
 代码：`server/internal/agentrouter/chat_pending.go`、`server/internal/handler/agent_router_chat_pending.go` 及测试；`packages/core/router/pending.ts`、`pending-helpers.ts` 及测试；`packages/views/router/router-chat-pending.tsx` 及测试；手机端 `apps/mobile/data/queries/router-pending.ts`、`apps/mobile/components/chat/router-pending-bar.tsx`。上游文件里的钩子见 `docs/fork-upstream-sync.md`「Super Agent chat 的待发事件（M-659）」。
 
@@ -512,7 +514,7 @@ chat 列表里，Super Agent chat 的条目在 Super Agent 标记旁边显示：
 
 ## 已知局限（S2）
 
-- 入队成功但随后的提交失败（极少见）时，这批事件仍是未消费，之后会再派发一次：至少一次，不是恰好一次。
+- 锚点运行：入队成功但随后的提交失败（极少见）时，这批事件仍是未消费，之后会再派发一次：至少一次，不是恰好一次。chat 批次自 M-659 起和消费同一次提交，不再有这种情况。
 - 已消费的事件不清理（设计里的 14 天清理没做，免得改变 `capture_miss` 的计数口径）；事件多了再加。
 - 锚点 issue 被删、入队被拒都归到 `agent_unavailable`（9004 的 CHECK 只允许 `rate`、`manual`、`agent_unavailable`，S2 不改表）；通知正文写了具体原因。
 
