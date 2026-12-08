@@ -12,6 +12,7 @@ import (
 )
 
 const getWorkspaceMcpServer = `-- name: GetWorkspaceMcpServer :one
+
 SELECT id, workspace_id, name, config, created_by, created_at, updated_at, config_sealed FROM workspace_mcp_server
 WHERE id = $1 AND workspace_id = $2
 `
@@ -21,6 +22,10 @@ type GetWorkspaceMcpServerParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
+// Added by the mouse9527/multica fork: OAuth MCP (M-230, M-295) reads one
+// library entry by id. Upstream dropped its own copy of this query once
+// nothing upstream called it (multica-ai/multica#12205). Callers read the
+// config through the handler's codec helpers (agent_secrets.go).
 func (q *Queries) GetWorkspaceMcpServer(ctx context.Context, arg GetWorkspaceMcpServerParams) (WorkspaceMcpServer, error) {
 	row := q.db.QueryRow(ctx, getWorkspaceMcpServer, arg.ID, arg.WorkspaceID)
 	var i WorkspaceMcpServer
