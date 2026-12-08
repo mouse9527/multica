@@ -160,5 +160,27 @@
     "button_none": "작업 중인 에이전트 없음",
     "empty": "이 범위의 태스크에서 작업 중인 에이전트가 없습니다.",
     "loading": "불러오는 중..."
+  },
+  "pending": {
+    "summary": "전송 대기 이벤트: {{n}}개",
+    "eta": "약 {{seconds}}초 후 Super Agent에 전송",
+    "soon": "곧 Super Agent에 전송",
+    "blocked": "Super Agent가 이전 배치를 마치면 전송",
+    "send_now": "지금 보내기",
+    "sending": "보내는 중...",
+    "more": "{{n}}개 더",
+    "someone": "누군가",
+    "toggle": "전송 대기 이벤트 보기",
+    "toast_blocked": "Super Agent가 아직 이전 배치를 처리 중입니다. 끝나면 이 이벤트를 보냅니다.",
+    "toast_failed": "보내지 못했습니다: {{error}}",
+    "action": {
+      "issue_created": "태스크를 만듦",
+      "status_changed": "{{status}}(으)로 이동",
+      "assignee_changed": "{{name}}에게 할당",
+      "unassigned": "담당자를 해제",
+      "comment_created": "댓글을 남김",
+      "task_failed": "실행 실패",
+      "other": "변경됨"
+    }
   }
 }

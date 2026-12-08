@@ -160,5 +160,27 @@
     "button_none": "Nenhum agente trabalhando",
     "empty": "Nenhum agente está trabalhando em uma tarefa destes escopos.",
     "loading": "Carregando..."
+  },
+  "pending": {
+    "summary": "Eventos aguardando: {{n}}",
+    "eta": "Enviados ao Super Agent em cerca de {{seconds}} s",
+    "soon": "Enviando ao Super Agent em instantes",
+    "blocked": "Enviados quando o Super Agent terminar o lote anterior",
+    "send_now": "Enviar agora",
+    "sending": "Enviando...",
+    "more": "Mais {{n}}",
+    "someone": "Alguém",
+    "toggle": "Ver eventos aguardando",
+    "toast_blocked": "O Super Agent ainda está no lote anterior. Estes eventos serão enviados quando ele terminar.",
+    "toast_failed": "Não foi possível enviar: {{error}}",
+    "action": {
+      "issue_created": "criou a tarefa",
+      "status_changed": "moveu para {{status}}",
+      "assignee_changed": "atribuiu a {{name}}",
+      "unassigned": "removeu o responsável",
+      "comment_created": "comentou",
+      "task_failed": "a execução falhou",
+      "other": "alterou"
+    }
   }
 }

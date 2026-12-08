@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router notices in the Router chat (M-111), Router inbox S3a (M-118) and S3b (M-133), quiet batch replies (M-210), and slim chat batches (M-240).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router notices in the Router chat (M-111), Router inbox S3a (M-118) and S3b (M-133), quiet batch replies (M-210), slim chat batches (M-240), and a chat's pending events (M-659).
 
 package agentrouter
 
@@ -107,6 +107,11 @@ func Register(ctx context.Context, flags *featureflag.Service, bus *events.Bus, 
 			slog.Error("router: register dispatch job", "error", err)
 		} else {
 			slog.Info("router: dispatch enabled", "interval", DispatchInterval, "chat", d.Chat)
+			if d.Chat {
+				// A chat's pending events and "send now" (M-659, chat_pending.go).
+				pendingBus.Store(bus)
+				activeChatDispatcher.Store(d)
+			}
 			if d.HoldShadow {
 				h := NewHoldShadow(store)
 				rules := flags.IsEnabled(ctx, FlagInboxRules, false)

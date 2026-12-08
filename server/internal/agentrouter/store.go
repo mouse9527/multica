@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), and Router page settings (M-105).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router page settings (M-105), and a chat's pending events (M-659).
 
 package agentrouter
 
@@ -246,6 +246,9 @@ func (s *Store) Create(ctx context.Context, p CreateParams) (Subscription, error
 		return Subscription{}, err
 	}
 	subscriptionGeneration.Add(1)
+	if p.AnchorChatSessionID != "" {
+		s.announceChange(ctx, id, nil)
+	}
 	return s.Get(ctx, p.WorkspaceID, id)
 }
 
@@ -335,6 +338,10 @@ func (s *Store) setEnabled(ctx context.Context, workspaceID, id string, c Change
 		return Subscription{}, err
 	}
 	subscriptionGeneration.Add(1)
+	if tag.RowsAffected() > 0 {
+		// Pausing stops what the chat is sent, resuming starts it again.
+		s.announceChange(ctx, id, nil)
+	}
 	return s.Get(ctx, workspaceID, id)
 }
 
@@ -346,6 +353,9 @@ func (s *Store) Delete(ctx context.Context, workspaceID, id string, c Change) er
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
+	if testHookDeleteBegun != nil {
+		testHookDeleteBegun(id)
+	}
 	tag, err := tx.Exec(ctx, `DELETE FROM router_subscription WHERE workspace_id = $1::uuid AND id = $2::uuid`, workspaceID, id)
 	if err != nil {
 		return err
@@ -362,7 +372,15 @@ func (s *Store) Delete(ctx context.Context, workspaceID, id string, c Change) er
 	if _, err := tx.Exec(ctx, `DELETE FROM router_dispatch WHERE subscription_id = $1::uuid`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM router_chat_anchor WHERE subscription_id = $1::uuid`, id); err != nil {
+	// The binding is deleted under the subscription's row lock, which a
+	// rebind also takes: what it returns is the chat the deletion takes the
+	// events from, even when a rebind committed just before.
+	rows, err := tx.Query(ctx, `DELETE FROM router_chat_anchor WHERE subscription_id = $1::uuid RETURNING chat_session_id::text`, id)
+	if err != nil {
+		return err
+	}
+	chats, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
 		return err
 	}
 	c.Action = ChangeDelete
@@ -376,8 +394,13 @@ func (s *Store) Delete(ctx context.Context, workspaceID, id string, c Change) er
 		return err
 	}
 	subscriptionGeneration.Add(1)
+	AnnounceChatsPending(ctx, s.DB, chats...)
 	return nil
 }
+
+// testHookDeleteBegun, when set by a test, runs in Delete once its
+// transaction has begun, before it locks or reads anything.
+var testHookDeleteBegun func(subscriptionID string)
 
 // syncSeen makes router_issue_seen match current ownership in a workspace:
 // rows for issues a subscription no longer owns (paused, deleted, moved out of
@@ -606,6 +629,9 @@ func (s *Store) Update(ctx context.Context, workspaceID, id string, p UpdatePara
 	if tag.RowsAffected() == 0 {
 		return Subscription{}, ErrNotFound
 	}
+	// Read under the row lock the update took, which a binding change takes
+	// too: the chats the subscription leaves.
+	chats := chatsBefore(ctx, tx, id)
 	if p.AnchorChatSessionID != nil {
 		if err := setChatAnchor(ctx, tx, cur, anchor, *p.AnchorChatSessionID); err != nil {
 			return Subscription{}, err
@@ -621,6 +647,9 @@ func (s *Store) Update(ctx context.Context, workspaceID, id string, p UpdatePara
 		return Subscription{}, err
 	}
 	subscriptionGeneration.Add(1)
+	// A new binding moves the pending events to another chat; new batching
+	// or a new anchor changes when, or whether, they are sent.
+	s.announceChange(ctx, id, chats)
 	return s.Get(ctx, workspaceID, id)
 }
 

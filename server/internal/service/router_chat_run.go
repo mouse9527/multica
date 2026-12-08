@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router v6, slice 1 (M-96).
+// Modified for the mouse9527/multica fork: Router v6, slice 1 (M-96), and a chat's pending events (M-659).
 
 package service
 
@@ -61,45 +61,73 @@ var ErrRouterChatUnavailable = errors.New("router chat: session unavailable")
 // ErrChatTaskAgentArchived, ErrChatTaskAgentNoRuntime, ErrAttributionFailClosed,
 // ErrProjectAccessDenied.
 func (s *TaskService) EnqueueRouterChatRun(ctx context.Context, sessionID, agentID, anchorIssueID pgtype.UUID, batch string) (db.AgentTaskQueue, error) {
+	if s.TxStarter == nil {
+		return db.AgentTaskQueue{}, errors.New("router chat enqueue: transaction starter is required")
+	}
+	task, announce, err := s.enqueueRouterChatRun(ctx, s.TxStarter, sessionID, agentID, anchorIssueID, batch)
+	if err != nil {
+		return db.AgentTaskQueue{}, err
+	}
+	announce()
+	return task, nil
+}
+
+// EnqueueRouterChatRunInTx is EnqueueRouterChatRun inside the caller's
+// transaction: its writes go into a savepoint of outer, so they commit or roll
+// back with whatever else outer records about the batch (Router dispatch marks
+// the batch's events consumed in the same commit, so a batch is written into
+// the chat exactly when its events are consumed). A refusal rolls back the
+// savepoint only and leaves outer usable. The caller runs announce after outer
+// commits, and never when it does not: it tells the daemon and the chat's
+// clients about a task that exists only from that commit on.
+func (s *TaskService) EnqueueRouterChatRunInTx(ctx context.Context, outer pgx.Tx, sessionID, agentID, anchorIssueID pgtype.UUID, batch string) (task db.AgentTaskQueue, announce func(), err error) {
+	if outer == nil {
+		return db.AgentTaskQueue{}, nil, errors.New("router chat enqueue: transaction is required")
+	}
+	return s.enqueueRouterChatRun(ctx, outer, sessionID, agentID, anchorIssueID, batch)
+}
+
+// enqueueRouterChatRun writes the batch and its task in a transaction begun
+// on begin (the pool, or a savepoint of the caller's transaction) and returns
+// what to announce once those writes are durable.
+func (s *TaskService) enqueueRouterChatRun(ctx context.Context, begin TxStarter, sessionID, agentID, anchorIssueID pgtype.UUID, batch string) (db.AgentTaskQueue, func(), error) {
+	fail := func(err error) (db.AgentTaskQueue, func(), error) { return db.AgentTaskQueue{}, nil, err }
 	session, err := s.Queries.GetChatSession(ctx, sessionID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return db.AgentTaskQueue{}, fmt.Errorf("%w: the chat no longer exists", ErrRouterChatUnavailable)
+		return fail(fmt.Errorf("%w: the chat no longer exists", ErrRouterChatUnavailable))
 	}
 	if err != nil {
-		return db.AgentTaskQueue{}, fmt.Errorf("load chat session: %w", err)
+		return fail(fmt.Errorf("load chat session: %w", err))
 	}
 	if session.AgentID != agentID {
-		return db.AgentTaskQueue{}, fmt.Errorf("%w: the chat belongs to another agent", ErrRouterChatUnavailable)
+		return fail(fmt.Errorf("%w: the chat belongs to another agent", ErrRouterChatUnavailable))
 	}
 	agent, err := s.Queries.GetAgent(ctx, session.AgentID)
 	if err != nil {
-		return db.AgentTaskQueue{}, fmt.Errorf("load chat agent: %w", err)
+		return fail(fmt.Errorf("load chat agent: %w", err))
 	}
 	attr, err := s.applyAttributionFallback(ctx, attribution.Unattributed(attribution.EvidenceChat, session.ID), agent)
 	if err != nil {
-		return db.AgentTaskQueue{}, err
+		return fail(err)
 	}
 	anchor, err := s.Queries.GetIssue(ctx, anchorIssueID)
 	if err != nil {
-		return db.AgentTaskQueue{}, fmt.Errorf("load anchor issue: %w", err)
+		return fail(fmt.Errorf("load anchor issue: %w", err))
 	}
 	if err := s.guardRunProjectAccess(ctx, anchor, agent, session.CreatorID, attr.AccountableUserID); err != nil {
-		return db.AgentTaskQueue{}, err
+		return fail(err)
 	}
 	attrSource, _, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
 	overlay, err := s.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
 	if err != nil {
-		return db.AgentTaskQueue{}, err
+		return fail(err)
 	}
 
 	var task db.AgentTaskQueue
 	var msg db.ChatMessage
-	if s.TxStarter == nil {
-		return db.AgentTaskQueue{}, errors.New("router chat enqueue: transaction starter is required")
-	}
-	tx, err := s.TxStarter.Begin(ctx)
+	tx, err := begin.Begin(ctx)
 	if err != nil {
-		return db.AgentTaskQueue{}, fmt.Errorf("begin router chat enqueue: %w", err)
+		return fail(fmt.Errorf("begin router chat enqueue: %w", err))
 	}
 	defer tx.Rollback(ctx)
 	if err := func(qtx *db.Queries) error {
@@ -166,12 +194,18 @@ func (s *TaskService) EnqueueRouterChatRun(ctx context.Context, sessionID, agent
 		}
 		return qtx.TouchChatSession(ctx, session.ID)
 	}(s.Queries.WithTx(tx)); err != nil {
-		return db.AgentTaskQueue{}, err
+		return fail(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return db.AgentTaskQueue{}, fmt.Errorf("commit router chat enqueue: %w", err)
+		return fail(fmt.Errorf("commit router chat enqueue: %w", err))
 	}
 
+	return task, func() { s.announceRouterChatRun(ctx, session, task, msg) }, nil
+}
+
+// announceRouterChatRun tells the daemon and the chat's clients about a batch
+// turn once its writes are committed.
+func (s *TaskService) announceRouterChatRun(ctx context.Context, session db.ChatSession, task db.AgentTaskQueue, msg db.ChatMessage) {
 	slog.Info("router chat task enqueued",
 		"task_id", util.UUIDToString(task.ID),
 		"chat_session_id", util.UUIDToString(session.ID),
@@ -195,5 +229,4 @@ func (s *TaskService) EnqueueRouterChatRun(ctx context.Context, sessionID, agent
 			CreatedAt:     msg.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
 		},
 	})
-	return task, nil
 }

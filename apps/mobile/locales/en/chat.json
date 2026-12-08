@@ -157,5 +157,28 @@
     "tool_result_unnamed": "result: ",
     "truncated": "...(truncated)",
     "error": "Error"
+  },
+  "router_pending": {
+    "summary": "Pending events: {{n}}",
+    "eta": "Sent to Super Agent in about {{seconds}}s",
+    "soon": "Sending to Super Agent shortly",
+    "blocked": "Sent when Super Agent finishes the previous batch",
+    "send_now": "Send now",
+    "sending": "Sending...",
+    "more": "{{n}} more",
+    "someone": "Someone",
+    "toggle": "Show pending events",
+    "blocked_title": "Still on the previous batch",
+    "blocked_body": "Super Agent is still on the previous batch. These events go out when it finishes.",
+    "failed_title": "Could not send",
+    "action": {
+      "issue_created": "created it",
+      "status_changed": "moved it to {{status}}",
+      "assignee_changed": "assigned it to {{name}}",
+      "unassigned": "removed the assignee",
+      "comment_created": "commented",
+      "task_failed": "run failed",
+      "other": "changed it"
+    }
   }
 }

@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S1 (M-85), and own actions by run (M-193).
+// Modified for the mouse9527/multica fork: Router MVP, slice S1 (M-85), own actions by run (M-193), and a chat's pending events (M-659).
 
 package agentrouter
 
@@ -238,6 +238,19 @@ func (r *Reconciler) reconcileWorkspace(ctx context.Context, workspaceID string,
 		defer cancel()
 	}
 	db := r.Store.DB
+	before := 0
+	for _, n := range missed {
+		before += n
+	}
+	defer func() {
+		after := 0
+		for _, n := range missed {
+			after += n
+		}
+		if after > before {
+			announceWorkspacePending(ctx, db, workspaceID)
+		}
+	}()
 	if err := syncSeen(ctx, db, workspaceID); err != nil {
 		return err
 	}

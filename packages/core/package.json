@@ -100,6 +100,8 @@
     "./chat/use-quick-actions-pending-timeout": "./chat/use-quick-actions-pending-timeout.ts",
     "./chat/unread": "./chat/unread.ts",
     "./router": "./router/index.ts",
+    "./router/schemas": "./router/schemas.ts",
+    "./router/pending-helpers": "./router/pending-helpers.ts",
     "./chat-iterate": "./chat-iterate/index.ts",
     "./evolution": "./evolution/index.ts",
     "./mcp-oauth": "./mcp-oauth/index.ts",

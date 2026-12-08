@@ -160,5 +160,27 @@
     "button_none": "Aucun agent au travail",
     "empty": "Aucun agent ne travaille sur une tâche de ces périmètres.",
     "loading": "Chargement..."
+  },
+  "pending": {
+    "summary": "Événements en attente : {{n}}",
+    "eta": "Envoyés à Super Agent dans environ {{seconds}} s",
+    "soon": "Envoi à Super Agent imminent",
+    "blocked": "Envoyés quand Super Agent aura terminé le lot précédent",
+    "send_now": "Envoyer maintenant",
+    "sending": "Envoi...",
+    "more": "{{n}} de plus",
+    "someone": "Quelqu'un",
+    "toggle": "Afficher les événements en attente",
+    "toast_blocked": "Super Agent traite encore le lot précédent. Ces événements partiront quand il aura terminé.",
+    "toast_failed": "Envoi impossible : {{error}}",
+    "action": {
+      "issue_created": "a créé la tâche",
+      "status_changed": "l'a déplacée vers {{status}}",
+      "assignee_changed": "l'a assignée à {{name}}",
+      "unassigned": "a retiré l'assignation",
+      "comment_created": "a commenté",
+      "task_failed": "exécution échouée",
+      "other": "l'a modifiée"
+    }
   }
 }

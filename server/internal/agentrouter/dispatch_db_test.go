@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slice 1 (M-96), Router parallelism (M-104), and no rate pause (M-111).
+// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slice 1 (M-96), Router parallelism (M-104), no rate pause (M-111), and a chat's pending events (M-659).
 
 package agentrouter
 
@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -35,15 +37,23 @@ func (f *fakeRuns) PostRouterChatNotice(_ context.Context, chatSessionID, agentI
 	return fmt.Sprintf("message-%d", len(f.notices)), nil
 }
 
-func (f *fakeRuns) EnqueueRouterChatRun(_ context.Context, chatSessionID, agentID, _, batch string) (string, error) {
+func (f *fakeRuns) EnqueueRouterChatRun(ctx context.Context, tx pgx.Tx, chatSessionID, agentID, _, batch string) (string, func(), error) {
 	if f.err != nil {
-		return "", f.err
+		return "", nil, f.err
 	}
-	task := f.e.fx.Task(f.e.t, agentID, testutil.Cols{"chat_session_id": chatSessionID, "runtime_id": f.e.runtimeOf(agentID)})
+	// Written in the dispatch's transaction, like the task service does: the
+	// task is gone again if the dispatch rolls back.
+	var task string
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (agent_id, status, priority, chat_session_id, runtime_id)
+		VALUES ($1::uuid, 'queued', 0, $2::uuid, $3::uuid) RETURNING id::text`,
+		agentID, chatSessionID, f.e.runtimeOf(agentID)).Scan(&task); err != nil {
+		return "", nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, fakeRun{chat: chatSessionID, agent: agentID, note: batch, task: task})
-	return task, nil
+	return task, func() {}, nil
 }
 
 func (f *fakeRuns) EnqueueRouterRun(_ context.Context, issueID, agentID, note string) (string, error) {

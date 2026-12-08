@@ -160,5 +160,27 @@
     "button_none": "没有智能体在工作",
     "empty": "当前没有智能体在这些范围的任务上工作。",
     "loading": "加载中..."
+  },
+  "pending": {
+    "summary": "{{n}} 条事件等待送达",
+    "eta": "约 {{seconds}} 秒后发给 Super Agent",
+    "soon": "即将发给 Super Agent",
+    "blocked": "Super Agent 处理完上一批后发送",
+    "send_now": "立即发送",
+    "sending": "发送中...",
+    "more": "还有 {{n}} 条",
+    "someone": "某人",
+    "toggle": "查看待发事件",
+    "toast_blocked": "Super Agent 还在处理上一批，处理完后会发送这些事件。",
+    "toast_failed": "发送失败：{{error}}",
+    "action": {
+      "issue_created": "新建了任务",
+      "status_changed": "移到{{status}}",
+      "assignee_changed": "指派给{{name}}",
+      "unassigned": "取消了指派",
+      "comment_created": "发表了评论",
+      "task_failed": "运行失败",
+      "other": "有更新"
+    }
   }
 }

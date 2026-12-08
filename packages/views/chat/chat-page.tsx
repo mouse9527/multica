@@ -49,6 +49,8 @@ import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
 // Modified for the mouse9527/multica fork (M-473): the "continued in a new chat" banner.
 import { chatIteratedBanner } from "../chat-iterate/chat-iterated-banner";
+// Modified for the mouse9527/multica fork (M-659): a Super Agent chat's pending events.
+import { RouterChatPendingBar } from "../router/router-chat-pending";
 import { IssuePeekHost } from "../issues/components/issue-peek";
 import { ChatPeekScope } from "./components/chat-peek-scope";
 
@@ -492,6 +494,8 @@ export function ChatPage() {
         onRemove={c.handleRemoveQueuedTask}
         onClear={c.handleClearQueuedTasks}
       />
+
+      <RouterChatPendingBar sessionId={c.activeSessionId} />{/* mouse9527/multica fork (M-659) */}
 
       <ChatInput
         onSend={c.handleSend}

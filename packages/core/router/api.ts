@@ -1,13 +1,16 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
 // chat list's Router marker (M-108), issue coverage and overlaps (M-194), and
 // the Super Agent chat's working panel (M-356).
-// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363), and a chat's pending events (M-659).
 //
 // Router endpoints (`/api/router/*`, see docs/router.md). They answer 404
 // while `router_v1` is off; the UI only calls them when `router_chat` is on.
 
 import { api, ApiError, parseWithFallback } from "../api";
+import { emptyRouterChatPending } from "./pending-helpers";
 import {
+  RouterChatPendingSchema,
+  RouterChatPendingSendSchema,
   RouterChatScopeIssuesSchema,
   RouterChatSummaryListSchema,
   RouterChatWorkingSchema,
@@ -20,6 +23,8 @@ import {
   RouterSubscriptionSchema,
 } from "./schemas";
 import type {
+  RouterChatPending,
+  RouterChatPendingSendResult,
   RouterChatSummary,
   RouterChatWorking,
   RouterCovering,
@@ -187,4 +192,24 @@ export async function deleteRouterSubscription(wsId: string, id: string): Promis
     `/api/router/subscriptions/${encodeURIComponent(id)}`,
     scoped(wsId, { method: "DELETE" }),
   );
+}
+
+
+/** What a Super Agent chat will be sent in its next batch, and when; needs router_chat. */
+export async function getRouterChatPending(wsId: string, chatId: string): Promise<RouterChatPending> {
+  const raw = await api.request(`/api/router/chats/${encodeURIComponent(chatId)}/pending`, scoped(wsId));
+  return parseWithFallback(raw, RouterChatPendingSchema, emptyRouterChatPending(chatId), {
+    endpoint: "GET /api/router/chats/:id/pending",
+  });
+}
+
+/** Sends a Super Agent chat's pending batch now, as an ordinary batch. */
+export async function sendRouterChatPending(wsId: string, chatId: string): Promise<RouterChatPendingSendResult> {
+  const raw = await api.request(
+    `/api/router/chats/${encodeURIComponent(chatId)}/pending/send`,
+    scoped(wsId, { method: "POST" }),
+  );
+  const parsed = RouterChatPendingSendSchema.safeParse(raw);
+  if (!parsed.success) throw new Error("POST /api/router/chats/:id/pending/send: unexpected response");
+  return parsed.data;
 }

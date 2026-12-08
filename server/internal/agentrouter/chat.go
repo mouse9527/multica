@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router v6, slice 1 (M-96), and Router parallelism (M-104).
+// Modified for the mouse9527/multica fork: Router v6, slice 1 (M-96), Router parallelism (M-104), and a chat's pending events (M-659).
 
 package agentrouter
 
@@ -141,6 +141,7 @@ func (d *Dispatcher) pauseUnusableChats(ctx context.Context, workspaceID string)
 		}
 		if ok {
 			paused++
+			announcePending(ctx, d.Store.DB, []string{c.SubscriptionID})
 		}
 		if notice != "" && d.Notices != nil {
 			d.Notices.Deliver(ctx, notice)

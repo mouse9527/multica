@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slice 1 (M-96), and Router notices in the Router chat (M-111).
+// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slice 1 (M-96), Router notices in the Router chat (M-111), and a chat's pending events (M-659).
 
 package agentrouter
 
@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -65,29 +67,30 @@ func (r TaskRuns) PostRouterChatNotice(ctx context.Context, chatSessionID, agent
 }
 
 // EnqueueRouterChatRun writes the batch into the chat session and queues the
-// chat turn that reads it (see service.EnqueueRouterChatRun).
-func (r TaskRuns) EnqueueRouterChatRun(ctx context.Context, chatSessionID, agentID, anchorIssueID, batch string) (string, error) {
+// chat turn that reads it, inside tx (see service.EnqueueRouterChatRunInTx).
+// The caller runs announce after tx commits.
+func (r TaskRuns) EnqueueRouterChatRun(ctx context.Context, tx pgx.Tx, chatSessionID, agentID, anchorIssueID, batch string) (string, func(), error) {
 	sessionUUID, err := util.ParseUUID(chatSessionID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	agentUUID, err := util.ParseUUID(agentID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	anchorUUID, err := util.ParseUUID(anchorIssueID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	task, err := r.Tasks.EnqueueRouterChatRun(ctx, sessionUUID, agentUUID, anchorUUID, batch)
+	task, announce, err := r.Tasks.EnqueueRouterChatRunInTx(ctx, tx, sessionUUID, agentUUID, anchorUUID, batch)
 	switch {
 	case errors.Is(err, service.ErrChatSessionArchived), errors.Is(err, service.ErrRouterChatUnavailable):
-		return "", fmt.Errorf("%w: %v", ErrChatUnavailable, err)
+		return "", nil, fmt.Errorf("%w: %v", ErrChatUnavailable, err)
 	case errors.Is(err, service.ErrChatTaskAgentArchived), errors.Is(err, service.ErrChatTaskAgentNoRuntime),
 		errors.Is(err, service.ErrAttributionFailClosed), errors.Is(err, service.ErrProjectAccessDenied):
-		return "", fmt.Errorf("%w: %v", ErrRunRefused, err)
+		return "", nil, fmt.Errorf("%w: %v", ErrRunRefused, err)
 	case err != nil:
-		return "", err
+		return "", nil, err
 	}
-	return util.UUIDToString(task.ID), nil
+	return util.UUIDToString(task.ID), announce, nil
 }

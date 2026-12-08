@@ -156,5 +156,28 @@
     "tool_result_unnamed": "結果：",
     "truncated": "…（已截斷）",
     "error": "錯誤"
+  },
+  "router_pending": {
+    "summary": "{{n}} 則事件等待送達",
+    "eta": "約 {{seconds}} 秒後發給 Super Agent",
+    "soon": "即將發給 Super Agent",
+    "blocked": "Super Agent 處理完上一批後傳送",
+    "send_now": "立即傳送",
+    "sending": "傳送中...",
+    "more": "還有 {{n}} 則",
+    "someone": "某人",
+    "toggle": "查看待發事件",
+    "blocked_title": "上一批還在處理",
+    "blocked_body": "Super Agent 還在處理上一批，處理完後會傳送這些事件。",
+    "failed_title": "傳送失敗",
+    "action": {
+      "issue_created": "新建了任務",
+      "status_changed": "移到{{status}}",
+      "assignee_changed": "指派給{{name}}",
+      "unassigned": "取消了指派",
+      "comment_created": "發表了留言",
+      "task_failed": "執行失敗",
+      "other": "有更新"
+    }
   }
 }
