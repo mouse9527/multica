@@ -138,6 +138,10 @@ import { getCurrentSlug } from "./workspace-store";
 import { parseWithFallback } from "@/lib/parse-response";
 import { createRequestId } from "@/lib/request-id";
 import { buildCommentUpdateBody } from "./revision";
+// Modified for the mouse9527/multica fork (M-659): a Super Agent chat's pending events.
+import type { RouterChatPending, RouterChatPendingSendResult } from "@multica/core/router";
+import { RouterChatPendingSchema, RouterChatPendingSendSchema } from "@multica/core/router/schemas";
+import { emptyRouterChatPending } from "@multica/core/router/pending-helpers";
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL;
 
@@ -1226,6 +1230,38 @@ class ApiClient {
       EMPTY_CHAT_PENDING_TASK,
       { endpoint: "GET /api/chat/sessions/:id/pending-task" },
     );
+  }
+
+  // mouse9527/multica fork (M-659): what a Super Agent chat has waiting to be
+  // sent, and sending it now. A server without Super Agent chats answers 404,
+  // which reads as nothing pending.
+  async getRouterChatPending(
+    sessionId: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<RouterChatPending> {
+    try {
+      return await this.fetchValidated(
+        `/api/router/chats/${sessionId}/pending`,
+        RouterChatPendingSchema,
+        emptyRouterChatPending(sessionId),
+        { signal: opts?.signal, endpoint: "GET /api/router/chats/:id/pending" },
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return emptyRouterChatPending(sessionId);
+      throw err;
+    }
+  }
+
+  async sendRouterChatPending(sessionId: string): Promise<RouterChatPendingSendResult> {
+    const raw = await this.fetch<unknown>(
+      `/api/router/chats/${sessionId}/pending/send`,
+      { method: "POST" },
+    );
+    const parsed = RouterChatPendingSendSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new ApiError("Send pending events response invalid", 0, raw);
+    }
+    return parsed.data;
   }
 
   async markChatSessionRead(sessionId: string): Promise<void> {

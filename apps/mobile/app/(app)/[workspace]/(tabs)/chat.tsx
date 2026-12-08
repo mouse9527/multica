@@ -98,6 +98,8 @@ import { AgentPickerSheet } from "@/components/chat/agent-picker-sheet";
 import { NoAgentBanner } from "@/components/chat/no-agent-banner";
 import { OfflineBanner } from "@/components/chat/offline-banner";
 import { RuntimeRequiredBanner } from "@/components/chat/runtime-required-banner";
+// Modified for the mouse9527/multica fork (M-659): a Super Agent chat's pending events.
+import { RouterPendingBar } from "@/components/chat/router-pending-bar";
 import { useChatSelectStore } from "@/data/chat-select-store";
 import { isAgentRuntimeBound } from "@/lib/is-agent-runtime-bound";
 
@@ -539,6 +541,7 @@ export default function ChatTab() {
         ) : currentAgent ? (
           <RuntimeRequiredBanner agentName={currentAgent.name} />
         ) : null}
+        <RouterPendingBar sessionId={activeSessionId} />{/* mouse9527/multica fork (M-659) */}
         <ChatComposer
           value={draft}
           onChangeText={(next) => setDraft(draftKey, next)}
