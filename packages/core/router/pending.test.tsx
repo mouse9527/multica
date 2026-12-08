@@ -173,6 +173,43 @@ describe("useRouterChatPending", () => {
     await waitFor(() => expect(reads()).toBe(3));
   });
 
+  it("reads again when its chat is announced during the first read", async () => {
+    // The first read started before the event and answers without it; the
+    // announcement arrives while it is still in flight.
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        calls.push({ method: init.method ?? "GET", url });
+        n += 1;
+        if (n === 1) {
+          await held;
+          return Response.json(pending({ count: 0, events: [], due_at: null, estimated_at: null }));
+        }
+        return Response.json(pending());
+      }),
+    );
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useRouterChatPending("ws", "chat-1", { enabled: true }), { wrapper });
+    await waitFor(() => expect(reads()).toBe(1));
+
+    emit("chat:router_pending", { chat_session_id: "chat-1" });
+    await waitFor(() => expect(reads()).toBe(2));
+    await waitFor(() => expect(result.current.data?.count).toBe(1));
+
+    // The stale first answer arriving late changes nothing.
+    await act(async () => {
+      release();
+      await held;
+    });
+    expect(result.current.data?.count).toBe(1);
+    expect(reads()).toBe(2);
+  });
+
   it("reads nothing and listens to nothing while disabled", () => {
     const { wrapper } = setup();
     renderHook(() => useRouterChatPending("ws", "chat-1", { enabled: false }), { wrapper });

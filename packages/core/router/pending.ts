@@ -10,7 +10,7 @@
 // that send was lost.
 
 import { useEffect } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWS } from "../realtime/provider";
 import { sendRouterChatPending } from "./api";
 import { isRouterPendingFor, routerPendingRecheckDelay } from "./pending-helpers";
@@ -25,6 +25,17 @@ export {
   routerPendingSecondsLeft,
 } from "./pending-helpers";
 
+/**
+ * Reads the chat's pending events again. Invalidation alone reuses a first
+ * read still in flight, which may have started before the change it is told
+ * about: cancel that read first, so the list read afterwards has the change.
+ */
+export async function refreshRouterChatPending(qc: QueryClient, wsId: string, chatId: string) {
+  const queryKey = routerKeys.pending(wsId, chatId);
+  await qc.cancelQueries({ queryKey }, { revert: false, silent: true });
+  await qc.invalidateQueries({ queryKey });
+}
+
 export function useRouterChatPending(wsId: string, chatId: string, { enabled }: { enabled: boolean }) {
   const qc = useQueryClient();
   const { subscribe, onReconnect } = useWS();
@@ -33,13 +44,12 @@ export function useRouterChatPending(wsId: string, chatId: string, { enabled }: 
 
   useEffect(() => {
     if (!on) return;
-    const queryKey = routerKeys.pending(wsId, chatId);
     const unsubs = [
       subscribe("chat:router_pending", (payload) => {
-        if (isRouterPendingFor(payload, chatId)) void qc.invalidateQueries({ queryKey });
+        if (isRouterPendingFor(payload, chatId)) void refreshRouterChatPending(qc, wsId, chatId);
       }),
       onReconnect(() => {
-        void qc.invalidateQueries({ queryKey });
+        void refreshRouterChatPending(qc, wsId, chatId);
       }),
     ];
     return () => unsubs.forEach((unsub) => unsub());
@@ -51,7 +61,7 @@ export function useRouterChatPending(wsId: string, chatId: string, { enabled }: 
     if (!on || !estimatedAt) return;
     const delay = routerPendingRecheckDelay(query.data, Date.now());
     if (delay === null) return;
-    const timer = setTimeout(() => void qc.invalidateQueries({ queryKey: routerKeys.pending(wsId, chatId) }), delay);
+    const timer = setTimeout(() => void refreshRouterChatPending(qc, wsId, chatId), delay);
     return () => clearTimeout(timer);
     // query.data is read for the delay only; estimatedAt says when it matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
