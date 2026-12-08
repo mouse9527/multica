@@ -77,7 +77,8 @@ func TestChatPendingListsWhatTheChatWillBeSent(t *testing.T) {
 	if status.Kind != KindStatusChanged || status.ToStatus != "in_progress" || status.FromStatus == "" {
 		t.Fatalf("status event = %+v", status)
 	}
-	if got.DueAt == nil || got.EstimatedAt == nil || !got.EstimatedAt.Equal(got.DueAt.Add(DispatchInterval)) {
+	// The batch goes out when it is due (M-671).
+	if got.DueAt == nil || got.EstimatedAt == nil || !got.EstimatedAt.Equal(*got.DueAt) {
 		t.Fatalf("due %v estimated %v", got.DueAt, got.EstimatedAt)
 	}
 	if until := time.Until(*got.DueAt); until <= 0 || until > time.Duration(sub.DebounceSeconds)*time.Second {

@@ -1,0 +1,289 @@
+// Added by the mouse9527/multica fork: send a batch as soon as it is due (M-671).
+
+package agentrouter
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+// useDueTimers makes timers dispatching through d this process's due timers,
+// as Register does, until the test ends.
+func useDueTimers(t *testing.T, d *Dispatcher) *DueTimers {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	timers := NewDueTimers(ctx, d)
+	prev := activeDueTimers.Swap(timers)
+	t.Cleanup(func() {
+		cancel()
+		activeDueTimers.Store(prev)
+	})
+	return timers
+}
+
+// setBatching sets the subscription's batching directly, below the API's
+// minimum debounce, so a test does not wait for real batching times.
+func (e *env) setBatching(subID string, debounce, maxWait int) {
+	e.t.Helper()
+	e.fx.Exec(e.t, `UPDATE router_subscription SET debounce_seconds = $2, max_wait_seconds = $3 WHERE id = $1`, subID, debounce, maxWait)
+}
+
+func (f *fakeRuns) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+func (f *fakeRuns) call(i int) fakeRun {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[i]
+}
+
+// eventually waits until cond holds, and fails the test after within.
+func eventually(t *testing.T, within time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: not within %s", what, within)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestABatchGoesOutWhenDue: a chat's batch goes out as soon as its debounce
+// has passed, without a dispatch pass.
+func TestABatchGoesOutWhenDue(t *testing.T) {
+	e, d, runs, sub, chat, root := newChatPendingEnv(t)
+	useDueTimers(t, d)
+	e.setBatching(sub.ID, 1, 600)
+
+	start := time.Now()
+	e.publishComment(e.comment(root))
+	if runs.count() != 0 {
+		t.Fatalf("runs before due = %+v", runs.calls)
+	}
+	// No tick runs in this test: only the timer can send the batch.
+	eventually(t, 5*time.Second, "batch sent when due", func() bool { return runs.count() == 1 })
+	if took := time.Since(start); took < time.Second {
+		t.Fatalf("sent after %s, before the 1s debounce", took)
+	}
+	if got := runs.call(0); got.chat != chat || !strings.HasPrefix(got.note, RouterBatchLabel) {
+		t.Fatalf("run = %+v, want a batch in the chat", got)
+	}
+	if got := e.chatPending(chat); got.Count != 0 {
+		t.Fatalf("pending after the batch went out = %+v", got)
+	}
+}
+
+// TestALaterEventMovesTheDueTime: an event during the debounce moves the due
+// time; a timer firing at the old due time sends nothing, and the batch goes
+// out whole at the new one. max_wait still sends a batch whose events keep
+// coming.
+func TestALaterEventMovesTheDueTime(t *testing.T) {
+	e, d, runs, sub, _, root := newChatPendingEnv(t)
+	timers := useDueTimers(t, d)
+	e.setBatching(sub.ID, 2, 600)
+
+	e.publishComment(e.comment(root))
+	time.Sleep(1200 * time.Millisecond)
+	e.publishComment(e.comment(root))
+	// A timer armed before the second event (on another replica, say) firing
+	// at the first due time sends nothing and is armed again.
+	time.Sleep(1000 * time.Millisecond)
+	timers.sendDue(e.ctx, sub.ID)
+	if runs.count() != 0 {
+		t.Fatalf("half a batch sent at the old due time: %+v", runs.calls)
+	}
+	if !timers.armed(sub.ID) {
+		t.Fatal("no timer for the new due time")
+	}
+	eventually(t, 5*time.Second, "batch sent at the new due time", func() bool { return runs.count() == 1 })
+	if note := runs.call(0).note; !strings.Contains(note, ": 2 new event(s).") {
+		t.Fatalf("batch does not carry both events:\n%s", note)
+	}
+
+	// Events every second never let a 2s debounce pass; max_wait (3s) sends
+	// the batch anyway.
+	e.setTask(runs.call(0).task, "completed")
+	if _, _, err := d.settle(e.ctx, e.ws); err != nil {
+		t.Fatal(err)
+	}
+	e.setBatching(sub.ID, 2, 3)
+	start := time.Now()
+	for runs.count() == 1 && time.Since(start) < 6*time.Second {
+		e.publishComment(e.comment(root))
+		time.Sleep(time.Second)
+	}
+	if runs.count() != 2 {
+		t.Fatalf("runs = %d, want the max_wait batch sent", runs.count())
+	}
+	if took := time.Since(start); took < 3*time.Second {
+		t.Fatalf("sent after %s, before max_wait", took)
+	}
+}
+
+// TestATimerTheSchedulerAndARequestSendOnce: a due timer, a dispatch pass
+// and "send now" reaching the same batch at once send it once, whichever
+// holds the locks.
+func TestATimerTheSchedulerAndARequestSendOnce(t *testing.T) {
+	for _, first := range []string{"timer", "scheduler", "request"} {
+		t.Run(first+" first", func(t *testing.T) {
+			e, d, runs, sub, chat, root := newChatPendingEnv(t)
+			// Not this process's timers: capture arms nothing, and the test
+			// fires the timer's dispatch itself.
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			timers := NewDueTimers(ctx, d)
+			e.publishComment(e.comment(root))
+			e.age(sub.ID)
+
+			reached, held := make(chan struct{}), make(chan struct{})
+			var hold, unhold sync.Once
+			release := func() { unhold.Do(func() { close(held) }) }
+			testHookBeforeEnqueue = func(id string) {
+				if id == sub.ID {
+					hold.Do(func() {
+						close(reached)
+						<-held
+					})
+				}
+			}
+			finished := make(chan struct{})
+			var heldErr error
+			t.Cleanup(func() {
+				release()
+				<-finished
+				testHookBeforeEnqueue = nil
+			})
+			go func() {
+				defer close(finished)
+				switch first {
+				case "timer":
+					timers.sendDue(e.ctx, sub.ID)
+				case "scheduler":
+					_, heldErr = d.TickWorkspace(e.ctx, e.ws)
+				default:
+					_, heldErr = d.SendChatNow(e.ctx, e.ws, chat)
+				}
+			}()
+			select {
+			case <-reached:
+			case <-finished:
+				t.Fatalf("the first dispatch never got to the enqueue (error: %v)", heldErr)
+			}
+
+			// The first holds the locks but has not committed: the others
+			// send nothing.
+			if first != "timer" {
+				timers.sendDue(e.ctx, sub.ID)
+			}
+			if first != "scheduler" {
+				e.tick(d)
+			}
+			if first != "request" {
+				if res := e.sendNow(d, chat); res.Dispatched != 0 {
+					t.Fatalf("request during the %s's dispatch = %+v", first, res)
+				}
+			}
+			release()
+			<-finished
+			if heldErr != nil {
+				t.Fatalf("held dispatch: %v", heldErr)
+			}
+			// After the first commits, none sends the batch again.
+			timers.sendDue(e.ctx, sub.ID)
+			e.tick(d)
+			e.sendNow(d, chat)
+			if runs.count() != 1 {
+				t.Fatalf("runs = %+v, want the batch sent once", runs.calls)
+			}
+			var consumed int
+			if err := pool.QueryRow(e.ctx, `SELECT count(DISTINCT consumed_task_id) FROM router_event WHERE subscription_id = $1`, sub.ID).Scan(&consumed); err != nil || consumed != 1 {
+				t.Fatalf("events consumed by %d tasks (%v), want 1", consumed, err)
+			}
+		})
+	}
+}
+
+// TestADueBatchWaitsForTheOpenTurn: a batch due while the chat's previous
+// turn runs is not sent into the open turn; it goes out once the turn ends,
+// without waiting for a dispatch pass.
+func TestADueBatchWaitsForTheOpenTurn(t *testing.T) {
+	e, d, runs, sub, chat, root := newChatPendingEnv(t)
+	timers := useDueTimers(t, d)
+	e.setBatching(sub.ID, 1, 600)
+
+	e.publishComment(e.comment(root))
+	eventually(t, 5*time.Second, "first batch", func() bool { return runs.count() == 1 })
+	e.publishComment(e.comment(root))
+	// Its timer fires while the first turn runs.
+	time.Sleep(2500 * time.Millisecond)
+	if runs.count() != 1 {
+		t.Fatalf("a batch was sent into the open turn: %+v", runs.calls)
+	}
+	if got := e.chatPending(chat); got.Count != 1 || !got.Blocked {
+		t.Fatalf("pending = %+v, want one blocked event", got)
+	}
+	// A failure with a retry queued has not ended the turn.
+	task := runs.call(0).task
+	timers.TaskEnded(events.Event{Type: protocol.EventTaskFailed, WorkspaceID: e.ws,
+		Payload: map[string]any{"task_id": task, "retry_pending": true}})
+	time.Sleep(300 * time.Millisecond)
+	if runs.count() != 1 {
+		t.Fatalf("sent while a retry is pending: %+v", runs.calls)
+	}
+
+	// The turn ends: the run's end settles it and the batch goes out, with no
+	// dispatch pass in between.
+	e.setTask(task, "completed")
+	timers.TaskEnded(events.Event{Type: protocol.EventTaskCompleted, WorkspaceID: e.ws,
+		Payload: map[string]any{"task_id": task}})
+	eventually(t, 5*time.Second, "batch sent after the turn", func() bool { return runs.count() == 2 })
+	if got := runs.call(1); got.chat != chat {
+		t.Fatalf("second run = %+v", got)
+	}
+}
+
+// TestADispatchPassSendsWhatALostTimerMissed: a timer lost to a restart
+// leaves the batch to the next dispatch pass, which sends it once; the chat
+// then expects it one dispatch interval after its due time.
+func TestADispatchPassSendsWhatALostTimerMissed(t *testing.T) {
+	e, d, runs, sub, chat, root := newChatPendingEnv(t)
+	timers := useDueTimers(t, d)
+	e.setBatching(sub.ID, 1, 600)
+
+	e.publishComment(e.comment(root))
+	if !timers.armed(sub.ID) {
+		t.Fatal("no timer armed for the captured event")
+	}
+	// The process stops: its timers are gone.
+	timers.Stop()
+	// The new process has timers, but nothing armed them.
+	useDueTimers(t, d)
+	time.Sleep(1500 * time.Millisecond)
+	if runs.count() != 0 {
+		t.Fatalf("runs without a timer or a pass = %+v", runs.calls)
+	}
+	got := e.chatPending(chat)
+	if got.DueAt == nil || got.EstimatedAt == nil || !got.EstimatedAt.Equal(got.DueAt.Add(DispatchInterval)) {
+		t.Fatalf("overdue batch: due %v estimated %v, want one dispatch interval after due", got.DueAt, got.EstimatedAt)
+	}
+
+	e.tick(d)
+	if runs.count() != 1 {
+		t.Fatalf("runs after the pass = %+v, want the batch sent", runs.calls)
+	}
+	e.tick(d)
+	time.Sleep(200 * time.Millisecond)
+	if runs.count() != 1 {
+		t.Fatalf("runs = %+v, want the batch sent once", runs.calls)
+	}
+}

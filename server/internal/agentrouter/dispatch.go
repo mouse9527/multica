@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), and a chat's pending events (M-659).
+// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), and sending a batch when it is due (M-671).
 
 package agentrouter
 
@@ -55,7 +55,9 @@ const (
 // whose batch is due: no new event for debounce_seconds, or the oldest
 // pending event waited max_wait_seconds. Only events from others count: an
 // event the subscribed agent caused (is_self) never starts a run, but rides
-// along with the next batch.
+// along with the next batch. With batches going into chats, DueTimers
+// (due_timer.go) sends a batch the moment it becomes due; the tick sends what
+// the timers missed.
 //
 // One run at a time per Router, not per agent: an agent can serve several
 // Routers (subscriptions), and different Routers run in parallel up to the
@@ -280,6 +282,10 @@ type dueSub struct {
 	// Chat, when set, is the chat the dispatch is for (a request to send a
 	// chat's batch now): the subscription must still be bound to it.
 	Chat string
+	// WhenDue: send the batch only if it is due (a due timer, due_timer.go).
+	// A timer can fire after a later event moved the due time; the batch
+	// then waits for its new due time.
+	WhenDue bool
 }
 
 func (d *Dispatcher) dueSubscriptions(ctx context.Context, workspaceID string) ([]dueSub, error) {
@@ -364,6 +370,11 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 	}
 	if due.Chat != "" && chatID != due.Chat {
 		return outcomeWaiting, "", nil
+	}
+	if due.WhenDue {
+		if ok, err := batchDue(ctx, tx, sub.ID); err != nil || !ok {
+			return outcomeWaiting, "", err
+		}
 	}
 	if chatID != "" {
 		if locked, err := tryLock(ctx, tx, "router:chat:", chatID); err != nil || !locked {

@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router notices in the Router chat (M-111), Router inbox S3a (M-118) and S3b (M-133), quiet batch replies (M-210), slim chat batches (M-240), and a chat's pending events (M-659).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router notices in the Router chat (M-111), Router inbox S3a (M-118) and S3b (M-133), quiet batch replies (M-210), slim chat batches (M-240), a chat's pending events (M-659), and sending a batch when it is due (M-671).
 
 package agentrouter
 
@@ -25,8 +25,9 @@ const JobNameReconcile = "router_reconcile"
 // JobNameDispatch is the scheduler's audit key for dispatch.
 const JobNameDispatch = "router_dispatch"
 
-// DispatchInterval is how often dispatch looks for due batches. With the
-// default 60 s debounce a batch starts 60-75 s after its last event.
+// DispatchInterval is how often dispatch looks for due batches. With batches
+// going into chats a batch goes out when it is due (due_timer.go), and the
+// pass only sends what the timers missed.
 const DispatchInterval = 15 * time.Second
 
 // ReconcileIntervalEnv overrides DefaultReconcileInterval with a Go duration.
@@ -111,6 +112,10 @@ func Register(ctx context.Context, flags *featureflag.Service, bus *events.Bus, 
 				// A chat's pending events and "send now" (M-659, chat_pending.go).
 				pendingBus.Store(bus)
 				activeChatDispatcher.Store(d)
+				// A batch goes out when it is due, not at the next pass (M-671, due_timer.go).
+				timers := NewDueTimers(ctx, d)
+				timers.Subscribe(bus)
+				activeDueTimers.Store(timers)
 			}
 			if d.HoldShadow {
 				h := NewHoldShadow(store)

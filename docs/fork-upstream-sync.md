@@ -278,3 +278,9 @@ Run 值不超过 259 个字符（Run 键命令上限 MAX_PATH）：超长时先�
 - `apps/mobile/locales/{en,zh-Hans,zh-Hant}/chat.json`：`router_pending` 段（web 的文案在 fork 的 `router` 命名空间里，九种语言都加了 `pending` 段）。
 
 同步时要看的语义点：`chat:router_pending` 靠 `server/cmd/server/listeners.go` 的 `isChatPrivateEvent`（`chat:` 前缀）只发给 chat 的创建者；上游改了这条规则，要确认它仍然不会广播到整个工作区。web 的 `use-realtime-sync.ts` 对没有专门处理的事件按前缀刷新，`chat` 前缀目前没有刷新项；上游如果加了，这个事件会顺带触发它。手机端的 `ws.on` 依赖 `WSEventType` 里有这个类型。
+
+## Super Agent 批次到点就发（M-671）
+
+逻辑全在 fork 文件里（说明见 `docs/router.md`「到点就发（M-671）」）：新增 `server/internal/agentrouter/due_timer.go` 及测试 `due_timer_db_test.go`，改了 fork 文件 `dispatch.go`（`dueSub.WhenDue`，`dispatchOne` 在锁内复核到期）、`chat_pending.go`（`announcePending` 里重定定时器，`estimated_at` 改为到期时间）、`register.go`（`router_chat` 打开时建定时器、订阅任务结束事件）。没有迁移，没有改上游文件。
+
+同步时要看的语义点：回合一结束就结算，靠上游 `events.Bus` 上的 `task:completed`、`task:failed`、`task:cancelled`（`server/pkg/protocol/events.go`）在任务状态提交之后发布，载荷是 map、带 `retry_pending`（`server/internal/service/task.go` 的 `taskEvent` 和失败时的附加字段）。上游如果改了这些事件名、发布时机或载荷形状，回合结束不会立刻结算，批次退回到下一次派发任务才投；`TestADueBatchWaitsForTheOpenTurn` 直接调处理函数，测不到发布方的变化，要对照上游改动看。
