@@ -132,6 +132,45 @@
 - **内容过滤**（#11982）：新增失败原因 `provider_content_filter`，fork 的 Claude API 重试放弃前缀（M-312）不含这个字段，不冲突。
 - **fork 钩子位置**：`forkPrepareHandoffRun`、`WorkflowHandoff`、`forkSupersedeForComment`、`forkFoldCoveredRuns`、`forkAutoIterateChat`、`forkChatIterationClaim` 都还在原位，上下文顺序没变。
 
+## 2026-12-08 同步（M-644）
+
+合并基 `6db5101ff`（M-459），上游 `4f53a9e1e`（含 v0.14.1），67 个提交。
+
+**文本冲突 6 个文件**：
+
+| 文件 | 解法 |
+|---|---|
+| `Dockerfile` | 取上游的单次 `go build`（BuildKit 缓存挂载），fork 的 `./cmd/reset_password` 加进同一条命令 |
+| `packages/core/package.json` | fork 的 `./passwordauth` 与上游的 `./account-deletion` 导出并存 |
+| `packages/views/chat/chat-page.tsx` | fork 的 `chatIteratedBanner`（M-473）与上游的 `IssuePeekHost`、`ChatPeekScope` 导入并存 |
+| `packages/views/settings/components/account-tab.tsx` | fork 的 `PasswordSettingsSection` 在前，上游的「删除账号」危险区在后 |
+| `server/cmd/server/main.go` | 上游的账号删除清理任务与 fork 的 `agentrouter.Register`、`evolution.Register` 并存 |
+| `server/internal/handler/workspace.go` | import 并存；上游把删除工作区抽成 `deleteWorkspaceDataTimed(ctx, wsID, …)`（账号删除也走它），fork 的五步删除参数从 `requester.WorkspaceID` 改成 `wsID` |
+
+**文本合并不报、需要单独修的**：
+
+- **#12205 删掉了没人用的 sqlc 查询**：其中 `GetWorkspaceMcpServer` fork 的 OAuth MCP 还在用（`mcp_oauth.go`、`mcp_oauth_client.go`、`workspace_mcp_config.go`），放回 fork 文件 `server/pkg/db/queries/fork_workspace_mcp.sql`。其余被删的查询、函数、TS 导出、i18n key、依赖和图片 fork 都没有引用。以后上游再清理死代码，fork 用到的查询一律放进 `fork_*.sql`。
+- **sqlc**：迁移 769 给 `agent_task_queue` 加了 `first_dispatched_at`，`fork_run_dedup.sql` 的 `RETURNING b.*` 展开要带上（同 M-343 的 756）。
+- **账号删除（#12010 及后续，迁移 764–778）**：上游删号不删 `"user"` 行，改成墓碑（`deleted_at`、邮箱换成 `deleted-<id>@deleted.invalid`），个人数据只删 `DeletePersonalDataByUser` 里写死的表；fork 表都没有外键，不会挡住删号，但会留下密码哈希和 OAuth 令牌。`accountDeletionPersonalData` 在 `DeletePersonalDataByUser` 之后加一行钩子 `h.forkDeleteAccountData`（fork 文件 `handler/account_deletion_fork.go`），删 `user_credential`（`passwordauth.DeleteAccountData`）和这个人在所有工作区的 `mcp_oauth_connection`、`mcp_oauth_state`（`mcpoauth.DeleteAccountData`）；`mcp_oauth_client` 是条目级的 client secret，保留。可重复执行，失败时随上游的退避重试。`TestAccountDeletionRemovesForkSecrets` 覆盖。以后 fork 加按用户存的表，要加进这个钩子。只有这个人独占的工作区走 `deleteWorkspaceDataTimed`，fork 的工作区删除步骤照常执行。
+- **密码登录与已删除账号**：上游的 `issueJWT` 拒绝已删除账号（`auth.ErrAccountDeleted`），每个请求的 `rejectDeniedUser` 也拒绝。fork 的密码登录在查到用户后把已删除账号当成不存在的邮箱（同样做一次哈希，同样答 401，不清零失败计数，也不先于 `ACCESS_ALLOWED_EMAILS` 名单暴露「密码正确」）；handler 里 `ErrAccountDeleted` 兜底答 401；`reset_password` 对已删除账号报找不到用户。`TestDeletedAccountHasNoPassword` 覆盖。
+- **Evolution 的评论事件**：上游给评论 API 的返回加了置顶三列（`pinned_at`、`pinned_by_type`、`pinned_by_id`，#12085）。fork 的 `evolution/apply.go` 里 `commentEventPayload` 是手写的评论 API 形状（M-229），文本合并不会报，要跟着补上；`TestEvolutionApplyCommentEventIsAFullComment` 拿 `commentToResponse` 的键集做比对，漏了就会红。以后上游再给评论响应加字段，这里同样要补。
+- **账号检查里的客户端取消**：上游在 `rejectDeniedUser` 开头加的账号状态检查（以及原有的访问名单检查）会读库，凭据已经验证通过（任务令牌、PAT、daemon 令牌已查到，或 JWT 验签通过）之后客户端取消，上游答 503。fork 在两处 503 之前各加一行 `writeClientClosedIfCancelled`（fork 文件 `middleware/account_check_cancel_fork.go`），和 M-244 的令牌查询一样答 499；其他读库失败仍是 503。`TestRejectDeniedUser_CancelledAfterCredential`、`TestAuth_CancelledDuringAccountStateRead`、`TestDaemonAuth_CancelledAfterTokenLookup` 覆盖。上游以后在 `rejectDeniedUser` 里加别的读库检查，同样补这一行。
+- **回滚与删号**：删号事务里已经删掉这个人的 PAT、任务令牌和 daemon 令牌，只有 JWT 是无状态的。旧镜像不看 `deleted_at`，回滚后被删账号未过期的 JWT（`AUTH_TOKEN_TTL`，默认 30 天）会重新可用；fork 旧版的密码登录也会接受清理前还留着的密码；旧镜像也不看 `workspace.deletion_pending_at`，会让人加入即将被删的工作区。这些数据只有新版 server 进程会写（删号请求和清理任务都在 server 里），所以回滚只能先停后起，不能滚动切换：先停掉全部新版实例，再在主库做最终检查。有进行中的删号（`account_deletion.status = 'running'`）或带 `deletion_pending_at` 的工作区时，不回滚，只向前修复。只有已完成的删号时，不执行 764–768 的 down，先删掉残留的 `user_credential`；如果最后一次删号距今不到 `AUTH_TOKEN_TTL`，回滚必须同时轮换 `JWT_SECRET`（所有人重新登录，属于 Secret 变更，要 Owner 授权），拿不到授权就向前修复。全部为零才执行 782→764 的 down。具体步骤和 SQL 写在 PR #246 的回滚一节。
+- **lean brief**：Available Commands 的 docs 行跟上游改成「读和维护已有文档（SSOT）」，去掉 `create`，只在明确要求时 `doc create` / `doc folder create`（MUL-10692）；issue 的 `## Output` 末尾调用共享的 `writeDocsBoundary`（Docs 开启时的 SSOT 边界，措辞自动跟随上游）；Workflow 第 1 步加 `pinned_comments` 和 `issue comment pin`（MUL-10636）。#12152 去掉的 `<name>.md` 附件说法 lean 本来没有。`TestLeanBriefFollowsUpstreamSync1208` 检查这些段内规则；`TestLeanBriefByteComparison` 加了 Docs 开启的 issue 场景。
+
+**看过、不用改的**：
+
+- **认证**：上游对 `middleware/` 的改动只有 `rejectDeniedUser` 开头的已删除账号检查（查账号状态失败一律 503）。`Auth` 的 `mat_`（401 `{"error":"invalid token"}` / 503 / 499）、`mul_`（401 / 503），`DaemonAuth` 的 fork `rejectDaemonTokenLookupError`（401 / 503 / 499）都不变；`serveCrossWorkspaceRead` 仍在 `checkTaskTokenWorkspaceTarget` 之前。#9999、#11964 在上次的合并基里已有，这次没有新差异。
+- **排队运行改派**（#12198）：走 `ReassignQueuedIssueTask`，不经过 fork 的任何去重钩子；源任务的取消和 `ForkFoldCoveredQueuedRuns` 都带 `status='queued'` 条件，由行锁串行，后到的一方 409 或跳过。迁移 767 只加索引，769 只加可空列，没有新的任务状态。
+- **Windows 自启动**（#12027）：只改 `enable` 成功后的 PATH 提示；fork 的 `windowsLoginRunCommand`、登录重试和 `Long` 说明都在，两段文案不重复。
+- **65,536 字符上限**（#12073、#12116）：只在应用层（`internal/fieldlimit`），没有数据库约束。fork 直接写评论的只有 Evolution 的 `addComment`，内容有界（固定模板、最多 20 条证据）。chat 迭代写的是 `chat_message`，不受影响。
+- **只读副本**（#12101、#12105、#12043）：`DATABASE_REPLICA_URL` 为空时一律走主库，环境变量名没变。fork 后端没调用改走副本的查询。已知局限：配了副本后，chat 迭代成功后前端立即重拉的会话列表走副本，副本延迟时界面可能停在旧 chat（迭代本身已成功）；不配副本时不存在。
+- **#12097**（被点名的智能体全被拒时交给 squad leader）：兜底入队不经过 `forkSupersedeForComment`，以前这种情况不入队，不算回归。
+- **fork 钩子位置**：M-230（上游只改了 `readSSEResponse` 和 `canonicalJSON` 改名）、M-280/M-325、M-295、M-307、M-353/M-473/M-498、M-564 的钩子都在原位；前端 `chatIteratedBanner` 被包进上游新的 `conversationWithPeek`，`InlineCommentRun` 仍由新的 `process-activity-block.tsx` 渲染，M-316 的重试行仍生效。
+- **新 env、开关、启动前提**：没有新的环境变量或 featureflags key（只删了 `TriageV1`）。长评论自动折叠是用户偏好（默认关，设置 → 偏好），阅读模式始终可用。开了 collab（设置了 `COLLAB_SECRET`）的实例要**先升级 collab，再升级 API**：新 API 对超过 65,536 字符的存量文档在 collab 读取接口答 413（`handler/doc_collab.go`），只有新 collab（`apps/collab/src/documents.ts`）会把它转成 `content-too-large`，让页面退回不带实时协作的保存；旧 collab 不认这个 413，那段窗口里这些文档打不开实时会话。没开 collab 的实例不受影响。交部署任务核对。`Dockerfile` 用了 `RUN --mount=type=cache`，需要 BuildKit（fork 的镜像构建用 buildx；手工 `docker build` 要开 BuildKit）。
+- **迁移 764–782**：都有 down，与 fork 的 9000 段不冲突，也不改 fork 的表。764 给 `verification_code` 加 NOT NULL DEFAULT 的 `purpose` 和 CHECK（存量行填 `login`），779–781 给 `comment` 加可空的置顶列和约束（781 单独 VALIDATE，存量行都是 NULL）。
+- 上游新加的 `GET .../pinned-comments` 不在跨工作区只读白名单里（默认拒绝）。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：

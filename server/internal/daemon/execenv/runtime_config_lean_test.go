@@ -347,9 +347,10 @@ func TestBuildMetaSkillContentLeanSwitch(t *testing.T) {
 }
 
 // TestLeanBriefByteComparison reports lean against upstream for the three
-// task kinds the rollout compares (run with -v to see the numbers), and fails
-// if a kind stops saving a meaningful amount. The floors sit 15–20% under
-// the first CI measurement (issue 6191, chat 3106, quick-create 1631 bytes).
+// task kinds the rollout compares, plus the issue run with Docs on (run with
+// -v to see the numbers), and fails if a kind stops saving a meaningful
+// amount. The floors sit 15–20% under the first CI measurement (issue 6191,
+// chat 3106, quick-create 1631 bytes).
 func TestLeanBriefByteComparison(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -360,6 +361,9 @@ func TestLeanBriefByteComparison(t *testing.T) {
 		{"issue", leanTestIssueContext(), 5000},
 		{"chat", leanTestContexts()["chat-web"], 2500},
 		{"quick-create", leanTestContexts()["quick-create"], 1300},
+		// Docs are on for every workspace since upstream #11882, so this is
+		// the issue run a current server sends.
+		{"issue-docs", leanTestContexts()["issue-docs"], 5000},
 	}
 	var report strings.Builder
 	for _, tc := range cases {
@@ -409,7 +413,7 @@ func TestLeanBriefFollowsUpstreamStatusRules(t *testing.T) {
 	}
 
 	docs := buildMetaSkillContentLean("claude", contexts["issue-docs"])
-	for _, want := range []string{"`multica doc list|search|get|create|edit|update|move|history|restore|comment|folder`", "`[Doc Title](mention://doc/<doc-id>)`"} {
+	for _, want := range []string{"`multica doc list|search|get|edit|update|move|history|restore|comment|folder`", "`[Doc Title](mention://doc/<doc-id>)`"} {
 		if !strings.Contains(docs, want) {
 			t.Errorf("docs-enabled lean brief lacks %q", want)
 		}
@@ -477,6 +481,79 @@ func TestLeanBriefFollowsUpstreamSync1203(t *testing.T) {
 	}
 	if strings.Contains(quick, "git stash") {
 		t.Error("quick-create lean brief carries the Git rules")
+	}
+}
+
+// TestLeanBriefFollowsUpstreamSync1208 checks the upstream brief changes of
+// the 2026-12-08 sync (M-644) that live inside sections, where the heading
+// guard cannot see them.
+func TestLeanBriefFollowsUpstreamSync1208(t *testing.T) {
+	t.Parallel()
+	contexts := leanTestContexts()
+
+	// Step 1 reads the pinned comments first (MUL-10636).
+	issue := buildMetaSkillContentLean("claude", leanTestIssueContext())
+	pinned := strings.Index(issue, "`pinned_comments`")
+	step2 := strings.Index(issue, "2. Catch up on the comment history")
+	if pinned < 0 || step2 < pinned {
+		t.Error("lean workflow step 1 lacks the pinned-comments rule")
+	}
+	for _, want := range []string{"read them before the rest of the history", "`multica issue comment pin <comment-id>`", "at most 3 per issue"} {
+		if !strings.Contains(issue, want) {
+			t.Errorf("lean workflow step 1 lacks %q", want)
+		}
+	}
+
+	// Docs are the shared knowledge base, not a home for task output
+	// (MUL-10692): the command entry no longer offers `doc create` as an
+	// everyday command, and ## Output carries the upstream boundary verbatim.
+	docsCtx := contexts["issue-docs"]
+	docs := buildMetaSkillContentLean("claude", docsCtx)
+	var docEntry string
+	for _, line := range strings.Split(docs, "\n") {
+		if strings.HasPrefix(line, "- `multica doc ") {
+			docEntry = line
+		}
+	}
+	for _, want := range []string{
+		"`multica doc list|search|get|edit|update|move|history|restore|comment|folder`",
+		"existing workspace docs (the shared knowledge base / SSOT)",
+		"only when the user or task instructions explicitly ask for one",
+		"never as a default home for task-scoped reports, research, drafts, or checklists",
+	} {
+		if !strings.Contains(docEntry, want) {
+			t.Errorf("lean doc command entry lacks %q: %q", want, docEntry)
+		}
+	}
+	if strings.Contains(docEntry, "|create|") {
+		t.Errorf("lean doc command entry still lists create as an everyday command: %q", docEntry)
+	}
+	var boundary strings.Builder
+	writeDocsBoundary(&boundary, kindIssue, docsCtx)
+	output := strings.Index(docs, "## Output")
+	if at := strings.Index(docs, boundary.String()); boundary.Len() == 0 || output < 0 || at < output {
+		t.Error("lean issue Output lacks the upstream Docs boundary")
+	}
+	if !strings.Contains(docs, "deliver those in your comment on the issue instead") {
+		t.Error("lean issue Docs boundary does not point at the issue comment")
+	}
+	// Long deliverables stay in the comment body (MUL-10694).
+	if strings.Contains(docs, "<name>.md") {
+		t.Error("lean issue brief routes long output to a Markdown attachment")
+	}
+	if strings.Contains(issue, "Workspace Docs are the shared knowledge base (SSOT)") {
+		t.Error("lean brief carries the Docs boundary while Docs are off")
+	}
+
+	// Chat and run-only autopilot keep the upstream Output, boundary included.
+	for _, name := range []string{"chat-web", "autopilot"} {
+		ctx := contexts[name]
+		ctx.DocsEnabled = true
+		var want strings.Builder
+		writeDocsBoundary(&want, classifyTask(ctx), ctx)
+		if got := buildMetaSkillContentLean("claude", ctx); want.Len() == 0 || !strings.Contains(got, want.String()) {
+			t.Errorf("%s lean brief lacks the upstream Docs boundary", name)
+		}
 	}
 }
 

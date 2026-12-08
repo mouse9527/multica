@@ -533,6 +533,19 @@ func DeleteAgentEntryDataExcept(ctx context.Context, q Querier, workspaceID, age
 	return nil
 }
 
+// DeleteAccountData removes every connection of a deleted account and its
+// connects in flight, in every workspace: the tokens were granted by that
+// person. Client secrets belong to the entry, not to a user, and stay. It
+// needs no key and is safe to repeat (M-644).
+func DeleteAccountData(ctx context.Context, q Querier, userID any) error {
+	for _, table := range []string{"mcp_oauth_state", "mcp_oauth_connection"} {
+		if _, err := q.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1`, userID); err != nil {
+			return fmt.Errorf("delete %s: %w", table, err)
+		}
+	}
+	return nil
+}
+
 // DeleteWorkspaceData removes every MCP OAuth row of a workspace. It runs
 // inside the workspace delete transaction; the tables have no foreign keys.
 func DeleteWorkspaceData(ctx context.Context, q Querier, workspaceID any) error {

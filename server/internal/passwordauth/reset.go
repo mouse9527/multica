@@ -29,6 +29,10 @@ func (s *Store) UserIDByEmail(ctx context.Context, email string) (pgtype.UUID, e
 	if err != nil {
 		return pgtype.UUID{}, fmt.Errorf("passwordauth: look up user: %w", err)
 	}
+	// A deleted account (M-644) cannot be given a password again.
+	if user.DeletedAt.Valid {
+		return pgtype.UUID{}, ErrUserNotFound
+	}
 	return user.ID, nil
 }
 

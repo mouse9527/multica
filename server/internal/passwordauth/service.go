@@ -90,6 +90,11 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (db.Use
 	if err != nil {
 		return db.User{}, fmt.Errorf("passwordauth: look up user: %w", err)
 	}
+	if user.DeletedAt.Valid {
+		// A deleted account (upstream account deletion, M-644) answers like an
+		// unknown email: same hashing, same error, no reset of its counters.
+		return db.User{}, s.failWithoutPassword(ctx, email, password, ip)
+	}
 	cred, err := s.store.Get(ctx, user.ID)
 	if errors.Is(err, ErrNoCredential) {
 		return db.User{}, s.failWithoutPassword(ctx, email, password, ip)

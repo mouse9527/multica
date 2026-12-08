@@ -156,6 +156,12 @@ func (h *Handler) passwordLogin(w http.ResponseWriter, r *http.Request, svc *pas
 
 	tokenString, err := h.issueJWT(user)
 	if err != nil {
+		// A deleted account (M-644) answers like an unknown email; its
+		// password is removed by the account deletion cleanup.
+		if errors.Is(err, auth.ErrAccountDeleted) {
+			writeErrorCode(w, http.StatusUnauthorized, passwordCodeInvalidCredentials, "invalid email or password")
+			return
+		}
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 			return

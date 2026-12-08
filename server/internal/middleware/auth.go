@@ -19,10 +19,31 @@ import (
 func uuidToString(u pgtype.UUID) string { return util.UUIDToString(u) }
 
 // rejectDeniedUser writes the response and returns true when the
-// authenticated user is temporarily disabled or outside
-// ACCESS_ALLOWED_EMAILS. email is the credential's own email claim when it
-// carries one; otherwise the allowlist resolves it from userID.
+// authenticated user's account has been deleted, is temporarily disabled, or
+// is outside ACCESS_ALLOWED_EMAILS. email is the credential's own email claim
+// when it carries one; otherwise the allowlist resolves it from userID.
 func rejectDeniedUser(w http.ResponseWriter, r *http.Request, userID, email, authPath string) bool {
+	if err := auth.CheckAccountNotDeleted(r.Context(), userID); err != nil {
+		if errors.Is(err, auth.ErrAccountDeleted) {
+			slog.Info(
+				"auth: deleted account rejected",
+				"path", r.URL.Path,
+				"user_id", userID,
+				"auth_path", authPath,
+			)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(auth.AccountDeletedBody))
+			return true
+		}
+		// Modified for the mouse9527/multica fork (M-644): a cancelled request answers 499.
+		if writeClientClosedIfCancelled(w, r, err) {
+			return true
+		}
+		slog.Error("auth: account state check failed", "path", r.URL.Path, "user_id", userID, "error", err)
+		writeError(w, http.StatusServiceUnavailable, "failed to verify account access")
+		return true
+	}
 	if auth.IsTemporarilyDisabledUser(userID, email) {
 		slog.Warn(
 			"auth: temporarily disabled user rejected",
@@ -44,6 +65,10 @@ func rejectDeniedUser(w http.ResponseWriter, r *http.Request, userID, email, aut
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
 			w.Write([]byte(auth.AccessNotAllowedBody))
+			return true
+		}
+		// Modified for the mouse9527/multica fork (M-644): a cancelled request answers 499.
+		if writeClientClosedIfCancelled(w, r, err) {
 			return true
 		}
 		slog.Error("auth: access allowlist check failed", "path", r.URL.Path, "user_id", userID, "error", err)
