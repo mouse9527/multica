@@ -47,6 +47,24 @@ func (f *fakeRuns) call(i int) fakeRun {
 	return f.calls[i]
 }
 
+// waitSent waits until runs holds n runs and the dispatch of the last one has
+// committed, and fails the test after 5s. fakeRuns records a run inside the
+// dispatch transaction, before its commit: a test that changes the run's task
+// as soon as the count moves can write to a row nobody else sees yet, and
+// the turn then never settles.
+func (e *env) waitSent(runs *fakeRuns, n int, what string) {
+	e.t.Helper()
+	eventually(e.t, 5*time.Second, what, func() bool {
+		if runs.count() != n {
+			return false
+		}
+		var committed bool
+		err := pool.QueryRow(e.ctx, `SELECT EXISTS (SELECT 1 FROM router_dispatch WHERE task_id = $1::uuid)`,
+			runs.call(n-1).task).Scan(&committed)
+		return err == nil && committed
+	})
+}
+
 // eventually waits until cond holds, and fails the test after within.
 func eventually(t *testing.T, within time.Duration, what string, cond func() bool) {
 	t.Helper()
@@ -72,7 +90,7 @@ func TestABatchGoesOutWhenDue(t *testing.T) {
 		t.Fatalf("runs before due = %+v", runs.calls)
 	}
 	// No tick runs in this test: only the timer can send the batch.
-	eventually(t, 5*time.Second, "batch sent when due", func() bool { return runs.count() == 1 })
+	e.waitSent(runs, 1, "batch sent when due")
 	if took := time.Since(start); took < time.Second {
 		t.Fatalf("sent after %s, before the 1s debounce", took)
 	}
@@ -106,7 +124,7 @@ func TestALaterEventMovesTheDueTime(t *testing.T) {
 	if !timers.armed(sub.ID) {
 		t.Fatal("no timer for the new due time")
 	}
-	eventually(t, 5*time.Second, "batch sent at the new due time", func() bool { return runs.count() == 1 })
+	e.waitSent(runs, 1, "batch sent at the new due time")
 	if note := runs.call(0).note; !strings.Contains(note, ": 2 new event(s).") {
 		t.Fatalf("batch does not carry both events:\n%s", note)
 	}
@@ -117,16 +135,18 @@ func TestALaterEventMovesTheDueTime(t *testing.T) {
 	if _, _, err := d.settle(e.ctx, e.ws); err != nil {
 		t.Fatal(err)
 	}
+	if n := e.openDispatches(e.agentA); n != 0 {
+		t.Fatalf("open dispatches after settling the first turn = %d, want 0", n)
+	}
 	e.setBatching(sub.ID, 2, 3)
 	start := time.Now()
-	for runs.count() == 1 && time.Since(start) < 6*time.Second {
+	for runs.count() == 1 && time.Since(start) < 10*time.Second {
 		e.publishComment(e.comment(root))
 		time.Sleep(time.Second)
 	}
-	if runs.count() != 2 {
-		t.Fatalf("runs = %d, want the max_wait batch sent", runs.count())
-	}
-	if took := time.Since(start); took < 3*time.Second {
+	took := time.Since(start)
+	e.waitSent(runs, 2, "max_wait batch sent")
+	if took < 3*time.Second {
 		t.Fatalf("sent after %s, before max_wait", took)
 	}
 }
@@ -223,7 +243,7 @@ func TestADueBatchWaitsForTheOpenTurn(t *testing.T) {
 	e.setBatching(sub.ID, 1, 600)
 
 	e.publishComment(e.comment(root))
-	eventually(t, 5*time.Second, "first batch", func() bool { return runs.count() == 1 })
+	e.waitSent(runs, 1, "first batch")
 	e.publishComment(e.comment(root))
 	// Its timer fires while the first turn runs.
 	time.Sleep(2500 * time.Millisecond)
@@ -247,7 +267,7 @@ func TestADueBatchWaitsForTheOpenTurn(t *testing.T) {
 	e.setTask(task, "completed")
 	timers.TaskEnded(events.Event{Type: protocol.EventTaskCompleted, WorkspaceID: e.ws,
 		Payload: map[string]any{"task_id": task}})
-	eventually(t, 5*time.Second, "batch sent after the turn", func() bool { return runs.count() == 2 })
+	e.waitSent(runs, 2, "batch sent after the turn")
 	if got := runs.call(1); got.chat != chat {
 		t.Fatalf("second run = %+v", got)
 	}
@@ -323,7 +343,7 @@ func TestAnEventDuringTheTimersDispatchIsNotSentEarly(t *testing.T) {
 	if !timers.armed(sub.ID) {
 		t.Fatal("no timer for the new due time")
 	}
-	eventually(t, 5*time.Second, "batch sent at the new due time", func() bool { return runs.count() == 1 })
+	e.waitSent(runs, 1, "batch sent at the new due time")
 	if note := runs.call(0).note; !strings.Contains(note, ": 2 new event(s).") {
 		t.Fatalf("batch does not carry both events:\n%s", note)
 	}
@@ -364,7 +384,7 @@ func TestAnOlderScheduleDoesNotCancelANewerTimer(t *testing.T) {
 	if !timers.armed(sub.ID) {
 		t.Fatal("the older call cancelled the newer timer")
 	}
-	eventually(t, 5*time.Second, "batch sent when due", func() bool { return runs.count() == 1 })
+	e.waitSent(runs, 1, "batch sent when due")
 }
 
 // TestAFailedTurnIsRetriedAtThePassesPace: the events a failed turn hands
@@ -378,7 +398,7 @@ func TestAFailedTurnIsRetriedAtThePassesPace(t *testing.T) {
 	e.setBatching(sub.ID, 2, 600)
 
 	e.publishComment(e.comment(root))
-	eventually(t, 5*time.Second, "first batch", func() bool { return runs.count() == 1 })
+	e.waitSent(runs, 1, "first batch")
 	// The batch's events have waited far beyond max_wait.
 	e.age(sub.ID)
 	fail := func(i int) {
@@ -417,7 +437,7 @@ func TestAFailedTurnIsRetriedAtThePassesPace(t *testing.T) {
 	if runs.count() != 1 {
 		t.Fatalf("the newer event skipped its debounce: %+v", runs.calls)
 	}
-	eventually(t, 5*time.Second, "batch sent with the newer event", func() bool { return runs.count() == 2 })
+	e.waitSent(runs, 2, "batch sent with the newer event")
 	if took := time.Since(start); took < 2*time.Second {
 		t.Fatalf("sent after %s, before the newer event's 2s debounce", took)
 	}
