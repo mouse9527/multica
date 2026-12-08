@@ -391,6 +391,11 @@ func (h *Handler) accountDeletionPersonalData(ctx context.Context, deletionID, u
 	if err := h.Queries.DeletePersonalDataByUser(ctx, userID); err != nil {
 		return err
 	}
+	// Modified for the mouse9527/multica fork (M-644): the fork's password
+	// and MCP OAuth tokens of the account.
+	if err := h.forkDeleteAccountData(ctx, userID); err != nil {
+		return err
+	}
 
 	// A Qoder connection's journal holds remote sessions that must be
 	// cancelled before the row goes; the connection was stopped when the
