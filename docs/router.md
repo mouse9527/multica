@@ -111,6 +111,7 @@ S2 的迁移 9008–9013 只新增 3 张表（`router_subscription` 上 S2 用�
 | （`--anchor-chat current`、`--chat current` 的解析） | `GET /api/router/chats/current` |
 | （页面：Super Agent chat 的「正在工作」面板，M-356） | `GET /api/router/chats/{id}/working`、`GET /api/router/chats/{id}/scope-issues` |
 | （页面：chat 列表的工作状态，M-363） | `GET /api/router/chats/working`、`GET /api/router/chats/scope-issues` |
+| （页面：Super Agent chat 的待发事件和「立即发送」，M-659） | `GET /api/router/chats/{id}/pending`、`POST /api/router/chats/{id}/pending/send` |
 | `multica router runs [--subscription]` | `GET /api/router/dispatches` |
 | `multica router state get <id>` | `GET /api/router/subscriptions/{id}/state` |
 | `multica router state set <id> --expect-revision N (--state \| --state-file \| --state-stdin \| --clear)` | `PUT /api/router/subscriptions/{id}/state` |
@@ -458,6 +459,19 @@ chat 列表里，Super Agent chat 的条目在 Super Agent 标记旁边显示：
 **动效**（M-366，按 `packages/ui/docs/motion.md`）：运行开始、结束时指示的宽度展开、收起（进入 150ms、退出 100ms），智能体或数量变化时缓到新宽度，数字用 `NumberFlow`，标题随之平移而不是跳动。第一次读到的状态直接显示，不做动画；减少动效时一帧内到位。
 
 代码：上面两个文件里的 `ChatsWorking`、`ChatsScopeIssueIDs`、`CreatorChatIDs`、`ListRouterChatsWorking`、`ListRouterChatsScopeIssues`，测试在 `agent_router_chats_working_test.go`；`packages/core/router/working.ts`（测试 `chats-working.test.tsx`）；`packages/views/router/router-chat-list-working.tsx` 及测试。上游文件 `chat-thread-list.tsx` 多一个 import 和两处 `<RouterChatListWorkingSync />`；条目上的指示挂在 fork 的 `router-chat-marker.tsx` 里。
+
+### chat 里的待发事件和立即发送（M-659）
+
+事件先攒批：最后一个事件之后 `debounce_seconds`（或第一个事件之后 `max_wait_seconds`）批次到期，调度每 15 秒（`DispatchInterval`）找一次到期的批次。这段时间 chat 里什么都不显示。现在 Super Agent chat 的输入框上方多一条提示：「3 条事件等待送达 · 约 25 秒后发给 Super Agent」，旁边是「立即发送」；点提示展开每条待发事件（任务号 · 谁 · 做了什么）。没有待发事件时不显示。web、桌面和手机端都有。开关跟着 `router_chat`（`router_v1`、`router_dispatch`、`router_chat` 都开时生效），不另设开关；关闭时两个接口返回 404，web 不渲染也不发请求，手机端把 404 当作没有待发。不改防抖时间、调度间隔和批次正文。
+
+**接口**（只有 chat 的创建者能用，别人和未知 chat 返回 404；「立即发送」只接受人类请求，智能体令牌返回 403）：
+
+- `GET /api/router/chats/{id}/pending`：`{chat_session_id, count, events: [{id, subscription_id, kind, issue_id, issue_identifier, issue_title, actor_type, actor_id, actor_name, from_status, to_status, to_assignee_type, to_assignee_id, to_assignee_name, occurred_at}], due_at, estimated_at, blocked, dispatch_interval_seconds}`。只算会投进这个 chat 的事件：绑定在这个 chat、启用、没暂停、有锚点 issue 的订阅，chat 仍是活跃的、仍属于订阅的智能体；不含 Super Agent 自己的事件（`is_self`，批次里本来也不显示）；调用者看不到的私有项目里的事件不列也不计。`events` 只列最早的 50 条，`count` 是全部。`due_at` 是最早到期的批次的到期时间，`estimated_at` 再加一个调度间隔（最晚被调度取走的时间）；`blocked` 表示这个 chat 上一批的回合还没结束，下一批要等它。
+- `POST /api/router/chats/{id}/pending/send`：`{dispatched, pending}`。先结算已结束的回合，再对每条有待发事件的订阅走调度同一个 `dispatchOne`，所以批次内容、格式、锁和结算都和自动投递一样。同一批只投一次：调度和手动同时触发时，各自要拿订阅和 chat 的咨询锁、只消费还没被消费的事件，拿不到锁或事件已被消费的一方什么都不发（`dispatched: 0`）；上一批回合还开着时也不发，`pending.blocked` 为 true，页面提示「Super Agent 还在处理上一批」。本进程没有向 chat 投递的调度器时返回 503。
+
+**实时性**：不轮询。事件被捕获（监听器或 reconcile 补上的）、批次投出、回合结算、订阅被调度自动暂停时，服务端向这个 chat 的创建者推 `chat:router_pending`（只带 `chat_session_id`，按 `chat:` 前缀只发给创建者），前端收到就重读；重连时重读。唯一的定时器：到了 `estimated_at` 之后 5 秒再读一次（防止投出时的推送丢了），同一个预计时间不会再设第二次。倒计时在前端每秒本地算。
+
+代码：`server/internal/agentrouter/chat_pending.go`、`server/internal/handler/agent_router_chat_pending.go` 及测试；`packages/core/router/pending.ts`、`pending-helpers.ts` 及测试；`packages/views/router/router-chat-pending.tsx` 及测试；手机端 `apps/mobile/data/queries/router-pending.ts`、`apps/mobile/components/chat/router-pending-bar.tsx`。上游文件里的钩子见 `docs/fork-upstream-sync.md`「Super Agent chat 的待发事件（M-659）」。
 
 ## 覆盖、建 issue 时的范围检查与重叠提醒（M-194）
 
