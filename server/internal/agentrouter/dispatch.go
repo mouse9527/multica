@@ -255,7 +255,13 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 	}
 	released := 0
 	if !completed {
-		tag, err := tx.Exec(ctx, `UPDATE router_event SET consumed_task_id = NULL WHERE consumed_task_id = $1::uuid`, taskID)
+		// Each event handed back records the failed run it was in
+		// (ReturnedByTaskKey), so due timers can tell it from a newer event.
+		tag, err := tx.Exec(ctx, `
+			UPDATE router_event
+			SET consumed_task_id = NULL,
+			    payload = payload || jsonb_build_object('`+ReturnedByTaskKey+`', $1::text)
+			WHERE consumed_task_id = $1::uuid`, taskID)
 		if err != nil {
 			return 0, false, err
 		}
@@ -270,7 +276,7 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 	}
 	// The chat's next batch is no longer held back, and a failed one is
 	// pending again. A due timer does not resend the failed batch's events
-	// (see afterFailedBatchSQL): the dispatch pass retries them.
+	// (see notReturnedSQL): the dispatch pass retries them.
 	announcePending(ctx, d.Store.DB, []string{subID})
 	return released, true, nil
 }

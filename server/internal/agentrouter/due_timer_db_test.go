@@ -436,3 +436,57 @@ func TestAFailedTurnIsRetriedAtThePassesPace(t *testing.T) {
 		t.Fatalf("runs after the pass = %d, want the batch retried", runs.count())
 	}
 }
+
+// TestAnEventTakenIntoAFailedBatchIsNotResentEarly: a comment captured
+// after the dispatch began, but before it read the batch, goes out with the
+// batch; when that turn fails, the comment is handed back as part of the
+// batch it was in, however its timestamp compares to the dispatch's, and with
+// nothing captured after it no timer resends it before the dispatch pass.
+func TestAnEventTakenIntoAFailedBatchIsNotResentEarly(t *testing.T) {
+	e, d, runs, sub, _, root := newChatPendingEnv(t)
+	timers := useDueTimers(t, d)
+	e.setBatching(sub.ID, 2, 600)
+	// An old event, far beyond max_wait: the batch is due.
+	e.publishComment(e.comment(root))
+	e.age(sub.ID)
+
+	var once atomic.Bool
+	testHookBeforeLoadBatch = func(id string) {
+		if id == sub.ID && once.CompareAndSwap(false, true) {
+			e.publishComment(e.comment(root))
+		}
+	}
+	t.Cleanup(func() { testHookBeforeLoadBatch = nil })
+	e.tick(d)
+	testHookBeforeLoadBatch = nil
+	if !once.Load() || runs.count() != 1 {
+		t.Fatalf("runs = %+v, want one batch", runs.calls)
+	}
+	if note := runs.call(0).note; !strings.Contains(note, ": 2 new event(s).") {
+		t.Fatalf("the batch did not take the comment captured during its dispatch:\n%s", note)
+	}
+
+	task := runs.call(0).task
+	e.setTask(task, "failed")
+	timers.TaskEnded(events.Event{Type: protocol.EventTaskFailed, WorkspaceID: e.ws,
+		Payload: map[string]any{"task_id": task}})
+	eventually(t, 5*time.Second, "failed turn settled", func() bool { return e.openDispatches(e.agentA) == 0 })
+	var marked int
+	if err := pool.QueryRow(e.ctx, `
+		SELECT count(*) FROM router_event
+		WHERE subscription_id = $1 AND consumed_task_id IS NULL AND payload->>'`+ReturnedByTaskKey+`' = $2`,
+		sub.ID, task).Scan(&marked); err != nil || marked != 2 {
+		t.Fatalf("events marked as handed back by the failed run = %d (%v), want both", marked, err)
+	}
+
+	// Well past the comment's 2s debounce, nothing captured since: no timer
+	// resends it.
+	time.Sleep(3 * time.Second)
+	if runs.count() != 1 || timers.armed(sub.ID) {
+		t.Fatalf("the failed batch was resent before the pass: runs %+v, armed %v", runs.calls, timers.armed(sub.ID))
+	}
+	e.tick(d)
+	if runs.count() != 2 {
+		t.Fatalf("runs after the pass = %d, want the batch retried", runs.count())
+	}
+}
