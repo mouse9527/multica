@@ -467,8 +467,9 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 	}
 	// A chat turn is part of this transaction and exists only if it commits,
 	// together with its consumed events, so no batch is written twice for one
-	// dispatch. (A turn that then fails hands its events back on settle, and
-	// they go out again as a new batch.) An anchor run
+	// dispatch. (A turn that then fails or is cancelled hands its events back
+	// on settle and they go out again as a new batch, each time a turn fails.)
+	// An anchor run
 	// exists from here on; if this commit fails, the batch stays pending and a
 	// later batch carries the same events again: delivery is at least once.
 	if _, err := tx.Exec(ctx, `

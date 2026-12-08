@@ -414,11 +414,11 @@ func TestDeletingASubscriptionAnnouncesTheChatItWasBoundTo(t *testing.T) {
 	}
 }
 
-// TestABatchSentNowIsSentAgainOnlyWhenItsTurnFails: a batch sent on request
-// is a normal batch. Once its turn completes it is never sent again; if the
-// turn fails or is cancelled, its events go back to the queue and are sent
-// again once, as a new batch, the recovery every batch has.
-func TestABatchSentNowIsSentAgainOnlyWhenItsTurnFails(t *testing.T) {
+// TestABatchSentNowGoesBackToTheQueueWhileItsTurnsFail: a batch sent on
+// request is a normal batch. Each time its turn fails or is cancelled, its
+// events go back to the queue and go out again as a new batch, the recovery
+// every batch has; once a turn completes they are never sent again.
+func TestABatchSentNowGoesBackToTheQueueWhileItsTurnsFail(t *testing.T) {
 	e, d, runs, sub, chat, root := newChatPendingEnv(t)
 	e.publishComment(e.comment(root))
 	if res := e.sendNow(d, chat); res.Dispatched != 1 {
@@ -433,22 +433,27 @@ func TestABatchSentNowIsSentAgainOnlyWhenItsTurnFails(t *testing.T) {
 		return n
 	}
 
-	e.setTask(runs.calls[0].task, "failed")
-	e.age(sub.ID)
-	e.tick(d)
-	if len(runs.calls) != 2 || runs.calls[1].chat != chat || consumedBy(runs.calls[1].task) != 1 {
-		t.Fatalf("runs after the failed turn = %+v, want the event sent again once", runs.calls)
+	// Two turns fail in a row (one failed, one cancelled): each hands the
+	// event back, and each time it goes out again as a new batch.
+	for i, status := range []string{"failed", "cancelled"} {
+		e.setTask(runs.calls[i].task, status)
+		e.age(sub.ID)
+		e.tick(d)
+		if len(runs.calls) != i+2 || runs.calls[i+1].chat != chat || consumedBy(runs.calls[i+1].task) != 1 {
+			t.Fatalf("runs after turn %d was %s = %+v, want the event in a new batch", i+1, status, runs.calls)
+		}
 	}
 
-	e.setTask(runs.calls[1].task, "completed")
+	last := len(runs.calls)
+	e.setTask(runs.calls[last-1].task, "completed")
 	e.age(sub.ID)
 	e.tick(d)
 	e.tick(d)
 	if res := e.sendNow(d, chat); res.Dispatched != 0 {
 		t.Fatalf("send after the completed turn = %+v, want nothing", res)
 	}
-	if len(runs.calls) != 2 {
-		t.Fatalf("runs = %+v, want no third batch", runs.calls)
+	if len(runs.calls) != last {
+		t.Fatalf("runs = %+v, want no batch after the completed turn", runs.calls)
 	}
 }
 
