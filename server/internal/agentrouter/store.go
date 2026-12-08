@@ -353,7 +353,9 @@ func (s *Store) Delete(ctx context.Context, workspaceID, id string, c Change) er
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	chats := chatsBefore(ctx, tx, id)
+	if testHookDeleteBegun != nil {
+		testHookDeleteBegun(id)
+	}
 	tag, err := tx.Exec(ctx, `DELETE FROM router_subscription WHERE workspace_id = $1::uuid AND id = $2::uuid`, workspaceID, id)
 	if err != nil {
 		return err
@@ -370,7 +372,15 @@ func (s *Store) Delete(ctx context.Context, workspaceID, id string, c Change) er
 	if _, err := tx.Exec(ctx, `DELETE FROM router_dispatch WHERE subscription_id = $1::uuid`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM router_chat_anchor WHERE subscription_id = $1::uuid`, id); err != nil {
+	// The binding is deleted under the subscription's row lock, which a
+	// rebind also takes: what it returns is the chat the deletion takes the
+	// events from, even when a rebind committed just before.
+	rows, err := tx.Query(ctx, `DELETE FROM router_chat_anchor WHERE subscription_id = $1::uuid RETURNING chat_session_id::text`, id)
+	if err != nil {
+		return err
+	}
+	chats, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
 		return err
 	}
 	c.Action = ChangeDelete
@@ -387,6 +397,10 @@ func (s *Store) Delete(ctx context.Context, workspaceID, id string, c Change) er
 	AnnounceChatsPending(ctx, s.DB, chats...)
 	return nil
 }
+
+// testHookDeleteBegun, when set by a test, runs in Delete once its
+// transaction has begun, before it locks or reads anything.
+var testHookDeleteBegun func(subscriptionID string)
 
 // syncSeen makes router_issue_seen match current ownership in a workspace:
 // rows for issues a subscription no longer owns (paused, deleted, moved out of

@@ -343,7 +343,9 @@ func AnnounceChatsPending(ctx context.Context, q Querier, chatSessionIDs ...stri
 
 // chatsBefore returns the chats subscriptionID is bound to before a change
 // in tx, so the change can announce to them after it commits, together with
-// the chats it is bound to then (see announceChange). Nil while nothing is
+// the chats it is bound to then (see announceChange). tx must hold the
+// subscription's row lock, which every binding change takes, so no rebind
+// can commit between this read and the change. Nil while nothing is
 // announced.
 func chatsBefore(ctx context.Context, tx pgx.Tx, subscriptionID string) []string {
 	if pendingBus.Load() == nil {

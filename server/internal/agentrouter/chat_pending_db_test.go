@@ -385,6 +385,73 @@ func TestSubscriptionChangesAreAnnouncedToTheirChats(t *testing.T) {
 	want("delete", bound[0])
 }
 
+// TestDeletingASubscriptionAnnouncesTheChatItWasBoundTo: a rebind that
+// commits while a deletion is under way moves the events to another chat;
+// the deletion then takes them from that chat and announces it there.
+func TestDeletingASubscriptionAnnouncesTheChatItWasBoundTo(t *testing.T) {
+	e, _, _, sub, _, root := newChatPendingEnv(t)
+	e.publishComment(e.comment(root))
+	take := watchPending(t)
+	moved := ""
+	testHookDeleteBegun = func(id string) {
+		if id != sub.ID || moved != "" {
+			return
+		}
+		moved = e.bindChat(sub)
+		take() // the rebind's own announcements
+	}
+	t.Cleanup(func() { testHookDeleteBegun = nil })
+
+	if err := e.store.Delete(e.ctx, e.ws, sub.ID, testChange); err != nil {
+		t.Fatal(err)
+	}
+	evs := take()
+	if moved == "" || len(evs) != 1 || evs[0].ChatSessionID != moved || evs[0].ChatSessionOwnerID != e.user {
+		t.Fatalf("delete announced %+v, want only the chat it was bound to then (%s)", evs, moved)
+	}
+	if got := e.chatPending(moved); got.Count != 0 {
+		t.Fatalf("pending in the chat after the delete = %+v", got)
+	}
+}
+
+// TestABatchSentNowIsSentAgainOnlyWhenItsTurnFails: a batch sent on request
+// is a normal batch. Once its turn completes it is never sent again; if the
+// turn fails or is cancelled, its events go back to the queue and are sent
+// again once, as a new batch, the recovery every batch has.
+func TestABatchSentNowIsSentAgainOnlyWhenItsTurnFails(t *testing.T) {
+	e, d, runs, sub, chat, root := newChatPendingEnv(t)
+	e.publishComment(e.comment(root))
+	if res := e.sendNow(d, chat); res.Dispatched != 1 {
+		t.Fatalf("send now = %+v", res)
+	}
+	consumedBy := func(task string) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(e.ctx, `SELECT count(*) FROM router_event WHERE subscription_id = $1::uuid AND consumed_task_id = $2::uuid`, sub.ID, task).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	e.setTask(runs.calls[0].task, "failed")
+	e.age(sub.ID)
+	e.tick(d)
+	if len(runs.calls) != 2 || runs.calls[1].chat != chat || consumedBy(runs.calls[1].task) != 1 {
+		t.Fatalf("runs after the failed turn = %+v, want the event sent again once", runs.calls)
+	}
+
+	e.setTask(runs.calls[1].task, "completed")
+	e.age(sub.ID)
+	e.tick(d)
+	e.tick(d)
+	if res := e.sendNow(d, chat); res.Dispatched != 0 {
+		t.Fatalf("send after the completed turn = %+v, want nothing", res)
+	}
+	if len(runs.calls) != 2 {
+		t.Fatalf("runs = %+v, want no third batch", runs.calls)
+	}
+}
+
 // TestChatPendingNeverListsEventsWithoutADueTime: the list and the due time
 // describe the same moment even while events arrive and are consumed, the
 // first event after an empty queue included: a read never lists events
