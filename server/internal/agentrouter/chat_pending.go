@@ -70,28 +70,12 @@ type ChatPendingEvent struct {
 	OccurredAt      time.Time `json:"occurred_at"`
 }
 
-// chatPendingSub is a subscription whose batches go to the chat, with the
-// span of its pending events (nil when it has none).
+// chatPendingSub is a subscription whose batches go to the chat, with when
+// its oldest pending event was captured (nil when it has none).
 type chatPendingSub struct {
-	ID       string
-	AgentID  string
-	FirstAt  *time.Time
-	LastAt   *time.Time
-	Debounce int
-	MaxWait  int
-}
-
-// dueAt is when the subscription's batch becomes due, the condition
-// dueSubscriptions checks.
-func (s chatPendingSub) dueAt() *time.Time {
-	if s.FirstAt == nil || s.LastAt == nil {
-		return nil
-	}
-	due := s.LastAt.Add(time.Duration(s.Debounce) * time.Second)
-	if capAt := s.FirstAt.Add(time.Duration(s.MaxWait) * time.Second); capAt.Before(due) {
-		due = capAt
-	}
-	return &due
+	ID      string
+	AgentID string
+	FirstAt *time.Time
 }
 
 // chatPendingSubs lists the subscriptions whose batches dispatch would send to
@@ -100,32 +84,44 @@ func (s chatPendingSub) dueAt() *time.Time {
 // subscription are not on their way to this chat.
 func chatPendingSubs(ctx context.Context, q Querier, workspaceID, chatSessionID string) ([]chatPendingSub, error) {
 	rows, err := q.Query(ctx, `
-		SELECT s.id::text, s.agent_id::text, p.first_at, p.last_at, s.debounce_seconds, s.max_wait_seconds
-		FROM router_chat_anchor ca
-		JOIN router_subscription s ON s.id = ca.subscription_id AND s.workspace_id = $1::uuid
-		JOIN chat_session cs ON cs.id = ca.chat_session_id AND cs.status = 'active' AND cs.agent_id = s.agent_id
+		WITH subs AS (`+chatPendingSubsSQL+`)
+		SELECT s.id::text, s.agent_id::text, p.first_at
+		FROM subs s
 		LEFT JOIN LATERAL (
-		    SELECT min(e.created_at) AS first_at, max(e.created_at) AS last_at
+		    SELECT min(e.created_at) AS first_at
 		    FROM router_event e
 		    WHERE e.subscription_id = s.id AND e.consumed_task_id IS NULL AND NOT e.is_self
 		) p ON true
-		WHERE ca.workspace_id = $1::uuid AND ca.chat_session_id = $2::uuid
-		  AND s.enabled AND s.paused_reason IS NULL AND s.anchor_issue_id IS NOT NULL
 		ORDER BY p.first_at NULLS LAST, s.id`, workspaceID, chatSessionID)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (chatPendingSub, error) {
 		var s chatPendingSub
-		err := r.Scan(&s.ID, &s.AgentID, &s.FirstAt, &s.LastAt, &s.Debounce, &s.MaxWait)
+		err := r.Scan(&s.ID, &s.AgentID, &s.FirstAt)
 		return s, err
 	})
 }
 
+// chatPendingSubsSQL selects the subscriptions of chatPendingSubs: workspace
+// $1, chat $2.
+const chatPendingSubsSQL = `
+		    SELECT s.id, s.agent_id, s.debounce_seconds, s.max_wait_seconds
+		    FROM router_chat_anchor ca
+		    JOIN router_subscription s ON s.id = ca.subscription_id AND s.workspace_id = $1::uuid
+		    JOIN chat_session cs ON cs.id = ca.chat_session_id AND cs.status = 'active' AND cs.agent_id = s.agent_id
+		    WHERE ca.workspace_id = $1::uuid AND ca.chat_session_id = $2::uuid
+		      AND s.enabled AND s.paused_reason IS NULL AND s.anchor_issue_id IS NOT NULL`
+
 // ChatPending returns what the chat will be sent: the events others caused
 // (the Super Agent's own never show, as they never show in a batch), oldest
 // first, and when. Events on issues in hiddenProjects are left out of the
-// list and the count.
+// list and the count; they still count toward when the batch is due, as they
+// do for dispatch.
+//
+// The list, the due time and whether a turn holds the batch back come from
+// one statement, so they describe the same moment: an event captured or a
+// batch sent while it runs is either in all three or in none.
 func (s *Store) ChatPending(ctx context.Context, workspaceID, chatSessionID string, hiddenProjects []string) (ChatPending, error) {
 	out := ChatPending{
 		ChatSessionID:           chatSessionID,
@@ -135,18 +131,27 @@ func (s *Store) ChatPending(ctx context.Context, workspaceID, chatSessionID stri
 	if hiddenProjects == nil {
 		hiddenProjects = []string{}
 	}
-	subs, err := chatPendingSubs(ctx, s.DB, workspaceID, chatSessionID)
-	if err != nil || len(subs) == 0 {
-		return out, err
-	}
-	ids := make([]string, 0, len(subs))
-	for _, sub := range subs {
-		ids = append(ids, sub.ID)
-		if due := sub.dueAt(); due != nil && (out.DueAt == nil || due.Before(*out.DueAt)) {
-			out.DueAt = due
-		}
-	}
 	rows, err := s.DB.Query(ctx, `
+		WITH subs AS (`+chatPendingSubsSQL+`),
+		pending AS (
+		    SELECT e.*
+		    FROM router_event e
+		    WHERE e.subscription_id IN (SELECT id FROM subs) AND e.consumed_task_id IS NULL AND NOT e.is_self
+		),
+		due AS (
+		    SELECT min(LEAST(p.last_at + s.debounce_seconds * interval '1 second',
+		                     p.first_at + s.max_wait_seconds * interval '1 second')) AS due_at
+		    FROM subs s
+		    JOIN (SELECT subscription_id, min(created_at) AS first_at, max(created_at) AS last_at
+		          FROM pending GROUP BY subscription_id) p ON p.subscription_id = s.id
+		),
+		blocked AS (
+		    SELECT EXISTS (
+		        SELECT 1 FROM router_dispatch dp
+		        LEFT JOIN agent_task_queue t ON t.id = dp.task_id
+		        WHERE dp.settled_at IS NULL
+		          AND (dp.subscription_id IN (SELECT id FROM subs) OR t.chat_session_id = $2::uuid)) AS blocked
+		)
 		SELECT e.id::text, e.subscription_id::text, e.kind, COALESCE(e.issue_id::text, ''),
 		       COALESCE(w.issue_prefix || '-' || i.number, ''), COALESCE(i.title, ''),
 		       e.actor_type, e.actor_id::text, COALESCE(a.name, u.name, ''),
@@ -155,8 +160,10 @@ func (s *Store) ChatPending(ctx context.Context, workspaceID, chatSessionID stri
 		       CASE WHEN e.kind = 'assignee_changed' THEN COALESCE(e.payload->'to'->>'type', '') ELSE '' END,
 		       CASE WHEN e.kind = 'assignee_changed' THEN COALESCE(e.payload->'to'->>'id', '') ELSE '' END,
 		       COALESCE(ta.name, tu.name, ''),
-		       e.occurred_at, count(*) OVER ()
-		FROM router_event e
+		       e.occurred_at, count(*) OVER (), due.due_at, blocked.blocked
+		FROM pending e
+		CROSS JOIN due
+		CROSS JOIN blocked
 		LEFT JOIN issue i ON i.id = e.issue_id
 		LEFT JOIN workspace w ON w.id = i.workspace_id
 		LEFT JOIN agent a ON e.actor_type = 'agent' AND a.id = e.actor_id
@@ -165,39 +172,33 @@ func (s *Store) ChatPending(ctx context.Context, workspaceID, chatSessionID stri
 		     AND ta.id::text = e.payload->'to'->>'id'
 		LEFT JOIN "user" tu ON e.kind = 'assignee_changed' AND e.payload->'to'->>'type' = 'member'
 		     AND tu.id::text = e.payload->'to'->>'id'
-		WHERE e.subscription_id = ANY($1::uuid[]) AND e.consumed_task_id IS NULL AND NOT e.is_self
-		  AND (i.project_id IS NULL OR NOT (i.project_id = ANY($2::uuid[])))
+		WHERE i.project_id IS NULL OR NOT (i.project_id = ANY($3::uuid[]))
 		ORDER BY e.created_at, e.id
-		LIMIT $3`, ids, hiddenProjects, MaxChatPendingEvents)
+		LIMIT $4`, workspaceID, chatSessionID, hiddenProjects, MaxChatPendingEvents)
 	if err != nil {
 		return out, err
 	}
+	var dueAt *time.Time
+	var blocked bool
 	evs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ChatPendingEvent, error) {
 		var ev ChatPendingEvent
 		err := r.Scan(&ev.ID, &ev.SubscriptionID, &ev.Kind, &ev.IssueID, &ev.IssueIdentifier, &ev.IssueTitle,
 			&ev.ActorType, &ev.ActorID, &ev.ActorName, &ev.FromStatus, &ev.ToStatus,
-			&ev.ToAssigneeType, &ev.ToAssigneeID, &ev.ToAssigneeName, &ev.OccurredAt, &out.Count)
+			&ev.ToAssigneeType, &ev.ToAssigneeID, &ev.ToAssigneeName, &ev.OccurredAt, &out.Count, &dueAt, &blocked)
 		return ev, err
 	})
 	if err != nil {
 		return out, err
 	}
-	if len(evs) == 0 {
-		// Only events the reader cannot see are pending: show nothing.
-		out.Count, out.DueAt = 0, nil
+	// Nothing the reader can see is pending: show nothing. A listed event
+	// always has a due time, as both come from the same pending rows; the
+	// check keeps a mismatch from failing the read.
+	if len(evs) == 0 || dueAt == nil {
+		out.Count = 0
 		return out, nil
 	}
-	out.Events = evs
-	if err := s.DB.QueryRow(ctx, `
-		SELECT EXISTS (
-		    SELECT 1 FROM router_dispatch dp
-		    LEFT JOIN agent_task_queue t ON t.id = dp.task_id
-		    WHERE dp.settled_at IS NULL
-		      AND (dp.subscription_id = ANY($1::uuid[]) OR t.chat_session_id = $2::uuid))`,
-		ids, chatSessionID).Scan(&out.Blocked); err != nil {
-		return out, err
-	}
-	estimated := out.DueAt.Add(DispatchInterval)
+	out.Events, out.DueAt, out.Blocked = evs, dueAt, blocked
+	estimated := dueAt.Add(DispatchInterval)
 	out.EstimatedAt = &estimated
 	return out, nil
 }
@@ -229,12 +230,18 @@ func (d *Dispatcher) SendChatNow(ctx context.Context, workspaceID, chatSessionID
 	if err != nil {
 		return res, err
 	}
+	if testHookSendNowListed != nil {
+		testHookSendNowListed()
+	}
 	var errs []error
 	for _, sub := range subs {
 		if sub.FirstAt == nil {
 			continue
 		}
-		outcome, notice, err := d.dispatchOne(ctx, dueSub{ID: sub.ID, WorkspaceID: workspaceID, AgentID: sub.AgentID})
+		// Chat: the subscription may have been moved to another chat, or
+		// unbound, since it was listed; dispatchOne then leaves it to the
+		// scheduler rather than send this chat's request elsewhere.
+		outcome, notice, err := d.dispatchOne(ctx, dueSub{ID: sub.ID, WorkspaceID: workspaceID, AgentID: sub.AgentID, Chat: chatSessionID})
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -252,6 +259,10 @@ func (d *Dispatcher) SendChatNow(ctx context.Context, workspaceID, chatSessionID
 	}
 	return res, errors.Join(errs...)
 }
+
+// testHookSendNowListed, when set by a test, runs in SendChatNow after the
+// chat's subscriptions are listed and before any is dispatched.
+var testHookSendNowListed func()
 
 // activeChatDispatcher is the dispatcher this process registered, when it
 // dispatches batches into chats.
@@ -276,15 +287,41 @@ var pendingBus atomic.Pointer[events.Bus]
 // announcement leaves the chat's list stale until the next one or a
 // reconnect.
 func announcePending(ctx context.Context, q Querier, subscriptionIDs []string) {
+	if pendingBus.Load() == nil || len(subscriptionIDs) == 0 {
+		return
+	}
+	chats, err := boundChats(ctx, q, subscriptionIDs)
+	if err != nil {
+		slog.Debug("router: announcing pending events failed", "error", err)
+		return
+	}
+	AnnounceChatsPending(ctx, q, chats...)
+}
+
+// boundChats returns the chats subscriptionIDs are bound to.
+func boundChats(ctx context.Context, q Querier, subscriptionIDs []string) ([]string, error) {
+	rows, err := q.Query(ctx, `
+		SELECT DISTINCT chat_session_id::text FROM router_chat_anchor
+		WHERE subscription_id = ANY($1::uuid[])`, subscriptionIDs)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// AnnounceChatsPending tells each chat's creator that what the chat has
+// pending may have changed, for a change that moved, stopped or started what
+// a chat is sent (a subscription paused, resumed, deleted, or bound to
+// another chat). Best effort, like announcePending; nothing while batches are
+// not dispatched into chats.
+func AnnounceChatsPending(ctx context.Context, q Querier, chatSessionIDs ...string) {
 	bus := pendingBus.Load()
-	if bus == nil || len(subscriptionIDs) == 0 {
+	if bus == nil || len(chatSessionIDs) == 0 {
 		return
 	}
 	rows, err := q.Query(ctx, `
-		SELECT DISTINCT cs.id::text, cs.workspace_id::text, cs.creator_id::text
-		FROM router_chat_anchor ca
-		JOIN chat_session cs ON cs.id = ca.chat_session_id
-		WHERE ca.subscription_id = ANY($1::uuid[])`, subscriptionIDs)
+		SELECT id::text, workspace_id::text, creator_id::text
+		FROM chat_session WHERE id = ANY($1::uuid[])`, chatSessionIDs)
 	if err != nil {
 		slog.Debug("router: announcing pending events failed", "error", err)
 		return
@@ -302,6 +339,44 @@ func announcePending(ctx context.Context, q Querier, subscriptionIDs []string) {
 	for _, c := range chats {
 		publishChatPending(bus, c.ws, c.id, c.creator)
 	}
+}
+
+// chatsBefore returns the chats subscriptionID is bound to before a change
+// in tx, so the change can announce to them after it commits, together with
+// the chats it is bound to then (see announceChange). Nil while nothing is
+// announced.
+func chatsBefore(ctx context.Context, tx pgx.Tx, subscriptionID string) []string {
+	if pendingBus.Load() == nil {
+		return nil
+	}
+	chats, err := boundChats(ctx, tx, []string{subscriptionID})
+	if err != nil {
+		slog.Debug("router: announcing pending events failed", "error", err)
+		return nil
+	}
+	return chats
+}
+
+// announceChange announces a committed change of subscriptionID to the chats
+// it was bound to before (from chatsBefore) and is bound to now.
+func (s *Store) announceChange(ctx context.Context, subscriptionID string, before []string) {
+	if pendingBus.Load() == nil {
+		return
+	}
+	after, err := boundChats(ctx, s.DB, []string{subscriptionID})
+	if err != nil {
+		slog.Debug("router: announcing pending events failed", "error", err)
+	}
+	chats := append(append([]string{}, before...), after...)
+	seen := make(map[string]bool, len(chats))
+	uniq := chats[:0]
+	for _, c := range chats {
+		if !seen[c] {
+			seen[c] = true
+			uniq = append(uniq, c)
+		}
+	}
+	AnnounceChatsPending(ctx, s.DB, uniq...)
 }
 
 // announceWorkspacePending announces every chat-bound subscription of the

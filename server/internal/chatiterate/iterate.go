@@ -335,6 +335,10 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	if err := tx.Commit(ctx); err != nil {
 		return Result{}, fmt.Errorf("commit chat iteration: %w", err)
 	}
+	if len(res.Subscriptions) > 0 {
+		// The moved subscriptions' pending events now go to the new chat.
+		agentrouter.AnnounceChatsPending(ctx, s.DB, oldID, util.UUIDToString(newID))
+	}
 	if res.HandoffTask.ID.Valid {
 		s.Tasks.FinalizeChatIterationHandoff(ctx, res.HandoffTask)
 	}

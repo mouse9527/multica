@@ -1,5 +1,6 @@
 // Modified for the mouse9527/multica fork: Router v6, slice 1 (M-96),
-// Router page settings (M-105), and Router notices in the Router chat (M-111).
+// Router page settings (M-105), Router notices in the Router chat (M-111),
+// and a chat's pending events (M-659).
 
 package handler
 
@@ -566,7 +567,12 @@ func TestRouterChatKeepsThePrivateProjectFence(t *testing.T) {
 			d.Chat = true
 			refused("chat")
 
-			_, err = agentrouter.TaskRuns{Tasks: testHandler.TaskService}.EnqueueRouterChatRun(ctx, chat, agent, root, "[Super Agent 事件批次 · 非 Owner 发言]\nprobe")
+			tx, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = agentrouter.TaskRuns{Tasks: testHandler.TaskService}.EnqueueRouterChatRun(ctx, tx, chat, agent, root, "[Super Agent 事件批次 · 非 Owner 发言]\nprobe")
+			_ = tx.Rollback(ctx)
 			if !errors.Is(err, agentrouter.ErrRunRefused) || !strings.Contains(err.Error(), service.ErrProjectAccessDenied.Error()) {
 				t.Fatalf("direct enqueue err = %v, want ErrRunRefused for the private project", err)
 			}

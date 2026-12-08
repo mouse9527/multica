@@ -18,9 +18,14 @@ import (
 // that reads the batch written into a chat session (see chat.go). The
 // server's implementation is TaskRuns, which goes through the task service;
 // tests substitute their own.
+//
+// A chat turn is written inside the dispatch's transaction, so the batch
+// lands in the chat exactly when its events are marked consumed; announce
+// runs after that commit. An anchor run commits on its own, before the
+// dispatch does (see dispatchOne).
 type RunEnqueuer interface {
 	EnqueueRouterRun(ctx context.Context, issueID, agentID, note string) (taskID string, err error)
-	EnqueueRouterChatRun(ctx context.Context, chatSessionID, agentID, anchorIssueID, batch string) (taskID string, err error)
+	EnqueueRouterChatRun(ctx context.Context, tx pgx.Tx, chatSessionID, agentID, anchorIssueID, batch string) (taskID string, announce func(), err error)
 }
 
 var (
@@ -272,6 +277,9 @@ type dueSub struct {
 	ID          string
 	WorkspaceID string
 	AgentID     string
+	// Chat, when set, is the chat the dispatch is for (a request to send a
+	// chat's batch now): the subscription must still be bound to it.
+	Chat string
 }
 
 func (d *Dispatcher) dueSubscriptions(ctx context.Context, workspaceID string) ([]dueSub, error) {
@@ -354,6 +362,9 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 			return outcomeWaiting, "", err
 		}
 	}
+	if due.Chat != "" && chatID != due.Chat {
+		return outcomeWaiting, "", nil
+	}
 	if chatID != "" {
 		if locked, err := tryLock(ctx, tx, "router:chat:", chatID); err != nil || !locked {
 			return outcomeWaiting, "", err
@@ -435,8 +446,12 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 		testHookBeforeEnqueue(sub.ID)
 	}
 	var taskID string
+	announce := func() {}
 	if chatID != "" {
-		taskID, err = d.Runs.EnqueueRouterChatRun(ctx, chatID, sub.AgentID, *sub.AnchorIssueID, note)
+		var a func()
+		if taskID, a, err = d.Runs.EnqueueRouterChatRun(ctx, tx, chatID, sub.AgentID, *sub.AnchorIssueID, note); a != nil {
+			announce = a
+		}
 	} else {
 		taskID, err = d.Runs.EnqueueRouterRun(ctx, *sub.AnchorIssueID, sub.AgentID, note)
 	}
@@ -450,9 +465,10 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 	case err != nil:
 		return outcomeWaiting, "", err
 	}
-	// The run exists from here on. If this commit fails, the batch stays
-	// pending and a later batch carries the same events again: delivery is
-	// at least once.
+	// A chat turn is part of this transaction and exists only if it commits,
+	// together with its consumed events: it is delivered once. An anchor run
+	// exists from here on; if this commit fails, the batch stays pending and a
+	// later batch carries the same events again: delivery is at least once.
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO router_dispatch (workspace_id, subscription_id, agent_id, anchor_issue_id, task_id, event_count)
 		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6)`,
@@ -479,9 +495,15 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 	if err != nil {
 		return outcomeWaiting, "", err
 	}
+	if testHookAfterEnqueue != nil {
+		if err := testHookAfterEnqueue(sub.ID); err != nil {
+			return outcomeWaiting, "", err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return outcomeWaiting, "", err
 	}
+	announce()
 	d.Logger.Info("router: run queued", "subscription_id", sub.ID, "agent_id", sub.AgentID,
 		"task_id", taskID, "chat_session_id", chatID, "events", len(batch.events))
 	return outcomeDispatched, notice, nil
@@ -528,6 +550,11 @@ func (d *Dispatcher) alertBusy(ctx context.Context, tx pgx.Tx, sub dispatchSub, 
 // testHookBeforeEnqueue, when set by a test, runs with the dispatch's locks
 // held, just before the run is queued.
 var testHookBeforeEnqueue func(subscriptionID string)
+
+// testHookAfterEnqueue, when set by a test, runs after the run is queued and
+// the batch recorded, just before the commit; an error it returns fails the
+// dispatch there.
+var testHookAfterEnqueue func(subscriptionID string) error
 
 // tryLock takes a transaction-scoped advisory lock on prefix+id without
 // waiting, and reports whether it got it.
@@ -665,7 +692,15 @@ func (d *Dispatcher) liftRatePauses(ctx context.Context, workspaceID string) (in
 		}
 		d.Logger.Info("router: lifted a rate pause", "subscription_id", s.id)
 	}
-	return len(subs), tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	ids := make([]string, len(subs))
+	for i, s := range subs {
+		ids[i] = s.id
+	}
+	announcePending(ctx, d.Store.DB, ids)
+	return len(subs), nil
 }
 
 // batchEvent is one pending event as the note shows it.

@@ -3,11 +3,14 @@
 package agentrouter
 
 import (
+	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -246,14 +249,9 @@ func TestSendChatNowNeedsChatDispatch(t *testing.T) {
 	}
 }
 
-// TestPendingChangesAreAnnouncedToTheChatsCreator: a captured event, a batch
-// sent and a turn settled each tell the chat's creator, and only for chats
-// bound to the subscription.
-func TestPendingChangesAreAnnouncedToTheChatsCreator(t *testing.T) {
-	e, d, runs, sub, chat, root := newChatPendingEnv(t)
-	unboundRoot := e.issue("router unbound root")
-	e.subscribe(e.agentB, ScopeIssueTree, unboundRoot)
-
+// watchPending collects what is announced as EventChatRouterPending until the
+// test ends; take returns and clears what was collected.
+func watchPending(t *testing.T) (take func() []events.Event) {
 	bus := events.New()
 	var mu sync.Mutex
 	var got []events.Event
@@ -264,13 +262,24 @@ func TestPendingChangesAreAnnouncedToTheChatsCreator(t *testing.T) {
 	})
 	prev := pendingBus.Swap(bus)
 	t.Cleanup(func() { pendingBus.Store(prev) })
-	take := func() []events.Event {
+	return func() []events.Event {
 		mu.Lock()
 		defer mu.Unlock()
 		out := got
 		got = nil
 		return out
 	}
+}
+
+// TestPendingChangesAreAnnouncedToTheChatsCreator: a captured event, a batch
+// sent and a turn settled each tell the chat's creator, and only for chats
+// bound to the subscription.
+func TestPendingChangesAreAnnouncedToTheChatsCreator(t *testing.T) {
+	e, d, runs, sub, chat, root := newChatPendingEnv(t)
+	unboundRoot := e.issue("router unbound root")
+	e.subscribe(e.agentB, ScopeIssueTree, unboundRoot)
+
+	take := watchPending(t)
 	want := func(step string, n int) {
 		t.Helper()
 		evs := take()
@@ -297,4 +306,243 @@ func TestPendingChangesAreAnnouncedToTheChatsCreator(t *testing.T) {
 	// The failed turn is settled (its batch handed back), then the batch is
 	// sent again.
 	want("settle and dispatch", 2)
+}
+
+// TestSubscriptionChangesAreAnnouncedToTheirChats: pausing, resuming,
+// rebinding and deleting a subscription change what a chat has pending, so
+// each tells the creator of every chat concerned: on a rebind both the chat
+// the events leave and the one they go to.
+func TestSubscriptionChangesAreAnnouncedToTheirChats(t *testing.T) {
+	e, _, _, sub, chat, root := newChatPendingEnv(t)
+	e.publishComment(e.comment(root))
+	take := watchPending(t)
+	chatsOf := func(step string) []string {
+		t.Helper()
+		var chats []string
+		for _, ev := range take() {
+			if ev.ChatSessionOwnerID != e.user || ev.WorkspaceID != e.ws {
+				t.Fatalf("%s: announcement = %+v, want one for %s", step, ev, e.user)
+			}
+			chats = append(chats, ev.ChatSessionID)
+		}
+		return chats
+	}
+	want := func(step string, chats ...string) {
+		t.Helper()
+		got := chatsOf(step)
+		if len(got) != len(chats) {
+			t.Fatalf("%s: announced to %v, want %v", step, got, chats)
+		}
+		for _, c := range chats {
+			found := false
+			for _, g := range got {
+				found = found || g == c
+			}
+			if !found {
+				t.Fatalf("%s: announced to %v, want %v", step, got, chats)
+			}
+		}
+	}
+
+	if _, err := e.store.Pause(e.ctx, e.ws, sub.ID, testChange); err != nil {
+		t.Fatal(err)
+	}
+	want("pause", chat)
+	if got := e.chatPending(chat); got.Count != 0 {
+		t.Fatalf("pending while paused = %+v", got)
+	}
+	if _, err := e.store.Pause(e.ctx, e.ws, sub.ID, testChange); err != nil {
+		t.Fatal(err)
+	}
+	want("pause again, which changes nothing")
+	if _, err := e.store.Resume(e.ctx, e.ws, sub.ID, testChange); err != nil {
+		t.Fatal(err)
+	}
+	want("resume", chat)
+
+	moved := e.bindChat(sub)
+	want("rebind", chat, moved)
+	if got := e.chatPending(chat); got.Count != 0 {
+		t.Fatalf("old chat after the rebind = %+v", got)
+	}
+	if got := e.chatPending(moved); got.Count != 1 {
+		t.Fatalf("new chat after the rebind = %+v, want the pending event", got)
+	}
+
+	none := ""
+	if _, err := e.store.Update(e.ctx, e.ws, sub.ID, UpdateParams{AnchorChatSessionID: &none, Change: testChange}); err != nil {
+		t.Fatal(err)
+	}
+	want("unbind", moved)
+	e.bindChat(sub)
+	bound := chatsOf("bind again")
+	if len(bound) != 1 {
+		t.Fatalf("bind again: announced to %v, want the new chat", bound)
+	}
+	if err := e.store.Delete(e.ctx, e.ws, sub.ID, testChange); err != nil {
+		t.Fatal(err)
+	}
+	want("delete", bound[0])
+}
+
+// TestChatPendingNeverListsEventsWithoutADueTime: the list and the due time
+// describe the same moment even while events arrive and are consumed, the
+// first event after an empty queue included: a read never lists events
+// without a due time, or a due time without events.
+func TestChatPendingNeverListsEventsWithoutADueTime(t *testing.T) {
+	e, _, _, sub, chat, root := newChatPendingEnv(t)
+	task := e.fx.Task(t, e.agentA, testutil.Cols{"chat_session_id": chat, "status": "completed", "runtime_id": e.runtimeOf(e.agentA)})
+
+	stop, done := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	var bad []string
+	reads := 0
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			got, err := e.store.ChatPending(e.ctx, e.ws, chat, nil)
+			ok := err == nil && (got.Count == 0) == (got.DueAt == nil) && (got.DueAt == nil) == (got.EstimatedAt == nil) &&
+				len(got.Events) <= got.Count && (got.Count == 0) == (len(got.Events) == 0)
+			mu.Lock()
+			reads++
+			if !ok {
+				bad = append(bad, fmt.Sprintf("%+v (%v)", got, err))
+			}
+			mu.Unlock()
+		}
+	}()
+	for i := 0; i < 20; i++ {
+		e.publishComment(e.comment(root))
+		e.fx.Exec(t, `UPDATE router_event SET consumed_task_id = $2::uuid WHERE subscription_id = $1::uuid AND consumed_task_id IS NULL`, sub.ID, task)
+	}
+	close(stop)
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bad) > 0 {
+		t.Fatalf("%d of %d reads were inconsistent, first: %s", len(bad), reads, bad[0])
+	}
+}
+
+// TestADispatchFailingBeforeItsCommitSendsNothing: a chat batch is written
+// into the chat in the dispatch's transaction, so a dispatch that fails after
+// queuing the turn (a cancelled request, a lost commit) leaves neither the
+// turn nor consumed events behind, and the next dispatch sends the batch
+// once.
+func TestADispatchFailingBeforeItsCommitSendsNothing(t *testing.T) {
+	for _, via := range []string{"request", "scheduler"} {
+		t.Run(via, func(t *testing.T) {
+			e, d, runs, sub, chat, root := newChatPendingEnv(t)
+			e.publishComment(e.comment(root))
+			e.age(sub.ID)
+			chatTasks := func() []string {
+				t.Helper()
+				rows, err := pool.Query(e.ctx, `SELECT id::text FROM agent_task_queue WHERE chat_session_id = $1::uuid`, chat)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ids []string
+				for rows.Next() {
+					var id string
+					if err := rows.Scan(&id); err != nil {
+						t.Fatal(err)
+					}
+					ids = append(ids, id)
+				}
+				return ids
+			}
+
+			lost := errors.New("the commit was lost")
+			testHookAfterEnqueue = func(string) error { return lost }
+			t.Cleanup(func() { testHookAfterEnqueue = nil })
+			var err error
+			if via == "request" {
+				_, err = d.SendChatNow(e.ctx, e.ws, chat)
+			} else {
+				_, err = d.TickWorkspace(e.ctx, e.ws)
+			}
+			if !errors.Is(err, lost) {
+				t.Fatalf("dispatch err = %v, want the failure", err)
+			}
+			if len(runs.calls) != 1 {
+				t.Fatalf("runs = %+v, want the one that failed to commit", runs.calls)
+			}
+			if tasks := chatTasks(); len(tasks) != 0 {
+				t.Fatalf("turns left in the chat after the failure: %v", tasks)
+			}
+			if got := e.chatPending(chat); got.Count != 1 || got.Blocked {
+				t.Fatalf("pending after the failure = %+v, want the event, not blocked", got)
+			}
+
+			testHookAfterEnqueue = nil
+			if res := e.sendNow(d, chat); res.Dispatched != 1 {
+				t.Fatalf("send after the failure = %+v", res)
+			}
+			e.tick(d)
+			tasks := chatTasks()
+			if len(tasks) != 1 || tasks[0] != runs.calls[1].task {
+				t.Fatalf("turns = %v, want only %s", tasks, runs.calls[1].task)
+			}
+			var consumers []string
+			rows, err := pool.Query(e.ctx, `SELECT DISTINCT consumed_task_id::text FROM router_event WHERE subscription_id = $1::uuid`, sub.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rows.Next() {
+				var id *string
+				if err := rows.Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				if id == nil {
+					consumers = append(consumers, "<none>")
+				} else {
+					consumers = append(consumers, *id)
+				}
+			}
+			if len(consumers) != 1 || consumers[0] != tasks[0] {
+				t.Fatalf("events consumed by %v, want only %s", consumers, tasks[0])
+			}
+		})
+	}
+}
+
+// TestSendChatNowLeavesASubscriptionThatLeftTheChat: a subscription unbound
+// or moved to another chat after the request listed it is not sent: not as
+// an anchor run, not into its new chat on this chat's request.
+func TestSendChatNowLeavesASubscriptionThatLeftTheChat(t *testing.T) {
+	for _, change := range []string{"unbound", "moved"} {
+		t.Run(change, func(t *testing.T) {
+			e, d, runs, sub, chat, root := newChatPendingEnv(t)
+			e.publishComment(e.comment(root))
+			moved := ""
+			testHookSendNowListed = func() {
+				if change == "moved" {
+					moved = e.bindChat(sub)
+					return
+				}
+				none := ""
+				if _, err := e.store.Update(e.ctx, e.ws, sub.ID, UpdateParams{AnchorChatSessionID: &none, Change: testChange}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { testHookSendNowListed = nil })
+			if res := e.sendNow(d, chat); res.Dispatched != 0 {
+				t.Fatalf("send now = %+v, want nothing sent", res)
+			}
+			if len(runs.calls) != 0 {
+				t.Fatalf("runs = %+v, want none", runs.calls)
+			}
+			testHookSendNowListed = nil
+			if moved != "" {
+				if got := e.chatPending(moved); got.Count != 1 {
+					t.Fatalf("new chat = %+v, want the event still pending there", got)
+				}
+			}
+		})
+	}
 }
