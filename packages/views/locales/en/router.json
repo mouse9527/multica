@@ -160,5 +160,27 @@
     "button_none": "No agent at work",
     "empty": "No agent is working on an issue in these scopes.",
     "loading": "Loading..."
+  },
+  "pending": {
+    "summary": "Pending events: {{n}}",
+    "eta": "Sent to Super Agent in about {{seconds}}s",
+    "soon": "Sending to Super Agent shortly",
+    "blocked": "Sent when Super Agent finishes the previous batch",
+    "send_now": "Send now",
+    "sending": "Sending...",
+    "more": "{{n}} more",
+    "someone": "Someone",
+    "toggle": "Show pending events",
+    "toast_blocked": "Super Agent is still on the previous batch. These events go out when it finishes.",
+    "toast_failed": "Could not send: {{error}}",
+    "action": {
+      "issue_created": "created it",
+      "status_changed": "moved it to {{status}}",
+      "assignee_changed": "assigned it to {{name}}",
+      "unassigned": "removed the assignee",
+      "comment_created": "commented",
+      "task_failed": "run failed",
+      "other": "changed it"
+    }
   }
 }

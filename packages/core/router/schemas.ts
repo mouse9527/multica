@@ -188,3 +188,41 @@ export const RouterChatsWorkingSchema = z.object({
 export const RouterChatScopeIssuesSchema = z.object({
   issue_ids: stringList,
 });
+
+// M-659: a Super Agent chat's pending events.
+const RouterChatPendingEventSchema = z.object({
+  id: z.string(),
+  subscription_id: z.string().default(""),
+  kind: z.string().default(""),
+  issue_id: z.string().default(""),
+  issue_identifier: z.string().default(""),
+  issue_title: z.string().default(""),
+  actor_type: nullableString,
+  actor_id: nullableString,
+  actor_name: z.string().default(""),
+  from_status: z.string().default(""),
+  to_status: z.string().default(""),
+  to_assignee_type: z.string().default(""),
+  to_assignee_id: z.string().default(""),
+  to_assignee_name: z.string().default(""),
+  occurred_at: z.string().default(""),
+});
+
+export const RouterChatPendingSchema = z.object({
+  chat_session_id: z.string().default(""),
+  count: z.number().int().nonnegative().default(0),
+  events: z
+    .array(RouterChatPendingEventSchema)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
+  due_at: nullableString,
+  estimated_at: nullableString,
+  blocked: z.boolean().default(false),
+  dispatch_interval_seconds: z.number().default(15),
+});
+
+export const RouterChatPendingSendSchema = z.object({
+  dispatched: z.number().int().nonnegative().default(0),
+  pending: RouterChatPendingSchema,
+});

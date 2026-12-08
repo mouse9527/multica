@@ -1,10 +1,11 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
 // chat list's Router marker (M-108), live Super Agent settings (M-147),
 // issue coverage (M-194), and the Super Agent chat's working panel (M-356).
-// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363), and a chat's pending events (M-659).
 
 import { queryOptions, useQueries } from "@tanstack/react-query";
 import {
+  getRouterChatPending,
   listRouterChatScopeIssues,
   listRouterChatWorking,
   listRouterChatsScopeIssues,
@@ -39,6 +40,7 @@ export const routerKeys = {
   scopeIssues: (wsId: string, chatId: string) => [...routerKeys.all(wsId), "scope-issues", chatId] as const,
   chatsWorking: (wsId: string) => [...routerKeys.all(wsId), "chats-working"] as const,
   chatsScopeIssues: (wsId: string) => [...routerKeys.all(wsId), "chats-scope-issues"] as const,
+  pending: (wsId: string, chatId: string) => [...routerKeys.all(wsId), "pending", chatId] as const,
 };
 
 /**
@@ -155,5 +157,20 @@ export function routerChatsScopeIssuesOptions(wsId: string) {
     queryFn: () => listRouterChatsScopeIssues(wsId),
     staleTime: Infinity,
     refetchOnMount: "always",
+  });
+}
+
+/**
+ * A Super Agent chat's pending events. chat:router_pending and a reconnect
+ * read it again (useRouterChatPending), so it never polls; every mount reads
+ * it again rather than trusting the cached copy.
+ */
+export function routerChatPendingOptions(wsId: string, chatId: string) {
+  return queryOptions({
+    queryKey: routerKeys.pending(wsId, chatId),
+    queryFn: () => getRouterChatPending(wsId, chatId),
+    staleTime: Infinity,
+    refetchOnMount: "always",
+    enabled: Boolean(chatId),
   });
 }

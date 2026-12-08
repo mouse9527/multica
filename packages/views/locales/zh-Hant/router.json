@@ -160,5 +160,27 @@
     "button_none": "沒有 AI 代理在工作",
     "empty": "目前沒有 AI 代理在這些範圍的任務上工作。",
     "loading": "載入中..."
+  },
+  "pending": {
+    "summary": "{{n}} 則事件等待送達",
+    "eta": "約 {{seconds}} 秒後發給 Super Agent",
+    "soon": "即將發給 Super Agent",
+    "blocked": "Super Agent 處理完上一批後傳送",
+    "send_now": "立即傳送",
+    "sending": "傳送中...",
+    "more": "還有 {{n}} 則",
+    "someone": "某人",
+    "toggle": "查看待發事件",
+    "toast_blocked": "Super Agent 還在處理上一批，處理完後會傳送這些事件。",
+    "toast_failed": "傳送失敗：{{error}}",
+    "action": {
+      "issue_created": "新建了任務",
+      "status_changed": "移到{{status}}",
+      "assignee_changed": "指派給{{name}}",
+      "unassigned": "取消了指派",
+      "comment_created": "發表了留言",
+      "task_failed": "執行失敗",
+      "other": "有更新"
+    }
   }
 }

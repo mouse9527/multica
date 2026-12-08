@@ -160,5 +160,27 @@
     "button_none": "作業中のエージェントはいません",
     "empty": "これらのスコープのタスクで作業中のエージェントはいません。",
     "loading": "読み込み中..."
+  },
+  "pending": {
+    "summary": "送信待ちのイベント: {{n}} 件",
+    "eta": "約 {{seconds}} 秒後に Super Agent へ送信",
+    "soon": "まもなく Super Agent へ送信",
+    "blocked": "Super Agent が前のバッチを処理し終えたら送信",
+    "send_now": "今すぐ送信",
+    "sending": "送信中...",
+    "more": "ほか {{n}} 件",
+    "someone": "誰か",
+    "toggle": "送信待ちのイベントを表示",
+    "toast_blocked": "Super Agent はまだ前のバッチを処理中です。終わり次第これらのイベントを送信します。",
+    "toast_failed": "送信できませんでした: {{error}}",
+    "action": {
+      "issue_created": "タスクを作成",
+      "status_changed": "{{status}} に移動",
+      "assignee_changed": "{{name}} に割り当て",
+      "unassigned": "担当者を外した",
+      "comment_created": "コメント",
+      "task_failed": "実行に失敗",
+      "other": "更新"
+    }
   }
 }

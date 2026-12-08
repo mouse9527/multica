@@ -189,3 +189,46 @@ export interface RouterChatWorking {
   chat_session_id: string;
   issues: RouterWorkingIssue[];
 }
+
+/** One event a Super Agent chat will be sent in its next batch (M-659). */
+export interface RouterChatPendingEvent {
+  id: string;
+  subscription_id: string;
+  /** issue_created, status_changed, assignee_changed, comment_created or task_failed. */
+  kind: string;
+  issue_id: string;
+  issue_identifier: string;
+  issue_title: string;
+  actor_type: string | null;
+  actor_id: string | null;
+  actor_name: string;
+  /** Status keys, for status_changed. */
+  from_status: string;
+  to_status: string;
+  /** Whom the issue went to, for assignee_changed; empty when unassigned. */
+  to_assignee_type: string;
+  to_assignee_id: string;
+  to_assignee_name: string;
+  occurred_at: string;
+}
+
+/** What a Super Agent chat has waiting to be sent, and when (M-659). */
+export interface RouterChatPending {
+  chat_session_id: string;
+  /** Every pending event; `events` lists the oldest ones only. */
+  count: number;
+  events: RouterChatPendingEvent[];
+  /** When the first batch becomes due; null with nothing pending. */
+  due_at: string | null;
+  /** due_at plus one dispatch interval: the latest the batch is picked up. */
+  estimated_at: string | null;
+  /** The chat's previous batch turn is still running; the next batch waits for it. */
+  blocked: boolean;
+  dispatch_interval_seconds: number;
+}
+
+/** What "send now" did, and what is pending afterwards. */
+export interface RouterChatPendingSendResult {
+  dispatched: number;
+  pending: RouterChatPending;
+}
