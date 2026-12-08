@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S1 (M-85), and own actions by run (M-193).
+// Modified for the mouse9527/multica fork: Router MVP, slice S1 (M-85), own actions by run (M-193), and a chat's pending events (M-659).
 
 package agentrouter
 
@@ -393,6 +393,7 @@ func (c *Capturer) capture(ctx context.Context, workspaceID string, subs []scope
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
+	var touched []string
 	for _, sub := range matched {
 		var evs []pendingEvent
 		switch {
@@ -445,11 +446,19 @@ func (c *Capturer) capture(ctx context.Context, workspaceID string, subs []scope
 			return err
 		}
 		evs = append(evs, levelEvents...)
-		if _, err := insertEvents(ctx, tx, workspaceID, sub, evs, SourceBus); err != nil {
+		n, err := insertEvents(ctx, tx, workspaceID, sub, evs, SourceBus)
+		if err != nil {
 			return err
 		}
+		if n > 0 {
+			touched = append(touched, sub.ID)
+		}
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	announcePending(ctx, q, touched)
+	return nil
 }
 
 // levelActor is who made a level change and the run they made it from; a nil

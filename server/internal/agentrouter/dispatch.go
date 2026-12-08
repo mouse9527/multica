@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), and slim chat batches (M-240).
+// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), and a chat's pending events (M-659).
 
 package agentrouter
 
@@ -147,6 +147,9 @@ func (d *Dispatcher) TickWorkspace(ctx context.Context, workspaceID string) (Dis
 		if notice != "" && d.Notices != nil {
 			d.Notices.Deliver(ctx, notice)
 		}
+		if outcome != outcomeWaiting {
+			announcePending(ctx, d.Store.DB, []string{sub.ID})
+		}
 		switch outcome {
 		case outcomeDispatched:
 			res.Dispatched++
@@ -231,11 +234,11 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 	if !completed {
 		outcome = "failed"
 	}
-	var taskID string
+	var taskID, subID string
 	err = tx.QueryRow(ctx, `
 		UPDATE router_dispatch SET outcome = $2, settled_at = now()
 		WHERE id = $1::uuid AND settled_at IS NULL
-		RETURNING task_id::text`, dispatchID, outcome).Scan(&taskID)
+		RETURNING task_id::text, subscription_id::text`, dispatchID, outcome).Scan(&taskID, &subID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Another tick settled it.
 		return 0, false, nil
@@ -255,7 +258,13 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 			return 0, false, err
 		}
 	}
-	return released, true, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return 0, false, err
+	}
+	// The chat's next batch is no longer held back, and a failed one is
+	// pending again.
+	announcePending(ctx, d.Store.DB, []string{subID})
+	return released, true, nil
 }
 
 // dueSub is a subscription whose batch is due.
