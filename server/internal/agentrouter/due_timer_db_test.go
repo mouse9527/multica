@@ -129,7 +129,7 @@ func TestALaterEventMovesTheDueTime(t *testing.T) {
 		t.Fatalf("batch does not carry both events:\n%s", note)
 	}
 
-	// Events every second never let a 2s debounce pass; max_wait (3s) sends
+	// Events every half second never let a 2s debounce pass; max_wait (3s) sends
 	// the batch anyway.
 	e.setTask(runs.call(0).task, "completed")
 	if _, _, err := d.settle(e.ctx, e.ws); err != nil {
@@ -139,16 +139,36 @@ func TestALaterEventMovesTheDueTime(t *testing.T) {
 		t.Fatalf("open dispatches after settling the first turn = %d, want 0", n)
 	}
 	e.setBatching(sub.ID, 2, 3)
+	// Publish about every half second, far inside the 2s debounce, until the
+	// second batch is triggered. It must be triggered while events keep
+	// coming: once publishing stops, the debounce alone would send it, which
+	// would not show max_wait at work.
+	const window = 10 * time.Second
 	start := time.Now()
-	for runs.count() == 1 && time.Since(start) < 10*time.Second {
+	var took, maxGap time.Duration
+	last := start
+	for took == 0 {
+		if time.Since(start) > window {
+			t.Fatalf("no batch within %s of events every half second: max_wait (3s) never sent it", window)
+		}
 		e.publishComment(e.comment(root))
-		time.Sleep(time.Second)
+		now := time.Now()
+		maxGap, last = max(maxGap, now.Sub(last)), now
+		for until := now.Add(500 * time.Millisecond); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+			if runs.count() == 2 {
+				took = time.Since(start)
+				break
+			}
+		}
 	}
-	took := time.Since(start)
-	e.waitSent(runs, 2, "max_wait batch sent")
+	if maxGap >= 2*time.Second {
+		t.Fatalf("publishing paused for %s, as long as the debounce: the batch may not have been sent by max_wait", maxGap)
+	}
 	if took < 3*time.Second {
 		t.Fatalf("sent after %s, before max_wait", took)
 	}
+	// The run is recorded inside the dispatch transaction; wait for its commit.
+	e.waitSent(runs, 2, "max_wait batch committed")
 }
 
 // TestATimerTheSchedulerAndARequestSendOnce: a due timer, a dispatch pass
