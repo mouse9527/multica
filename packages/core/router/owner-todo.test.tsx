@@ -19,7 +19,13 @@ import {
   type OwnerTodo,
   type OwnerTodoBook,
 } from "./owner-todo";
-import { captureOwnerTodoView, ownerTodoViewOf } from "./owner-todo-view";
+import {
+  OwnerTodoDraftTracker,
+  ownerTodoReportOf,
+  ownerTodoViewOf,
+  reportOwnerTodoView,
+  OWNER_TODO_REPORT_MAX_CONTENT,
+} from "./owner-todo-view";
 import { routerKeys } from "./queries";
 
 const ws = vi.hoisted(() => {
@@ -324,25 +330,62 @@ describe("owner to-do view", () => {
     expect(ownerTodoViewOf(undefined)).toBeNull();
   });
 
-  it("reports the bar as it was when the send started, with the sent message's id", async () => {
-    const { qc } = setup();
-    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), book());
-    const report = captureOwnerTodoView(qc, "ws", "chat-1");
-    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), book({ todos: [todo({ revision: 3 })] }));
-    report("m-1");
-    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
-    const post = calls.find((c) => c.method === "POST")!;
-    expect(post.url).toBe("https://api.example.test/api/router/chats/chat-1/todos/view");
-    expect(JSON.parse(post.body!)).toEqual({ message_id: "m-1", cards: [{ id: "t1", revision: 2, keys: ["A", "B"] }] });
+  const card = (id: string, revision: number, keys = ["A", "B"]) => ({ id, revision, keys });
+
+  it("confirms only cards on the bar, unchanged, from the draft's start to the send", () => {
+    const report = ownerTodoReportOf(
+      [card("same", 1), card("moved", 1), card("gone", 1), card("rekeyed", 1)],
+      [card("same", 1), card("moved", 2), card("rekeyed", 1, ["A", "C"]), card("new", 1)],
+    );
+    expect(report).toEqual([
+      { ...card("same", 1), confirmed: true },
+      // The revision the owner began writing against, not the cache's new one.
+      { ...card("moved", 1), confirmed: false },
+      { ...card("gone", 1), confirmed: false },
+      { ...card("rekeyed", 1), confirmed: false },
+      { ...card("new", 1), confirmed: false },
+    ]);
+    expect(ownerTodoReportOf(null, [card("same", 1)])).toBeNull();
+    expect(ownerTodoReportOf([card("same", 1)], null)).toBeNull();
   });
 
-  it("reports nothing before the bar loaded, and a failed report fails nothing", async () => {
-    const { qc } = setup();
-    captureOwnerTodoView(qc, "ws", "chat-1")("m-1");
-    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), book());
+  it("takes the bar when the owner begins a draft, and again at the send", () => {
+    let current = book();
+    const tracker = new OwnerTodoDraftTracker("chat-1", "");
+    expect(tracker.reportAtSend(current)).toBeNull();
+    tracker.onDraft("3", () => current);
+    // The card changes while the owner writes; the cache now shows revision 3.
+    current = book({ todos: [todo({ revision: 3 })] });
+    tracker.onDraft("3A", () => current);
+    expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
+    // A new draft begun after the change confirms the card.
+    tracker.onDraft("", () => current);
+    tracker.onDraft("1A", () => current);
+    expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
+  });
+
+  it("reports nothing for a draft begun before it was followed, or before the bar loaded", () => {
+    const restored = new OwnerTodoDraftTracker("chat-1", "3A");
+    restored.onDraft("3A ", () => book());
+    expect(restored.reportAtSend(book())).toBeNull();
+    const early = new OwnerTodoDraftTracker("chat-1", "");
+    early.onDraft("3", () => undefined);
+    expect(early.reportAtSend(book())).toBeNull();
+  });
+
+  it("reports before the send with the text, and never fails it", async () => {
+    const cards = [{ ...card("t1", 2), confirmed: true }];
+    await reportOwnerTodoView("ws", "chat-1", "1A", cards);
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(post.url).toBe("https://api.example.test/api/router/chats/chat-1/todos/view");
+    expect(JSON.parse(post.body!)).toEqual({ content: "1A", cards });
+
+    await reportOwnerTodoView("ws", "chat-1", "1A", null);
+    await reportOwnerTodoView("ws", "chat-1", "1A", []);
+    await reportOwnerTodoView("ws", "chat-1", "x".repeat(OWNER_TODO_REPORT_MAX_CONTENT + 1), cards);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+
     answer = () => ({ status: 500, body: { error: "boom" } });
-    expect(() => captureOwnerTodoView(qc, "ws", "chat-1")("m-2")).not.toThrow();
-    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
-    expect(JSON.parse(calls.find((c) => c.method === "POST")!.body!).message_id).toBe("m-2");
+    await expect(reportOwnerTodoView("ws", "chat-1", "1B", cards)).resolves.toBeUndefined();
   });
 });
