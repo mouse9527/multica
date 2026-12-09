@@ -1,10 +1,11 @@
-// Added by the mouse9527/multica fork: the Super Agent guide in the CLI (M-150), issues a Super Agent creates (M-175), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), 「需要你处理」 listing only what the owner can act on now (M-288), and lettered options the owner can answer with 「1A」 (M-686).
+// Added by the mouse9527/multica fork: the Super Agent guide in the CLI (M-150), issues a Super Agent creates (M-175), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), 「需要你处理」 listing only what the owner can act on now (M-288), lettered options the owner can answer with 「1A」 (M-686), and numbering 「需要你处理」 from 1 in every reply (M-696).
 
 package main
 
 import (
 	"bytes"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -154,6 +155,12 @@ func TestRouterGuideStatesTheReplyFormat(t *testing.T) {
 		"列出**全部**未结事项",
 		"`multica notify owner`",
 		"转述前先核对",
+		// M-696: some agents kept counting across replies (11, 12, 13).
+		"**每次回复都从 1 开始编号**",
+		"不接着上一条回复往下编",
+		"同样从 1 重新排",
+		"反例（编号接着上一条回复往下排）",
+		"正例（同样的事，从 1 开始）",
 		"反例",
 		"正例",
 	} {
@@ -268,6 +275,8 @@ func TestRouterGuideLettersEveryOption(t *testing.T) {
 		"没回的照样列",
 		// A batch can renumber the list while the owner reads an older one,
 		// so "1A" may point at another item: ask, never act on the newest.
+		// M-696: a "1A" is read against the latest reply's list first.
+		"先按你最新一条回复的列表理解",
 		"先找出 Owner 可能在回哪份列表",
 		"每份都指同一个选项才照做",
 		// The boundary is the owner message before this 1A, and a changed
@@ -310,6 +319,46 @@ func TestRouterGuideLettersEveryOption(t *testing.T) {
 	}
 	if options == 0 || picks == 0 {
 		t.Errorf("found %d options and %d recommendations in the guide's examples; guideExamples is not reading it", options, picks)
+	}
+}
+
+var guideNumberedItem = regexp.MustCompile(`^>\s*(\d+)\. `)
+
+// Every 「需要你处理」 the guide holds up is numbered 1, 2, 3 in that reply,
+// never carried on from an earlier list, and its counterexample of a list
+// that does carry on stays (M-696).
+func TestRouterGuideNumbersNeedsYouFromOne(t *testing.T) {
+	guide := runRouterGuide(t)
+	var lists, carriedOn int
+	for _, ex := range guideExamples(guide) {
+		var nums []string
+		for _, line := range strings.Split(needsYouList(ex.lines), "\n") {
+			if m := guideNumberedItem.FindStringSubmatch(line); m != nil {
+				nums = append(nums, m[1])
+			}
+		}
+		if len(nums) == 0 {
+			continue
+		}
+		if ex.kind == "反例" {
+			if nums[0] != "1" {
+				carriedOn++
+			}
+			continue
+		}
+		lists++
+		for i, n := range nums {
+			if want := strconv.Itoa(i + 1); n != want {
+				t.Errorf("an example the guide holds up numbers 需要你处理 %v; want 1, 2, 3 …", nums)
+				break
+			}
+		}
+	}
+	if lists == 0 {
+		t.Error("found no numbered 需要你处理 in the guide's examples; guideExamples is not reading it")
+	}
+	if carriedOn == 0 {
+		t.Error("no counterexample numbers 需要你处理 on from an earlier list")
 	}
 }
 

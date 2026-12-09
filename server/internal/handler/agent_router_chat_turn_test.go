@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the reply format (M-206), wakeups on issues in scope (M-208), the chat layer owning all Super Agent prompt content (M-250), and lettered options (M-686).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the reply format (M-206), wakeups on issues in scope (M-208), the chat layer owning all Super Agent prompt content (M-250), lettered options (M-686), and numbering 需要你处理 from 1 in every reply (M-696).
 
 package handler
 
@@ -59,6 +59,10 @@ func TestSuperAgentChatOwnerTurnGetsTheNote(t *testing.T) {
 		// session that never reads the guide.
 		"each option with a letter (A:, B:, C:; 「A：」 in Chinese)",
 		"otherwise act on nothing and ask which they meant",
+		// M-696: 需要你处理 starts at 1 in every reply, and a "1A" is read
+		// against the latest reply's list.
+		"numbered from 1 in every reply, never continuing an earlier list's numbers",
+		"read against the list in your latest reply",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("owner turn instructions lack %q:\n%s", want, got)
