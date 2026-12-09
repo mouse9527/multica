@@ -34,7 +34,7 @@ func (h *Handler) chatIterate() *chatiterate.Service {
 		Tasks:                h.TaskService,
 		OwnerTodoListedChats: featureflags.OwnerTodoListedChats,
 		OwnerTodoBook: func(ctx context.Context, q chatiterate.Querier, workspaceID, chatSessionID string) (bool, error) {
-			return agentrouter.ChatHasOwnerTodoBook(ctx, q, workspaceID, chatSessionID, agentrouter.OwnerTodoScopeFromFlags(ctx, h.FeatureFlags))
+			return agentrouter.ChatHasOwnerTodoRules(ctx, q, workspaceID, chatSessionID, agentrouter.OwnerTodoScopeFromFlags(ctx, h.FeatureFlags))
 		},
 	}
 }

@@ -106,8 +106,8 @@ func Register(ctx context.Context, flags *featureflag.Service, bus *events.Bus, 
 		}
 		if chat {
 			d.OwnerTodo = OwnerTodoScopeFromFlags(ctx, flags)
-			if !d.OwnerTodo.None() {
-				slog.Info("router: owner to-do book rules in chat batches", "all_super_agent_chats", d.OwnerTodo.All, "pilot_chats", len(d.OwnerTodo.Pilot))
+			if d.OwnerTodo.All {
+				slog.Info("router: owner to-do book rules in chat batches", "pilot_chats", len(d.OwnerTodo.Pilot))
 			}
 		}
 		if err := jobs.Register(DispatchJob(d)); err != nil {

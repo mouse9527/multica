@@ -57,8 +57,8 @@ func TestOwnerTodoAllGivesEverySuperAgentChatTheBook(t *testing.T) {
 
 	var list todoList
 	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
-	if !list.Enabled {
-		t.Fatal("a Super Agent chat has no book with owner_todo_all on")
+	if !list.Enabled || !list.BookRules {
+		t.Fatalf("a Super Agent chat with owner_todo_all on: enabled %v, book rules %v", list.Enabled, list.BookRules)
 	}
 	routerCall(t, newRequest("GET", "/api/router/chats/"+plain+"/todos", nil)).Want(http.StatusOK).JSON(&list)
 	if list.Enabled {
@@ -74,8 +74,42 @@ func TestOwnerTodoAllGivesEverySuperAgentChatTheBook(t *testing.T) {
 	}
 }
 
-// Approval cards through the API: a merge approval needs its issue and HEAD,
-// and both show in the owner's list.
+// Turning owner_todo_all off puts a pilot chat back as it was in the pilot:
+// it keeps the book, its bar is not on the book's rules (hidden while empty,
+// no numbers), and its agent records no typed choice.
+func TestOwnerTodoAllOffKeepsThePilotAsItWas(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newRouterFixture(t)
+	withOwnerTodoAll(t, false)
+	chat, _ := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, chat)
+	cleanupOwnerTodos(t, chat)
+	cleanupOwnerTodoDetails(t, chat)
+	run := chatRun(t, f, chat, testUserID)
+
+	var card agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Merge?")), f.agentA, run)).Want(http.StatusCreated).JSON(&card)
+	var list todoList
+	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+	if !list.Enabled || list.BookRules {
+		t.Fatalf("pilot chat with owner_todo_all off: enabled %v, book rules %v", list.Enabled, list.BookRules)
+	}
+	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "1B", "message_kind": "message"})
+	record := map[string]any{"option_key": "B", "revision": 1, "owner_words": "1B"}
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/record", record), f.agentA, run)).Want(http.StatusNotFound)
+
+	withOwnerTodoAll(t, true)
+	pilotOwnerTodos(t, chat)
+	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+	if !list.Enabled || !list.BookRules {
+		t.Fatalf("pilot chat with owner_todo_all on: enabled %v, book rules %v", list.Enabled, list.BookRules)
+	}
+}
+
+// Approval cards through the API: a merge or deploy approval needs its issue
+// and HEAD, and both show in the owner's list.
 func TestOwnerTodoApprovalCardAPI(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -97,6 +131,10 @@ func TestOwnerTodoApprovalCardAPI(t *testing.T) {
 	if card.Kind != agentrouter.TodoKindMerge || card.Head == nil || *card.Head != "3f2a9c1" {
 		t.Fatalf("merge approval = kind %q head %v", card.Kind, card.Head)
 	}
+	deploy := todoBody("Deploy M-12?")
+	deploy["kind"] = "deploy"
+	deploy["issue"] = f.root
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", deploy), f.agentA, run)).Want(http.StatusBadRequest)
 	var moved agentrouter.OwnerTodo
 	routerCall(t, asAgent(newRequest("PATCH", "/api/router/todos/"+card.ID, map[string]any{"head": "4b5c6d7", "revision": 1}), f.agentA, run)).
 		Want(http.StatusOK).JSON(&moved)
@@ -111,8 +149,10 @@ func TestOwnerTodoApprovalCardAPI(t *testing.T) {
 }
 
 // The agent records a choice the owner typed in the chat: refused while no
-// message of the owner's has the words, then decided as the owner's choice,
-// marked as recorded in the owner's list. Only a chat run records.
+// message of the owner's names the card by its number with the option, or
+// the owner's latest answer names another option, then decided as the
+// owner's choice, marked as recorded in the owner's list. Only a chat run
+// records.
 func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -126,18 +166,29 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 
 	var card agentrouter.OwnerTodo
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Deploy the fix?")), f.agentA, run)).Want(http.StatusCreated).JSON(&card)
-	record := map[string]any{"option_key": "B", "revision": 1, "owner_words": "选 B"}
+	if card.Number != 1 {
+		t.Fatalf("first card number = %d, want 1", card.Number)
+	}
+	record := map[string]any{"option_key": "B", "revision": 1, "owner_words": "1B"}
 	path := "/api/router/todos/" + card.ID + "/record"
+	owner := func(content string) {
+		dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": content, "message_kind": "message"})
+	}
 
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
-	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "那就选 B 吧", "message_kind": "message"})
-	routerCall(t, asAgent(newRequest("POST", path, map[string]any{"option_key": "B", "revision": 2, "owner_words": "选 B"}), f.agentA, run)).Want(http.StatusConflict)
+	owner("那就选 B 吧")
+	routerCall(t, asAgent(newRequest("POST", path, map[string]any{"option_key": "B", "revision": 1, "owner_words": "选 B"}), f.agentA, run)).Want(http.StatusBadRequest)
+	owner("那就 1B 吧")
+	routerCall(t, asAgent(newRequest("POST", path, map[string]any{"option_key": "B", "revision": 2, "owner_words": "1B"}), f.agentA, run)).Want(http.StatusConflict)
 	routerCall(t, newRequest("POST", path, record)).Want(http.StatusBadRequest)
+	owner("不对，1A")
+	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
+	owner("算了，还是 1B")
 
 	var got agentrouter.OwnerTodo
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusOK).JSON(&got)
 	if got.Status != agentrouter.TodoDecided || got.DecidedVia == nil || *got.DecidedVia != agentrouter.TodoDecidedByAgent ||
-		got.OwnerWords == nil || *got.OwnerWords != "选 B" || got.DecidedBy == nil || *got.DecidedBy != testUserID {
+		got.OwnerWords == nil || *got.OwnerWords != "1B" || got.DecidedBy == nil || *got.DecidedBy != testUserID {
 		t.Fatalf("recorded = %+v", got)
 	}
 	var list todoList
@@ -176,6 +227,18 @@ func TestOwnerTodoAllTurnRules(t *testing.T) {
 	}
 	if strings.Contains(got, "numbered from 1 in every reply") {
 		t.Errorf("instructions with the book still ask for the numbered list:\n%s", got)
+	}
+
+	// The same chat in the pilot with owner_todo_all off: the to-do line as
+	// in the pilot, and the earlier rules.
+	withOwnerTodoAll(t, false)
+	pilotOwnerTodos(t, rc.sessionID)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE chat_session_id = $1 AND status IN ('queued', 'dispatched', 'running')`, rc.sessionID)
+	sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "and in the pilot?")
+	got = claimAndDecodeAgent(t, rc.runtimeID).Instructions
+	if !strings.Contains(got, "## Owner to-dos") || !strings.Contains(got, "numbered from 1 in every reply") ||
+		strings.Contains(got, "This chat has the owner's to-do book") || strings.Contains(got, "todo record") {
+		t.Errorf("instructions of a pilot chat with owner_todo_all off:\n%s", got)
 	}
 
 	withOwnerTodoAll(t, false)

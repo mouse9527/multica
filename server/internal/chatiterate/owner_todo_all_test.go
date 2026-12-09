@@ -43,7 +43,7 @@ func TestIterateHandoffFollowsTheBookOfTheNewChat(t *testing.T) {
 	var asked []string
 	e.svc.OwnerTodoBook = func(ctx context.Context, q Querier, workspaceID, chatSessionID string) (bool, error) {
 		asked = append(asked, chatSessionID)
-		return agentrouter.ChatHasOwnerTodoBook(ctx, q, workspaceID, chatSessionID, agentrouter.OwnerTodoScope{All: true})
+		return agentrouter.ChatHasOwnerTodoRules(ctx, q, workspaceID, chatSessionID, agentrouter.OwnerTodoScope{All: true})
 	}
 
 	old := e.chat()

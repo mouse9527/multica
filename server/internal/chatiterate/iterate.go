@@ -61,9 +61,9 @@ type Service struct {
 	// OwnerTodoListedChats returns the chats listed for the owner's to-do
 	// pilot (M-700), also while the book is off; nil means none listed.
 	OwnerTodoListedChats func() []string
-	// OwnerTodoBook reports whether a chat has the owner's to-do book
-	// (M-714), read inside the iteration once the book and the bindings
-	// moved; nil means no chat has it.
+	// OwnerTodoBook reports whether a chat runs on the owner's to-do book's
+	// rules (M-714), read inside the iteration once the book and the
+	// bindings moved; nil means no chat does.
 	OwnerTodoBook func(ctx context.Context, q Querier, workspaceID, chatSessionID string) (bool, error)
 }
 

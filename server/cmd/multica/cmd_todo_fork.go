@@ -61,11 +61,13 @@ var todoWithdrawCmd = &cobra.Command{
 
 var todoRecordCmd = &cobra.Command{
 	Use:   "record <id>",
-	Short: "Record on its card a choice the owner typed in the chat (\"选 B\", \"1A\")",
+	Short: "Record on its card a choice the owner typed in the chat (\"3B\": the card's number and option)",
 	Long: "Record on its card a choice the owner typed in this chat instead of choosing in the to-do bar.\n\n" +
-		"Pass the option, the revision of the card the owner answered, and the owner's words verbatim. " +
-		"The server refuses it unless the card is still open at that revision and a message the owner wrote in this chat " +
-		"since that revision contains those words; then ask the owner again instead of acting. " +
+		"The owner's words must name the card by its number (NO in `todo list`, as the to-do bar shows it) with the option, " +
+		"e.g. \"3B\" or \"3 选 B\". Pass the option, the revision of the card the owner answered, and their words verbatim. " +
+		"The server refuses it unless the card is still open at that revision and the owner's latest message since that revision " +
+		"naming the card names exactly that option and contains those words. When it refuses, or the owner named a card " +
+		"any other way (\"部署那张选 B\"), record nothing: ask the owner to choose in the to-do bar or answer with the number and option. " +
 		"The decision counts as the owner's and shows in the to-do bar as recorded by you.",
 	Args: exactArgs(1),
 	RunE: runTodoRecord,
@@ -100,7 +102,7 @@ func init() {
 		c.Flags().String("not-covered", "", "What the approval does not cover")
 		c.Flags().String("scope", "", "What the decision applies to: version, HEAD, environment")
 		c.Flags().String("issue", "", "The issue it is about (key or UUID)")
-		c.Flags().String("kind", "", "decision (default), or merge / deploy for an approval card, which names --issue (and --head for a merge)")
+		c.Flags().String("kind", "", "decision (default), or merge / deploy for an approval card, which names --issue and --head")
 		c.Flags().String("head", "", "The commit SHA a merge or deploy approval is for")
 		c.Flags().String("output", "json", "Output format: table or json")
 	}
@@ -110,23 +112,21 @@ func init() {
 	todoAckCmd.Flags().String("output", "json", "Output format: table or json")
 	todoRecordCmd.Flags().String("option", "", "The option key the owner chose, e.g. B")
 	todoRecordCmd.Flags().Int("revision", 0, "Revision of the card the owner answered (from list or get)")
-	todoRecordCmd.Flags().String("owner-words", "", "The owner's message that made the choice, verbatim (the part that answers the card)")
+	todoRecordCmd.Flags().String("owner-words", "", "The owner's message that made the choice, verbatim (the part naming the card's number and option)")
 	todoRecordCmd.Flags().String("output", "json", "Output format: table or json")
 }
 
 var todoHeaders = []string{"NO", "ID", "STATUS", "REV", "KIND", "TITLE", "OPTIONS", "CHOSEN", "ISSUE", "HEAD"}
 
-// todoRows renders to-dos as a table. NO numbers the open items from 1 in
-// list order, as the owner's to-do bar does, so a "1A" the owner types can be
-// matched to a card; other items have no number.
+// todoRows renders to-dos as a table. NO is the card's number in its chat,
+// as the owner's to-do bar shows it: it never changes and is never reused,
+// so a "3B" the owner types names one card.
 func todoRows(todos []map[string]any) [][]string {
 	rows := make([][]string, 0, len(todos))
-	open := 0
 	for _, t := range todos {
 		no := ""
-		if strVal(t, "status") == "open" {
-			open++
-			no = fmt.Sprint(open)
+		if n, ok := t["number"].(float64); ok && n > 0 {
+			no = fmt.Sprint(int(n))
 		}
 		chosen := strVal(t, "chosen_key")
 		if chosen != "" && strVal(t, "decided_via") == "agent" {
@@ -150,9 +150,7 @@ func todoRows(todos []map[string]any) [][]string {
 
 func printTodo(cmd *cobra.Command, todo map[string]any) error {
 	if output, _ := cmd.Flags().GetString("output"); output == "table" {
-		rows := todoRows([]map[string]any{todo})
-		rows[0][0] = "" // a number is a place in the list, which one item does not have
-		cli.PrintTable(os.Stdout, todoHeaders, rows)
+		cli.PrintTable(os.Stdout, todoHeaders, todoRows([]map[string]any{todo}))
 		return nil
 	}
 	return cli.PrintJSON(os.Stdout, todo)

@@ -27,8 +27,9 @@ import (
 //   - A turn in a chat with the owner's to-do book (owner_todo_v1, and
 //     owner_todo_all or the pilot list) also gets the count of open items and
 //     new decisions, so a decision is read even when its message never
-//     started a turn, and its Super Agent note carries the book's rules in
-//     place of the 「需要你处理」 list.
+//     started a turn. With owner_todo_all on its Super Agent note carries the
+//     book's rules in place of the 「需要你处理」 list; a pilot chat with it off
+//     keeps the pilot's rules.
 //
 // Issue tasks get instructions unchanged; so does a failed note read, which
 // must not cost the owner their turn.
@@ -38,7 +39,7 @@ func (h *Handler) withSuperAgentChatLayer(ctx context.Context, task *db.AgentTas
 	}
 	book := h.ownerTodoBookOfTask(ctx, task, agent)
 	todos := h.ownerTodoTurnNote(ctx, task, agent, book)
-	if note := h.superAgentChatNote(ctx, task, agent, book); note != "" {
+	if note := h.superAgentChatNote(ctx, task, agent, book.rules); note != "" {
 		if own, ok := service.SuperAgentTurnInstructions(agent.SystemKey.String, agent.Name, agent.Instructions); ok {
 			instructions = own
 		}

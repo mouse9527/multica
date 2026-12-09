@@ -9,11 +9,11 @@ import (
 )
 
 func TestOwnerTodoTurnNote(t *testing.T) {
-	quiet := OwnerTodoTurnNote(2, 0)
-	if !strings.Contains(quiet, "2 open item(s) and 0 new decision(s)") || strings.Contains(quiet, "todo ack") {
+	quiet := OwnerTodoTurnNote(2, 0, false)
+	if !strings.Contains(quiet, "2 open item(s) and 0 new decision(s)") || strings.Contains(quiet, "todo ack") || strings.Contains(quiet, "todo record") {
 		t.Errorf("note without decisions = %q", quiet)
 	}
-	withDecision := OwnerTodoTurnNote(0, 1)
+	withDecision := OwnerTodoTurnNote(0, 1, false)
 	for _, want := range []string{"## Owner to-dos", "0 open item(s) and 1 new decision(s)", "`multica todo list`", "`multica todo ack <id>`", "Owner 待办账本"} {
 		if !strings.Contains(withDecision, want) {
 			t.Errorf("note with a decision lacks %q: %q", want, withDecision)

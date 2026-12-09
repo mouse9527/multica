@@ -86,8 +86,8 @@ type Dispatcher struct {
 	// Slim leaves out of chat batches the rules every chat turn's Super Agent
 	// note already carries (the router_batch_slim feature, chat_slim.go).
 	Slim bool
-	// OwnerTodo says which chats have the owner's to-do book: their batches
-	// carry the book's rules (owner_todo_rules.go).
+	// OwnerTodo says which chats run on the owner's to-do book's rules
+	// (ChatHasOwnerTodoRules): their batches carry them (owner_todo_rules.go).
 	OwnerTodo OwnerTodoScope
 
 	lastPrune atomic.Int64
@@ -465,7 +465,7 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 	}
 	book := false
 	if chatID != "" {
-		if book, err = ChatHasOwnerTodoBook(ctx, tx, sub.WorkspaceID, chatID, d.OwnerTodo); err != nil {
+		if book, err = ChatHasOwnerTodoRules(ctx, tx, sub.WorkspaceID, chatID, d.OwnerTodo); err != nil {
 			return outcomeWaiting, "", err
 		}
 	}
@@ -901,7 +901,7 @@ type noteInput struct {
 	quiet bool
 	// slim: a chat batch leaves out the rules the chat turn note carries (M-240).
 	slim bool
-	// book: the chat has the owner's to-do book (M-714).
+	// book: the chat runs on the owner's to-do book's rules (M-714).
 	book bool
 	// shadow lists the inbox items the hold would have taken (M-97), of
 	// shadowTotal not yet listed.

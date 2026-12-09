@@ -97,13 +97,14 @@ func TestTodoRecordNeedsOptionRevisionAndWords(t *testing.T) {
 	}
 }
 
-// The table numbers open items from 1 in list order, as the owner's to-do bar
-// does, and marks a choice the agent recorded.
-func TestTodoRowsNumberOpenItemsAndMarkRecordedChoices(t *testing.T) {
+// NO is each card's own number from the server, as the owner's to-do bar
+// shows it, whatever its place in the list; the table marks a choice the
+// agent recorded.
+func TestTodoRowsNumberCardsAndMarkRecordedChoices(t *testing.T) {
 	rows := todoRows([]map[string]any{
-		{"id": "a", "status": "open", "revision": 1, "kind": "merge", "head": "3f2a9c1"},
-		{"id": "b", "status": "open", "revision": 2, "kind": "decision"},
-		{"id": "c", "status": "decided", "revision": 1, "chosen_key": "B", "decided_via": "agent"},
+		{"id": "a", "number": float64(4), "status": "open", "revision": 1, "kind": "merge", "head": "3f2a9c1"},
+		{"id": "b", "number": float64(7), "status": "open", "revision": 2, "kind": "decision"},
+		{"id": "c", "number": float64(2), "status": "decided", "revision": 1, "chosen_key": "B", "decided_via": "agent"},
 		{"id": "d", "status": "decided", "revision": 1, "chosen_key": "A", "decided_via": "owner"},
 	})
 	col := func(name string) int {
@@ -116,7 +117,7 @@ func TestTodoRowsNumberOpenItemsAndMarkRecordedChoices(t *testing.T) {
 		return -1
 	}
 	no, chosen, head := col("NO"), col("CHOSEN"), col("HEAD")
-	if rows[0][no] != "1" || rows[1][no] != "2" || rows[2][no] != "" || rows[3][no] != "" {
+	if rows[0][no] != "4" || rows[1][no] != "7" || rows[2][no] != "2" || rows[3][no] != "" {
 		t.Errorf("numbers = %q %q %q %q", rows[0][no], rows[1][no], rows[2][no], rows[3][no])
 	}
 	if rows[2][chosen] != "B (recorded)" || rows[3][chosen] != "A" {
@@ -139,22 +140,22 @@ func TestRouterGuideExplainsTheBookForEverySuperAgentChat(t *testing.T) {
 	if end := strings.Index(intro[1:], "\n## "); end >= 0 {
 		intro = intro[:end+1]
 	}
-	for _, want := range []string{"## Owner to-dos", "回复末尾**不写**「需要你处理」", "`multica todo record`", "`[无需你处理]`", "只适用于**没有**账本的 chat"} {
+	for _, want := range []string{"## Owner to-dos", "This chat has the owner's to-do book", "回复末尾**不写**「需要你处理」", "`multica todo record`", "`[无需你处理]`", "只适用于**没有**账本的 chat", "是试点 chat"} {
 		if !strings.Contains(intro, want) {
 			t.Errorf("the section on chats with the book lacks %q", want)
 		}
 	}
 	book := guide[strings.Index(guide, "## Owner 待办账本"):]
 	for _, want := range []string{
-		"--kind merge --issue M-12 --head", "--kind deploy",
+		"--kind merge --issue M-12 --head", "--kind deploy --issue M-12 --head",
 		"multica todo record <id> --option B --revision", "--owner-words",
-		"「## 已定决定」", "代记", "先问",
+		"「## 已定决定」", "代记", "先问", "一直不变", "Owner 没写编号", "以最后一条为准", "**试点 chat**",
 	} {
 		if !strings.Contains(book, want) {
 			t.Errorf("owner to-do section lacks %q", want)
 		}
 	}
-	if strings.Contains(book, "试点期间「需要你处理」照旧写") {
-		t.Error("the book section still asks for 需要你处理 next to the book")
+	if strings.Contains(book, "试点期间「需要你处理」照旧写") || strings.Contains(book, "未结卡中的位置") {
+		t.Error("the book section still carries the pilot-era rules for every chat")
 	}
 }
