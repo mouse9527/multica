@@ -2,7 +2,7 @@
 
 一个 chat 一本账本：智能体把要 Owner 拍板的事写成结构化的卡（要定什么、为什么、选项和后果、推荐、批准不包括什么、作用范围、关联 issue），Owner 在 chat 输入框上方的待办条里点选项、再确认一次就算定了。决定以 Owner 的身份写进 chat，叫醒智能体；智能体处理完调 `multica todo ack`。
 
-开关 `owner_todo_v1`（`FF_OWNER_TODO_V1`），默认关闭，并且只在 `router_chat` 打开时生效。关闭时接口返回 404、前端不显示待办条、回合说明里没有待办这一行，和之前完全一样。试点时用 `MULTICA_OWNER_TODO_AGENTS`（逗号分隔的智能体 UUID）限定哪些智能体的 chat 有账本；不设或为空表示所有智能体。
+开关 `owner_todo_v1`（`FF_OWNER_TODO_V1`），默认关闭，并且只在 `router_chat` 打开时生效。关闭时接口返回 404、前端不显示待办条、回合说明里没有待办这一行，和之前完全一样。开关打开后，只有试点的 chat 有账本：`MULTICA_OWNER_TODO_SUBSCRIPTIONS` 是逗号分隔的 Router 订阅 UUID，绑定着其中某个订阅的 chat（`router_chat_anchor`）就在试点里。试点挑的是一个 Super Agent chat，不是一个智能体：同一个智能体的其他 chat（绑着别的订阅的、普通的）都不在试点里。chat 迭代时订阅会改绑到新 chat，所以新 chat 自动接上试点，旧 chat 退出。不设、为空或全是无效 UUID 时没有任何 chat 有账本。
 
 ## 数据
 
@@ -16,14 +16,18 @@
 
 chat 因上下文超限迭代成新 chat 时（`docs/chat-iterate.md`），迭代事务锁住旧 chat 后把整本账本改到新 chat：未结的、已决定还没确认的都在新 chat 里，新 chat 的智能体能读、能确认。旧 chat 上还开着的卡再点选会被拒绝（这张卡已不在这个 chat 里）。写入时持有 chat 的 `FOR SHARE` 锁：迭代开始前已经在写的会先提交、跟着搬走；迭代之后再往旧 chat 写，看到 chat 已归档，被拒绝。迭代失败回滚时账本不动。
 
+## 归档的 chat
+
+手动归档的 chat 不再接受决定：账本还在，待办条照常列出它的卡，但只读，不给选项按钮，并提示已归档；接口返回的 `chat_active=false`。前端收到这个 chat 的 `chat:session_updated`（带 `status`，即归档或恢复）时重新读账本。服务端同样拒绝：点选在一个事务里先对 chat 行加 `FOR SHARE` 锁并要求它是 `active`，再做条件更新。归档（`UPDATE chat_session`）和迭代（`FOR UPDATE`）都要等这把锁：点选先拿到锁，就先落定、之后再归档；归档先开始，点选等它提交后看到 `archived`，返回 409，卡仍是未结。恢复归档后可以继续点选。
+
 ## 接口
 
 都在 `/api/router` 下。
 
 Owner（chat 的创建人，不能是智能体运行）：
 
-- `GET /chats/{chatId}/todos?all=true`：`{enabled, todos}`。chat 不在试点里时 `enabled=false`。
-- `POST /chats/{chatId}/todos/{todoId}/decide`，`{option_key, revision}`：一条条件更新（`status='open' AND revision=$rev`，在这个 chat、属于这个 Owner、选项存在），并发双击只有一次成功，另一次 409；旧版本 409；别的 chat 或别人的卡 404。成功后以 Owner 身份往这个 chat 发一条「Decided in the to-do book: …」消息，走和 Owner 打字同样的路径（同样的权限检查，排队或叫醒智能体）。决定先提交、消息后发：消息发不出去（智能体已归档、没有权限、入队失败）时决定仍然保留，响应里 `wake` 是 `skipped` 或 `failed`，智能体下一轮从回合说明里看到有新决定。
+- `GET /chats/{chatId}/todos?all=true`：`{enabled, chat_active, todos}`。chat 不在试点里时 `enabled=false`；chat 已归档时 `chat_active=false`。
+- `POST /chats/{chatId}/todos/{todoId}/decide`，`{option_key, revision}`：一条条件更新（`status='open' AND revision=$rev`，在这个 chat、属于这个 Owner、选项存在），并发双击只有一次成功，另一次 409；旧版本 409；chat 已归档 409；别的 chat 或别人的卡 404。成功后以 Owner 身份往这个 chat 发一条「Decided in the to-do book: …」消息，走和 Owner 打字同样的路径（同样的权限检查，排队或叫醒智能体）。决定先提交、消息后发：消息发不出去（智能体已归档、没有权限、入队失败）时决定仍然保留，响应里 `wake` 是 `skipped` 或 `failed`，智能体下一轮从回合说明里看到有新决定。
 
 智能体（只能在正在运行的 chat 回合里，作用于这个回合所在的 chat）：
 
@@ -41,6 +45,6 @@ Owner（chat 的创建人，不能是智能体运行）：
 
 ## 验证
 
-CI 里的测试：`server/internal/agentrouter/owner_todo_db_test.go`（生命周期、旧版本被拒、并发点选只落一次、跨 chat / 跨智能体 / 跨 Owner 被拒、搬迁、归档 chat 拒写、校验）、`server/internal/chatiterate/owner_todo_db_test.go`（迭代后未结和已决定未确认的都在新 chat、新 chat 能确认和点选、旧 chat 的卡被拒、连续迭代、迭代失败不动）、`server/internal/handler/agent_router_owner_todo_test.go`（开关、试点名单、接口权限、点选写入 Owner 消息、叫醒跳过时决定仍在并能确认、回合说明）、`server/internal/featureflags/owner_todo_fork_test.go`、`server/cmd/multica/cmd_todo_fork_test.go`、`server/internal/migrations/router_tables_migration_test.go`（迁移往返）、`packages/core/router/owner-todo.test.tsx`、`packages/views/router/owner-todo-bar.test.tsx`。
+CI 里的测试：`server/internal/agentrouter/owner_todo_db_test.go`（生命周期、旧版本被拒、并发点选只落一次、跨 chat / 跨智能体 / 跨 Owner 被拒、搬迁、归档 chat 拒写和拒绝点选、点选与归档并发、试点按订阅判定）、`server/internal/chatiterate/owner_todo_db_test.go`（迭代后未结和已决定未确认的都在新 chat、新 chat 能确认和点选、旧 chat 的卡被拒、连续迭代、迭代失败不动、新 chat 接上试点而同一智能体的其他 chat 仍在试点外）、`server/internal/handler/agent_router_owner_todo_test.go`（开关、试点只有选中的 chat、归档 chat 只读并拒绝点选、接口权限、点选写入 Owner 消息、叫醒跳过时决定仍在并能确认、回合说明）、`server/internal/featureflags/owner_todo_fork_test.go`、`server/cmd/multica/cmd_todo_fork_test.go`、`server/internal/migrations/router_tables_migration_test.go`（迁移往返）、`packages/core/router/owner-todo.test.tsx`、`packages/views/router/owner-todo-bar.test.tsx`。
 
 端到端（真实 chat 里点选、叫醒、迭代后在新 chat 看到待办条）要部署并打开开关后观察。

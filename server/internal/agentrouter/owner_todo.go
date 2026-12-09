@@ -341,12 +341,36 @@ func (s *Store) WithdrawOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, r
 // It is one conditional update: the item must still be open, at the revision
 // the owner saw, in this chat, with the chosen option. Of two concurrent
 // choices exactly one lands; the other gets ErrTodoNotOpen.
+//
+// The chat must be active: a choice in an archived chat would have no turn
+// to act on it. The chat row is held FOR SHARE until the choice commits, so
+// an archive (or a chat iteration) that runs at the same time either waits
+// for the choice or goes first and the choice is refused.
 func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key string, revision int) (OwnerTodo, error) {
 	key = strings.TrimSpace(key)
 	if key == "" || revision <= 0 {
 		return OwnerTodo{}, fmt.Errorf("%w: an option key and the revision you saw are required", ErrTodoInvalid)
 	}
-	t, err := scanOwnerTodo(s.DB.QueryRow(ctx, `
+	tx, err := s.Tx.Begin(ctx)
+	if err != nil {
+		return OwnerTodo{}, err
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var status string
+	err = tx.QueryRow(ctx, `
+		SELECT status FROM chat_session
+		WHERE id = $2::uuid AND workspace_id = $1::uuid AND creator_id = $3::uuid
+		FOR SHARE`, chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OwnerTodo{}, ErrTodoNotFound
+	}
+	if err != nil {
+		return OwnerTodo{}, err
+	}
+	if status != "active" {
+		return OwnerTodo{}, ErrTodoChatInactive
+	}
+	t, err := scanOwnerTodo(tx.QueryRow(ctx, `
 		WITH t AS (
 			UPDATE router_owner_todo SET status = 'decided', chosen_key = $5, chosen_revision = revision,
 				decided_by = $3::uuid, decided_at = now(), updated_at = now()
@@ -357,8 +381,14 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 		)
 		SELECT `+ownerTodoColumns+` FROM t`,
 		chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID, id, key, revision))
+	if err == nil {
+		if err := tx.Commit(ctx); err != nil {
+			return OwnerTodo{}, err
+		}
+		return t, nil
+	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return t, err
+		return OwnerTodo{}, err
 	}
 	current, getErr := s.GetOwnerTodo(ctx, chat.WorkspaceID, chat.ChatSessionID, id)
 	switch {
@@ -372,6 +402,23 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 		return OwnerTodo{}, ErrTodoStale
 	}
 	return OwnerTodo{}, fmt.Errorf("%w: option %q is not one of this to-do's options", ErrTodoInvalid, key)
+}
+
+// ChatInOwnerTodoPilot reports whether one of the pilot's subscriptions is
+// bound to the chat. A chat iteration rebinds the subscriptions to the new
+// chat (MoveChatAnchors), so the new chat inherits the pilot; the agent's
+// other chats, bound to other subscriptions or none, stay outside it.
+func (s *Store) ChatInOwnerTodoPilot(ctx context.Context, workspaceID, chatSessionID string, subscriptionIDs []string) (bool, error) {
+	if len(subscriptionIDs) == 0 {
+		return false, nil
+	}
+	var in bool
+	err := s.DB.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM router_chat_anchor
+			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND subscription_id = ANY($3::uuid[]))`,
+		workspaceID, chatSessionID, subscriptionIDs).Scan(&in)
+	return in, err
 }
 
 // AckOwnerTodo records that the agent read the owner's choice and acted on

@@ -3,9 +3,11 @@
 package agentrouter
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -268,5 +270,101 @@ func TestOwnerTodoValidation(t *testing.T) {
 		if _, err := e.store.AddOwnerTodo(e.ctx, chat, "", in); !errors.Is(err, ErrTodoInvalid) {
 			t.Errorf("%s: %v, want ErrTodoInvalid", name, err)
 		}
+	}
+}
+
+// A chat is in the pilot only while a listed subscription is bound to it:
+// another chat of the same agent, bound to another subscription, is not.
+func TestChatInOwnerTodoPilot(t *testing.T) {
+	e := newEnv(t)
+	pilot := e.subscribe(e.agentA, ScopeIssueTree, e.issue("pilot root"))
+	other := e.subscribe(e.agentA, ScopeIssueTree, e.issue("other root"))
+	chat := e.bindChat(pilot)
+	otherChat := e.bindChat(other)
+	plain := e.fx.ChatSession(t, e.agentA)
+
+	for _, c := range []struct {
+		name, chat string
+		subs       []string
+		want       bool
+	}{
+		{"the pilot chat", chat, []string{pilot.ID}, true},
+		{"the agent's other Super Agent chat", otherChat, []string{pilot.ID}, false},
+		{"the agent's ordinary chat", plain, []string{pilot.ID}, false},
+		{"no subscription listed", chat, nil, false},
+	} {
+		got, err := e.store.ChatInOwnerTodoPilot(e.ctx, e.ws, c.chat, c.subs)
+		if err != nil || got != c.want {
+			t.Errorf("%s: in pilot = %v (%v), want %v", c.name, got, err, c.want)
+		}
+	}
+}
+
+// A choice on an archived chat's card is refused and leaves the card open.
+func TestOwnerTodoArchivedChatTakesNoDecision(t *testing.T) {
+	e := newEnv(t)
+	chat := e.todoChat(e.agentA)
+	todo := e.addTodo(chat, "Before archiving")
+	e.fx.Exec(t, `UPDATE chat_session SET status = 'archived' WHERE id = $1`, chat.ChatSessionID)
+	if _, err := e.store.DecideOwnerTodo(e.ctx, chat, todo.ID, "A", 1); !errors.Is(err, ErrTodoChatInactive) {
+		t.Fatalf("choice on an archived chat: %v, want ErrTodoChatInactive", err)
+	}
+	if got, err := e.store.GetOwnerTodo(e.ctx, e.ws, chat.ChatSessionID, todo.ID); err != nil || got.Status != TodoOpen {
+		t.Fatalf("card after the refused choice = %+v (%v), want it open", got, err)
+	}
+}
+
+// A choice that arrives while the chat is being archived waits for the
+// archive and is then refused: it never lands on an archived chat.
+func TestOwnerTodoChoiceRacingAnArchive(t *testing.T) {
+	e := newEnv(t)
+	chat := e.todoChat(e.agentA)
+	todo := e.addTodo(chat, "Racing the archive")
+
+	archive, err := pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = archive.Rollback(context.Background()) }()
+	var archivePID int
+	if err := archive.QueryRow(e.ctx, `SELECT pg_backend_pid()`).Scan(&archivePID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archive.Exec(e.ctx, `UPDATE chat_session SET status = 'archived', updated_at = now() WHERE id = $1`, chat.ChatSessionID); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.store.DecideOwnerTodo(e.ctx, chat, todo.ID, "A", 1)
+		done <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting int
+		if err := pool.QueryRow(e.ctx, `SELECT count(*) FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, archivePID).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("the choice did not wait for the archive: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the choice never waited for the archive")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := archive.Commit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrTodoChatInactive) {
+		t.Fatalf("choice racing the archive: %v, want ErrTodoChatInactive", err)
+	}
+	if got, err := e.store.GetOwnerTodo(e.ctx, e.ws, chat.ChatSessionID, todo.ID); err != nil || got.Status != TodoOpen {
+		t.Fatalf("card after the race = %+v (%v), want it open", got, err)
 	}
 }

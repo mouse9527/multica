@@ -102,3 +102,39 @@ func TestFailedIterationKeepsTheOwnerTodoBook(t *testing.T) {
 		t.Fatalf("after a failed iteration the to-do = %+v (%v), want it in the old chat", got, err)
 	}
 }
+
+// The pilot is named by a subscription bound to the chat, so the new chat
+// of an iteration is in the pilot and the archived one is not; another
+// Super Agent chat of the same agent stays outside it throughout.
+func TestIteratedChatInheritsTheOwnerTodoPilot(t *testing.T) {
+	e := newEnv(t)
+	store := agentrouter.NewStore(pool, pool)
+	old := e.chat()
+	e.message(old, "user", "hello")
+	pilot := e.superAgent(old)
+	other := e.chat()
+	e.superAgent(other)
+	subs := []string{pilot.ID}
+
+	inPilot := func(chat string) bool {
+		t.Helper()
+		ok, err := store.ChatInOwnerTodoPilot(e.ctx, e.ws, chat, subs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !inPilot(old) || inPilot(other) {
+		t.Fatalf("before iterating: pilot chat in = %v, other chat in = %v", inPilot(old), inPilot(other))
+	}
+	res, err := e.iterate(old)
+	if err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	newChat := util.UUIDToString(res.New.ID)
+	if !inPilot(newChat) || inPilot(old) || inPilot(other) {
+		t.Fatalf("after iterating: new chat in = %v, old chat in = %v, other chat in = %v",
+			inPilot(newChat), inPilot(old), inPilot(other))
+	}
+	e.addTodo(newChat, "In the new chat")
+}

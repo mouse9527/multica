@@ -14,7 +14,7 @@ import (
 )
 
 // withOwnerTodoFlags turns the Router chat flags on and owner_todo_v1 on or
-// off, with no pilot list.
+// off, with an empty pilot (pilotOwnerTodos sets it).
 func withOwnerTodoFlags(t *testing.T, on bool) {
 	t.Helper()
 	provider := featureflag.NewStaticProvider()
@@ -25,7 +25,40 @@ func withOwnerTodoFlags(t *testing.T, on bool) {
 	orig := testHandler.FeatureFlags
 	testHandler.FeatureFlags = featureflag.NewService(provider)
 	t.Cleanup(func() { testHandler.FeatureFlags = orig })
-	t.Setenv(featureflags.OwnerTodoAgentsEnv, "")
+	t.Setenv(featureflags.OwnerTodoSubscriptionsEnv, "")
+}
+
+// pilotOwnerTodos puts the chats these subscriptions are bound to in the
+// pilot.
+func pilotOwnerTodos(t *testing.T, subscriptions ...string) {
+	t.Helper()
+	t.Setenv(featureflags.OwnerTodoSubscriptionsEnv, strings.Join(subscriptions, ","))
+}
+
+// superAgentChat is a new chat of agentID with a new subscription on a fresh
+// issue tree bound to it, as `multica router subscribe --anchor-chat` makes.
+func superAgentChat(t *testing.T, agentID string) (chat, subscription string) {
+	t.Helper()
+	ctx := context.Background()
+	chat = dbfx.ChatSession(t, agentID)
+	root := dbfx.Issue(t, "owner todo root")
+	store := agentrouter.NewStore(testPool, testPool)
+	types, _ := agentrouter.NormalizeEventTypes(nil)
+	sub, err := store.Create(ctx, agentrouter.CreateParams{
+		WorkspaceID: testWorkspaceID, AgentID: agentID, OwnerUserID: testUserID,
+		ScopeType: agentrouter.ScopeIssueTree, ScopeID: root, EventTypes: types,
+		CreatedByType: "member", CreatedByID: testUserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupRouterChat(t, sub.ID)
+	if _, err := store.Update(ctx, testWorkspaceID, sub.ID, agentrouter.UpdateParams{
+		AnchorChatSessionID: &chat, Change: agentrouter.Change{ActorType: "system"},
+	}); err != nil {
+		t.Fatalf("bind chat: %v", err)
+	}
+	return chat, sub.ID
 }
 
 func cleanupOwnerTodos(t *testing.T, chats ...string) {
@@ -53,8 +86,9 @@ func todoBody(title string) map[string]any {
 }
 
 type todoList struct {
-	Enabled bool                    `json:"enabled"`
-	Todos   []agentrouter.OwnerTodo `json:"todos"`
+	Enabled    bool                    `json:"enabled"`
+	ChatActive bool                    `json:"chat_active"`
+	Todos      []agentrouter.OwnerTodo `json:"todos"`
 }
 
 func TestOwnerTodoAPIIsNotFoundWithFlagOff(t *testing.T) {
@@ -63,7 +97,8 @@ func TestOwnerTodoAPIIsNotFoundWithFlagOff(t *testing.T) {
 	}
 	f := newRouterFixture(t)
 	withOwnerTodoFlags(t, false)
-	chat := dbfx.ChatSession(t, f.agentA)
+	chat, sub := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, sub)
 	run := chatRun(t, f, chat, testUserID)
 	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusNotFound)
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("x")), f.agentA, run)).Want(http.StatusNotFound)
@@ -80,8 +115,9 @@ func TestOwnerTodoAgentWritesOwnerDecides(t *testing.T) {
 	}
 	f := newRouterFixture(t)
 	withOwnerTodoFlags(t, true)
-	chat := dbfx.ChatSession(t, f.agentA)
-	other := dbfx.ChatSession(t, f.agentA)
+	chat, sub := superAgentChat(t, f.agentA)
+	other, otherSub := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, sub, otherSub)
 	cleanupOwnerTodos(t, chat, other)
 	run := chatRun(t, f, chat, testUserID)
 	otherRun := chatRun(t, f, other, testUserID)
@@ -96,7 +132,7 @@ func TestOwnerTodoAgentWritesOwnerDecides(t *testing.T) {
 
 	var list todoList
 	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
-	if !list.Enabled || len(list.Todos) != 1 || list.Todos[0].ID != todo.ID {
+	if !list.Enabled || !list.ChatActive || len(list.Todos) != 1 || list.Todos[0].ID != todo.ID {
 		t.Fatalf("owner's list = %+v", list)
 	}
 
@@ -163,7 +199,8 @@ func TestOwnerTodoDecisionStaysWhenTheWakeIsSkipped(t *testing.T) {
 	}
 	f := newRouterFixture(t)
 	withOwnerTodoFlags(t, true)
-	chat := dbfx.ChatSession(t, f.agentA)
+	chat, sub := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, sub)
 	cleanupOwnerTodos(t, chat)
 	run := chatRun(t, f, chat, testUserID)
 	var todo agentrouter.OwnerTodo
@@ -192,23 +229,72 @@ func TestOwnerTodoDecisionStaysWhenTheWakeIsSkipped(t *testing.T) {
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+todo.ID+"/ack", nil), f.agentA, run)).Want(http.StatusOK)
 }
 
-// Outside the pilot list the bar is disabled and runs cannot reach a book.
-func TestOwnerTodoPilotList(t *testing.T) {
+// The pilot is one Super Agent chat, named by a subscription bound to it:
+// the same agent's other Super Agent chat and its ordinary chat stay outside
+// it, and with no subscription listed no chat has the book.
+func TestOwnerTodoPilotIsOneChat(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	f := newRouterFixture(t)
 	withOwnerTodoFlags(t, true)
-	t.Setenv(featureflags.OwnerTodoAgentsEnv, f.agentB)
-	chat := dbfx.ChatSession(t, f.agentA)
+	chat, sub := superAgentChat(t, f.agentA)
+	other, _ := superAgentChat(t, f.agentA)
+	plain := dbfx.ChatSession(t, f.agentA)
+	cleanupOwnerTodos(t, chat, other, plain)
+	pilotOwnerTodos(t, sub)
+
+	enabled := func(chatID string) bool {
+		var list todoList
+		routerCall(t, newRequest("GET", "/api/router/chats/"+chatID+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+		return list.Enabled
+	}
+	if !enabled(chat) {
+		t.Fatal("the pilot chat has no book")
+	}
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("in the pilot")), f.agentA, chatRun(t, f, chat, testUserID))).
+		Want(http.StatusCreated)
+	for name, c := range map[string]string{"the agent's other Super Agent chat": other, "the agent's ordinary chat": plain} {
+		if enabled(c) {
+			t.Errorf("%s has the book", name)
+		}
+		routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("x")), f.agentA, chatRun(t, f, c, testUserID))).
+			Want(http.StatusNotFound)
+	}
+
+	pilotOwnerTodos(t)
+	if enabled(chat) {
+		t.Fatal("with no subscription listed the chat still has the book")
+	}
+}
+
+// An archived chat offers no choice: the list says so, and a choice on one
+// of its open cards is refused and leaves the card open.
+func TestOwnerTodoArchivedChatTakesNoDecision(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newRouterFixture(t)
+	withOwnerTodoFlags(t, true)
+	chat, sub := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, sub)
 	cleanupOwnerTodos(t, chat)
-	run := chatRun(t, f, chat, testUserID)
+	var todo agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Before archiving")), f.agentA, chatRun(t, f, chat, testUserID))).
+		Want(http.StatusCreated).JSON(&todo)
+
+	dbfx.Exec(t, `UPDATE chat_session SET status = 'archived' WHERE id = $1`, chat)
 	var list todoList
 	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
-	if list.Enabled || len(list.Todos) != 0 {
-		t.Fatalf("outside the pilot: %+v", list)
+	if !list.Enabled || list.ChatActive || len(list.Todos) != 1 {
+		t.Fatalf("archived chat's list = %+v, want the book with chat_active false", list)
 	}
-	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("x")), f.agentA, run)).Want(http.StatusNotFound)
+	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/decide", map[string]any{"option_key": "A", "revision": 1})).
+		Want(http.StatusConflict)
+	got, err := agentrouter.NewStore(testPool, testPool).GetOwnerTodo(context.Background(), testWorkspaceID, chat, todo.ID)
+	if err != nil || got.Status != agentrouter.TodoOpen {
+		t.Fatalf("after the refused choice the card = %+v (%v), want it open", got, err)
+	}
 }
 
 // Every turn of a chat with the book is told how many items are open and how
@@ -223,6 +309,11 @@ func TestOwnerTodoTurnNote(t *testing.T) {
 	withOwnerTodoFlags(t, true)
 	rc := newRouterChat(t, ctx)
 	cleanupOwnerTodos(t, rc.sessionID)
+	var sub string
+	if err := testPool.QueryRow(ctx, `SELECT subscription_id::text FROM router_chat_anchor WHERE chat_session_id = $1`, rc.sessionID).Scan(&sub); err != nil {
+		t.Fatal(err)
+	}
+	pilotOwnerTodos(t, sub)
 	store := agentrouter.NewStore(testPool, testPool)
 	todoChat := agentrouter.OwnerTodoChat{WorkspaceID: testWorkspaceID, ChatSessionID: rc.sessionID, AgentID: rc.agentID, OwnerUserID: testUserID}
 	title := "Decided without a message"
@@ -255,7 +346,7 @@ func TestOwnerTodoTurnNote(t *testing.T) {
 		"flag off": func() { withOwnerTodoFlags(t, false) },
 		"outside the pilot": func() {
 			withOwnerTodoFlags(t, true)
-			t.Setenv(featureflags.OwnerTodoAgentsEnv, "00000000-0000-0000-0000-000000000001")
+			pilotOwnerTodos(t, "00000000-0000-0000-0000-000000000001")
 		},
 	} {
 		setup()

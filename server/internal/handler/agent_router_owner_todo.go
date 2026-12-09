@@ -138,11 +138,25 @@ func (h *Handler) agentTodoChat(w http.ResponseWriter, r *http.Request) (agentro
 		writeError(w, http.StatusNotFound, "chat session not found")
 		return agentrouter.OwnerTodoChat{}, "", false
 	}
-	if !featureflags.OwnerTodoEnabledForAgent(ctx, h.FeatureFlags, actorID) {
+	todoChat := todoChatOf(chat)
+	if in, err := h.ownerTodoEnabledForChat(ctx, todoChat); err != nil {
+		h.ownerTodoFail(w, r, err)
+		return agentrouter.OwnerTodoChat{}, "", false
+	} else if !in {
 		writeError(w, http.StatusNotFound, "this chat has no to-do book")
 		return agentrouter.OwnerTodoChat{}, "", false
 	}
-	return todoChatOf(chat), uuidToString(task.ID), true
+	return todoChat, uuidToString(task.ID), true
+}
+
+// ownerTodoEnabledForChat reports whether the chat has the book: the flag is
+// on and one of the pilot's subscriptions is bound to the chat.
+func (h *Handler) ownerTodoEnabledForChat(ctx context.Context, chat agentrouter.OwnerTodoChat) (bool, error) {
+	subs := featureflags.OwnerTodoPilotSubscriptions(ctx, h.FeatureFlags)
+	if len(subs) == 0 {
+		return false, nil
+	}
+	return h.routerStore().ChatInOwnerTodoPilot(ctx, chat.WorkspaceID, chat.ChatSessionID, subs)
 }
 
 func todoChatOf(chat db.ChatSession) agentrouter.OwnerTodoChat {
@@ -171,14 +185,21 @@ func (h *Handler) publishOwnerTodoChanged(chat agentrouter.OwnerTodoChat, todoID
 }
 
 // ListChatOwnerTodos is the chat's book for the to-do bar. enabled is false
-// for a chat outside the pilot; the bar shows nothing then.
+// for a chat outside the pilot; the bar shows nothing then. chat_active is
+// false for an archived chat, where the bar offers no choice.
 func (h *Handler) ListChatOwnerTodos(w http.ResponseWriter, r *http.Request) {
 	chat, todoChat, ok := h.ownerTodoChat(w, r)
 	if !ok {
 		return
 	}
-	if !featureflags.OwnerTodoEnabledForAgent(r.Context(), h.FeatureFlags, uuidToString(chat.AgentID)) {
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "todos": []agentrouter.OwnerTodo{}})
+	active := chat.Status == "active"
+	in, err := h.ownerTodoEnabledForChat(r.Context(), todoChat)
+	if err != nil {
+		h.ownerTodoFail(w, r, err)
+		return
+	}
+	if !in {
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "chat_active": active, "todos": []agentrouter.OwnerTodo{}})
 		return
 	}
 	todos, err := h.routerStore().ListOwnerTodos(r.Context(), todoChat.WorkspaceID, todoChat.ChatSessionID, r.URL.Query().Get("all") == "true")
@@ -186,7 +207,7 @@ func (h *Handler) ListChatOwnerTodos(w http.ResponseWriter, r *http.Request) {
 		h.ownerTodoFail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "todos": todos})
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "chat_active": active, "todos": todos})
 }
 
 type DecideOwnerTodoRequest struct {
@@ -205,7 +226,10 @@ func (h *Handler) DecideOwnerTodo(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !featureflags.OwnerTodoEnabledForAgent(r.Context(), h.FeatureFlags, uuidToString(chat.AgentID)) {
+	if in, err := h.ownerTodoEnabledForChat(r.Context(), todoChat); err != nil {
+		h.ownerTodoFail(w, r, err)
+		return
+	} else if !in {
 		writeError(w, http.StatusNotFound, "this chat has no to-do book")
 		return
 	}
@@ -450,10 +474,18 @@ func (h *Handler) AckOwnerTodo(w http.ResponseWriter, r *http.Request) {
 // ownerTodoTurnNote is the to-do line of a chat turn, or "" when the chat
 // has no book or the read fails, which must not cost the turn.
 func (h *Handler) ownerTodoTurnNote(ctx context.Context, task *db.AgentTaskQueue, agent db.Agent) string {
-	if !task.ChatSessionID.Valid || !featureflags.OwnerTodoEnabledForAgent(ctx, h.FeatureFlags, uuidToString(agent.ID)) {
+	if !task.ChatSessionID.Valid {
 		return ""
 	}
-	open, decided, err := h.routerStore().OwnerTodoCounts(ctx, uuidToString(agent.WorkspaceID), uuidToString(task.ChatSessionID))
+	chat := agentrouter.OwnerTodoChat{WorkspaceID: uuidToString(agent.WorkspaceID), ChatSessionID: uuidToString(task.ChatSessionID)}
+	in, err := h.ownerTodoEnabledForChat(ctx, chat)
+	if err == nil && !in {
+		return ""
+	}
+	var open, decided int
+	if err == nil {
+		open, decided, err = h.routerStore().OwnerTodoCounts(ctx, chat.WorkspaceID, chat.ChatSessionID)
+	}
 	if err != nil {
 		slog.Warn("owner to-do: turn note read failed; claiming without it",
 			"task_id", uuidToString(task.ID), "chat_session_id", uuidToString(task.ChatSessionID), "error", err)

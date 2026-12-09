@@ -4,6 +4,7 @@ package featureflags
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -32,26 +33,22 @@ func TestOwnerTodoV1DefaultsOffAndNeedsRouterChat(t *testing.T) {
 	}
 }
 
-// The pilot list limits the book to the listed agents; without one every
-// agent has it, and with the flag off none does.
-func TestOwnerTodoPilotList(t *testing.T) {
-	const pilot = "0190f0aa-0000-7000-8000-000000000001"
-	const other = "0190f0aa-0000-7000-8000-000000000002"
+// The pilot names subscriptions; without any, no chat has the book, and with
+// the flag off the list is ignored.
+func TestOwnerTodoPilotSubscriptions(t *testing.T) {
+	const sub = "0190f0aa-0000-7000-8000-000000000001"
 	ctx := context.Background()
 
-	t.Setenv(OwnerTodoAgentsEnv, "")
-	if !OwnerTodoEnabledForAgent(ctx, ownerTodoFlags(true, true), other) {
-		t.Fatal("without a pilot list every agent has the book")
+	t.Setenv(OwnerTodoSubscriptionsEnv, "")
+	if got := OwnerTodoPilotSubscriptions(ctx, ownerTodoFlags(true, true)); got != nil {
+		t.Fatalf("empty pilot list = %v, want none", got)
 	}
-	t.Setenv(OwnerTodoAgentsEnv, " "+pilot+" , 0190f0aa-0000-7000-8000-000000000009")
-	if !OwnerTodoEnabledForAgent(ctx, ownerTodoFlags(true, true), pilot) {
-		t.Fatal("a listed agent must have the book")
+	t.Setenv(OwnerTodoSubscriptionsEnv, " "+sub+" , not-a-uuid,")
+	if got := OwnerTodoPilotSubscriptions(ctx, ownerTodoFlags(true, true)); !reflect.DeepEqual(got, []string{sub}) {
+		t.Fatalf("pilot list = %v, want [%s]", got, sub)
 	}
-	if OwnerTodoEnabledForAgent(ctx, ownerTodoFlags(true, true), other) {
-		t.Fatal("an agent outside the pilot list has the book")
-	}
-	if OwnerTodoEnabledForAgent(ctx, ownerTodoFlags(true, false), pilot) {
-		t.Fatal("with owner_todo_v1 off no agent has the book")
+	if got := OwnerTodoPilotSubscriptions(ctx, ownerTodoFlags(true, false)); got != nil {
+		t.Fatalf("with owner_todo_v1 off the pilot list = %v, want none", got)
 	}
 }
 
