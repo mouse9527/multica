@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: a Super Agent chat's pending events (M-659).
+// Added by the mouse9527/multica fork: a Super Agent chat's pending events (M-659), and the owner's to-do bar above them (M-700).
 //
 // Above a Super Agent chat's input: how many events are waiting to be sent to
 // the Super Agent and when they go out, a list of them on demand, and a button
@@ -26,17 +26,23 @@ import { CollapsibleSlot } from "../chat/components/collapsible-slot";
 import { useT } from "../i18n";
 import { useStatusLabel } from "../issues/utils/status-label";
 import { AppLink } from "../navigation";
+import { OwnerTodoBar } from "./owner-todo-bar";
 import { useRouterChatSummary } from "./router-chat-marker";
 
 /**
- * The bar for the open chat; nothing unless it is one of the member's Super
- * Agent chats. While `router_chat` is off it touches no query or workspace
+ * The bars for the open chat: the owner's to-do bar (OwnerTodoBar, behind
+ * `owner_todo_v1`), then the pending events, which show only in the member's
+ * Super Agent chats. While the flags are off they touch no query or workspace
  * context, so the chat page behaves as upstream.
  */
 export function RouterChatPendingBar({ sessionId }: { sessionId: string | null | undefined }) {
   const enabled = useFeatureEnabled(ROUTER_CHAT_FLAG, false);
-  if (!enabled || !sessionId) return null;
-  return <SuperAgentChatOnly key={sessionId} chatId={sessionId} />;
+  return (
+    <>
+      <OwnerTodoBar sessionId={sessionId} />
+      {enabled && sessionId ? <SuperAgentChatOnly key={sessionId} chatId={sessionId} /> : null}
+    </>
+  );
 }
 
 function SuperAgentChatOnly({ chatId }: { chatId: string }) {

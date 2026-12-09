@@ -184,5 +184,25 @@
       "task_failed": "実行に失敗",
       "other": "更新"
     }
+  },
+  "owner_todo": {
+    "summary": "ToDo：{{n}} 件",
+    "decided_summary": "決定済み・対応待ち：{{n}} 件",
+    "toggle": "ToDo を表示",
+    "why": "決める理由",
+    "recommendation": "おすすめ",
+    "not_covered": "承認に含まれないもの",
+    "scope": "対象",
+    "confirm_title": "{{key}}：{{label}} を選びますか？",
+    "confirm": "確定",
+    "cancel": "キャンセル",
+    "deciding": "保存中...",
+    "waiting": "エージェントの対応待ち",
+    "acked": "対応済み",
+    "withdrawn": "取り下げ",
+    "history": "以前の {{n}} 件",
+    "toast_stale": "この ToDo は変更されたか、すでに決定されています。もう一度確認してください。",
+    "toast_failed": "選択を保存できませんでした：{{error}}",
+    "toast_wake_failed": "選択を保存しました。エージェントは次のターンで読みます。"
   }
 }

@@ -184,5 +184,25 @@
       "task_failed": "실행 실패",
       "other": "변경됨"
     }
+  },
+  "owner_todo": {
+    "summary": "할 일: {{n}}건",
+    "decided_summary": "결정됨, 처리 대기: {{n}}건",
+    "toggle": "할 일 보기",
+    "why": "결정이 필요한 이유",
+    "recommendation": "추천",
+    "not_covered": "승인에 포함되지 않음",
+    "scope": "적용 범위",
+    "confirm_title": "{{key}}: {{label}}을(를) 선택할까요?",
+    "confirm": "확인",
+    "cancel": "취소",
+    "deciding": "저장 중...",
+    "waiting": "에이전트 처리 대기",
+    "acked": "처리됨",
+    "withdrawn": "철회됨",
+    "history": "이전 {{n}}건",
+    "toast_stale": "이 할 일이 변경되었거나 이미 결정되었습니다. 다시 확인하세요.",
+    "toast_failed": "선택을 저장하지 못했습니다: {{error}}",
+    "toast_wake_failed": "선택을 저장했습니다. 에이전트가 다음 턴에 읽습니다."
   }
 }

@@ -184,5 +184,25 @@
       "task_failed": "執行失敗",
       "other": "有更新"
     }
+  },
+  "owner_todo": {
+    "summary": "待辦 {{n}} 件",
+    "decided_summary": "已決定、等待處理 {{n}} 件",
+    "toggle": "展開待辦",
+    "why": "為什麼要你決定",
+    "recommendation": "推薦",
+    "not_covered": "核准不包括",
+    "scope": "作用範圍",
+    "confirm_title": "確認選 {{key}}：{{label}}？",
+    "confirm": "確認",
+    "cancel": "取消",
+    "deciding": "儲存中...",
+    "waiting": "等待處理",
+    "acked": "已處理",
+    "withdrawn": "已撤回",
+    "history": "更早的 {{n}} 件",
+    "toast_stale": "這件待辦已經改過或已被決定，請重新查看。",
+    "toast_failed": "選擇沒有儲存：{{error}}",
+    "toast_wake_failed": "選擇已儲存，智能體下一輪會讀到。"
   }
 }

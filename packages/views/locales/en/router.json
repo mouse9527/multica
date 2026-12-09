@@ -184,5 +184,25 @@
       "task_failed": "run failed",
       "other": "changed it"
     }
+  },
+  "owner_todo": {
+    "summary": "To-dos: {{n}}",
+    "decided_summary": "Decided, waiting for the agent: {{n}}",
+    "toggle": "Show to-dos",
+    "why": "Why",
+    "recommendation": "Recommended",
+    "not_covered": "Not covered",
+    "scope": "Applies to",
+    "confirm_title": "Choose {{key}}: {{label}}?",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "deciding": "Saving...",
+    "waiting": "Waiting for the agent",
+    "acked": "Done",
+    "withdrawn": "Withdrawn",
+    "history": "Earlier: {{n}}",
+    "toast_stale": "This to-do changed or was already decided. Check it again.",
+    "toast_failed": "Could not save the choice: {{error}}",
+    "toast_wake_failed": "Choice saved. The agent reads it on its next turn."
   }
 }

@@ -184,5 +184,25 @@
       "task_failed": "exécution échouée",
       "other": "l'a modifiée"
     }
+  },
+  "owner_todo": {
+    "summary": "À décider : {{n}}",
+    "decided_summary": "Décidé, en attente de l'agent : {{n}}",
+    "toggle": "Afficher les décisions à prendre",
+    "why": "Pourquoi vous décidez",
+    "recommendation": "Recommandation",
+    "not_covered": "Non couvert par l'approbation",
+    "scope": "S'applique à",
+    "confirm_title": "Choisir {{key}} : {{label}} ?",
+    "confirm": "Confirmer",
+    "cancel": "Annuler",
+    "deciding": "Enregistrement...",
+    "waiting": "En attente de l'agent",
+    "acked": "Traité",
+    "withdrawn": "Retiré",
+    "history": "Plus anciens : {{n}}",
+    "toast_stale": "Cette décision a changé ou a déjà été prise. Vérifiez-la à nouveau.",
+    "toast_failed": "Impossible d'enregistrer le choix : {{error}}",
+    "toast_wake_failed": "Choix enregistré. L'agent le lira à son prochain tour."
   }
 }

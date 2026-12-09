@@ -184,5 +184,25 @@
       "task_failed": "la ejecución falló",
       "other": "la cambió"
     }
+  },
+  "owner_todo": {
+    "summary": "Pendientes: {{n}}",
+    "decided_summary": "Decididas, esperando al agente: {{n}}",
+    "toggle": "Mostrar pendientes",
+    "why": "Por qué decides tú",
+    "recommendation": "Recomendación",
+    "not_covered": "No incluido en la aprobación",
+    "scope": "Se aplica a",
+    "confirm_title": "¿Elegir {{key}}: {{label}}?",
+    "confirm": "Confirmar",
+    "cancel": "Cancelar",
+    "deciding": "Guardando...",
+    "waiting": "Esperando al agente",
+    "acked": "Hecha",
+    "withdrawn": "Retirada",
+    "history": "Anteriores: {{n}}",
+    "toast_stale": "Esta pendiente cambió o ya se decidió. Revísala de nuevo.",
+    "toast_failed": "No se pudo guardar la elección: {{error}}",
+    "toast_wake_failed": "Elección guardada. El agente la lee en su próximo turno."
   }
 }

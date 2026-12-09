@@ -1,0 +1,263 @@
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+//
+// Above the chat's input: how many decisions the chat's agent is waiting on,
+// and on demand each card with its options. Choosing an option takes a second
+// confirmation, which repeats what the choice applies to and what it does not
+// cover; the decision then goes to the agent as the owner's message. Decided
+// items fold into one line each. Nothing while the book is empty, for chats
+// outside the pilot, or while `owner_todo_v1` is off.
+
+import { useState } from "react";
+import { toast } from "sonner";
+import { ApiError } from "@multica/core/api";
+import { useFeatureEnabled } from "@multica/core/config";
+import { useWorkspaceId } from "@multica/core/hooks";
+import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
+import {
+  OWNER_TODO_FLAG,
+  splitOwnerTodos,
+  useDecideOwnerTodo,
+  useOwnerTodoBook,
+  type OwnerTodo,
+} from "@multica/core/router";
+import { Button } from "@multica/ui/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
+import { ChevronRight, ListTodo } from "@multica/ui/icons";
+import { cn } from "@multica/ui/lib/utils";
+import { CollapsibleSlot } from "../chat/components/collapsible-slot";
+import { useT } from "../i18n";
+import { AppLink } from "../navigation";
+
+/**
+ * The bar for the open chat. While `owner_todo_v1` is off it touches no query
+ * or workspace context, so the chat page behaves as before.
+ */
+export function OwnerTodoBar({ sessionId }: { sessionId: string | null | undefined }) {
+  const enabled = useFeatureEnabled(OWNER_TODO_FLAG, false);
+  if (!enabled || !sessionId) return null;
+  return <TodoBook key={sessionId} chatId={sessionId} />;
+}
+
+function TodoBook({ chatId }: { chatId: string }) {
+  const wsId = useWorkspaceId();
+  const { data } = useOwnerTodoBook(wsId, chatId, { enabled: true });
+  const parts = data?.enabled ? splitOwnerTodos(data.todos) : null;
+  const visible = !!parts && parts.open.length + parts.decided.length > 0;
+  return (
+    <CollapsibleSlot slotKey="owner-todo" visible={visible}>
+      {parts && visible ? <TodoPanel chatId={chatId} parts={parts} /> : null}
+    </CollapsibleSlot>
+  );
+}
+
+type Parts = ReturnType<typeof splitOwnerTodos>;
+
+function TodoPanel({ chatId, parts }: { chatId: string; parts: Parts }) {
+  const { t } = useT("router");
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="px-4 pb-2" data-owner-todo-open={parts.open.length}>
+      <Collapsible
+        open={open}
+        onOpenChange={setOpen}
+        className="rounded-lg border bg-muted/40 text-caption text-muted-foreground"
+      >
+        <CollapsibleTrigger
+          aria-label={t(($) => $.owner_todo.toggle)}
+          className="flex w-full min-w-0 items-center gap-1.5 rounded-lg py-1.5 pr-2 pl-2 text-left outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <ChevronRight
+            aria-hidden
+            className={cn("size-3.5 shrink-0 transition-transform duration-200", open && "rotate-90")}
+          />
+          <ListTodo aria-hidden className="size-3.5 shrink-0 text-brand" />
+          <span className="min-w-0 truncate">
+            <span className="font-medium text-foreground">{t(($) => $.owner_todo.summary, { n: parts.open.length })}</span>
+            {parts.decided.length > 0 ? (
+              <>
+                <span aria-hidden> · </span>
+                <span>{t(($) => $.owner_todo.decided_summary, { n: parts.decided.length })}</span>
+              </>
+            ) : null}
+          </span>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="flex max-h-96 flex-col gap-2 overflow-y-auto border-t p-2">
+            {parts.open.map((todo) => (
+              <TodoCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} />
+            ))}
+            {parts.decided.length > 0 ? (
+              <ul className="flex flex-col gap-0.5">
+                {parts.decided.map((todo) => (
+                  <ClosedRow key={todo.id} todo={todo} />
+                ))}
+              </ul>
+            ) : null}
+            {parts.closed.length > 0 ? <History todos={parts.closed} /> : null}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+    </div>
+  );
+}
+
+function IssueLink({ todo }: { todo: OwnerTodo }) {
+  const paths = useWorkspacePaths();
+  if (!todo.issue_id || !todo.issue_identifier) return null;
+  return (
+    <AppLink
+      href={paths.issueDetail(issueRouteRef({ id: todo.issue_id, identifier: todo.issue_identifier }))}
+      className="shrink-0 rounded-sm font-medium text-foreground tabular-nums outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+    >
+      {todo.issue_identifier}
+    </AppLink>
+  );
+}
+
+function Detail({ label, text }: { label: string; text: string }) {
+  if (!text) return null;
+  return (
+    <p className="whitespace-pre-wrap break-words">
+      <span className="font-medium text-foreground">{label}</span>
+      <span aria-hidden>: </span>
+      {text}
+    </p>
+  );
+}
+
+function TodoCard({ chatId, todo }: { chatId: string; todo: OwnerTodo }) {
+  const { t } = useT("router");
+  const wsId = useWorkspaceId();
+  const decide = useDecideOwnerTodo(wsId, chatId);
+  const [picked, setPicked] = useState<string | null>(null);
+  const option = todo.options.find((o) => o.key === picked) ?? null;
+
+  const confirm = () => {
+    if (!option) return;
+    decide.mutateAsync({ todoId: todo.id, optionKey: option.key, revision: todo.revision }).then(
+      (res) => {
+        if (res.wake === "failed") toast.info(t(($) => $.owner_todo.toast_wake_failed));
+      },
+      (e: unknown) => {
+        setPicked(null);
+        if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
+          toast.error(t(($) => $.owner_todo.toast_stale));
+          return;
+        }
+        toast.error(t(($) => $.owner_todo.toast_failed, { error: e instanceof Error ? e.message : String(e) }));
+      },
+    );
+  };
+
+  return (
+    <section
+      aria-label={todo.title}
+      className="flex flex-col gap-1.5 rounded-md border bg-background p-2"
+      data-owner-todo={todo.id}
+    >
+      <div className="flex min-w-0 items-baseline gap-1.5">
+        <IssueLink todo={todo} />
+        <span className="min-w-0 break-words font-medium text-foreground">{todo.title}</span>
+      </div>
+      <Detail label={t(($) => $.owner_todo.why)} text={todo.why} />
+      {option ? (
+        <div className="flex flex-col gap-1.5 rounded-md bg-muted/60 p-2" role="group" aria-live="polite">
+          <p className="font-medium text-foreground">
+            {t(($) => $.owner_todo.confirm_title, { key: option.key, label: option.label })}
+          </p>
+          {option.consequence ? <p className="whitespace-pre-wrap break-words">{option.consequence}</p> : null}
+          <Detail label={t(($) => $.owner_todo.scope)} text={todo.scope} />
+          <Detail label={t(($) => $.owner_todo.not_covered)} text={todo.not_covered} />
+          <div className="flex gap-1.5">
+            <Button
+              type="button"
+              size="xs"
+              disabled={decide.isPending}
+              aria-busy={decide.isPending}
+              onClick={confirm}
+            >
+              {decide.isPending ? t(($) => $.owner_todo.deciding) : t(($) => $.owner_todo.confirm)}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={decide.isPending}
+              onClick={() => setPicked(null)}
+            >
+              {t(($) => $.owner_todo.cancel)}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <ul className="flex flex-col gap-1">
+            {todo.options.map((o) => (
+              <li key={o.key}>
+                <button
+                  type="button"
+                  onClick={() => setPicked(o.key)}
+                  className="flex w-full flex-col items-start gap-0.5 rounded-md border px-2 py-1 text-left outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <span className="font-medium text-foreground">
+                    {o.key}: {o.label}
+                  </span>
+                  {o.consequence ? <span className="whitespace-pre-wrap break-words">{o.consequence}</span> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <Detail label={t(($) => $.owner_todo.recommendation)} text={todo.recommendation} />
+          <Detail label={t(($) => $.owner_todo.not_covered)} text={todo.not_covered} />
+          <Detail label={t(($) => $.owner_todo.scope)} text={todo.scope} />
+        </>
+      )}
+    </section>
+  );
+}
+
+/** One line for an item that is no longer open: what was chosen, and where it stands. */
+function ClosedRow({ todo }: { todo: OwnerTodo }) {
+  const { t } = useT("router");
+  const chosen = todo.options.find((o) => o.key === todo.chosen_key);
+  const state =
+    todo.status === "decided"
+      ? t(($) => $.owner_todo.waiting)
+      : todo.status === "acked"
+        ? t(($) => $.owner_todo.acked)
+        : t(($) => $.owner_todo.withdrawn);
+  return (
+    <li className="flex min-w-0 items-center gap-1 px-1 py-0.5" data-owner-todo-status={todo.status}>
+      <IssueLink todo={todo} />
+      <span className="min-w-0 truncate">
+        {todo.title}
+        {todo.chosen_key ? ` → ${todo.chosen_key}${chosen ? `: ${chosen.label}` : ""}` : ""}
+        <span aria-hidden> · </span>
+        {state}
+      </span>
+    </li>
+  );
+}
+
+function History({ todos }: { todos: OwnerTodo[] }) {
+  const { t } = useT("router");
+  const [open, setOpen] = useState(false);
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="flex items-center gap-1 rounded-sm px-1 py-0.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring">
+        <ChevronRight
+          aria-hidden
+          className={cn("size-3 shrink-0 transition-transform duration-200", open && "rotate-90")}
+        />
+        {t(($) => $.owner_todo.history, { n: todos.length })}
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <ul className="flex flex-col gap-0.5">
+          {todos.map((todo) => (
+            <ClosedRow key={todo.id} todo={todo} />
+          ))}
+        </ul>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
