@@ -89,6 +89,7 @@ func TestBuildNoteStatesRouterBoundary(t *testing.T) {
 			"each option with a letter (A:, B:, C:; 「A：」 in Chinese)",
 			"also with only two options or when asking whether to close an issue",
 			"otherwise act on nothing and ask which they meant",
+			"from the last one you sent before the owner's previous message (not this reply) through the latest one",
 			// M-164: batches, not chat wakeups, report issues in scope.
 			"do not create a chat wakeup (`--until-*` condition or `--every` check) for an issue in scope",
 			"A chat wakeup is still fine for issues outside the scope",

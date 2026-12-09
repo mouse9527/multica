@@ -270,6 +270,10 @@ func TestRouterGuideLettersEveryOption(t *testing.T) {
 		// so "1A" may point at another item: ask, never act on the newest.
 		"先找出 Owner 可能在回哪份列表",
 		"每份都指同一个选项才照做",
+		// The boundary is the owner message before this 1A, and a changed
+		// approval scope counts as a different option.
+		"分界是**这条「1A」之前的那一次 Owner 发言**，不是这条「1A」本身",
+		"选项或批准范围变了",
 		"什么都不执行",
 		"反例（编号被新列表复用）",
 		"「1A」在两份列表里指的不是同一件事，我先不动",

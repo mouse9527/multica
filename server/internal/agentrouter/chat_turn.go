@@ -110,7 +110,7 @@ const (
 	turnOwnerDecisions = "Every decision you ask of the owner must stand on its own: what it is and why they decide, " +
 		"each option with its consequence (never bare letters), your recommendation in one sentence, and what the approval does not cover. " +
 		"Start each option with a letter (A:, B:, C:; 「A：」 in Chinese) and recommend by letter (推荐 A), so the owner can reply \"1A\" or \"1A 2B\"; " +
-		"act on such a reply only if it names the same option in your last list before the owner spoke and in every list since, otherwise act on nothing and ask which they meant.\n"
+		"act on such a reply only if it names the same option with the same approval scope in every list from the last one you sent before the owner's previous message (not this reply) through the latest one, otherwise act on nothing and ask which they meant.\n"
 
 	turnReplyFormat = "Reply in the owner's language and end every reply with a separate, numbered section titled in that language (「需要你处理」 in Chinese) " +
 		"listing every open item each time: only what the owner can do or decide now, \"none for now\" (目前没有) when there is none. " +

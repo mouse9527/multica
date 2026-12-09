@@ -951,7 +951,7 @@ const routerOwnerDecisions = "Every decision you ask of the owner must stand on 
 	"your recommendation in one sentence, and what the approval does not cover; " +
 	"start each option with a letter (A:, B:, C:; 「A：」 in Chinese), still saying what it does and what follows, also with only two options or when asking whether to close an issue, " +
 	"and recommend by letter (推荐 A); the owner may reply with an item number and a letter, e.g. \"1A\" or \"1A 2B\": " +
-	"act on it only if it names the same option in your last list before the owner spoke and in every list since, otherwise act on nothing and ask which they meant; " +
+	"act on it only if it names the same option with the same approval scope in every list from the last one you sent before the owner's previous message (not this reply) through the latest one, otherwise act on nothing and ask which they meant; " +
 	"an option that states the action counts as the confirmation once the owner picks it; " +
 	"list every open decision the owner can make now, and only those, each time you reply. " +
 	"See \"请 Owner 决定的事\" in `multica router guide`.\n"

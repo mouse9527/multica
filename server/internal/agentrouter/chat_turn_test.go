@@ -48,7 +48,10 @@ var ownerDecisionLetterRules = []string{
 	"each option with a letter (A:, B:, C:; 「A：」 in Chinese)",
 	"recommend by letter (推荐 A)",
 	"\"1A\" or \"1A 2B\"",
-	"names the same option in your last list before the owner spoke and in every list since",
+	// The boundary is the owner message before this reply, not the reply
+	// itself, and a changed approval scope is a different option.
+	"names the same option with the same approval scope",
+	"from the last one you sent before the owner's previous message (not this reply) through the latest one",
 	"otherwise act on nothing and ask which they meant",
 }
 
