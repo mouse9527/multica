@@ -58,6 +58,9 @@ type Service struct {
 	// Tasks queues the new chat's first turn when no waiting turn moved
 	// along (M-498).
 	Tasks *service.TaskService
+	// OwnerTodoPilotChats returns the chats listed for the owner's to-do
+	// pilot (M-700), nil while it is off; nil func means off.
+	OwnerTodoPilotChats func(context.Context) []string
 }
 
 // Input names the chat to iterate and why.
@@ -85,6 +88,8 @@ type Result struct {
 	Wakeups       []pgtype.UUID
 	// OwnerTodos is how many items of the owner's to-do book moved.
 	OwnerTodos int64
+	// OwnerTodoPilot is whether the new chat continues the to-do pilot.
+	OwnerTodoPilot bool
 	// Turns are the chat turns that moved to the new chat: the queued ones,
 	// and the claiming one when there is one.
 	Turns []pgtype.UUID
@@ -203,6 +208,11 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	// archived.
 	if res.OwnerTodos, err = agentrouter.MoveOwnerTodos(ctx, tx, workspaceID, oldID, util.UUIDToString(newID)); err != nil {
 		return Result{}, err
+	}
+	if s.OwnerTodoPilotChats != nil {
+		if res.OwnerTodoPilot, err = agentrouter.CarryOwnerTodoPilot(ctx, tx, workspaceID, oldID, util.UUIDToString(newID), s.OwnerTodoPilotChats(ctx)); err != nil {
+			return Result{}, err
+		}
 	}
 	turns, owners, err := waitingTurns(ctx, tx, old.ID, in.ClaimingTaskID)
 	if err != nil {

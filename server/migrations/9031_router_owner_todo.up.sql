@@ -1,7 +1,7 @@
 -- Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
 --
--- One new table: the decisions a Super Agent asks of the owner, one book per
--- chat. A row belongs to the chat it was written in (chat_session_id); when
+-- Two new tables. router_owner_todo holds the decisions a Super Agent asks
+-- of the owner, one book per chat. A row belongs to the chat it was written in (chat_session_id); when
 -- the chat is iterated into a new chat, the iteration moves every row of the
 -- old chat to the new one in the same transaction, so open and decided items
 -- follow the conversation. agent_id and owner_user_id are the chat's agent
@@ -12,6 +12,12 @@
 -- agent's edits of an open item; the owner's choice names the revision they
 -- saw and is refused once it changed. options is an array of
 -- {key, label, consequence}.
+--
+-- router_owner_todo_pilot carries the pilot across chat iterations: the
+-- pilot names chats (MULTICA_OWNER_TODO_CHATS), and when one of them, or a
+-- chat continuing one, is iterated, the new chat gets a row naming the listed
+-- chat it continues. A chat is in the pilot while it, or the listed chat its
+-- row names, is listed. Rows are written only while the pilot is on.
 --
 -- No foreign keys (repo rule). The secondary index is built concurrently in
 -- 9032; the table starts empty. As in 9004, the DDL runs through EXECUTE
@@ -45,6 +51,14 @@ BEGIN
         created_by_task  UUID,
         created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
         updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    $ddl$;
+    EXECUTE $ddl$
+    CREATE TABLE IF NOT EXISTS router_owner_todo_pilot (
+        chat_session_id       UUID PRIMARY KEY,
+        workspace_id          UUID NOT NULL,
+        pilot_chat_session_id UUID NOT NULL,
+        created_at            TIMESTAMPTZ NOT NULL DEFAULT now()
     )
     $ddl$;
 END

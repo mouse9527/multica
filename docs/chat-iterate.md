@@ -11,7 +11,7 @@ chat 每一轮都续接同一个 provider 会话，上下文只增不减。提�
 1. 旧 chat 上 `status = 'active'` 的 `chat_wakeup` 改到新 chat，并更新 `updated_at`（已经做完判断、正要触发的 wakeup 会因为快照不一致跳过这一次，下一轮在新 chat 触发）。
 2. 绑定到旧 chat 的 Super Agent 订阅（`router_chat_anchor`）改绑到新 chat，每个订阅记一条 `router_subscription_change`（`detail.reason = "chat_iteration"`）。订阅的状态账本在订阅上，不随 chat 走，自动保留。
 3. 锁旧 chat，确认它是 active、不是 IM chat、没有已被领取或运行中的回合（领取时迭代的那一轮除外）；不满足就整体回滚。
-   锁住旧 chat 之后，把旧 chat 的 Owner 待办账本（`router_owner_todo`，见 `docs/owner-todo.md`）整本改到新 chat：未结的、已决定还没确认的都跟过去，旧 chat 上的卡再点选会被拒绝。写待办时持有 chat 的 `FOR SHARE` 锁，所以迭代前已经开始的写入会先提交、跟着搬过去，之后的写入看到 chat 已归档，被拒绝。
+   锁住旧 chat 之后，把旧 chat 的 Owner 待办账本（`router_owner_todo`，见 `docs/owner-todo.md`）整本改到新 chat：未结的、已决定还没确认的都跟过去，旧 chat 上的卡再点选会被拒绝。写待办时持有 chat 的 `FOR SHARE` 锁，所以迭代前已经开始的写入会先提交、跟着搬过去，之后的写入看到 chat 已归档，被拒绝。旧 chat 在待办试点里时，同一个事务给新 chat 记上试点来源（`router_owner_todo_pilot`），新 chat 接着在试点里。
 4. 建新 chat：同工作区、同智能体、同创建人、同项目上下文，`work_dir` 沿用，标题加续号（「Mika」→「Mika（续 2）」→「Mika（续 3）」），标记为显式创建。
 5. 旧 chat 归档，清掉 `session_id`。
 6. 旧 chat 留一条 `chat_iteration_notice`，新 chat 写一条 `chat_iteration`（接续上下文）。两条都是没有任务的 assistant 消息，前端显示成折叠卡片。

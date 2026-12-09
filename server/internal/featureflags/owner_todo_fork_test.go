@@ -33,21 +33,21 @@ func TestOwnerTodoV1DefaultsOffAndNeedsRouterChat(t *testing.T) {
 	}
 }
 
-// The pilot names subscriptions; without any, no chat has the book, and with
+// The pilot names chats; without any, no chat has the book, and with
 // the flag off the list is ignored.
-func TestOwnerTodoPilotSubscriptions(t *testing.T) {
-	const sub = "0190f0aa-0000-7000-8000-000000000001"
+func TestOwnerTodoPilotChats(t *testing.T) {
+	const chat = "0190f0aa-0000-7000-8000-000000000001"
 	ctx := context.Background()
 
-	t.Setenv(OwnerTodoSubscriptionsEnv, "")
-	if got := OwnerTodoPilotSubscriptions(ctx, ownerTodoFlags(true, true)); got != nil {
+	t.Setenv(OwnerTodoChatsEnv, "")
+	if got := OwnerTodoPilotChats(ctx, ownerTodoFlags(true, true)); got != nil {
 		t.Fatalf("empty pilot list = %v, want none", got)
 	}
-	t.Setenv(OwnerTodoSubscriptionsEnv, " "+sub+" , not-a-uuid,")
-	if got := OwnerTodoPilotSubscriptions(ctx, ownerTodoFlags(true, true)); !reflect.DeepEqual(got, []string{sub}) {
-		t.Fatalf("pilot list = %v, want [%s]", got, sub)
+	t.Setenv(OwnerTodoChatsEnv, " "+chat+" , not-a-uuid,")
+	if got := OwnerTodoPilotChats(ctx, ownerTodoFlags(true, true)); !reflect.DeepEqual(got, []string{chat}) {
+		t.Fatalf("pilot list = %v, want [%s]", got, chat)
 	}
-	if got := OwnerTodoPilotSubscriptions(ctx, ownerTodoFlags(true, false)); got != nil {
+	if got := OwnerTodoPilotChats(ctx, ownerTodoFlags(true, false)); got != nil {
 		t.Fatalf("with owner_todo_v1 off the pilot list = %v, want none", got)
 	}
 }

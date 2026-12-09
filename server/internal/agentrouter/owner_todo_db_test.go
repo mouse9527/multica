@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -273,30 +275,89 @@ func TestOwnerTodoValidation(t *testing.T) {
 	}
 }
 
-// A chat is in the pilot only while a listed subscription is bound to it:
-// another chat of the same agent, bound to another subscription, is not.
+// A chat is in the pilot when it is listed, or when an iteration carried the
+// pilot to it from a listed chat; Router subscriptions play no part, so the
+// agent's other chats stay outside it, also when the pilot chat's
+// subscription is rebound to one of them.
 func TestChatInOwnerTodoPilot(t *testing.T) {
 	e := newEnv(t)
-	pilot := e.subscribe(e.agentA, ScopeIssueTree, e.issue("pilot root"))
-	other := e.subscribe(e.agentA, ScopeIssueTree, e.issue("other root"))
-	chat := e.bindChat(pilot)
-	otherChat := e.bindChat(other)
+	sub := e.subscribe(e.agentA, ScopeIssueTree, e.issue("pilot root"))
+	chat := e.bindChat(sub)
+	otherChat := e.bindChat(e.subscribe(e.agentA, ScopeIssueTree, e.issue("other root")))
 	plain := e.fx.ChatSession(t, e.agentA)
+	pilot := []string{chat}
 
-	for _, c := range []struct {
-		name, chat string
-		subs       []string
-		want       bool
-	}{
-		{"the pilot chat", chat, []string{pilot.ID}, true},
-		{"the agent's other Super Agent chat", otherChat, []string{pilot.ID}, false},
-		{"the agent's ordinary chat", plain, []string{pilot.ID}, false},
-		{"no subscription listed", chat, nil, false},
-	} {
-		got, err := e.store.ChatInOwnerTodoPilot(e.ctx, e.ws, c.chat, c.subs)
-		if err != nil || got != c.want {
-			t.Errorf("%s: in pilot = %v (%v), want %v", c.name, got, err, c.want)
+	inPilot := func(c string, list []string) bool {
+		t.Helper()
+		got, err := e.store.ChatInOwnerTodoPilot(e.ctx, e.ws, c, list)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return got
+	}
+	if !inPilot(chat, pilot) || inPilot(otherChat, pilot) || inPilot(plain, pilot) || inPilot(chat, nil) {
+		t.Fatal("only the listed chat is in the pilot")
+	}
+	if _, err := e.store.Update(e.ctx, e.ws, sub.ID, UpdateParams{AnchorChatSessionID: &otherChat, Change: testChange}); err != nil {
+		t.Fatal(err)
+	}
+	if !inPilot(chat, pilot) || inPilot(otherChat, pilot) {
+		t.Fatal("rebinding the pilot chat's subscription moved the pilot")
+	}
+}
+
+// An iteration carries the pilot from a listed chat to the new chat, and on
+// from there; it carries nothing from a chat outside the pilot or with no
+// chat listed, and the carried pilot ends when its listed chat is no longer
+// listed.
+func TestCarryOwnerTodoPilot(t *testing.T) {
+	e := newEnv(t)
+	root := e.fx.ChatSession(t, e.agentA)
+	second := e.fx.ChatSession(t, e.agentA)
+	third := e.fx.ChatSession(t, e.agentA)
+	outside := e.fx.ChatSession(t, e.agentA)
+	outsideNext := e.fx.ChatSession(t, e.agentA)
+	pilot := []string{root}
+
+	carry := func(from, to string, list []string) bool {
+		t.Helper()
+		tx, err := pool.Begin(e.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		carried, err := CarryOwnerTodoPilot(e.ctx, tx, e.ws, from, to, list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+		return carried
+	}
+	inPilot := func(c string, list []string) bool {
+		t.Helper()
+		got, err := e.store.ChatInOwnerTodoPilot(e.ctx, e.ws, c, list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	if carry(outside, outsideNext, pilot) || inPilot(outsideNext, pilot) {
+		t.Fatal("the pilot was carried from a chat outside it")
+	}
+	if carry(root, second, nil) || inPilot(second, pilot) {
+		t.Fatal("the pilot was carried with no chat listed")
+	}
+	if !carry(root, second, pilot) || !carry(second, third, pilot) {
+		t.Fatal("the pilot was not carried along the iterations")
+	}
+	if !inPilot(second, pilot) || !inPilot(third, pilot) {
+		t.Fatal("the iterated chats are not in the pilot")
+	}
+	if inPilot(third, []string{outside}) {
+		t.Fatal("a carried pilot outlived its listed chat")
 	}
 }
 
@@ -366,5 +427,33 @@ func TestOwnerTodoChoiceRacingAnArchive(t *testing.T) {
 	}
 	if got, err := e.store.GetOwnerTodo(e.ctx, e.ws, chat.ChatSessionID, todo.ID); err != nil || got.Status != TodoOpen {
 		t.Fatalf("card after the race = %+v (%v), want it open", got, err)
+	}
+}
+
+// A refused choice answers once the pool has a single connection: the
+// transaction ends before the refusal is diagnosed, so it never waits for a
+// second connection.
+func TestOwnerTodoRefusalNeedsOneConnection(t *testing.T) {
+	e := newEnv(t)
+	chat := e.todoChat(e.agentA)
+	todo := e.addTodo(chat, "One connection")
+	cfg := pool.Config().Copy()
+	cfg.MaxConns, cfg.MinConns = 1, 0
+	one, err := pgxpool.NewWithConfig(e.ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer one.Close()
+	store := NewStore(one, one)
+	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
+	defer cancel()
+	if _, err := store.DecideOwnerTodo(ctx, chat, todo.ID, "A", 2); !errors.Is(err, ErrTodoStale) {
+		t.Fatalf("stale choice through one connection: %v, want ErrTodoStale", err)
+	}
+	if _, err := store.DecideOwnerTodo(ctx, chat, todo.ID, "A", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DecideOwnerTodo(ctx, chat, todo.ID, "B", 1); !errors.Is(err, ErrTodoNotOpen) {
+		t.Fatalf("second choice through one connection: %v, want ErrTodoNotOpen", err)
 	}
 }

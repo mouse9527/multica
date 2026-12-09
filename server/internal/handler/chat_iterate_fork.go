@@ -31,6 +31,9 @@ func (h *Handler) chatIterate() *chatiterate.Service {
 		Queries:    h.Queries,
 		Thresholds: chatiterate.ThresholdsFromEnv(),
 		Tasks:      h.TaskService,
+		OwnerTodoPilotChats: func(ctx context.Context) []string {
+			return featureflags.OwnerTodoPilotChats(ctx, h.FeatureFlags)
+		},
 	}
 }
 

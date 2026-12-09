@@ -25,14 +25,13 @@ func withOwnerTodoFlags(t *testing.T, on bool) {
 	orig := testHandler.FeatureFlags
 	testHandler.FeatureFlags = featureflag.NewService(provider)
 	t.Cleanup(func() { testHandler.FeatureFlags = orig })
-	t.Setenv(featureflags.OwnerTodoSubscriptionsEnv, "")
+	t.Setenv(featureflags.OwnerTodoChatsEnv, "")
 }
 
-// pilotOwnerTodos puts the chats these subscriptions are bound to in the
-// pilot.
-func pilotOwnerTodos(t *testing.T, subscriptions ...string) {
+// pilotOwnerTodos lists these chats for the pilot.
+func pilotOwnerTodos(t *testing.T, chats ...string) {
 	t.Helper()
-	t.Setenv(featureflags.OwnerTodoSubscriptionsEnv, strings.Join(subscriptions, ","))
+	t.Setenv(featureflags.OwnerTodoChatsEnv, strings.Join(chats, ","))
 }
 
 // superAgentChat is a new chat of agentID with a new subscription on a fresh
@@ -65,6 +64,7 @@ func cleanupOwnerTodos(t *testing.T, chats ...string) {
 	t.Cleanup(func() {
 		for _, chat := range chats {
 			dbfx.Exec(t, `DELETE FROM router_owner_todo WHERE chat_session_id = $1`, chat)
+			dbfx.Exec(t, `DELETE FROM router_owner_todo_pilot WHERE chat_session_id = $1`, chat)
 			dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id = $1`, chat)
 			dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chat)
 		}
@@ -97,8 +97,8 @@ func TestOwnerTodoAPIIsNotFoundWithFlagOff(t *testing.T) {
 	}
 	f := newRouterFixture(t)
 	withOwnerTodoFlags(t, false)
-	chat, sub := superAgentChat(t, f.agentA)
-	pilotOwnerTodos(t, sub)
+	chat, _ := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, chat)
 	run := chatRun(t, f, chat, testUserID)
 	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusNotFound)
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("x")), f.agentA, run)).Want(http.StatusNotFound)
@@ -115,9 +115,9 @@ func TestOwnerTodoAgentWritesOwnerDecides(t *testing.T) {
 	}
 	f := newRouterFixture(t)
 	withOwnerTodoFlags(t, true)
-	chat, sub := superAgentChat(t, f.agentA)
-	other, otherSub := superAgentChat(t, f.agentA)
-	pilotOwnerTodos(t, sub, otherSub)
+	chat, _ := superAgentChat(t, f.agentA)
+	other, _ := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, chat, other)
 	cleanupOwnerTodos(t, chat, other)
 	run := chatRun(t, f, chat, testUserID)
 	otherRun := chatRun(t, f, other, testUserID)
@@ -199,8 +199,8 @@ func TestOwnerTodoDecisionStaysWhenTheWakeIsSkipped(t *testing.T) {
 	}
 	f := newRouterFixture(t)
 	withOwnerTodoFlags(t, true)
-	chat, sub := superAgentChat(t, f.agentA)
-	pilotOwnerTodos(t, sub)
+	chat, _ := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, chat)
 	cleanupOwnerTodos(t, chat)
 	run := chatRun(t, f, chat, testUserID)
 	var todo agentrouter.OwnerTodo
@@ -229,9 +229,10 @@ func TestOwnerTodoDecisionStaysWhenTheWakeIsSkipped(t *testing.T) {
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+todo.ID+"/ack", nil), f.agentA, run)).Want(http.StatusOK)
 }
 
-// The pilot is one Super Agent chat, named by a subscription bound to it:
-// the same agent's other Super Agent chat and its ordinary chat stay outside
-// it, and with no subscription listed no chat has the book.
+// The pilot is the listed Super Agent chat: the same agent's other Super
+// Agent chat and its ordinary chat stay outside it, also after the pilot
+// chat's subscription is rebound to the other chat, and with no chat listed
+// no chat has the book.
 func TestOwnerTodoPilotIsOneChat(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -242,7 +243,7 @@ func TestOwnerTodoPilotIsOneChat(t *testing.T) {
 	other, _ := superAgentChat(t, f.agentA)
 	plain := dbfx.ChatSession(t, f.agentA)
 	cleanupOwnerTodos(t, chat, other, plain)
-	pilotOwnerTodos(t, sub)
+	pilotOwnerTodos(t, chat)
 
 	enabled := func(chatID string) bool {
 		var list todoList
@@ -262,9 +263,23 @@ func TestOwnerTodoPilotIsOneChat(t *testing.T) {
 			Want(http.StatusNotFound)
 	}
 
+	if _, err := agentrouter.NewStore(testPool, testPool).Update(context.Background(), testWorkspaceID, sub, agentrouter.UpdateParams{
+		AnchorChatSessionID: &other, Change: agentrouter.Change{ActorType: "system"},
+	}); err != nil {
+		t.Fatalf("rebind the pilot chat's subscription: %v", err)
+	}
+	if !enabled(chat) || enabled(other) {
+		t.Fatalf("after rebinding the subscription: pilot chat has the book = %v, other chat = %v", enabled(chat), enabled(other))
+	}
+	var list todoList
+	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+	if len(list.Todos) != 1 {
+		t.Fatalf("after rebinding the subscription the pilot chat's book = %+v, want its item", list.Todos)
+	}
+
 	pilotOwnerTodos(t)
 	if enabled(chat) {
-		t.Fatal("with no subscription listed the chat still has the book")
+		t.Fatal("with no chat listed the chat still has the book")
 	}
 }
 
@@ -276,8 +291,8 @@ func TestOwnerTodoArchivedChatTakesNoDecision(t *testing.T) {
 	}
 	f := newRouterFixture(t)
 	withOwnerTodoFlags(t, true)
-	chat, sub := superAgentChat(t, f.agentA)
-	pilotOwnerTodos(t, sub)
+	chat, _ := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, chat)
 	cleanupOwnerTodos(t, chat)
 	var todo agentrouter.OwnerTodo
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Before archiving")), f.agentA, chatRun(t, f, chat, testUserID))).
@@ -309,11 +324,7 @@ func TestOwnerTodoTurnNote(t *testing.T) {
 	withOwnerTodoFlags(t, true)
 	rc := newRouterChat(t, ctx)
 	cleanupOwnerTodos(t, rc.sessionID)
-	var sub string
-	if err := testPool.QueryRow(ctx, `SELECT subscription_id::text FROM router_chat_anchor WHERE chat_session_id = $1`, rc.sessionID).Scan(&sub); err != nil {
-		t.Fatal(err)
-	}
-	pilotOwnerTodos(t, sub)
+	pilotOwnerTodos(t, rc.sessionID)
 	store := agentrouter.NewStore(testPool, testPool)
 	todoChat := agentrouter.OwnerTodoChat{WorkspaceID: testWorkspaceID, ChatSessionID: rc.sessionID, AgentID: rc.agentID, OwnerUserID: testUserID}
 	title := "Decided without a message"

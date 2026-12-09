@@ -150,13 +150,13 @@ func (h *Handler) agentTodoChat(w http.ResponseWriter, r *http.Request) (agentro
 }
 
 // ownerTodoEnabledForChat reports whether the chat has the book: the flag is
-// on and one of the pilot's subscriptions is bound to the chat.
+// on and the chat is a pilot chat or continues one through iterations.
 func (h *Handler) ownerTodoEnabledForChat(ctx context.Context, chat agentrouter.OwnerTodoChat) (bool, error) {
-	subs := featureflags.OwnerTodoPilotSubscriptions(ctx, h.FeatureFlags)
-	if len(subs) == 0 {
+	chats := featureflags.OwnerTodoPilotChats(ctx, h.FeatureFlags)
+	if len(chats) == 0 {
 		return false, nil
 	}
-	return h.routerStore().ChatInOwnerTodoPilot(ctx, chat.WorkspaceID, chat.ChatSessionID, subs)
+	return h.routerStore().ChatInOwnerTodoPilot(ctx, chat.WorkspaceID, chat.ChatSessionID, chats)
 }
 
 func todoChatOf(chat db.ChatSession) agentrouter.OwnerTodoChat {

@@ -3,6 +3,7 @@
 package chatiterate
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -103,38 +104,64 @@ func TestFailedIterationKeepsTheOwnerTodoBook(t *testing.T) {
 	}
 }
 
-// The pilot is named by a subscription bound to the chat, so the new chat
-// of an iteration is in the pilot and the archived one is not; another
-// Super Agent chat of the same agent stays outside it throughout.
+// The pilot follows the listed chat through its iterations: the new chat is
+// in it and its agent can write the book, and so is the chat after it. The
+// same agent's other chat stays outside it, also after the pilot chat's
+// subscription was rebound to it, and iterating that chat carries nothing.
 func TestIteratedChatInheritsTheOwnerTodoPilot(t *testing.T) {
 	e := newEnv(t)
 	store := agentrouter.NewStore(pool, pool)
 	old := e.chat()
 	e.message(old, "user", "hello")
-	pilot := e.superAgent(old)
+	sub := e.superAgent(old)
 	other := e.chat()
+	e.message(other, "user", "hello")
 	e.superAgent(other)
-	subs := []string{pilot.ID}
+	pilot := []string{old}
+	e.svc.OwnerTodoPilotChats = func(context.Context) []string { return pilot }
 
 	inPilot := func(chat string) bool {
 		t.Helper()
-		ok, err := store.ChatInOwnerTodoPilot(e.ctx, e.ws, chat, subs)
+		ok, err := store.ChatInOwnerTodoPilot(e.ctx, e.ws, chat, pilot)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return ok
 	}
-	if !inPilot(old) || inPilot(other) {
-		t.Fatalf("before iterating: pilot chat in = %v, other chat in = %v", inPilot(old), inPilot(other))
+	// The pilot chat's subscription moves to the other chat on its own.
+	change := agentrouter.Change{ActorType: "member", ActorID: e.user, AuthorizedBy: e.user}
+	if _, err := store.Update(e.ctx, e.ws, sub.ID, agentrouter.UpdateParams{AnchorChatSessionID: &other, Change: change}); err != nil {
+		t.Fatalf("rebind: %v", err)
 	}
+	e.addTodo(old, "Open before iterating")
+	if !inPilot(old) || inPilot(other) {
+		t.Fatalf("after the rebind: pilot chat in = %v, other chat in = %v", inPilot(old), inPilot(other))
+	}
+
 	res, err := e.iterate(old)
 	if err != nil {
 		t.Fatalf("iterate: %v", err)
 	}
-	newChat := util.UUIDToString(res.New.ID)
-	if !inPilot(newChat) || inPilot(old) || inPilot(other) {
-		t.Fatalf("after iterating: new chat in = %v, old chat in = %v, other chat in = %v",
-			inPilot(newChat), inPilot(old), inPilot(other))
+	next := util.UUIDToString(res.New.ID)
+	if !res.OwnerTodoPilot || res.OwnerTodos != 1 || !inPilot(next) || inPilot(other) {
+		t.Fatalf("after iterating: carried = %v, moved %d, new chat in = %v, other chat in = %v",
+			res.OwnerTodoPilot, res.OwnerTodos, inPilot(next), inPilot(other))
 	}
-	e.addTodo(newChat, "In the new chat")
+	e.addTodo(next, "In the new chat")
+
+	res, err = e.iterate(next)
+	if err != nil {
+		t.Fatalf("iterate again: %v", err)
+	}
+	if third := util.UUIDToString(res.New.ID); !res.OwnerTodoPilot || res.OwnerTodos != 2 || !inPilot(third) {
+		t.Fatalf("after iterating again: carried = %v, moved %d, third chat in = %v", res.OwnerTodoPilot, res.OwnerTodos, inPilot(third))
+	}
+
+	res, err = e.iterate(other)
+	if err != nil {
+		t.Fatalf("iterate the other chat: %v", err)
+	}
+	if res.OwnerTodoPilot || inPilot(util.UUIDToString(res.New.ID)) {
+		t.Fatal("iterating a chat outside the pilot carried it")
+	}
 }
