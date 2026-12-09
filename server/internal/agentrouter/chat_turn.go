@@ -148,7 +148,7 @@ const (
 		"When the owner answers by typing a plain choice in this chat (\"3B\": the card's number in the to-do bar and in `multica todo list`, which never changes; " +
 		"or \"选 B\" while it is the only open card), record it on that card for them: `multica todo record <id> --option <key> --revision <revision you read>`. " +
 		"The server reads their message and the to-do bar they saw while they wrote it, and refuses a message that says more than a plain choice " +
-		"(\"别执行 3A\", \"部署那张选 B\"), or answers a card that changed while they wrote or since: then record nothing and ask them to choose on the card. " +
+		"(\"别执行 3A\", \"部署那张选 B\"), or answers a card they had not looked at in its current form: then record nothing and ask them to choose on the card. " +
 		"Act on each decision, write it into the issue's 「## 已定决定」 when the card names an issue, then `multica todo ack <id>`.\n"
 
 	turnReplyFormatBook = "Reply in the owner's language. Do not end a reply with a 「需要你处理」 (\"Needs you\") section or any numbered list of open items: " +

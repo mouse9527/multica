@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/multica-ai/multica/server/internal/agentrouter"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -96,7 +98,7 @@ func TestOwnerTodoAllOffKeepsThePilotAsItWas(t *testing.T) {
 	if !list.Enabled || list.BookRules {
 		t.Fatalf("pilot chat with owner_todo_all off: enabled %v, book rules %v", list.Enabled, list.BookRules)
 	}
-	view := map[string]any{"content": "1B", "cards": []map[string]any{{"id": card.ID, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}}}
+	view := map[string]any{"submission_id": uuid.NewString(), "content": "1B", "cards": []map[string]any{{"id": card.ID, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}}}
 	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "1B", "message_kind": "message"})
 	record := map[string]any{"option_key": "B", "revision": 1}
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/record", record), f.agentA, run)).Want(http.StatusNotFound)
@@ -154,6 +156,7 @@ func TestOwnerTodoApprovalCardAPI(t *testing.T) {
 func cleanupOwnerTodoViews(t *testing.T, chats ...string) {
 	t.Cleanup(func() {
 		dbfx.Exec(t, `DELETE FROM router_owner_todo_view WHERE chat_session_id = ANY($1::uuid[])`, chats)
+		dbfx.Exec(t, `DELETE FROM chat_submission_receipt WHERE chat_session_id = ANY($1::uuid[])`, chats)
 	})
 }
 
@@ -186,17 +189,23 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	owner := func(content string) string {
 		return dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": content, "message_kind": "message"})
 	}
-	// The owner's client reports the bar, then sends the message.
+	// The owner's client reports the bar under a submission id, then sends
+	// the message with it (the send stores the id in its receipt).
 	ownerSeeing := func(content string) {
-		routerCall(t, newRequest("POST", viewPath, map[string]any{"content": content, "cards": bar})).Want(http.StatusNoContent)
-		owner(content)
+		sub := uuid.NewString()
+		routerCall(t, newRequest("POST", viewPath, map[string]any{"submission_id": sub, "content": content, "cards": bar})).Want(http.StatusNoContent)
+		msg := owner(content)
+		dbfx.Exec(t, `
+			INSERT INTO chat_submission_receipt (chat_session_id, workspace_id, initiator_user_id, actor_type, actor_id, submission_id, request_fingerprint, response)
+			VALUES ($1, $2, $3, 'member', $3, $4, convert_to('test', 'UTF8'), jsonb_build_object('message_id', $5::text))`,
+			chat, testWorkspaceID, testUserID, sub, msg)
 	}
 
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
 	owner("选 B")
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
 	// Only the owner reports what their bar showed.
-	routerCall(t, asAgent(newRequest("POST", viewPath, map[string]any{"content": "选 B", "cards": bar}), f.agentA, run)).Want(http.StatusForbidden)
+	routerCall(t, asAgent(newRequest("POST", viewPath, map[string]any{"submission_id": uuid.NewString(), "content": "选 B", "cards": bar}), f.agentA, run)).Want(http.StatusForbidden)
 	ownerSeeing("别执行 1A")
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
 	ownerSeeing("选 B")
@@ -217,9 +226,11 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/ack", nil), f.agentA, run)).Want(http.StatusOK)
 }
 
-// The owner's client reports the bar before it sends: through the real send
-// path, the report is in place by the time the message's turn is claimed,
-// so the turn records the owner's "1B" at once.
+// Through the real send path: the owner's client reports the bar under a
+// submission id and then sends with it, so the report is in place when the
+// message's turn is claimed and the turn records the owner's "1B" at once. A
+// report whose send failed is not taken by the same text sent from another
+// tab without one; the retry sends under its own id and is recorded.
 func TestOwnerTodoReportIsReadyForTheTurn(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -240,14 +251,31 @@ func TestOwnerTodoReportIsReadyForTheTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bar := []map[string]any{{"id": card.ID, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}}
-	routerCall(t, newRequest("POST", "/api/router/chats/"+rc.sessionID+"/todos/view", map[string]any{"content": "1B", "cards": bar})).Want(http.StatusNoContent)
-	task := sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "1B")
-	claimAndDecodeAgent(t, rc.runtimeID)
+	report := func(submission string) {
+		t.Helper()
+		bar := []map[string]any{{"id": card.ID, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}}
+		routerCall(t, newRequest("POST", "/api/router/chats/"+rc.sessionID+"/todos/view",
+			map[string]any{"submission_id": submission, "content": "1B", "cards": bar})).Want(http.StatusNoContent)
+	}
+	record := func(run string, want int) *testutil.Response {
+		t.Helper()
+		return routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/record",
+			map[string]any{"option_key": "B", "revision": 1}), rc.agentID, run)).Want(want)
+	}
 
+	// Tab A reports, and its send fails: nothing is sent under its id.
+	report(uuid.NewString())
+	// Tab B sends the same text without a report: its turn records nothing.
+	sentB := sendChatGuidance(t, rc.sessionID, map[string]any{"content": "1B"})
+	claimAndDecodeAgent(t, rc.runtimeID)
+	record(sentB.TaskID, http.StatusConflict)
+
+	// Tab A retries under a new id: the report is in place for the turn.
+	retry := uuid.NewString()
+	report(retry)
+	sendChatGuidance(t, rc.sessionID, map[string]any{"content": "1B", "submission_id": retry})
 	var got agentrouter.OwnerTodo
-	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/record", map[string]any{"option_key": "B", "revision": 1}), rc.agentID, task)).
-		Want(http.StatusOK).JSON(&got)
+	record(sentB.TaskID, http.StatusOK).JSON(&got)
 	if got.Status != agentrouter.TodoDecided || got.ChosenKey == nil || *got.ChosenKey != "B" || got.OwnerWords == nil || *got.OwnerWords != "1B" {
 		t.Fatalf("recorded = %+v", got)
 	}

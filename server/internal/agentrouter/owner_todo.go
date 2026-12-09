@@ -516,11 +516,14 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 //     A message with anything more ("别执行 3A", "3B 但先等复审") is not, and
 //     neither is one sent from a client that did not report its to-do bar.
 //   - The card's number and revision are read from the to-do bar the owner's
-//     client showed while they wrote it, reported before the send
-//     (RecordOwnerTodoView). The card must have been on the bar, unchanged,
-//     from before they began writing until they sent it (confirmed), and at
-//     that revision now: an answer written while the card changed, or
-//     against a card that has changed since, is not recorded.
+//     client showed while they wrote it, reported before that very send
+//     (RecordOwnerTodoView, bound to the message by its submission). The
+//     owner must have looked at that revision of the card on the bar before
+//     they began writing, and it must not have changed until the send
+//     (confirmed), and the card must be at that revision now: an answer from
+//     memory of a card that changed while the bar was folded, written while
+//     the card changed, or against a card that has changed since, is not
+//     recorded.
 //   - The owner's latest message since the card was written that is not a
 //     plain choice for other cards is that answer, so a later message that
 //     takes it back, or says anything else, leaves the card open.
@@ -576,8 +579,8 @@ func (s *Store) RecordOwnerTodoChoice(ctx context.Context, chat OwnerTodoChat, i
 	}
 	switch {
 	case !answer.confirmed:
-		return OwnerTodo{}, fmt.Errorf("%w: the card changed or appeared on their to-do bar while they were writing; "+
-			"ask them to choose on the current card", ErrTodoChoiceUnclear)
+		return OwnerTodo{}, fmt.Errorf("%w: they had not looked at this revision of the card on their to-do bar before writing, "+
+			"or it changed while they wrote; ask them to choose on the current card", ErrTodoChoiceUnclear)
 	case answer.revision != card.Revision:
 		return OwnerTodo{}, fmt.Errorf("%w: the owner answered revision %d of the card as their to-do bar showed it, and it is at revision %d now; "+
 			"ask them to choose on the current card", ErrTodoStale, answer.revision, card.Revision)
@@ -681,24 +684,22 @@ func ownerAnswerTo(ctx context.Context, tx pgx.Tx, card OwnerTodo) (ownerAnswer,
 	return ownerAnswer{}, ErrTodoNoOwnerAnswer
 }
 
-// ownerViewFor reads the to-do bar the owner's client reported for a message:
-// a report from this chat with the message's exact text, written before the
-// message and after the owner's previous one, within ownerTodoViewLead of it.
-// None, or reports that disagree (two tabs sending the same text), and it
-// returns nil: the message has no bar to read a choice against.
+// ownerViewFor reads the to-do bar the owner's client reported for a message.
+// The client reports under a fresh submission id right before it sends the
+// message with that id, and the send stores the id in the message's
+// chat_submission_receipt in the same transaction. So the report belongs to
+// that one message: a failed send leaves a report no message can take, a
+// retry or another tab sends under its own id, and a message sent without
+// one (an older client, a tab that could not tell what the owner saw) has no
+// report. The report must also carry the message's text and be written
+// before it. Anything else, and it returns nil.
 func ownerViewFor(ctx context.Context, tx pgx.Tx, messageID string) ([]OwnerTodoViewCard, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT DISTINCT v.cards FROM chat_message m
-		JOIN router_owner_todo_view v ON v.chat_session_id = m.chat_session_id AND v.content = m.content
-		WHERE m.id = $1::uuid
-		  AND v.created_at <= m.created_at
-		  AND v.created_at >= m.created_at - make_interval(secs => $2)
-		  AND v.created_at > COALESCE((
-			SELECT max(p.created_at) FROM chat_message p
-			WHERE p.chat_session_id = m.chat_session_id AND p.role = 'user' AND p.message_kind = 'message'
-			  AND (p.created_at, p.id) < (m.created_at, m.id)
-		  ), '-infinity'::timestamptz)
-		LIMIT 2`, messageID, ownerTodoViewLead.Seconds())
+		SELECT v.cards FROM chat_message m
+		JOIN chat_submission_receipt r ON r.chat_session_id = m.chat_session_id AND r.response->>'message_id' = m.id::text
+		JOIN router_owner_todo_view v ON v.submission_id = r.submission_id AND v.chat_session_id = m.chat_session_id
+		WHERE m.id = $1::uuid AND v.content = m.content AND v.created_at <= m.created_at
+		LIMIT 2`, messageID)
 	if err != nil {
 		return nil, err
 	}
@@ -726,9 +727,10 @@ func ownerViewFor(ctx context.Context, tx pgx.Tx, messageID string) ([]OwnerTodo
 }
 
 // OwnerTodoViewCard is a card as the owner's to-do bar showed it while they
-// wrote a chat message: its revision and option keys, and whether it was on
-// the bar, unchanged, from before they began writing until they sent it.
-// Number is the card's own number, filled in by the server.
+// wrote a chat message: its revision and option keys, and whether it is
+// confirmed: the owner had looked at this revision on the bar before they
+// began writing, and it did not change until they sent it. Number is the
+// card's own number, filled in by the server.
 type OwnerTodoViewCard struct {
 	ID        string   `json:"id"`
 	Number    int      `json:"number"`
@@ -744,10 +746,6 @@ const maxTodoViewCards = 100
 // longer message is never a plain choice.
 const maxTodoViewContent = 200
 
-// ownerTodoViewLead is how long before its message a report may be written:
-// the client reports right before it sends.
-const ownerTodoViewLead = 2 * time.Minute
-
 // ownerTodoViewKeep is how long reports are kept, for a message whose turn
 // starts late (queued behind a long one).
 const ownerTodoViewKeep = 7 * 24 * time.Hour
@@ -756,11 +754,15 @@ var todoIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-
 
 // RecordOwnerTodoView records what the owner's to-do bar showed while they
 // wrote a chat message, as their client reports it right before sending the
-// message with that text. It commits before the send starts, so the report is
-// there before the message's turn can run; ownerViewFor matches it to the
-// message. Cards of other chats are dropped, and each card's number is the
-// server's. A text too long to be a plain choice is not kept.
-func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, content string, cards []OwnerTodoViewCard) error {
+// message with that text under submissionID. It commits before the send
+// starts, so the report is there before the message's turn can run;
+// ownerViewFor finds it through the message's submission. The first report
+// for a submission stands. Cards of other chats are dropped, and each card's
+// number is the server's. A text too long to be a plain choice is not kept.
+func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, submissionID, content string, cards []OwnerTodoViewCard) error {
+	if !todoIDPattern.MatchString(submissionID) {
+		return fmt.Errorf("%w: submission_id is the UUID the message will be sent with", ErrTodoInvalid)
+	}
 	if strings.TrimSpace(content) == "" {
 		return fmt.Errorf("%w: content is the message about to be sent", ErrTodoInvalid)
 	}
@@ -820,9 +822,10 @@ func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, con
 		WITH purge AS (
 			DELETE FROM router_owner_todo_view WHERE created_at < now() - make_interval(secs => $5)
 		)
-		INSERT INTO router_owner_todo_view (workspace_id, chat_session_id, content, cards)
-		VALUES ($1::uuid, $2::uuid, $3, $4::jsonb)`,
-		chat.WorkspaceID, chat.ChatSessionID, content, encoded, ownerTodoViewKeep.Seconds()); err != nil {
+		INSERT INTO router_owner_todo_view (submission_id, workspace_id, chat_session_id, content, cards)
+		VALUES ($6::uuid, $1::uuid, $2::uuid, $3, $4::jsonb)
+		ON CONFLICT (submission_id) DO NOTHING`,
+		chat.WorkspaceID, chat.ChatSessionID, content, encoded, ownerTodoViewKeep.Seconds(), submissionID); err != nil {
 		return err
 	}
 	return nil
