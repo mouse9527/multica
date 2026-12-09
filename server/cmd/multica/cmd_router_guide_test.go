@@ -1,9 +1,10 @@
-// Added by the mouse9527/multica fork: the Super Agent guide in the CLI (M-150), issues a Super Agent creates (M-175), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), and 「需要你处理」 listing only what the owner can act on now (M-288).
+// Added by the mouse9527/multica fork: the Super Agent guide in the CLI (M-150), issues a Super Agent creates (M-175), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), 「需要你处理」 listing only what the owner can act on now (M-288), and lettered options the owner can answer with 「1A」 (M-686).
 
 package main
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -226,6 +227,77 @@ func TestRouterGuideListsOnlyWhatTheOwnerCanDoNow(t *testing.T) {
 	}
 	if held == 0 {
 		t.Error("found no positive examples in the guide; guideExamples is not reading it")
+	}
+}
+
+var (
+	guideOptionLine    = regexp.MustCompile(`^>\s+- `)
+	guideLetteredLine  = regexp.MustCompile(`^>\s+- [A-Z]：\S`)
+	guideRecommendLine = regexp.MustCompile(`^>\s+- 推荐`)
+	guideLetteredPick  = regexp.MustCompile(`^>\s+- 推荐 [A-Z]：\S`)
+)
+
+// The owner wants to answer a decision with just 「1A」 or 「1A 2B」, so every
+// option in 「需要你处理」 starts with a letter and still carries what it does
+// and what follows, the recommendation names a letter, and the guide says how
+// to map such a reply back to an option (M-686). A bare "A, B or C?" stays the
+// wrong way.
+func TestRouterGuideLettersEveryOption(t *testing.T) {
+	guide := runRouterGuide(t)
+	start := strings.Index(guide, "## 请 Owner 决定的事")
+	if start < 0 {
+		t.Fatal("`multica router guide` lacks the owner decision section")
+	}
+	section := guide[start:]
+	if end := strings.Index(section[1:], "\n## "); end >= 0 {
+		section = section[:end+1]
+	}
+	for _, want := range []string{
+		"以「A：」「B：」「C：」开头",
+		"写全「做什么 → 会怎样」",
+		"只有两个选项时也标",
+		"「A：关闭 → ……」「B：先不关 → ……」",
+		"不能只写 A、B、C 而不写每个选项做什么",
+		"推荐 A：理由",
+		"### Owner 回「1A」时怎么对应",
+		"「1A 2B」",
+		"对不上就先问，不要猜",
+		"选了就算确认",
+		"按 1A：",
+		"没回的照样列",
+		// The counterexample of bare letters keeps its meaning.
+		"> 1. M-12（仓库缓存）选哪个方案：A、B 还是 C？推荐 A。",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the owner decision section lacks %q", want)
+		}
+	}
+	if !strings.Contains(guide, "Owner 可以只回「1A」") {
+		t.Error("the reply format section does not say options are lettered")
+	}
+
+	var options, picks int
+	for _, ex := range guideExamples(guide) {
+		if ex.kind == "反例" {
+			continue
+		}
+		for _, line := range strings.Split(needsYouList(ex.lines), "\n") {
+			switch {
+			case guideRecommendLine.MatchString(line):
+				picks++
+				if !guideLetteredPick.MatchString(line) {
+					t.Errorf("a recommendation in an example the guide holds up does not name a letter: %q", line)
+				}
+			case guideOptionLine.MatchString(line) && strings.Contains(line, "→"):
+				options++
+				if !guideLetteredLine.MatchString(line) {
+					t.Errorf("an option in an example the guide holds up is not lettered: %q", line)
+				}
+			}
+		}
+	}
+	if options == 0 || picks == 0 {
+		t.Errorf("found %d options and %d recommendations in the guide's examples; guideExamples is not reading it", options, picks)
 	}
 }
 
