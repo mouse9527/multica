@@ -1,0 +1,199 @@
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+//
+// The decisions the chat's agent asks of the owner. The book is read once and
+// then follows the WebSocket: the server announces chat:owner_todo to the
+// chat's creator whenever the agent writes the book or the owner decides,
+// archiving or restoring the chat (chat:session_updated with a status) and a
+// reconnect read it again. It never polls.
+
+import { useEffect } from "react";
+import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
+import { api, parseWithFallback } from "../api";
+import { useWS } from "../realtime/provider";
+import { routerKeys } from "./queries";
+
+/** Frontend flag: the owner's to-do bar; on only while router_chat is. */
+export const OWNER_TODO_FLAG = "owner_todo_v1";
+
+const nullableString = z.string().nullable().optional().transform((v) => v ?? null);
+
+const OwnerTodoOptionSchema = z.object({
+  key: z.string(),
+  label: z.string().default(""),
+  consequence: z.string().default(""),
+});
+
+export const OwnerTodoStatusSchema = z
+  .enum(["open", "decided", "acked", "withdrawn"])
+  .catch("withdrawn");
+
+export const OwnerTodoSchema = z.object({
+  id: z.string(),
+  chat_session_id: z.string().default(""),
+  title: z.string().default(""),
+  why: z.string().default(""),
+  options: z
+    .array(OwnerTodoOptionSchema)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
+  recommendation: z.string().default(""),
+  not_covered: z.string().default(""),
+  scope: z.string().default(""),
+  issue_id: nullableString,
+  issue_identifier: nullableString,
+  revision: z.number().int().default(1),
+  status: OwnerTodoStatusSchema,
+  chosen_key: nullableString,
+  decided_at: nullableString,
+  acked_at: nullableString,
+  withdrawn_reason: nullableString,
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+});
+
+export const OwnerTodoBookSchema = z.object({
+  enabled: z.boolean().default(false),
+  /** False once the chat is archived: the server refuses choices on it. */
+  chat_active: z.boolean().default(true),
+  todos: z
+    .array(OwnerTodoSchema)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
+});
+
+const OwnerTodoDecisionSchema = z.object({
+  todo: OwnerTodoSchema,
+  wake: z.string().default(""),
+});
+
+export type OwnerTodoOption = z.infer<typeof OwnerTodoOptionSchema>;
+export type OwnerTodo = z.infer<typeof OwnerTodoSchema>;
+export type OwnerTodoBook = z.infer<typeof OwnerTodoBookSchema>;
+export type OwnerTodoDecision = z.infer<typeof OwnerTodoDecisionSchema>;
+
+/** What the bar shows when the book cannot be read: nothing. */
+export const EMPTY_OWNER_TODO_BOOK: OwnerTodoBook = { enabled: false, chat_active: true, todos: [] };
+
+function scoped(wsId: string, init: RequestInit = {}): RequestInit {
+  return { ...init, headers: { "X-Workspace-Slug": "", "X-Workspace-ID": wsId } };
+}
+
+/** The chat's book, with the latest acknowledged and withdrawn items. */
+export async function getOwnerTodoBook(wsId: string, chatId: string): Promise<OwnerTodoBook> {
+  const raw = await api.request(`/api/router/chats/${encodeURIComponent(chatId)}/todos?all=true`, scoped(wsId));
+  return parseWithFallback(raw, OwnerTodoBookSchema, EMPTY_OWNER_TODO_BOOK, {
+    endpoint: "GET /api/router/chats/:id/todos",
+  });
+}
+
+/** The owner's choice on the revision of the card they saw. */
+export async function decideOwnerTodo(
+  wsId: string,
+  chatId: string,
+  input: { todoId: string; optionKey: string; revision: number },
+): Promise<OwnerTodoDecision> {
+  const raw = await api.request(
+    `/api/router/chats/${encodeURIComponent(chatId)}/todos/${encodeURIComponent(input.todoId)}/decide`,
+    scoped(wsId, {
+      method: "POST",
+      body: JSON.stringify({ option_key: input.optionKey, revision: input.revision }),
+    }),
+  );
+  const parsed = OwnerTodoDecisionSchema.safeParse(raw);
+  if (!parsed.success) throw new Error("POST /api/router/chats/:id/todos/:id/decide: unexpected response");
+  return parsed.data;
+}
+
+export const ownerTodoKey = (wsId: string, chatId: string) => [...routerKeys.all(wsId), "owner-todos", chatId] as const;
+
+export function ownerTodoBookOptions(wsId: string, chatId: string) {
+  return queryOptions({
+    queryKey: ownerTodoKey(wsId, chatId),
+    queryFn: () => getOwnerTodoBook(wsId, chatId),
+    staleTime: Infinity,
+    refetchOnMount: "always",
+    enabled: Boolean(chatId),
+  });
+}
+
+/** Whether a chat:owner_todo payload concerns chatId. */
+export function isOwnerTodoFor(payload: unknown, chatId: string): boolean {
+  return (
+    typeof payload === "object" &&
+    payload !== null &&
+    (payload as { chat_session_id?: unknown }).chat_session_id === chatId
+  );
+}
+
+/** Whether a chat:session_updated payload archives or restores chatId. */
+export function isChatStatusChangeFor(payload: unknown, chatId: string): boolean {
+  return isOwnerTodoFor(payload, chatId) && typeof (payload as { status?: unknown }).status === "string";
+}
+
+/** The open items, then the decisions the agent has not acknowledged. */
+export function splitOwnerTodos(todos: OwnerTodo[]): { open: OwnerTodo[]; decided: OwnerTodo[]; closed: OwnerTodo[] } {
+  return {
+    open: todos.filter((t) => t.status === "open"),
+    decided: todos.filter((t) => t.status === "decided"),
+    closed: todos.filter((t) => t.status === "acked" || t.status === "withdrawn"),
+  };
+}
+
+/**
+ * Reads the book again. A first read still in flight may have started before
+ * the change: cancel it first, so the read afterwards has the change.
+ */
+export async function refreshOwnerTodoBook(qc: QueryClient, wsId: string, chatId: string) {
+  const queryKey = ownerTodoKey(wsId, chatId);
+  await qc.cancelQueries({ queryKey }, { revert: false, silent: true });
+  await qc.invalidateQueries({ queryKey });
+}
+
+export function useOwnerTodoBook(wsId: string, chatId: string, { enabled }: { enabled: boolean }) {
+  const qc = useQueryClient();
+  const { subscribe, onReconnect } = useWS();
+  const on = enabled && Boolean(chatId);
+  const query = useQuery({ ...ownerTodoBookOptions(wsId, chatId), enabled: on });
+
+  useEffect(() => {
+    if (!on) return;
+    const unsubs = [
+      subscribe("chat:owner_todo", (payload) => {
+        if (isOwnerTodoFor(payload, chatId)) void refreshOwnerTodoBook(qc, wsId, chatId);
+      }),
+      subscribe("chat:session_updated", (payload) => {
+        if (isChatStatusChangeFor(payload, chatId)) void refreshOwnerTodoBook(qc, wsId, chatId);
+      }),
+      onReconnect(() => {
+        void refreshOwnerTodoBook(qc, wsId, chatId);
+      }),
+    ];
+    return () => unsubs.forEach((unsub) => unsub());
+  }, [on, wsId, chatId, qc, subscribe, onReconnect]);
+
+  return query;
+}
+
+/**
+ * Records the owner's choice. The decided item replaces the cached one; the
+ * book is read again either way, so a refused choice (the card changed, or
+ * was decided meanwhile) shows the current card. Callers attach their
+ * feedback to the returned promise.
+ */
+export function useDecideOwnerTodo(wsId: string, chatId: string) {
+  const qc = useQueryClient();
+  return useMutation<OwnerTodoDecision, Error, { todoId: string; optionKey: string; revision: number }>({
+    mutationFn: (input) => decideOwnerTodo(wsId, chatId, input),
+    onSuccess: (res) => {
+      qc.setQueryData<OwnerTodoBook>(ownerTodoKey(wsId, chatId), (book) =>
+        book ? { ...book, todos: book.todos.map((t) => (t.id === res.todo.id ? res.todo : t)) } : book,
+      );
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ownerTodoKey(wsId, chatId) });
+    },
+  });
+}

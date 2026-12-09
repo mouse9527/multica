@@ -120,5 +120,7 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 	out[MCPOAuthV1] = MCPOAuthV1Enabled(ctx, flags)
 	// mouse9527/multica fork (M-353): the chat's "Continue in a new chat" action.
 	out[ChatIterateV1] = ChatIterateV1Enabled(ctx, flags)
+	// mouse9527/multica fork (M-700): the owner's to-do bar in a chat.
+	out[OwnerTodoV1] = OwnerTodoV1Enabled(ctx, flags)
 	return out
 }

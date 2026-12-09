@@ -74,6 +74,8 @@ export type WSEventType =
   | "chat:wakeup_changed"
   // mouse9527/multica fork (M-659): a Super Agent chat's pending events changed.
   | "chat:router_pending"
+  // mouse9527/multica fork (M-700): a chat's owner to-do book changed.
+  | "chat:owner_todo"
   | "chat:session_created"
   | "chat:session_read"
   | "chat:session_deleted"
@@ -747,6 +749,7 @@ export interface WSEventPayloadMap {
   "chat:cancel_finalized": ChatCancelFinalizedPayload;
   "chat:wakeup_changed": ChatWakeupChangedPayload;
   "chat:router_pending": { chat_session_id: string }; // mouse9527/multica fork (M-659)
+  "chat:owner_todo": { chat_session_id: string; todo_id: string; action: string }; // mouse9527/multica fork (M-700)
   "chat:session_created": ChatSessionCreatedPayload;
   "chat:session_read": ChatSessionReadPayload;
   "chat:session_deleted": ChatSessionDeletedPayload;

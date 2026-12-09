@@ -39,6 +39,8 @@ vi.mock("../chat/components/collapsible-slot", () => ({
   CollapsibleSlot: ({ visible, children }: { visible: boolean; children: React.ReactNode }) =>
     visible ? <div data-testid="slot">{children}</div> : null,
 }));
+// The owner's to-do bar (M-700) renders beside the pending bar; it has its own tests.
+vi.mock("./owner-todo-bar", () => ({ OwnerTodoBar: () => null }));
 vi.mock("./router-chat-marker", () => ({
   useRouterChatSummary: (chatId: string) =>
     state.superAgent ? { chat_session_id: chatId, scopes: [], paused_reasons: [] } : null,
