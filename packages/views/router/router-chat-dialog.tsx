@@ -1,5 +1,5 @@
-// Added by the mouse9527/multica fork: Router page settings (M-105), and the
-// overlap refusal on subscribe (M-194).
+// Added by the mouse9527/multica fork: Router page settings (M-105), the
+// overlap refusal on subscribe (M-194), and per-field batching (M-692).
 //
 // "Set as Router" / "Router settings" for one chat. A Router is the chat plus
 // the subscriptions bound to it; its agent is the chat's agent. Every write
@@ -53,7 +53,19 @@ import {
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { X } from "@multica/ui/icons";
 import { useT, useTimeAgo } from "../i18n";
-import { DEFAULT_ROUTER_SETTINGS, settingsChanged, settingsOf, validSettings, type PendingScope } from "./router-form";
+import {
+  DEFAULT_ROUTER_SETTINGS,
+  mixedBatching,
+  newScopeSettings,
+  settingsChanged,
+  settingsOf,
+  settingsPatch,
+  validBatching,
+  validBatchingFor,
+  validSettings,
+  validSettingsFor,
+  type PendingScope,
+} from "./router-form";
 import { BoardLink, RouterStatusBadge, ScopeLabel, ScopePausedBadge } from "./router-labels";
 import { overlapsOf, RouterOverlapWarning } from "./router-overlap-warning";
 import { RouterScopePicker } from "./router-scope-picker";
@@ -204,7 +216,7 @@ function RouterSetupBody({
             action={t(($) => $.actions.create)}
           />
         </section>
-        <RouterSettingsFields value={settings} onChange={setSettings} disabled={busy} />
+        <RouterSettingsFields value={settings} onChange={setSettings} invalid={!validBatching(settings)} disabled={busy} />
       </div>
       <DialogFooter className="mx-0 mb-0 px-5 py-3">
         <Button variant="outline" onClick={onDone} disabled={busy}>
@@ -249,13 +261,13 @@ function RouterSettingsBody({
 
   const save = async () => {
     try {
-      if (settingsChanged(subs, settings)) await update.mutateAsync({ subs, settings });
+      if (settingsChanged(subs, settings)) await update.mutateAsync({ subs, patch: settingsPatch(subs, settings) });
       if (pending.length > 0) {
         const result = await add.mutateAsync({
           chatSessionId: session.id,
           agentId: session.agent_id,
           scopes: pending.map(({ scope_type, scope_id }) => ({ scope_type, scope_id })),
-          settings,
+          settings: newScopeSettings(subs, settings),
           board,
           existing: allSubs,
           allowOverlap: [...overlaps.keys()],
@@ -331,7 +343,13 @@ function RouterSettingsBody({
             action={t(($) => $.actions.save)}
           />
         </section>
-        <RouterSettingsFields value={settings} onChange={setSettings} disabled={busy} />
+        <RouterSettingsFields
+          value={settings}
+          onChange={setSettings}
+          invalid={!validBatchingFor(subs, settings)}
+          mixed={mixedBatching(subs)}
+          disabled={busy}
+        />
         <RouterHealth subs={subs} />
         <RouterHeldItems />
       </div>
@@ -343,7 +361,7 @@ function RouterSettingsBody({
           <Button variant="outline" onClick={togglePause} disabled={busy}>
             {paused ? t(($) => $.actions.resume) : t(($) => $.actions.pause)}
           </Button>
-          <Button onClick={save} disabled={busy || !dirty || !validSettings(settings)} aria-busy={busy}>
+          <Button onClick={save} disabled={busy || !dirty || !validSettingsFor(subs, settings)} aria-busy={busy}>
             {t(($) => $.actions.save)}
           </Button>
         </div>

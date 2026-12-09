@@ -1,5 +1,6 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), live
-// Super Agent settings (M-147, M-172), and the overlap refusal on subscribe (M-194).
+// Super Agent settings (M-147, M-172), the overlap refusal on subscribe (M-194),
+// and the batch delay across a Super Agent's subscriptions (M-692).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -205,7 +206,7 @@ describe("Router in the chat menu", () => {
         agent_id: "agent-1",
         anchor_chat_session_id: "chat-1",
         event_types: ["issue_created"],
-        debounce_seconds: 60,
+        debounce_seconds: 10,
         max_wait_seconds: 600,
         max_runs_per_hour: 20,
       },
@@ -326,6 +327,81 @@ describe("Router in the chat menu", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText(en.batching.debounce), { target: { value: "5" } });
     expect(within(dialog).getByRole("alert")).toHaveTextContent(en.batching.invalid);
+  });
+
+  async function openSettings() {
+    show(<Harness chat={session} />);
+    openMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: en.menu.settings }));
+    return screen.findByRole("dialog", { name: en.dialog.title_settings });
+  }
+
+  it("saves a new debounce to every subscription and leaves their other settings alone (M-692)", async () => {
+    state.subscriptions = [
+      sub(),
+      sub({
+        id: "sub-2",
+        scope_id: "issue-2",
+        anchor_issue_id: "issue-2",
+        event_types: ["comment_created"],
+        max_wait_seconds: 900,
+        max_runs_per_hour: 10,
+      }),
+    ];
+    const dialog = await openSettings();
+    const debounce = within(dialog).getByLabelText(en.batching.debounce);
+    expect(debounce).toHaveValue(60);
+    // The subscriptions disagree on max wait: shown as such, not as the first one's value.
+    const maxWait = within(dialog).getByLabelText(en.batching.max_wait);
+    expect(maxWait).toHaveValue(null);
+    expect(maxWait).toHaveAttribute("placeholder", en.batching.mixed);
+    expect(within(dialog).getByText(en.batching.mixed_hint)).toBeInTheDocument();
+    const save = within(dialog).getByRole("button", { name: en.actions.save });
+    expect(save).toBeDisabled();
+
+    fireEvent.change(debounce, { target: { value: "20" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(calls("PATCH")).toHaveLength(2));
+    expect(calls("PATCH")).toEqual([
+      { path: "/api/router/subscriptions/sub-1", body: { debounce_seconds: 20 } },
+      { path: "/api/router/subscriptions/sub-2", body: { debounce_seconds: 20 } },
+    ]);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(en.toast.saved));
+  });
+
+  it("marks a debounce the subscriptions disagree on and makes it one value on save (M-692)", async () => {
+    state.subscriptions = [sub(), sub({ id: "sub-2", scope_id: "issue-2", anchor_issue_id: "issue-2", debounce_seconds: 30 })];
+    const dialog = await openSettings();
+    const debounce = within(dialog).getByLabelText(en.batching.debounce);
+    expect(debounce).toHaveValue(null);
+    expect(debounce).toHaveAttribute("placeholder", en.batching.mixed);
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+
+    fireEvent.change(debounce, { target: { value: "30" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: en.actions.save }));
+    // Only the subscription not already at 30 needs the write.
+    await waitFor(() => expect(calls("PATCH")).toHaveLength(1));
+    expect(calls("PATCH")[0]).toEqual({ path: "/api/router/subscriptions/sub-1", body: { debounce_seconds: 30 } });
+  });
+
+  it("refuses a debounce below the minimum or above a subscription's max wait (M-692)", async () => {
+    state.subscriptions = [
+      sub(),
+      sub({ id: "sub-2", scope_id: "issue-2", anchor_issue_id: "issue-2", max_wait_seconds: 120 }),
+    ];
+    const dialog = await openSettings();
+    const debounce = within(dialog).getByLabelText(en.batching.debounce);
+    const save = within(dialog).getByRole("button", { name: en.actions.save });
+
+    for (const value of ["5", "300", ""]) {
+      fireEvent.change(debounce, { target: { value } });
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(en.batching.invalid);
+      expect(save).toBeDisabled();
+    }
+    fireEvent.change(debounce, { target: { value: "120" } });
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(save).toBeEnabled();
+    expect(calls("PATCH")).toEqual([]);
   });
 
   it("shows a Router's state and resumes it", async () => {

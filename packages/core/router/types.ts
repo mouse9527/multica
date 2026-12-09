@@ -20,7 +20,7 @@ export type RouterEventType = (typeof ROUTER_EVENT_TYPES)[number];
 
 /** Server defaults and limits (server/internal/agentrouter/agentrouter.go). */
 export const ROUTER_BATCHING = {
-  defaultDebounceSeconds: 60,
+  defaultDebounceSeconds: 10,
   defaultMaxWaitSeconds: 600,
   defaultMaxRunsPerHour: 20,
   minSeconds: 10,

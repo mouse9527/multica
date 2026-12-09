@@ -47,7 +47,9 @@
     "debounce": "Periodo de calma (segundos)",
     "max_wait": "Espera máxima (segundos)",
     "max_runs": "Avisar por encima de ejecuciones por hora",
-    "invalid": "Los segundos van de 10 a 86400, la espera máxima no puede ser menor que el periodo de calma y el aviso de ejecuciones por hora va de 1 a 60."
+    "invalid": "Los segundos van de 10 a 86400, la espera máxima no puede ser menor que el periodo de calma y el aviso de ejecuciones por hora va de 1 a 60.",
+    "mixed": "Varios valores",
+    "mixed_hint": "Estas suscripciones no coinciden. Un campo vacío conserva el valor de cada suscripción."
   },
   "health": {
     "title": "Estado",

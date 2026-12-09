@@ -47,7 +47,9 @@
     "debounce": "Período de espera (segundos)",
     "max_wait": "Espera máxima (segundos)",
     "max_runs": "Alertar acima de execuções por hora",
-    "invalid": "Os segundos devem ficar entre 10 e 86400, a espera máxima deve ser pelo menos igual ao período de espera, e o alerta de execuções por hora deve ficar entre 1 e 60."
+    "invalid": "Os segundos devem ficar entre 10 e 86400, a espera máxima deve ser pelo menos igual ao período de espera, e o alerta de execuções por hora deve ficar entre 1 e 60.",
+    "mixed": "Vários valores",
+    "mixed_hint": "Estas assinaturas têm valores diferentes. Um campo deixado vazio mantém o valor de cada assinatura."
   },
   "health": {
     "title": "Saúde",

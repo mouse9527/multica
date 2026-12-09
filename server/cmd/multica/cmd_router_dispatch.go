@@ -89,7 +89,7 @@ func init() {
 
 	for _, c := range []*cobra.Command{routerSubscribeCmd, routerUpdateCmd} {
 		c.Flags().String("anchor", "", "Issue anchor runs go to (key or UUID; default for --issue: the tree root)")
-		c.Flags().Int("debounce", 0, "Seconds without a new event before a batch starts (default 60)")
+		c.Flags().Int("debounce", 0, "Seconds without a new event before a batch starts (default 10)")
 		c.Flags().Int("max-wait", 0, "Most seconds the oldest event waits before a batch starts (default 600)")
 		c.Flags().Int("max-runs-per-hour", 0, "Runs per hour above which the owner is alerted, at most once an hour; dispatch never pauses for it (default 20)")
 	}

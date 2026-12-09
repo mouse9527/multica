@@ -4,6 +4,7 @@
 // Modified for the mouse9527/multica fork: the chat list's working indicator (M-363, M-366).
 
 import { z } from "zod";
+import { ROUTER_BATCHING } from "./types";
 
 const nullableString = z.string().nullable().optional().transform((v) => v ?? null);
 
@@ -19,9 +20,9 @@ export const RouterSubscriptionSchema = z.object({
   event_types: z.array(z.string()).nullable().optional().transform((v) => v ?? []),
   enabled: z.boolean().default(true),
   paused_reason: nullableString,
-  debounce_seconds: z.number().default(60),
-  max_wait_seconds: z.number().default(600),
-  max_runs_per_hour: z.number().default(20),
+  debounce_seconds: z.number().default(ROUTER_BATCHING.defaultDebounceSeconds),
+  max_wait_seconds: z.number().default(ROUTER_BATCHING.defaultMaxWaitSeconds),
+  max_runs_per_hour: z.number().default(ROUTER_BATCHING.defaultMaxRunsPerHour),
   reconciled_through: nullableString,
   created_by_type: z.string().default(""),
   created_by_id: z.string().default(""),

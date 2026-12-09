@@ -1,5 +1,5 @@
-// Added by the mouse9527/multica fork: Router page settings (M-105), and the
-// overlap refusal on subscribe (M-194).
+// Added by the mouse9527/multica fork: Router page settings (M-105), the
+// overlap refusal on subscribe (M-194), and per-field settings writes (M-692).
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
@@ -134,12 +134,36 @@ export async function setRouterPaused(
   return Promise.all(targets.map((s) => setRouterSubscriptionPaused(wsId, s.id, paused)));
 }
 
+/** The fields of `patch` that differ from the subscription's own settings. */
+export function routerSettingsDiff(
+  sub: RouterSubscription,
+  patch: Partial<RouterSettingsInput>,
+): Partial<RouterSettingsInput> {
+  const diff: Partial<RouterSettingsInput> = {};
+  for (const key of ["debounce_seconds", "max_wait_seconds", "max_runs_per_hour"] as const) {
+    const value = patch[key];
+    if (value !== undefined && value !== sub[key]) diff[key] = value;
+  }
+  const sorted = (types: string[]) => [...types].sort().join();
+  if (patch.event_types && sorted(patch.event_types) !== sorted(sub.event_types)) diff.event_types = patch.event_types;
+  return diff;
+}
+
+/**
+ * Writes `patch` to every subscription that differs from it. Fields outside
+ * the patch keep each subscription's own value, so changing one setting
+ * leaves the others as they were even when the subscriptions disagree.
+ */
 export async function updateRouterSettings(
   wsId: string,
   subs: RouterSubscription[],
-  settings: RouterSettingsInput,
+  patch: Partial<RouterSettingsInput>,
 ): Promise<RouterSubscription[]> {
-  return Promise.all(subs.map((s) => updateRouterSubscription(wsId, s.id, settings)));
+  const writes = subs.flatMap((s) => {
+    const diff = routerSettingsDiff(s, patch);
+    return Object.keys(diff).length > 0 ? [updateRouterSubscription(wsId, s.id, diff)] : [];
+  });
+  return Promise.all(writes);
 }
 
 export type RouterReleaseMode = "delete" | "keep_paused";
@@ -184,8 +208,8 @@ export function useSetRouterPaused() {
 }
 
 export function useUpdateRouterSettings() {
-  return useRouterMutation((wsId, input: { subs: RouterSubscription[]; settings: RouterSettingsInput }) =>
-    updateRouterSettings(wsId, input.subs, input.settings),
+  return useRouterMutation((wsId, input: { subs: RouterSubscription[]; patch: Partial<RouterSettingsInput> }) =>
+    updateRouterSettings(wsId, input.subs, input.patch),
   );
 }
 

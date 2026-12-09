@@ -58,7 +58,7 @@ const (
 
 	// Batching defaults and bounds, in seconds (debounce, max wait) and runs
 	// per hour before the owner is alerted.
-	DefaultDebounceSeconds = 60
+	DefaultDebounceSeconds = 10
 	DefaultMaxWaitSeconds  = 600
 	DefaultMaxRunsPerHour  = 20
 	MinDebounceSeconds     = 10
