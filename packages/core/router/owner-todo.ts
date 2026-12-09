@@ -59,6 +59,12 @@ export const OwnerTodoSchema = z.object({
   scope: z.string().default(""),
   issue_id: nullableString,
   issue_identifier: nullableString,
+  /**
+   * The card's number in its chat: its place among all the chat's cards in
+   * the order they were written. It never changes and is never reused, so a
+   * "3B" the owner types names one card. 0 from a server that sends none.
+   */
+  number: z.number().int().nonnegative().catch(0).default(0),
   kind: OwnerTodoKindSchema,
   /** The commit an approval card is for. */
   head: nullableString,
@@ -77,6 +83,12 @@ export const OwnerTodoSchema = z.object({
 
 export const OwnerTodoBookSchema = z.object({
   enabled: z.boolean().default(false),
+  /**
+   * The chat runs on the book's rules (owner_todo_all): the bar shows even
+   * while empty and numbers the cards. False for a pilot chat with it off,
+   * whose bar is as in the pilot.
+   */
+  book_rules: z.boolean().catch(false).default(false),
   /** False once the chat is archived: the server refuses choices on it. */
   chat_active: z.boolean().default(true),
   todos: z
@@ -97,7 +109,7 @@ export type OwnerTodoBook = z.infer<typeof OwnerTodoBookSchema>;
 export type OwnerTodoDecision = z.infer<typeof OwnerTodoDecisionSchema>;
 
 /** What the bar shows when the book cannot be read: nothing. */
-export const EMPTY_OWNER_TODO_BOOK: OwnerTodoBook = { enabled: false, chat_active: true, todos: [] };
+export const EMPTY_OWNER_TODO_BOOK: OwnerTodoBook = { enabled: false, book_rules: false, chat_active: true, todos: [] };
 
 function scoped(wsId: string, init: RequestInit = {}): RequestInit {
   return { ...init, headers: { "X-Workspace-Slug": "", "X-Workspace-ID": wsId } };

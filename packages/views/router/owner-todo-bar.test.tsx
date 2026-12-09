@@ -68,6 +68,7 @@ function todo(over: Partial<OwnerTodo> = {}): OwnerTodo {
     scope: "HEAD abc123",
     issue_id: "issue-700",
     issue_identifier: "M-700",
+    number: 1,
     kind: "decision",
     head: null,
     revision: 3,
@@ -90,6 +91,7 @@ beforeEach(() => {
   state.flag = true;
   state.book = {
     enabled: true,
+    book_rules: true,
     chat_active: true,
     todos: [
       todo(),
@@ -118,7 +120,7 @@ describe("owner to-do bar", () => {
   });
 
   it("renders nothing for a chat without the book", () => {
-    state.book = { enabled: false, chat_active: true, todos: [] };
+    state.book = { enabled: false, book_rules: false, chat_active: true, todos: [] };
     const { container } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     expect(container).toBeEmptyDOMElement();
     expect(state.reads).toContain("chat-1");
@@ -127,28 +129,49 @@ describe("owner to-do bar", () => {
   // Replies no longer end with a list of open items, so the bar is where the
   // owner sees that nothing waits on them.
   it("shows the bar with nothing open or waiting, and says so when opened", () => {
-    state.book = { enabled: true, chat_active: true, todos: [todo({ status: "acked", chosen_key: "A" })] };
+    state.book = { enabled: true, book_rules: true, chat_active: true, todos: [todo({ status: "acked", chosen_key: "A" })] };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     expect(screen.getByRole("button", { name: en.owner_todo.toggle })).toHaveTextContent(n(en.owner_todo.summary, 0));
     openBar();
     expect(screen.getByText(en.owner_todo.none)).toBeInTheDocument();
   });
 
-  it("numbers the open cards in list order, as `multica todo list` does", () => {
+  // The number is the card's own, as `multica todo list` shows it, not its
+  // place in the bar: cards closed before it keep theirs.
+  it("numbers each open card with its own number", () => {
     state.book = {
       enabled: true,
+      book_rules: true,
       chat_active: true,
-      todos: [todo(), todo({ id: "t4", title: "Deploy M-700?" }), todo({ id: "t2", status: "decided", chosen_key: "B" })],
+      todos: [
+        todo({ number: 4 }),
+        todo({ id: "t4", title: "Deploy M-700?", number: 7 }),
+        todo({ id: "t2", status: "decided", chosen_key: "B", number: 2 }),
+      ],
     };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     openBar();
-    expect(within(screen.getByRole("region", { name: "Merge the release PR?" })).getByText("1.")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Deploy M-700?" })).getByText("2.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Merge the release PR?" })).getByText("4.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Deploy M-700?" })).getByText("7.")).toBeInTheDocument();
+    expect(screen.queryByText("1.")).not.toBeInTheDocument();
+  });
+
+  // A pilot chat with owner_todo_all off keeps the bar of the pilot.
+  it("keeps the pilot's bar off the book's rules: hidden while empty, no numbers", () => {
+    state.book = { enabled: true, book_rules: false, chat_active: true, todos: [todo({ status: "acked", chosen_key: "A" })] };
+    const { container, unmount } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(container).toBeEmptyDOMElement();
+    unmount();
+    state.book = { enabled: true, book_rules: false, chat_active: true, todos: [todo({ number: 4 })] };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    openBar();
+    expect(within(screen.getByRole("region", { name: "Merge the release PR?" })).queryByText("4.")).not.toBeInTheDocument();
   });
 
   it("labels an approval card and repeats its HEAD in the confirmation", () => {
     state.book = {
       enabled: true,
+      book_rules: true,
       chat_active: true,
       todos: [todo({ kind: "merge", head: "0123456789abcdef" })],
     };
@@ -164,6 +187,7 @@ describe("owner to-do bar", () => {
   it("marks a choice the agent recorded from the owner's words", () => {
     state.book = {
       enabled: true,
+      book_rules: true,
       chat_active: true,
       todos: [todo({ status: "decided", chosen_key: "B", decided_via: "agent", owner_words: "选 B" })],
     };

@@ -1,17 +1,19 @@
 // Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714).
 //
 // Above the chat's input: how many decisions the chat's agent is waiting on,
-// and on demand each card with its options. Open cards are numbered in the
-// order the agent's `multica todo list` gives them, so a "1A" the owner types
-// names the same card for both. Choosing an option takes a second
+// and on demand each card with its options. In a chat on the book's rules
+// (`book_rules`, owner_todo_all) each open card shows its own number, the one
+// `multica todo list` shows and that is never given to another card, so a
+// "3B" the owner types names one card for both. Choosing an option takes a second
 // confirmation, which repeats what the choice applies to (the HEAD of an
 // approval included) and what it does not cover; the decision then goes to
 // the agent as the owner's message. Decided items fold into one line each,
 // marked when the agent recorded the choice from the owner's words. On an
 // archived chat the cards are shown but offer no choice, as the server
-// refuses one. In a chat with the book the bar shows even with nothing open,
-// since replies no longer end with a list of open items. Nothing for chats
-// without the book, or while `owner_todo_v1` is off.
+// refuses one. In a chat on the book's rules the bar shows even with nothing
+// open, since replies no longer end with a list of open items; a pilot chat
+// with owner_todo_all off keeps the pilot's bar: hidden while empty, no
+// numbers. Nothing for chats without the book, or while `owner_todo_v1` is off.
 
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -48,17 +50,30 @@ function TodoBook({ chatId }: { chatId: string }) {
   const wsId = useWorkspaceId();
   const { data } = useOwnerTodoBook(wsId, chatId, { enabled: true });
   const parts = data?.enabled ? splitOwnerTodos(data.todos) : null;
-  const visible = !!parts;
+  const rules = data?.book_rules === true;
+  const visible = !!parts && (rules || parts.open.length + parts.decided.length > 0);
   return (
     <CollapsibleSlot slotKey="owner-todo" visible={visible}>
-      {parts && visible ? <TodoPanel chatId={chatId} parts={parts} chatActive={data?.chat_active !== false} /> : null}
+      {parts && visible ? (
+        <TodoPanel chatId={chatId} parts={parts} chatActive={data?.chat_active !== false} numbered={rules} />
+      ) : null}
     </CollapsibleSlot>
   );
 }
 
 type Parts = ReturnType<typeof splitOwnerTodos>;
 
-function TodoPanel({ chatId, parts, chatActive }: { chatId: string; parts: Parts; chatActive: boolean }) {
+function TodoPanel({
+  chatId,
+  parts,
+  chatActive,
+  numbered,
+}: {
+  chatId: string;
+  parts: Parts;
+  chatActive: boolean;
+  numbered: boolean;
+}) {
   const { t } = useT("router");
   const [open, setOpen] = useState(false);
   return (
@@ -91,13 +106,14 @@ function TodoPanel({ chatId, parts, chatActive }: { chatId: string; parts: Parts
           <div className="flex max-h-96 flex-col gap-2 overflow-y-auto border-t p-2">
             {parts.open.length + parts.decided.length === 0 ? <p>{t(($) => $.owner_todo.none)}</p> : null}
             {!chatActive && parts.open.length > 0 ? <p role="note">{t(($) => $.owner_todo.archived)}</p> : null}
-            {parts.open.map((todo, i) =>
-              chatActive ? (
-                <TodoCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} number={i + 1} />
+            {parts.open.map((todo) => {
+              const number = numbered && todo.number > 0 ? todo.number : null;
+              return chatActive ? (
+                <TodoCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} number={number} />
               ) : (
-                <ReadOnlyCard key={todo.id} todo={todo} number={i + 1} />
-              ),
-            )}
+                <ReadOnlyCard key={todo.id} todo={todo} number={number} />
+              );
+            })}
             {parts.decided.length > 0 ? (
               <ul className="flex flex-col gap-0.5">
                 {parts.decided.map((todo) => (
@@ -147,7 +163,7 @@ function KindLabel({ todo }: { todo: OwnerTodo }) {
   );
 }
 
-function CardShell({ todo, number, children }: { todo: OwnerTodo; number: number; children: ReactNode }) {
+function CardShell({ todo, number, children }: { todo: OwnerTodo; number: number | null; children: ReactNode }) {
   const { t } = useT("router");
   return (
     <section
@@ -156,9 +172,11 @@ function CardShell({ todo, number, children }: { todo: OwnerTodo; number: number
       data-owner-todo={todo.id}
     >
       <div className="flex min-w-0 items-baseline gap-1.5">
-        <span className="shrink-0 font-medium text-foreground tabular-nums" data-owner-todo-number={number}>
-          {number}.
-        </span>
+        {number !== null ? (
+          <span className="shrink-0 font-medium text-foreground tabular-nums" data-owner-todo-number={number}>
+            {number}.
+          </span>
+        ) : null}
         <KindLabel todo={todo} />
         <IssueLink todo={todo} />
         <span className="min-w-0 break-words font-medium text-foreground">{todo.title}</span>
@@ -182,7 +200,7 @@ function CardFacts({ todo }: { todo: OwnerTodo }) {
 }
 
 /** An open card of an archived chat: what was asked, with nothing to press. */
-function ReadOnlyCard({ todo, number }: { todo: OwnerTodo; number: number }) {
+function ReadOnlyCard({ todo, number }: { todo: OwnerTodo; number: number | null }) {
   return (
     <CardShell todo={todo} number={number}>
       <ul className="flex flex-col gap-1">
@@ -200,7 +218,7 @@ function ReadOnlyCard({ todo, number }: { todo: OwnerTodo; number: number }) {
   );
 }
 
-function TodoCard({ chatId, todo, number }: { chatId: string; todo: OwnerTodo; number: number }) {
+function TodoCard({ chatId, todo, number }: { chatId: string; todo: OwnerTodo; number: number | null }) {
   const { t } = useT("router");
   const wsId = useWorkspaceId();
   const decide = useDecideOwnerTodo(wsId, chatId);

@@ -70,6 +70,7 @@ function todo(over: Partial<OwnerTodo> = {}): OwnerTodo {
     scope: "",
     issue_id: null,
     issue_identifier: null,
+    number: 1,
     kind: "decision",
     head: null,
     revision: 1,
@@ -120,7 +121,24 @@ describe("owner to-do reads", () => {
     expect(got.todos[0]).toMatchObject({ id: "t1", title: "", revision: 1, issue_id: null, chosen_key: null });
     expect(got.todos[0]!.options).toEqual([{ key: "A", label: "", consequence: "" }]);
     // A server from before approval cards sends none of their fields.
-    expect(got.todos[0]).toMatchObject({ kind: "decision", head: null, decided_via: null, owner_words: null });
+    expect(got.todos[0]).toMatchObject({ kind: "decision", head: null, decided_via: null, owner_words: null, number: 0 });
+    expect(got.book_rules).toBe(false);
+  });
+
+  it("reads the card numbers and whether the chat runs on the book's rules", async () => {
+    answer = () => ({
+      body: {
+        enabled: true,
+        book_rules: true,
+        todos: [
+          { id: "t1", status: "open", number: 3 },
+          { id: "t2", status: "open", number: "x" },
+        ],
+      },
+    });
+    const got = await getOwnerTodoBook("ws", "chat-1");
+    expect(got.book_rules).toBe(true);
+    expect(got.todos.map((t) => t.number)).toEqual([3, 0]);
   });
 
   it("reads an approval card and a choice the agent recorded", async () => {
@@ -146,7 +164,7 @@ describe("owner to-do reads", () => {
 
   it("reads a malformed answer as an empty, disabled book", async () => {
     answer = () => ({ body: { enabled: "yes", todos: "nope" } });
-    expect(await getOwnerTodoBook("ws", "chat-1")).toEqual({ enabled: false, chat_active: true, todos: [] });
+    expect(await getOwnerTodoBook("ws", "chat-1")).toEqual({ enabled: false, book_rules: false, chat_active: true, todos: [] });
   });
 
   it("reads whether the chat still takes choices", async () => {
@@ -255,7 +273,12 @@ describe("useOwnerTodoBook", () => {
 describe("useDecideOwnerTodo", () => {
   it("puts the decided item into the cached book and reads the book again", async () => {
     const { qc, wrapper } = setup();
-    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), { enabled: true, chat_active: true, todos: [todo()] });
+    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), {
+      enabled: true,
+      book_rules: true,
+      chat_active: true,
+      todos: [todo()],
+    });
     answer = (method) =>
       method === "POST"
         ? { body: { todo: todo({ status: "decided", chosen_key: "A" }), wake: "sent" } }
