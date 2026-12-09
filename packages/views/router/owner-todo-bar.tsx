@@ -190,7 +190,13 @@ function TodoCard({ chatId, todo }: { chatId: string; todo: OwnerTodo }) {
     if (!option) return;
     decide.mutateAsync({ todoId: todo.id, optionKey: option.key, revision: todo.revision }).then(
       (res) => {
-        if (res.wake === "failed") toast.info(t(($) => $.owner_todo.toast_wake_failed));
+        if (res.wake === "failed") {
+          toast.info(t(($) => $.owner_todo.toast_wake_failed));
+        } else if (res.wake === "skipped") {
+          // The agent is archived or the owner may no longer run it, so no
+          // turn will come by itself to read the choice.
+          toast.warning(t(($) => $.owner_todo.toast_wake_skipped));
+        }
       },
       (e: unknown) => {
         setPicked(null);

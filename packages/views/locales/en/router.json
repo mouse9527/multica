@@ -204,6 +204,7 @@
     "toast_stale": "This to-do changed or was already decided. Check it again.",
     "toast_failed": "Could not save the choice: {{error}}",
     "toast_wake_failed": "Choice saved. The agent reads it on its next turn.",
+    "toast_wake_skipped": "Choice saved, but the agent could not be woken. It sees the choice only when it runs in this chat again.",
     "archived": "This chat is archived, so its to-dos can't be decided here."
   }
 }

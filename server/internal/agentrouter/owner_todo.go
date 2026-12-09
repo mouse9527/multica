@@ -424,7 +424,7 @@ func (s *Store) ChatInOwnerTodoPilot(ctx context.Context, workspaceID, chatSessi
 			SELECT 1 FROM router_owner_todo_pilot
 			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND pilot_chat_session_id = ANY($3::uuid[])
 		) OR ($2::uuid = ANY($3::uuid[]) AND NOT EXISTS (
-			SELECT 1 FROM router_owner_todo_pilot WHERE pilot_chat_session_id = $2::uuid
+			SELECT 1 FROM router_owner_todo_pilot WHERE workspace_id = $1::uuid AND pilot_chat_session_id = $2::uuid
 		))`,
 		workspaceID, chatSessionID, pilotChats).Scan(&in)
 	return in, err

@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   decide: vi.fn<(input: DecideInput) => Promise<OwnerTodoDecision>>(),
   deciding: false,
   info: vi.fn(),
+  warning: vi.fn(),
   error: vi.fn(),
 }));
 
@@ -38,7 +39,7 @@ vi.mock("../chat/components/collapsible-slot", () => ({
   CollapsibleSlot: ({ visible, children }: { visible: boolean; children: React.ReactNode }) =>
     visible ? <div data-testid="slot">{children}</div> : null,
 }));
-vi.mock("sonner", () => ({ toast: { info: state.info, error: state.error, success: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { info: state.info, warning: state.warning, error: state.error, success: vi.fn() } }));
 vi.mock("@multica/core/router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/router")>();
   return {
@@ -96,6 +97,7 @@ beforeEach(() => {
   state.decide.mockReset();
   state.deciding = false;
   state.info.mockReset();
+  state.warning.mockReset();
   state.error.mockReset();
 });
 
@@ -195,6 +197,18 @@ describe("owner to-do bar", () => {
       fireEvent.click(screen.getByRole("button", { name: en.owner_todo.confirm }));
     });
     expect(state.info).toHaveBeenCalledWith(en.owner_todo.toast_wake_failed);
+  });
+
+  it("warns that no turn will read the choice when the agent could not be woken at all", async () => {
+    state.decide.mockResolvedValue({ todo: todo({ status: "decided", chosen_key: "A" }), wake: "skipped" });
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    openBar();
+    fireEvent.click(screen.getByRole("button", { name: /A: Merge now/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.owner_todo.confirm }));
+    });
+    expect(state.warning).toHaveBeenCalledWith(en.owner_todo.toast_wake_skipped);
+    expect(state.info).not.toHaveBeenCalled();
   });
 
   it("shows an archived chat's open cards without any choice to press", () => {

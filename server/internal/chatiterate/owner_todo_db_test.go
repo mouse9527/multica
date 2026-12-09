@@ -60,8 +60,11 @@ func TestIterateCarriesTheOwnerTodoBook(t *testing.T) {
 	if left, _ := store.ListOwnerTodos(e.ctx, e.ws, old, true); len(left) != 0 {
 		t.Fatalf("the archived chat keeps %d items", len(left))
 	}
-	if _, err := store.DecideOwnerTodo(e.ctx, e.todoChat(old), open.ID, "A", 1); !errors.Is(err, agentrouter.ErrTodoNotFound) {
-		t.Fatalf("choice on the archived chat's card: %v, want ErrTodoNotFound", err)
+	// The archived chat takes no choice at all: the owner is told the chat
+	// is archived and the book lives in the chat that continues it, before
+	// the card is even looked up.
+	if _, err := store.DecideOwnerTodo(e.ctx, e.todoChat(old), open.ID, "A", 1); !errors.Is(err, agentrouter.ErrTodoChatInactive) {
+		t.Fatalf("choice on the archived chat's card: %v, want ErrTodoChatInactive", err)
 	}
 	if _, err := store.AddOwnerTodo(e.ctx, e.todoChat(old), "", agentrouter.OwnerTodoInput{
 		Title: &open.Title, Options: open.Options,

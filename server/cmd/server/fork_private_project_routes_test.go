@@ -44,6 +44,8 @@ var forkRouteParamsOutsideProjects = map[string]string{
 	"cross-read-grants/{grantId}": "a cross-workspace read grant, a workspace object: it covers the whole workspace, not a project",
 	// M-356: a Super Agent chat's working panel.
 	"chats/{chatId}": "a chat session, which only its creator reaches; issues of its scopes in a private project drop out for a caller outside it instead (TestRouterChatWorkingHidesPrivateProjects)",
+	// M-700: the owner's to-do book of a Super Agent chat.
+	"todos/{todoId}": "an item of a chat's owner to-do book: it belongs to a chat, reached only by the chat's creator or a run of the chat's agent, and is looked up within that chat; an issue it links is resolved through loadIssueForUser when the agent writes it",
 }
 
 // forkIssueRouteParams are fork route parameters that name an issue under a
