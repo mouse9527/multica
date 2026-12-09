@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the reply format (M-206), wakeups on issues in scope (M-208), and its short form (M-423).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the reply format (M-206), wakeups on issues in scope (M-208), its short form (M-423), and lettered options (M-686).
 
 package agentrouter
 
@@ -41,11 +41,24 @@ func TestChatTurnNoteNamesScopesAndWhatSubscribedMeans(t *testing.T) {
 	}
 }
 
+// ownerDecisionLetterRules are in both the long and the short owner-decision
+// rule: options start with a letter so the owner can reply "1A", and a reply
+// a renumbered list makes ambiguous is asked about, never acted on (M-686).
+var ownerDecisionLetterRules = []string{
+	"each option with a letter (A:, B:, C:; 「A：」 in Chinese)",
+	"recommend by letter (推荐 A)",
+	"\"1A\" or \"1A 2B\"",
+	"names the same option in your last list before the owner spoke and in every list since",
+	"otherwise act on nothing and ask which they meant",
+}
+
 // A turn the owner starts answers the owner directly, so it gets the reply
-// format and the owner-decision rule the batches carry (M-206).
+// format and the owner-decision rule the batches carry (M-206), lettered
+// options included (M-686).
 func TestChatTurnNoteStatesReplyFormat(t *testing.T) {
 	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}})
-	for _, want := range append([]string{"Every decision you ask of the owner must stand on its own"}, turnReplyFormatRules...) {
+	wants := append([]string{"Every decision you ask of the owner must stand on its own"}, ownerDecisionLetterRules...)
+	for _, want := range append(wants, turnReplyFormatRules...) {
 		if !strings.Contains(note, want) {
 			t.Errorf("note lacks %q:\n%s", want, note)
 		}
