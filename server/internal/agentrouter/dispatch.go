@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), and a chat's pending events (M-659).
+// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), and sending a batch when it is due (M-671).
 
 package agentrouter
 
@@ -55,7 +55,9 @@ const (
 // whose batch is due: no new event for debounce_seconds, or the oldest
 // pending event waited max_wait_seconds. Only events from others count: an
 // event the subscribed agent caused (is_self) never starts a run, but rides
-// along with the next batch.
+// along with the next batch. With batches going into chats, DueTimers
+// (due_timer.go) sends a batch the moment it becomes due; the tick sends what
+// the timers missed.
 //
 // One run at a time per Router, not per agent: an agent can serve several
 // Routers (subscriptions), and different Routers run in parallel up to the
@@ -253,7 +255,13 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 	}
 	released := 0
 	if !completed {
-		tag, err := tx.Exec(ctx, `UPDATE router_event SET consumed_task_id = NULL WHERE consumed_task_id = $1::uuid`, taskID)
+		// Each event handed back records the failed run it was in
+		// (ReturnedByTaskKey), so due timers can tell it from a newer event.
+		tag, err := tx.Exec(ctx, `
+			UPDATE router_event
+			SET consumed_task_id = NULL,
+			    payload = payload || jsonb_build_object('`+ReturnedByTaskKey+`', $1::text)
+			WHERE consumed_task_id = $1::uuid`, taskID)
 		if err != nil {
 			return 0, false, err
 		}
@@ -267,7 +275,8 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 		return 0, false, err
 	}
 	// The chat's next batch is no longer held back, and a failed one is
-	// pending again.
+	// pending again. A due timer does not resend the failed batch's events
+	// (see notReturnedSQL): the dispatch pass retries them.
 	announcePending(ctx, d.Store.DB, []string{subID})
 	return released, true, nil
 }
@@ -280,6 +289,10 @@ type dueSub struct {
 	// Chat, when set, is the chat the dispatch is for (a request to send a
 	// chat's batch now): the subscription must still be bound to it.
 	Chat string
+	// WhenDue: send the batch only if it is due (a due timer, due_timer.go).
+	// A timer can fire after a later event moved the due time; the batch
+	// then waits for its new due time.
+	WhenDue bool
 }
 
 func (d *Dispatcher) dueSubscriptions(ctx context.Context, workspaceID string) ([]dueSub, error) {
@@ -412,12 +425,23 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 		return outcomeWaiting, "", err
 	}
 
+	if testHookBeforeLoadBatch != nil {
+		testHookBeforeLoadBatch(sub.ID)
+	}
 	batch, err := loadBatch(ctx, tx, sub.ID)
 	if err != nil {
 		return outcomeWaiting, "", err
 	}
 	if !batch.hasOthers() {
 		return outcomeWaiting, "", tx.Commit(ctx)
+	}
+	// Judged on the events this batch takes, not on a read before it:
+	// capture does not lock the subscription, so an event can commit between
+	// any earlier check and loadBatch.
+	if due.WhenDue {
+		if ok, err := batchDue(ctx, tx, sub.ID, batch.otherIDs()); err != nil || !ok {
+			return outcomeWaiting, "", err
+		}
 	}
 	if held, notice, err := d.selfLoopBrake(ctx, tx, sub, batch, agentName, agentOwner); err != nil || held {
 		if err != nil {
@@ -553,6 +577,10 @@ func (d *Dispatcher) alertBusy(ctx context.Context, tx pgx.Tx, sub dispatchSub, 
 // testHookBeforeEnqueue, when set by a test, runs with the dispatch's locks
 // held, just before the run is queued.
 var testHookBeforeEnqueue func(subscriptionID string)
+
+// testHookBeforeLoadBatch, when set by a test, runs with the dispatch's locks
+// held, just before the batch is read.
+var testHookBeforeLoadBatch func(subscriptionID string)
 
 // testHookAfterEnqueue, when set by a test, runs after the run is queued and
 // the batch recorded, just before the commit; an error it returns fails the
@@ -728,6 +756,15 @@ type batch struct {
 }
 
 func (b batch) hasOthers() bool { return len(b.events) > 0 }
+
+// otherIDs lists the events others caused, which decide when the batch is due.
+func (b batch) otherIDs() []string {
+	out := make([]string, len(b.events))
+	for i, e := range b.events {
+		out[i] = e.ID
+	}
+	return out
+}
 
 func (b batch) ids() []string {
 	out := make([]string, 0, len(b.events)+len(b.selfIDs))

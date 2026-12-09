@@ -58,7 +58,7 @@ S2 的迁移 9008–9013 只新增 3 张表（`router_subscription` 上 S2 用�
 - **怎么认出 Super Agent 自己的写入**：Super Agent 轮次通过 API 做的写入都会记下运行。评论记 `comment.source_task_id`（来自服务端可信的 `X-Task-ID`）；建 issue 记 `origin_type=agent_create` 加 `origin_id`；改状态、改处理人的 Bus 事件带 `ActorTaskID`（`UpdateIssue`、批量更新）；运行失败本身就是运行。快捷动作（quick action）由智能体执行时，评论现在也记 `source_task_id`（M-233 补上）。建 wakeup、订阅变更、通知都不是事件，不参与判定。对账补到的状态和处理人变化不知道 actor，`self=false`（与以前相同）。
 - **防自循环刹车（M-233，`self_loop.go`）**：如果某条写入路径以后丢了运行 id，Super Agent 会被自己叫醒。兜底规则：一条订阅**最近连续 5 次**运行都是只由它的智能体自己的事件启动的（批次里每个非 self 事件的 actor 都是这个智能体），而最近一次运行不到 15 分钟，那么下一批同样只有智能体事件的批次先不派发，事件留在待处理里。15 分钟后派发；期间任何别人的事件到来，批次立即派发，并带上积压的事件。刹车生效时给 Owner 发一条普通通知「Super Agent may be waking itself」，每条订阅每小时最多一条。什么都不丢，也不暂停订阅。代价：Super Agent 把活交给同一个智能体做时，执行者的进展也是「只有智能体」的批次，连续 5 批之后最多每 15 分钟进一次 chat。
 - **状态和处理人的 actor**：只有当事件负载里的 issue（状态、处理人、`updated_at`）就是记录变化时数据库里的状态，才记上事件的 actor；否则（这次变化之后又被别人改了）actor 留空。负载时间只精确到秒，同一秒内两次写入、字段又相同的，记到先处理的那个事件上。
-- 事件 `payload` 只放引用和变化的字段，不放评论正文。
+- 事件 `payload` 只放引用和变化的字段，不放评论正文。回合失败或被取消、事件被退回队列时，结算往每条退回的事件的 `payload` 里写 `returned_by_task_id`（那次失败的运行 id，M-671，见「到点就发」），之后一直留着；`multica router events` 会原样显示它。
 
 ## 两条路径
 
@@ -138,8 +138,21 @@ S2 的迁移 9008–9013 只新增 3 张表（`router_subscription` 上 S2 用�
 
 - 派发任务每 15 秒跑一次（DB 调度器，全局一个租约；并发跑也安全）。
 - 订阅下**别人造成的**（非 `self`）未消费事件满足任一条件就派发：最后一个事件之后 `debounce_seconds`（默认 60，最小 10）内没有新事件；或最早的那个已经等了 `max_wait_seconds`（默认 600）。
+- 批次投进 chat 时（`router_chat` 打开），批次一到期就投，不等下一次派发任务，见下面「到点就发」。
 - 一批最多 200 个事件，按捕获顺序；自己的事件（`self`）不会触发派发，但会跟着下一批一起被标为已消费，不写进提示词。
 - 没有锚点的订阅只捕获、不派发：`issue_tree` 默认锚点是树根；`project` 订阅要用 `--anchor` 指定（S1 建的项目订阅没有锚点，所以打开 `router_dispatch` 后也不会派发，直到设置锚点）。
+
+### 到点就发（M-671）
+
+派发任务由 DB 调度器按自己的 tick 跑，批次到期后还要等下一次 tick，所以从最后一个事件到投进 chat 要等防抖时间再加最多一个 tick。现在批次到期就投：延迟就是防抖时间本身（或 `max_wait_seconds`）。防抖时间、`max_wait_seconds`、批次正文和「上一批回合没结束就不投新批次」都不变；派发任务照常跑，作为兜底。只在 `router_chat` 打开时生效（和 chat 的待发提示条同一个开关），不另设开关。
+
+- **定时器**（`agentrouter/due_timer.go`，进程内）：订阅的待发内容一变（事件被捕获、批次投出、回合结算、调度自动暂停或解除暂停，也就是推 `chat:router_pending` 的那些时机），就按这条订阅的到期时间（`min(最后一个事件 + debounce_seconds, 第一个事件 + max_wait_seconds)`）重新定一个定时器；同一个 chat 上的其他订阅一起重定（一个回合结束可能同时放行它们）。防抖期间来了新事件，定时器就顺延到新的到期时间。没有待发、订阅暂停或停用时取消定时器。到期时间用数据库时钟算出剩余秒数，再加 20 毫秒余量。每次重新安排先取一个递增序号再查库，同一条订阅只接受比上次已生效的更新的安排：查得早、生效得晚的旧结果（比如批次投出后读到空队列，这时新事件刚挂好定时器）不会取消或改回新的定时器。每次变化都在提交之后才重新安排，所以序号最新的那次读到的就是最新状态。
+- **到点投递**走派发任务同一个 `dispatchOne`，多带一个条件：拿到订阅和 chat 的咨询锁、订阅行锁并读出批次之后，按派发任务同一条规则，对**这一批实际要投的事件**判断是否到期（这些事件里最后一个已过 `debounce_seconds`，或第一个已等满 `max_wait_seconds`），没到期就不投（例如别的副本上的旧定时器在新事件之后触发），按新的到期时间再定一次。判断用的就是要投的那批事件：捕获不锁订阅，新事件可以在任何更早的检查和读批次之间提交，如果先查到期再读批次，就会把刚提交的新事件提前带出去。被 200 条上限截断的批次按它自己带的事件判断。所以不会提前投出半批；和派发任务、「立即发送」同时触发时，靠同样的锁和「只消费未消费的事件」只投一次。
+- **到期时投不出去**（上一批回合还开着、智能体这时不能接、锁被别的派发拿着、自循环刹车）：这次不投，定时器也不再重试，留给回合结算或下一次派发任务。回合正常结束的结算会再次触发这条订阅的定时器，批次立刻投出。
+- **失败回合的重投节奏不变**：回合失败或被取消时，结算把这一批的事件退回队列，定时器从不重投这些退回的事件；否则一个每次都很快失败的批次，会在每次结算后立刻再投，形成紧密循环。归属按事件实际所在的批次记，不靠时间戳推断：结算退回事件时，在每条事件的 `payload` 里写入 `returned_by_task_id`（失败的那次运行），挂定时器和投递时复核到期都不计带这个标记的事件（`notReturnedSQL`）。所以投递事务开始后、读批次前才入队、被这一批一起投出的事件，失败后同样算退回的事件；单有退回的事件不挂定时器；Super Agent 自己的、本来只搭车的事件也不会让它们被重投；退回的旧事件早已等满 `max_wait_seconds`，也不能让新事件跳过防抖。普通新事件到期时，连同退回的事件一起投出；没有新事件时，由派发任务按原规则重投。不需要迁移。
+- **回合一结束就结算**：服务端收到 `task:completed`、`task:failed`（`retry_pending` 为真的不算，那次运行还没结束）、`task:cancelled` 时，如果这个工作区有没结算的派发，就立刻结算一次（和派发任务的结算是同一段代码，条件更新，重复跑也只结算一次），不再等下一次 tick；结算触发定时器，被挡住的批次随即投出。
+- **兜底**：定时器只在进程内，重启就丢；事件被别的副本捕获时，定时器在那个副本上。丢了的、没定上的，由派发任务在下一次 tick 补投。
+- 测试：`due_timer_db_test.go`：到期就投、不等 tick（`TestABatchGoesOutWhenDue`）；防抖期间来新事件会顺延、旧定时器不会投出半批、`max_wait` 照常生效（`TestALaterEventMovesTheDueTime`）；定时器、派发任务、立即发送同时触发只投一次（`TestATimerTheSchedulerAndARequestSendOnce`）；回合没结束不投、结束后不等 tick 就投（`TestADueBatchWaitsForTheOpenTurn`）；定时器丢了由派发任务补投（`TestADispatchPassSendsWhatALostTimerMissed`）；投递读批次前提交的新事件不会被提前带出（`TestAnEventDuringTheTimersDispatchIsNotSentEarly`）；旧的安排不会取消新的定时器（`TestAnOlderScheduleDoesNotCancelANewerTimer`）；失败回合退回的事件不被定时器重投，只有搭车的自己的事件时不挂定时器，普通新事件照样等满自己的防抖再连同它们投出，派发任务照常重投（`TestAFailedTurnIsRetriedAtThePassesPace`）。投递读批次前入队、被这一批投出的评论，失败后在没有新事件时不会在 tick 前重投（`TestAnEventTakenIntoAFailedBatchIsNotResentEarly`）。
 
 ### 锚点运行
 
@@ -462,11 +475,11 @@ chat 列表里，Super Agent chat 的条目在 Super Agent 标记旁边显示：
 
 ### chat 里的待发事件和立即发送（M-659）
 
-事件先攒批：最后一个事件之后 `debounce_seconds`（或第一个事件之后 `max_wait_seconds`）批次到期，调度每 15 秒（`DispatchInterval`）找一次到期的批次。这段时间 chat 里什么都不显示。现在 Super Agent chat 的输入框上方多一条提示：「3 条事件等待送达 · 约 25 秒后发给 Super Agent」，旁边是「立即发送」；点提示展开每条待发事件（任务号 · 谁 · 做了什么）。没有待发事件时不显示。web、桌面和手机端都有。开关跟着 `router_chat`（`router_v1`、`router_dispatch`、`router_chat` 都开时生效），不另设开关；关闭时两个接口返回 404，web 不渲染也不发请求，手机端把 404 当作没有待发。不改防抖时间、调度间隔和批次正文。
+事件先攒批：最后一个事件之后 `debounce_seconds`（或第一个事件之后 `max_wait_seconds`）批次到期，到期就投（M-671，见上文「到点就发」）。这段时间 chat 里什么都不显示。现在 Super Agent chat 的输入框上方多一条提示：「3 条事件等待送达 · 约 25 秒后发给 Super Agent」，旁边是「立即发送」；点提示展开每条待发事件（任务号 · 谁 · 做了什么）。没有待发事件时不显示。web、桌面和手机端都有。开关跟着 `router_chat`（`router_v1`、`router_dispatch`、`router_chat` 都开时生效），不另设开关；关闭时两个接口返回 404，web 不渲染也不发请求，手机端把 404 当作没有待发。不改防抖时间、调度间隔和批次正文。
 
 **接口**（只有 chat 的创建者能用，别人和未知 chat 返回 404；「立即发送」只接受人类请求，智能体令牌返回 403）：
 
-- `GET /api/router/chats/{id}/pending`：`{chat_session_id, count, events: [{id, subscription_id, kind, issue_id, issue_identifier, issue_title, actor_type, actor_id, actor_name, from_status, to_status, to_assignee_type, to_assignee_id, to_assignee_name, occurred_at}], due_at, estimated_at, blocked, dispatch_interval_seconds}`。只算会投进这个 chat 的事件：绑定在这个 chat、启用、没暂停、有锚点 issue 的订阅，chat 仍是活跃的、仍属于订阅的智能体；不含 Super Agent 自己的事件（`is_self`，批次里本来也不显示）；调用者看不到的私有项目里的事件不列也不计。`events` 只列最早的 50 条，`count` 是全部。`due_at` 是最早到期的批次的到期时间（看不到的事件也计入，和调度一样），`estimated_at` 再加一个调度间隔（最晚被调度取走的时间）；`blocked` 表示这个 chat 上一批的回合还没结束，下一批要等它。列表、到期时间和 `blocked` 出自同一条 SQL，是同一时刻的快照：有事件就一定有 `due_at`。
+- `GET /api/router/chats/{id}/pending`：`{chat_session_id, count, events: [{id, subscription_id, kind, issue_id, issue_identifier, issue_title, actor_type, actor_id, actor_name, from_status, to_status, to_assignee_type, to_assignee_id, to_assignee_name, occurred_at}], due_at, estimated_at, blocked, dispatch_interval_seconds}`。只算会投进这个 chat 的事件：绑定在这个 chat、启用、没暂停、有锚点 issue 的订阅，chat 仍是活跃的、仍属于订阅的智能体；不含 Super Agent 自己的事件（`is_self`，批次里本来也不显示）；调用者看不到的私有项目里的事件不列也不计。`events` 只列最早的 50 条，`count` 是全部。`due_at` 是最早到期的批次的到期时间（看不到的事件也计入，和调度一样）；`estimated_at` 是预计投出的时间：还没到期时就是 `due_at`（到点就发，M-671），已经过了 `due_at` 还没投出（定时器丢了，或者回合挡着）时是 `due_at` 再加一个调度间隔（由派发任务补投）；`blocked` 表示这个 chat 上一批的回合还没结束，下一批要等它。列表、到期时间和 `blocked` 出自同一条 SQL，是同一时刻的快照：有事件就一定有 `due_at`。
 - `POST /api/router/chats/{id}/pending/send`：`{dispatched, pending}`。先结算已结束的回合，再对每条有待发事件的订阅走调度同一个 `dispatchOne`，所以批次内容、格式、锁和结算都和自动投递一样。同一批只投一次：调度和手动同时触发时，各自要拿订阅和 chat 的咨询锁、只消费还没被消费的事件，拿不到锁或事件已被消费的一方什么都不发（`dispatched: 0`）；上一批回合还开着时也不发，`pending.blocked` 为 true，页面提示「Super Agent 还在处理上一批」。拿到订阅的行锁后会再核对它仍绑在这个 chat 上：列出之后被解绑或改绑到别的 chat 的订阅不发（不会变成锚点运行，也不会替这个 chat 的请求投进别的 chat），留给调度。本进程没有向 chat 投递的调度器时返回 503。
 
 **一次派发只写一个批次**：chat 回合（任务和批次消息）写在调度事务的 savepoint 里（`TaskService.EnqueueRouterChatRunInTx`），和 `router_dispatch` 记录、事件的 `consumed_task_id` 同一次提交：提交前失败（请求被取消、提交失败）时回合和消费一起回滚，chat 里不留批次，事件留在队列里，下次只投一次。通知 daemon 和 chat 客户端的推送放在提交之后。调度和「立即发送」都走这条路径。锚点运行仍由上游的入队自己提交，见下面「已知局限（S2）」。

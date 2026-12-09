@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: pending events in a Super Agent chat (M-659).
+// Added by the mouse9527/multica fork: pending events in a Super Agent chat (M-659), sent when due (M-671).
 
 package agentrouter
 
@@ -16,7 +16,8 @@ import (
 
 // A Super Agent chat receives its scopes' events in batches: a batch is due
 // debounce_seconds after its last event (or max_wait_seconds after its first),
-// and dispatch looks for due batches every DispatchInterval. Until then the
+// and goes out then (due_timer.go), or at the next dispatch pass when its
+// timer was lost. Until then the
 // chat shows nothing, so the owner cannot tell a quiet scope from a stopped
 // Super Agent. ChatPending lists what the chat will be sent and when;
 // SendChatNow sends it right away through the same dispatch path.
@@ -40,9 +41,11 @@ type ChatPending struct {
 	ChatSessionID string             `json:"chat_session_id"`
 	Count         int                `json:"count"`
 	Events        []ChatPendingEvent `json:"events"`
-	// DueAt is when the earliest batch becomes due; EstimatedAt adds one
-	// dispatch interval, the latest a dispatch pass picks it up. Both are
-	// null with nothing pending.
+	// DueAt is when the earliest batch becomes due. EstimatedAt is when it
+	// goes out: at DueAt, when its due timer sends it; once DueAt has passed
+	// without it going out (its timer was lost, or a turn held it back), one
+	// dispatch interval after DueAt, when a dispatch pass picks it up. Both
+	// are null with nothing pending.
 	DueAt       *time.Time `json:"due_at"`
 	EstimatedAt *time.Time `json:"estimated_at"`
 	// Blocked: the chat's previous batch turn has not finished, and the next
@@ -198,7 +201,10 @@ func (s *Store) ChatPending(ctx context.Context, workspaceID, chatSessionID stri
 		return out, nil
 	}
 	out.Events, out.DueAt, out.Blocked = evs, dueAt, blocked
-	estimated := dueAt.Add(DispatchInterval)
+	estimated := *dueAt
+	if !estimated.After(time.Now()) {
+		estimated = estimated.Add(DispatchInterval)
+	}
 	out.EstimatedAt = &estimated
 	return out, nil
 }
@@ -286,7 +292,11 @@ var pendingBus atomic.Pointer[events.Bus]
 // that what the chat has pending may have changed. It is best effort: a lost
 // announcement leaves the chat's list stale until the next one or a
 // reconnect.
+//
+// It also re-arms their due timers (scheduleDue), so every change that moves a
+// batch's due time, or frees a batch to go, reaches the timers.
 func announcePending(ctx context.Context, q Querier, subscriptionIDs []string) {
+	scheduleDue(ctx, q, subscriptionIDs)
 	if pendingBus.Load() == nil || len(subscriptionIDs) == 0 {
 		return
 	}
