@@ -1,7 +1,8 @@
 // @vitest-environment node
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
 // chat list's Router marker (M-108), and issue coverage and overlaps (M-194).
-// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363, M-366).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363, M-366),
+// and per-field settings writes (M-692).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, setApiInstance } from "../api";
 import {
@@ -21,6 +22,7 @@ import {
   releaseRouter,
   routerStatus,
   setRouterPaused,
+  updateRouterSettings,
   type RouterDispatch,
   type RouterSubscription,
 } from ".";
@@ -295,6 +297,37 @@ describe("re-adding a scope the agent already has", () => {
       owners,
     );
     expect(found.map((s) => s.id)).toEqual(["mine", "agent-of-mine"]);
+  });
+});
+
+describe("updateRouterSettings", () => {
+  it("writes only the changed field, to the subscriptions that differ (M-692)", async () => {
+    serve(() => Response.json({ id: "s", agent_id: "a", scope_type: "x", scope_id: "y" }));
+    await updateRouterSettings(
+      "ws",
+      [
+        sub({ id: "s1", debounce_seconds: 60, max_wait_seconds: 600, event_types: ["issue_created"] }),
+        sub({ id: "s2", debounce_seconds: 30, max_wait_seconds: 900, max_runs_per_hour: 10 }),
+        sub({ id: "s3", debounce_seconds: 10 }),
+      ],
+      { debounce_seconds: 10 },
+    );
+    expect(calls.map((c) => [`${c.method} ${new URL(c.url).pathname}`, c.body])).toEqual([
+      ["PATCH /api/router/subscriptions/s1", { debounce_seconds: 10 }],
+      ["PATCH /api/router/subscriptions/s2", { debounce_seconds: 10 }],
+    ]);
+  });
+
+  it("compares event types regardless of order", async () => {
+    serve(() => Response.json({ id: "s", agent_id: "a", scope_type: "x", scope_id: "y" }));
+    await updateRouterSettings(
+      "ws",
+      [sub({ id: "same", event_types: ["comment_created", "issue_created"] }), sub({ id: "other", event_types: ["task_failed"] })],
+      { event_types: ["issue_created", "comment_created"] },
+    );
+    expect(calls.map((c) => [new URL(c.url).pathname, c.body])).toEqual([
+      ["/api/router/subscriptions/other", { event_types: ["issue_created", "comment_created"] }],
+    ]);
   });
 });
 

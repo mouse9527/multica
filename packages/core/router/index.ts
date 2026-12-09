@@ -51,6 +51,7 @@ export {
   findScopeSubscription,
   RouterScopeTakenError,
   releaseRouter,
+  routerSettingsDiff,
   setRouterPaused,
   updateRouterSettings,
   useAddRouterScopes,

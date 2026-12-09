@@ -47,7 +47,9 @@
     "debounce": "Quiet period (seconds)",
     "max_wait": "Longest wait (seconds)",
     "max_runs": "Alert above runs per hour",
-    "invalid": "Seconds must be 10–86400, the longest wait at least the quiet period, and the hourly run alert 1–60."
+    "invalid": "Seconds must be 10–86400, the longest wait at least the quiet period, and the hourly run alert 1–60.",
+    "mixed": "Multiple values",
+    "mixed_hint": "These subscriptions differ. A field left empty keeps each subscription's own value."
   },
   "health": {
     "title": "Health",
