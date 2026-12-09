@@ -240,7 +240,8 @@ var (
 // The owner wants to answer a decision with just 「1A」 or 「1A 2B」, so every
 // option in 「需要你处理」 starts with a letter and still carries what it does
 // and what follows, the recommendation names a letter, and the guide says how
-// to map such a reply back to an option (M-686). A bare "A, B or C?" stays the
+// to map such a reply back to an option, asking first when a renumbered list
+// makes the same "1A" mean another item (M-686). A bare "A, B or C?" stays the
 // wrong way.
 func TestRouterGuideLettersEveryOption(t *testing.T) {
 	guide := runRouterGuide(t)
@@ -263,8 +264,15 @@ func TestRouterGuideLettersEveryOption(t *testing.T) {
 		"「1A 2B」",
 		"对不上就先问，不要猜",
 		"选了就算确认",
-		"按 1A：",
+		"按 1A（大仓库缓存怎么重建）：",
 		"没回的照样列",
+		// A batch can renumber the list while the owner reads an older one,
+		// so "1A" may point at another item: ask, never act on the newest.
+		"先找出 Owner 可能在回哪份列表",
+		"每份都指同一个选项才照做",
+		"什么都不执行",
+		"反例（编号被新列表复用）",
+		"「1A」在两份列表里指的不是同一件事，我先不动",
 		// The counterexample of bare letters keeps its meaning.
 		"> 1. M-12（仓库缓存）选哪个方案：A、B 还是 C？推荐 A。",
 	} {
