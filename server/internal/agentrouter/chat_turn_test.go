@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the reply format (M-206), wakeups on issues in scope (M-208), its short form (M-423), and lettered options (M-686).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the reply format (M-206), wakeups on issues in scope (M-208), its short form (M-423), lettered options (M-686), and numbering 需要你处理 from 1 in every reply (M-696).
 
 package agentrouter
 
@@ -53,6 +53,8 @@ var ownerDecisionLetterRules = []string{
 	"names the same option with the same approval scope",
 	"from the last one you sent before the owner's previous message (not this reply) through the latest one",
 	"otherwise act on nothing and ask which they meant",
+	// M-696: a "1A" is read against the latest reply's list first.
+	"\"1A\" or \"1A 2B\", read against the list in your latest reply",
 }
 
 // A turn the owner starts answers the owner directly, so it gets the reply
@@ -90,13 +92,14 @@ func TestChatTurnNoteStatesWakeupRules(t *testing.T) {
 	}
 }
 
-// turnReplyFormatRules are the M-206 and M-288 rules in the turn note's short
-// form (M-423).
+// turnReplyFormatRules are the M-206, M-288 and M-696 rules in the turn
+// note's short form (M-423).
 var turnReplyFormatRules = []string{
 	"in the owner's language",
 	"end every reply with a separate, numbered section titled in that language",
 	"(「需要你处理」 in Chinese)",
-	"listing every open item each time",
+	// M-696: some agents kept counting across replies (11, 12, 13).
+	"numbered from 1 in every reply, never continuing an earlier list's numbers, listing every open item each time",
 	"only what the owner can do or decide now",
 	"\"none for now\" (目前没有)",
 	"Leave out steps that are not the owner's turn yet",
@@ -133,5 +136,47 @@ func TestChatTurnNoteIsShort(t *testing.T) {
 	}
 	if len(short) > len(long)*2/3 {
 		t.Errorf("short rules are %d bytes, the long ones %d: want at most two thirds", len(short), len(long))
+	}
+}
+
+// replyNumberingRules are in the long batch rules and in the short turn
+// rules alike: 「需要你处理」 starts at 1 in every reply, a "1A" is read
+// against the latest reply's list, and the cross-list check stays (M-696).
+var replyNumberingRules = map[string][]string{
+	"reply format": {
+		"(「需要你处理」 in Chinese), numbered from 1 in every reply, never continuing an earlier list's numbers",
+	},
+	"owner decisions": {
+		"\"1A\" or \"1A 2B\", read against the list in your latest reply",
+		"names the same option with the same approval scope in every list",
+		"otherwise act on nothing and ask which they meant",
+	},
+}
+
+// Some Super Agents kept numbering 「需要你处理」 on from their previous reply
+// (11, 12, 13), so the owner could not answer "1A" from the reply in front of
+// them. Both the batch rules and the turn note now say each reply starts at 1,
+// and the "1A" check against earlier lists is kept (M-696).
+func TestRulesNumberNeedsYouFromOneInEveryReply(t *testing.T) {
+	carriers := map[string]map[string]string{
+		"batch rules": {"reply format": routerReplyFormat, "owner decisions": routerOwnerDecisions},
+		"turn rules":  {"reply format": turnReplyFormat, "owner decisions": turnOwnerDecisions},
+	}
+	for carrier, rules := range carriers {
+		for rule, wants := range replyNumberingRules {
+			for _, want := range wants {
+				if !strings.Contains(rules[rule], want) {
+					t.Errorf("%s: %s lacks %q", carrier, rule, want)
+				}
+			}
+		}
+	}
+	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}})
+	for _, wants := range replyNumberingRules {
+		for _, want := range wants {
+			if !strings.Contains(note, want) {
+				t.Errorf("chat turn note lacks %q", want)
+			}
+		}
 	}
 }

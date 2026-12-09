@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), sending a batch when it is due (M-671), and lettered options (M-686).
+// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), sending a batch when it is due (M-671), lettered options (M-686), and numbering 需要你处理 from 1 in every reply (M-696).
 
 package agentrouter
 
@@ -944,13 +944,14 @@ const routerWakeupSplit = "Batches already report every issue in your scope: do 
 
 // routerOwnerDecisions: the owner often reads only the decision list at the
 // end of a reply, so each item has to be decidable on its own (M-162), and
-// lettered so the owner can answer "1A" (M-686). The rule and its examples
+// lettered so the owner can answer "1A" (M-686), read against the latest
+// reply's list (M-696). The rule and its examples
 // are in `multica router guide`.
 const routerOwnerDecisions = "Every decision you ask of the owner must stand on its own: " +
 	"say in plain words what it is and why the owner has to decide, give each option with its consequence (never bare letters), " +
 	"your recommendation in one sentence, and what the approval does not cover; " +
 	"start each option with a letter (A:, B:, C:; 「A：」 in Chinese), still saying what it does and what follows, also with only two options or when asking whether to close an issue, " +
-	"and recommend by letter (推荐 A); the owner may reply with an item number and a letter, e.g. \"1A\" or \"1A 2B\": " +
+	"and recommend by letter (推荐 A); the owner may reply with an item number and a letter, e.g. \"1A\" or \"1A 2B\", read against the list in your latest reply: " +
 	"act on it only if it names the same option with the same approval scope in every list from the last one you sent before the owner's previous message (not this reply) through the latest one, otherwise act on nothing and ask which they meant; " +
 	"an option that states the action counts as the confirmation once the owner picks it; " +
 	"list every open decision the owner can make now, and only those, each time you reply. " +
@@ -977,10 +978,12 @@ func chatBatchReplyRule(quiet bool) string {
 // routerReplyFormat: the reporting format came only from per-workspace notes
 // and the agent's memory, so a Super Agent in another workspace lost it
 // (M-206). The section lists only what the owner can act on now: steps that
-// wait on another agent and plain notices hid the real asks (M-288). The rule
-// and its examples are in `multica router guide`.
+// wait on another agent and plain notices hid the real asks (M-288). Some
+// agents kept counting across replies (11, 12, 13) instead of starting at 1
+// (M-696). The rule and its examples are in `multica router guide`.
 const routerReplyFormat = "Write every reply to the owner in the owner's language, and end it with a separate, numbered section " +
-	"of what needs the owner, titled in that language (「需要你处理」 in Chinese). " +
+	"of what needs the owner, titled in that language (「需要你处理」 in Chinese), " +
+	"numbered from 1 in every reply, never continuing an earlier list's numbers, even when items carry over from it. " +
 	"List there only what the owner can do or must decide now: a decision awaiting them, an approval or action they can take now, a question they must answer now; " +
 	"these are the open items: repeat every open item each time, and write \"none for now\" (目前没有) when there is none. " +
 	"Leave out steps that are not the owner's turn yet, such as approving a release once another agent has tagged it: " +

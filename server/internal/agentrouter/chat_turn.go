@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the create warning (M-194), the reply format (M-206), wakeups on issues in scope (M-208), its short form (M-423), and lettered options (M-686).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the create warning (M-194), the reply format (M-206), wakeups on issues in scope (M-208), its short form (M-423), lettered options (M-686), and numbering 需要你处理 from 1 in every reply (M-696).
 
 package agentrouter
 
@@ -109,11 +109,11 @@ const (
 
 	turnOwnerDecisions = "Every decision you ask of the owner must stand on its own: what it is and why they decide, " +
 		"each option with its consequence (never bare letters), your recommendation in one sentence, and what the approval does not cover. " +
-		"Start each option with a letter (A:, B:, C:; 「A：」 in Chinese) and recommend by letter (推荐 A), so the owner can reply \"1A\" or \"1A 2B\"; " +
+		"Start each option with a letter (A:, B:, C:; 「A：」 in Chinese) and recommend by letter (推荐 A), so the owner can reply \"1A\" or \"1A 2B\", read against the list in your latest reply; " +
 		"act on such a reply only if it names the same option with the same approval scope in every list from the last one you sent before the owner's previous message (not this reply) through the latest one, otherwise act on nothing and ask which they meant.\n"
 
-	turnReplyFormat = "Reply in the owner's language and end every reply with a separate, numbered section titled in that language (「需要你处理」 in Chinese) " +
-		"listing every open item each time: only what the owner can do or decide now, \"none for now\" (目前没有) when there is none. " +
+	turnReplyFormat = "Reply in the owner's language and end every reply with a separate, numbered section titled in that language (「需要你处理」 in Chinese), " +
+		"numbered from 1 in every reply, never continuing an earlier list's numbers, listing every open item each time: only what the owner can do or decide now, \"none for now\" (目前没有) when there is none. " +
 		"Leave out steps that are not the owner's turn yet. Notices never go in that section. " +
 		"A batch with nothing new for the owner must not alert them (the batch says how, e.g. a first line `" + QuietReplyMarker + "`); " +
 		"every reply you do write, a quiet one included, still ends with all open items. " +
