@@ -1,12 +1,35 @@
-# Owner 待办账本（M-700）
+# Owner 待办账本（M-700、M-714）
 
 一个 chat 一本账本：智能体把要 Owner 拍板的事写成结构化的卡（要定什么、为什么、选项和后果、推荐、批准不包括什么、作用范围、关联 issue），Owner 在 chat 输入框上方的待办条里点选项、再确认一次就算定了。决定以 Owner 的身份写进 chat，叫醒智能体；智能体处理完调 `multica todo ack`。
 
 开关 `owner_todo_v1`（`FF_OWNER_TODO_V1`），默认关闭，并且只在 `router_chat` 打开时生效。关闭时接口返回 404、前端不显示待办条、回合说明里没有待办这一行，和之前完全一样。开关打开后，只有试点的 chat 有账本：`MULTICA_OWNER_TODO_CHATS` 是逗号分隔的 chat UUID。试点挑的是一个 Super Agent chat，不是一个智能体，也不看 Router 订阅：同一个智能体的其他 chat 都不在试点里，订阅单独改绑到别的 chat 也不会把试点带走。试点归属和账本一起迁移：名单里的 chat 第一次迭代时，迭代事务在新表 `router_owner_todo_pilot` 里记一行「名单里的这个 chat，试点现在在哪个 chat」，指向新 chat；之后每次迭代都把这一行改到新的 chat。迁移不看开关：开关临时关闭期间发生的迭代照样把账本和试点一起搬走，重新打开后新 chat 直接能看到、能确认（迭代时读名单不看开关，已经迁移过的试点不看名单）。一个试点只有一个持有者：chat 在试点里，当且仅当它是某条记录当前指向的 chat、并且记录的源 chat 还在名单里，或者它在名单里、但从没迭代过。所以迭代后把旧 chat 从归档里恢复，旧 chat 不在试点里，它的智能体不能再建卡，也不会出现第二本账本；恢复的旧 chat 再迭代也拿不回试点。从名单里删掉一个 chat，它的试点（不管现在在哪个 chat）随之结束。删掉再把同一个 chat 加回名单，试点回到它当前的后继 chat（那一行还在），不会回到这个 chat 本身；要让这个 chat 重新开始一本账本，先在 `router_owner_todo_pilot` 里删掉 `pilot_chat_session_id` 等于它的那一行。不设、为空或全是无效 UUID 时没有任何 chat 有账本。
 
+## 全部 Super Agent chat（M-714）
+
+开关 `owner_todo_all`（`FF_OWNER_TODO_ALL`），默认关闭，只在 `owner_todo_v1` 打开时生效。打开后，账本不再只给试点名单里的 chat：**每个绑定了 Router 订阅的 chat**（Super Agent chat）都有账本，chat 迭代时订阅绑定和账本一起搬到新 chat，所以新 chat 也有；最后一个订阅解绑后，账本里还有未结或已决定未确认的卡时，这个 chat 仍然有账本，决定不会被搁在一个看不见的 chat 里。试点名单照样生效（两者取并集）。
+
+有账本的 chat 换一套规则（`agentrouter` 的 `turnOwnerDecisionsBook`、`turnReplyFormatBook` 和批次里的 `chatBatchReplyRuleBook`、`chatBatchBoundaryBook`）：
+
+- 要 Owner 决定、批准或回答的事一律写成卡，包括批准合并、批准部署；不要只在回复里问。
+- 回复末尾不写「需要你处理」，也不编号列出未结事项；不再有「1A」对照历次列表的核对。
+- 安静批次（`[无需你处理]`）看这一批有没有新写、改动或撤回卡、有没有 Owner 新做的决定要处理，不再要求静默回复也列出全部未结事项。
+- chat 迭代的交接（`chatiterate.BuildHandoff`）不再要求新 chat 第一条回复列「需要你处理」，而是先 `multica todo list` 核对，把材料里还没有卡的事补成卡。
+
+没有账本的 chat（开关关闭、不在试点里、普通 chat）照旧拿原来的规则，逐字不变。回滚：关掉 `owner_todo_all`（或 `owner_todo_v1`）并重启服务端，所有 chat 立刻回到原来的规则和显示；账本里的卡保留，重新打开后照样在。`multica router guide` 两套规则都写着：开头「有待办账本的 chat」一节说明怎么看出这一轮有账本（回合说明里有「## Owner to-dos」），以及哪些旧规则只适用于没有账本的 chat。
+
+待办条：开着账本的 chat 里，待办条一直显示（没有未结的卡时是「待办 0 件」，展开写「目前没有要你决定的事」），因为回复末尾不再列未结事项。未结的卡按 `multica todo list` 的顺序编号 1、2、3，Owner 打「1A」时智能体按同一个顺序找卡。
+
+### 审批卡
+
+卡可以是合并审批或部署审批：`multica todo add --kind merge --issue M-12 --head <SHA>`，部署用 `--kind deploy --issue M-12`（`--head` 可选）。合并审批必须带 issue 和 HEAD，部署审批必须带 issue；HEAD 是 7–40 位十六进制，存成小写。改 HEAD 用 `multica todo update --head`，版本加一，Owner 在旧版本上的选择被拒绝。待办条在卡上标出「合并审批」「部署审批」，确认框里重复 HEAD。决定被处理时，智能体按现行规则把它写进 issue 正文的「## 已定决定」（写法见 guide），再 `multica todo ack`；服务端不写 issue。
+
+### 代记 Owner 打字的选择
+
+Owner 在 chat 里打字回复一张卡（「选 B」「1A」）时，智能体用 `multica todo record <id> --option B --revision <Owner 回答的版本> --owner-words "<原话>"` 记到卡上（`POST /api/router/todos/{id}/record`，只能从这个 chat 的运行里调用）。一条条件更新：卡还开着、版本一致、选项存在，并且这个 chat 里有一条 Owner 的消息（`role='user'`、`message_kind='message'`）写在这一版卡之后（`created_at >= updated_at`）、包含智能体给的原话。任何一条不满足返回 409（版本不对是「the to-do changed …」，找不到原话是「no message the owner wrote …」）或 400（选项不存在），智能体不执行、改问 Owner。成功后 `decided_by` 是 Owner，`decided_via` 是 `agent`，原话和记录它的运行存在新表里；待办条在这条决定后面标「按你的消息代记：「…」」。代记不往 chat 里发消息（智能体已经在处理这句话的回合里）。
+
 ## 数据
 
-新表 `router_owner_todo` 和 `router_owner_todo_pilot`（迁移 9031，索引 9032；down 时 DROP，不改现有表）。每行属于写它的那个 chat（`chat_session_id`），`agent_id`、`owner_user_id` 是写入时 chat 的智能体和创建人。
+新表 `router_owner_todo` 和 `router_owner_todo_pilot`（迁移 9031，索引 9032；down 时 DROP，不改现有表）。M-714 加新表 `router_owner_todo_detail`（迁移 9033，down 时 DROP），不改 9031 的表：一行对应一张卡（`todo_id`），只在需要时才有——审批卡的 `kind`（`merge`、`deploy`；没有这一行就是普通 `decision`）和 `head_sha`，代记的决定的 `owner_words` 和 `recorded_by_task`。API 里的卡多了 `kind`、`head`、`decided_via`（`owner` / `agent`，未决定时为空）和 `owner_words`。每行属于写它的那个 chat（`chat_session_id`），`agent_id`、`owner_user_id` 是写入时 chat 的智能体和创建人。
 
 状态：`open` →（Owner 点选）`decided` →（智能体确认）`acked`；或 `open` →（智能体撤回）`withdrawn`。`revision` 是智能体改卡的次数，改选项、后果、作用范围都会加一。
 
@@ -41,14 +64,18 @@ Owner（chat 的创建人，不能是智能体运行）：
 
 ## 部署顺序
 
-先跑迁移 9031、9032，再换新的服务端。chat 迭代不看开关，每次都会搬账本和试点归属（多两条通常不命中任何行的 SQL）；如果新服务端先于迁移上线，或者迁移回滚了但服务端没回滚，所有 chat 的迭代都会因为表不存在而失败，开关关着也一样。
+M-714：先跑迁移 9033，再换新的服务端（读卡的查询会读 `router_owner_todo_detail`，表不在时所有账本接口都会失败，开关关着也一样）；再发布带 `multica todo record`、`--kind`/`--head` 和新 guide 的 CLI，升级各台机器的 daemon；最后设 `FF_OWNER_TODO_ALL=true` 并重启服务端。回滚：先关 `FF_OWNER_TODO_ALL`；回滚服务端前不要回滚迁移 9033。
 
-## 不做（第一步）
+M-700：先跑迁移 9031、9032，再换新的服务端。chat 迭代不看开关，每次都会搬账本和试点归属（多两条通常不命中任何行的 SQL）；如果新服务端先于迁移上线，或者迁移回滚了但服务端没回滚，所有 chat 的迭代都会因为表不存在而失败，开关关着也一样。
 
-通知改造、每日摘要、角标、手机端、智能体代 Owner 点选、PR 和部署批准进账本、服务端写 issue 评论、改「需要你处理」等旧规则和 `QuietReplyMarker`。决定的唯一记录仍是 issue 正文的「## 已定决定」，由智能体按现有规则写。删除 chat 时不清理它的账本行（没人能再读到它们）。
+## 不做
+
+通知改造、每日摘要、角标、手机端、服务端写 issue 评论或「已定决定」、改 Super Agent 以外的智能体说明。M-700 第一步列的「智能体代 Owner 点选」「PR 和部署批准进账本」「改『需要你处理』等旧规则」已在 M-714 做了（代记只记 Owner 说出口的选择，见上）；`QuietReplyMarker` 本身不变，只改了有账本时什么算安静。决定的唯一记录仍是 issue 正文的「## 已定决定」，由智能体按现有规则写。删除 chat 时不清理它的账本行（没人能再读到它们）。
 
 ## 验证
 
 CI 里的测试：`server/internal/agentrouter/owner_todo_db_test.go`（生命周期、旧版本被拒、并发点选只落一次、跨 chat / 跨智能体 / 跨 Owner 被拒、搬迁、归档 chat 拒写和拒绝点选、点选与归档并发、单连接的连接池里拒绝照样返回、试点按 chat 判定且不受订阅改绑影响、试点只有一个持有者并沿迭代迁移（含名单读不到时的迭代、恢复的旧 chat 再迭代））、`server/internal/chatiterate/owner_todo_db_test.go`（迭代后未结和已决定未确认的都在新 chat、新 chat 能确认和点选、旧 chat 的卡被拒、连续迭代、迭代失败不动、订阅先改绑到别的 chat 后再迭代、开关关闭期间再迭代，账本和试点都在最新的 chat 里，能确认、能点选；恢复的旧 chat 不在试点里；同一智能体的其他 chat 及其迭代仍在试点外）、`server/internal/handler/agent_router_owner_todo_test.go`（开关、试点只有选中的 chat（订阅改绑后也是）、开关关闭期间迭代后重新打开账本仍在新 chat 且旧 chat 恢复后不能再写、归档 chat 只读并拒绝点选、接口权限、点选写入 Owner 消息、叫醒跳过时决定仍在并能确认（前端对 `wake=skipped` 给出警告）、回合说明）、`server/internal/featureflags/owner_todo_fork_test.go`、`server/cmd/multica/cmd_todo_fork_test.go`、`server/internal/migrations/router_tables_migration_test.go`（迁移往返）、`packages/core/router/owner-todo.test.tsx`、`packages/views/router/owner-todo-bar.test.tsx`。
 
-端到端（真实 chat 里点选、叫醒、迭代后在新 chat 看到待办条）要部署并打开开关后观察。
+M-714：`server/internal/agentrouter/owner_todo_all_db_test.go`（全部 Super Agent chat 有账本、普通 chat 没有、解绑后有未结卡仍保留、审批卡的校验和改 HEAD 加版本、代记的各种拒绝和成功、批次按有无账本换规则）、`server/internal/agentrouter/owner_todo_rules_test.go`（回合说明和批次的规则文本、没有账本时逐字不变）、`server/internal/handler/agent_router_owner_todo_all_test.go`（开关、审批卡和代记接口、回合说明）、`server/internal/chatiterate/owner_todo_all_test.go`（交接）、`server/internal/featureflags/owner_todo_fork_test.go`、`server/cmd/multica/cmd_todo_fork_test.go`（`todo record`、编号、guide）、迁移往返测试、`packages/core/router/owner-todo.test.tsx`、`packages/views/router/owner-todo-bar.test.tsx`。
+
+端到端（真实 chat 里点选、叫醒、迭代后在新 chat 看到待办条、打字回复后代记）要部署并打开开关后观察。
