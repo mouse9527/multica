@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), the Router's boundary (M-112), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), and what "subscribed" means (M-175), the reply format (M-206), and wakeups on issues in scope (M-208).
+// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), the Router's boundary (M-112), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), and what "subscribed" means (M-175), the reply format (M-206), wakeups on issues in scope (M-208), and lettered options (M-686).
 
 package agentrouter
 
@@ -85,6 +85,11 @@ func TestBuildNoteStatesRouterBoundary(t *testing.T) {
 			"ops, environment and credential work stays a local issue only",
 			"`multica router guide`", // M-150: the full guide ships in the CLI
 			"Every decision you ask of the owner must stand on its own", // M-162
+			// M-686: lettered options, and a "1A" a renumbered list makes ambiguous is asked about.
+			"each option with a letter (A:, B:, C:; 「A：」 in Chinese)",
+			"also with only two options or when asking whether to close an issue",
+			"otherwise act on nothing and ask which they meant",
+			"from the last one you sent before the owner's previous message (not this reply) through the latest one",
 			// M-164: batches, not chat wakeups, report issues in scope.
 			"do not create a chat wakeup (`--until-*` condition or `--every` check) for an issue in scope",
 			"A chat wakeup is still fine for issues outside the scope",

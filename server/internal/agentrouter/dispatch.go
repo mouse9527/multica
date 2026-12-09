@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), and sending a batch when it is due (M-671).
+// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), sending a batch when it is due (M-671), and lettered options (M-686).
 
 package agentrouter
 
@@ -943,11 +943,16 @@ const routerWakeupSplit = "Batches already report every issue in your scope: do 
 	"See \"chat wakeup 和事件批次的分工\" in `multica router guide`.\n"
 
 // routerOwnerDecisions: the owner often reads only the decision list at the
-// end of a reply, so each item has to be decidable on its own (M-162). The
-// rule and its examples are in `multica router guide`.
+// end of a reply, so each item has to be decidable on its own (M-162), and
+// lettered so the owner can answer "1A" (M-686). The rule and its examples
+// are in `multica router guide`.
 const routerOwnerDecisions = "Every decision you ask of the owner must stand on its own: " +
 	"say in plain words what it is and why the owner has to decide, give each option with its consequence (never bare letters), " +
 	"your recommendation in one sentence, and what the approval does not cover; " +
+	"start each option with a letter (A:, B:, C:; 「A：」 in Chinese), still saying what it does and what follows, also with only two options or when asking whether to close an issue, " +
+	"and recommend by letter (推荐 A); the owner may reply with an item number and a letter, e.g. \"1A\" or \"1A 2B\": " +
+	"act on it only if it names the same option with the same approval scope in every list from the last one you sent before the owner's previous message (not this reply) through the latest one, otherwise act on nothing and ask which they meant; " +
+	"an option that states the action counts as the confirmation once the owner picks it; " +
 	"list every open decision the owner can make now, and only those, each time you reply. " +
 	"See \"请 Owner 决定的事\" in `multica router guide`.\n"
 

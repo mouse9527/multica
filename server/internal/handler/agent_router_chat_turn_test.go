@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the reply format (M-206), wakeups on issues in scope (M-208), and the chat layer owning all Super Agent prompt content (M-250).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the reply format (M-206), wakeups on issues in scope (M-208), the chat layer owning all Super Agent prompt content (M-250), and lettered options (M-686).
 
 package handler
 
@@ -55,6 +55,10 @@ func TestSuperAgentChatOwnerTurnGetsTheNote(t *testing.T) {
 		"\"每次回复的格式\"",
 		// M-208: wakeup turns are chat turns, so the wakeup rules ride here too.
 		"read its current status and latest comments, in a turn a wakeup starts too",
+		// M-686: options are lettered so the owner can reply "1A", even in a
+		// session that never reads the guide.
+		"each option with a letter (A:, B:, C:; 「A：」 in Chinese)",
+		"otherwise act on nothing and ask which they meant",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("owner turn instructions lack %q:\n%s", want, got)
