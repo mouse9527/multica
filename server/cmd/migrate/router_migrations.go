@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), and Router v6 slice 2 (M-97).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), and Router v6 slice 2 (M-97), and the owner's to-do book (M-700).
 
 package main
 
@@ -17,6 +17,7 @@ var routerConcurrentIndexCleanups = map[string]string{
 	"9013_router_owner_notice_dedupe_idx":   "idx_owner_notice_dedupe",
 	"9016_router_hold_item_idx":             "idx_router_hold_item",
 	"9017_router_hold_subscription_idx":     "idx_router_hold_subscription",
+	"9032_router_owner_todo_chat_idx":       "idx_router_owner_todo_chat",
 }
 
 func init() {

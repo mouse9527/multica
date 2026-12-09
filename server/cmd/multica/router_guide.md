@@ -364,3 +364,17 @@ Owner 问「订阅父任务能不能收到子任务的事件」时，按上面�
   - 「the chat is archived」：先在页面上恢复这个对话。
   - 403「can manage the agent」：Owner 不是你的所有者也不是管理员，这个 Super Agent 得由你的所有者来设。
 - 不要为了绕过失败去改别的订阅、换别的 chat 或用别人的权限重试。
+
+## Owner 待办账本
+
+只在开了待办账本的 chat 里适用：这时每一轮的说明里都有一行「## Owner to-dos」，写着这个 chat 的账本里有几件未结、几件 Owner 新做的决定。没有这一行，就没有账本，`multica todo` 会报「not found」或「no to-do book」，照上面的规则做就行。
+
+账本是这个 chat 的待办队列：你把要 Owner 拍板的事写成一张卡，Owner 在 chat 顶部的待办条里点选项、再确认一次就算定了。账本跟着 chat 走：chat 迭代成新 chat 时，未结的和已决定未确认的卡都会搬到新 chat。
+
+- **写**：`multica todo add --title "<要定什么>" --why "<为什么要 Owner 定>" --option "A=<选项>" --consequence "A=<后果>" --option "B=<选项>" --consequence "B=<后果>" --recommend "<推荐哪个、为什么>" --not-covered "<批准不包括什么>" --scope "<版本、HEAD、环境>" --issue M-12`。每一张卡和「请 Owner 决定的事」的要求一样，单独看也能拍板；一件事一张卡，不要把两件事塞进一张。
+- **改**：内容变了（选项、后果、作用范围、HEAD）用 `multica todo update <id> --revision <你读到的版本> ...`，版本号会加一，Owner 在旧卡上点的选择会被拒绝、要求刷新。不再需要决定时用 `multica todo withdraw <id> --reason "<原因>"`，比如 Owner 已经在 issue 里直接回复了。
+- **读**：每一轮开头那一行显示有新决定时，用 `multica todo list` 读。决定里写着选项和卡的版本；执行前照常核对 issue 的当前状态和 HEAD，和卡上写的对不上就不执行，`withdraw` 后重发一张新卡。
+- **确认**：按决定处理完（包括按现有规则把决定写进 issue 正文的「## 已定决定」、叫醒处理人），运行 `multica todo ack <id>`。没有 ack 的决定，下一轮还会被算作新决定。
+- Owner 点选后，chat 里会出现一条以 Owner 身份发的「Decided in the to-do book: …」消息，它就是 Owner 的决定，照它办。这条消息没能发出时，下一轮开头那一行同样会告诉你有新决定。
+- 只有 Owner 能点选，你不能替 Owner 选。Owner 在 chat 里打字回复某张卡时，照现有方式处理，再把那张卡 `withdraw`，原因写「Owner 在 chat 里已回复」。
+- 账本不是决定的唯一记录：决定仍以 issue 正文的「## 已定决定」和 Owner 的消息为准。试点期间「需要你处理」照旧写，已经进了账本的事项在那一节写一行「<标题>：请在待办条里选」，不用再展开选项。

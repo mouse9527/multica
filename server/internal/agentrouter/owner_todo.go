@@ -1,0 +1,517 @@
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+
+package agentrouter
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// The owner's to-do book: the decisions an agent asks of the owner in one
+// chat, written by the agent (AddOwnerTodo), decided by the owner with one
+// choice (DecideOwnerTodo) and acknowledged by the agent once it acted on the
+// choice (AckOwnerTodo). Each chat has its own book; a chat iteration moves
+// the book to the new chat (MoveOwnerTodos).
+//
+// Every write names the chat it acts in and only matches rows of that chat,
+// so an item can never be read or decided through another chat: after an
+// iteration, a card still open in the old chat is refused.
+
+// Owner to-do statuses.
+const (
+	TodoOpen      = "open"
+	TodoDecided   = "decided"
+	TodoAcked     = "acked"
+	TodoWithdrawn = "withdrawn"
+)
+
+// Limits on what an agent writes into a to-do.
+const (
+	MaxTodoOptions   = 10
+	maxTodoKeyLen    = 16
+	maxTodoTitleLen  = 500
+	maxTodoTextBytes = 8000
+	// closedTodoLimit caps the acked and withdrawn items a full list returns.
+	closedTodoLimit = 30
+)
+
+var (
+	ErrTodoNotFound = errors.New("to-do not found in this chat")
+	// ErrTodoStale: the item changed since the revision the caller saw.
+	ErrTodoStale = errors.New("the to-do changed since you read it; read it again")
+	// ErrTodoNotOpen: the item was already decided or withdrawn.
+	ErrTodoNotOpen = errors.New("the to-do is no longer open")
+	// ErrTodoNotDecided: only a decided item can be acknowledged.
+	ErrTodoNotDecided = errors.New("the to-do has not been decided")
+	// ErrTodoChatInactive: the chat is archived (or iterated into a new chat).
+	ErrTodoChatInactive = errors.New("the chat is archived; to-dos live in the chat it continues in")
+	// ErrTodoInvalid wraps a to-do that fails validation.
+	ErrTodoInvalid = errors.New("invalid to-do")
+)
+
+// OwnerTodoOption is one choice of a to-do.
+type OwnerTodoOption struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Consequence string `json:"consequence"`
+}
+
+// OwnerTodo is one item of a chat's book.
+type OwnerTodo struct {
+	ID              string            `json:"id"`
+	ChatSessionID   string            `json:"chat_session_id"`
+	AgentID         string            `json:"agent_id"`
+	OwnerUserID     string            `json:"owner_user_id"`
+	Title           string            `json:"title"`
+	Why             string            `json:"why"`
+	Options         []OwnerTodoOption `json:"options"`
+	Recommendation  string            `json:"recommendation"`
+	NotCovered      string            `json:"not_covered"`
+	Scope           string            `json:"scope"`
+	IssueID         *string           `json:"issue_id"`
+	IssueIdentifier *string           `json:"issue_identifier"`
+	Revision        int               `json:"revision"`
+	Status          string            `json:"status"`
+	ChosenKey       *string           `json:"chosen_key"`
+	ChosenRevision  *int              `json:"chosen_revision"`
+	DecidedBy       *string           `json:"decided_by"`
+	DecidedAt       *time.Time        `json:"decided_at"`
+	AckedAt         *time.Time        `json:"acked_at"`
+	WithdrawnReason *string           `json:"withdrawn_reason"`
+	WithdrawnAt     *time.Time        `json:"withdrawn_at"`
+	CreatedAt       time.Time         `json:"created_at"`
+	UpdatedAt       time.Time         `json:"updated_at"`
+}
+
+// Chosen returns the option the owner picked, if any.
+func (t OwnerTodo) Chosen() (OwnerTodoOption, bool) {
+	if t.ChosenKey == nil {
+		return OwnerTodoOption{}, false
+	}
+	for _, o := range t.Options {
+		if o.Key == *t.ChosenKey {
+			return o, true
+		}
+	}
+	return OwnerTodoOption{Key: *t.ChosenKey}, true
+}
+
+// OwnerTodoInput is what an agent writes. On an update, nil fields keep
+// their value.
+type OwnerTodoInput struct {
+	Title          *string           `json:"title"`
+	Why            *string           `json:"why"`
+	Options        []OwnerTodoOption `json:"options"`
+	Recommendation *string           `json:"recommendation"`
+	NotCovered     *string           `json:"not_covered"`
+	Scope          *string           `json:"scope"`
+	// IssueID is the resolved issue UUID; "" clears it on an update.
+	IssueID *string `json:"issue_id"`
+}
+
+// OwnerTodoChat is who a chat's book belongs to.
+type OwnerTodoChat struct {
+	WorkspaceID   string
+	ChatSessionID string
+	AgentID       string
+	OwnerUserID   string
+}
+
+const ownerTodoColumns = `
+	t.id::text, t.chat_session_id::text, t.agent_id::text, t.owner_user_id::text,
+	t.title, t.why, t.options, t.recommendation, t.not_covered, t.scope,
+	t.issue_id::text,
+	(SELECT w.issue_prefix || '-' || i.number FROM issue i JOIN workspace w ON w.id = i.workspace_id
+	  WHERE i.id = t.issue_id AND i.workspace_id = t.workspace_id),
+	t.revision, t.status, t.chosen_key, t.chosen_revision, t.decided_by::text,
+	t.decided_at, t.acked_at, t.withdrawn_reason, t.withdrawn_at, t.created_at, t.updated_at`
+
+func scanOwnerTodo(row pgx.Row) (OwnerTodo, error) {
+	var t OwnerTodo
+	var options []byte
+	err := row.Scan(&t.ID, &t.ChatSessionID, &t.AgentID, &t.OwnerUserID,
+		&t.Title, &t.Why, &options, &t.Recommendation, &t.NotCovered, &t.Scope,
+		&t.IssueID, &t.IssueIdentifier,
+		&t.Revision, &t.Status, &t.ChosenKey, &t.ChosenRevision, &t.DecidedBy,
+		&t.DecidedAt, &t.AckedAt, &t.WithdrawnReason, &t.WithdrawnAt, &t.CreatedAt, &t.UpdatedAt)
+	if err != nil {
+		return OwnerTodo{}, err
+	}
+	if err := json.Unmarshal(options, &t.Options); err != nil {
+		return OwnerTodo{}, fmt.Errorf("decode to-do options: %w", err)
+	}
+	if t.Options == nil {
+		t.Options = []OwnerTodoOption{}
+	}
+	return t, nil
+}
+
+// ListOwnerTodos returns the chat's book: open items oldest first, then
+// decided items not yet acknowledged, then (with all) the latest acked and
+// withdrawn ones.
+func (s *Store) ListOwnerTodos(ctx context.Context, workspaceID, chatSessionID string, all bool) ([]OwnerTodo, error) {
+	rows, err := s.DB.Query(ctx, `
+		SELECT `+ownerTodoColumns+` FROM (
+			SELECT * FROM router_owner_todo
+			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND status IN ('open', 'decided')
+			UNION ALL
+			(SELECT * FROM router_owner_todo
+			 WHERE $3 AND workspace_id = $1::uuid AND chat_session_id = $2::uuid AND status IN ('acked', 'withdrawn')
+			 ORDER BY updated_at DESC, id DESC LIMIT $4)
+		) t
+		ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'decided' THEN 1 ELSE 2 END,
+		         CASE WHEN t.status IN ('open', 'decided') THEN t.created_at END ASC,
+		         t.updated_at DESC, t.id`, workspaceID, chatSessionID, all, closedTodoLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []OwnerTodo{}
+	for rows.Next() {
+		t, err := scanOwnerTodo(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// GetOwnerTodo returns one item of the chat's book.
+func (s *Store) GetOwnerTodo(ctx context.Context, workspaceID, chatSessionID, id string) (OwnerTodo, error) {
+	t, err := scanOwnerTodo(s.DB.QueryRow(ctx, `
+		SELECT `+ownerTodoColumns+` FROM router_owner_todo t
+		WHERE t.workspace_id = $1::uuid AND t.chat_session_id = $2::uuid AND t.id = $3::uuid`,
+		workspaceID, chatSessionID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OwnerTodo{}, ErrTodoNotFound
+	}
+	return t, err
+}
+
+// OwnerTodoCounts returns how many items of the chat's book are open and how
+// many were decided but not acknowledged yet.
+func (s *Store) OwnerTodoCounts(ctx context.Context, workspaceID, chatSessionID string) (open, decided int, err error) {
+	err = s.DB.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE status = 'open'), count(*) FILTER (WHERE status = 'decided')
+		FROM router_owner_todo
+		WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND status IN ('open', 'decided')`,
+		workspaceID, chatSessionID).Scan(&open, &decided)
+	return open, decided, err
+}
+
+// AddOwnerTodo writes a new open item into the chat's book. The chat row is
+// held FOR SHARE until the item commits, so a chat iteration (which locks
+// the chat FOR UPDATE before it moves the book) either moves the new item
+// along or runs first and leaves the chat archived, which refuses the write.
+func (s *Store) AddOwnerTodo(ctx context.Context, chat OwnerTodoChat, taskID string, in OwnerTodoInput) (OwnerTodo, error) {
+	title, options, err := validateNewTodo(in)
+	if err != nil {
+		return OwnerTodo{}, err
+	}
+	encoded, err := json.Marshal(options)
+	if err != nil {
+		return OwnerTodo{}, err
+	}
+	tx, err := s.Tx.Begin(ctx)
+	if err != nil {
+		return OwnerTodo{}, err
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var status, agentID, creatorID string
+	err = tx.QueryRow(ctx, `
+		SELECT status, agent_id::text, creator_id::text FROM chat_session
+		WHERE id = $2::uuid AND workspace_id = $1::uuid
+		FOR SHARE`, chat.WorkspaceID, chat.ChatSessionID).Scan(&status, &agentID, &creatorID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OwnerTodo{}, ErrTodoNotFound
+	}
+	if err != nil {
+		return OwnerTodo{}, err
+	}
+	if agentID != chat.AgentID || creatorID != chat.OwnerUserID {
+		return OwnerTodo{}, ErrTodoNotFound
+	}
+	if status != "active" {
+		return OwnerTodo{}, ErrTodoChatInactive
+	}
+	var task any
+	if taskID != "" {
+		task = taskID
+	}
+	t, err := scanOwnerTodo(tx.QueryRow(ctx, `
+		WITH t AS (
+			INSERT INTO router_owner_todo (workspace_id, chat_session_id, agent_id, owner_user_id,
+				title, why, options, recommendation, not_covered, scope, issue_id, status, created_by_task)
+			VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7::jsonb, $8, $9, $10, NULLIF($11, '')::uuid, 'open', $12::uuid)
+			RETURNING *
+		)
+		SELECT `+ownerTodoColumns+` FROM t`,
+		chat.WorkspaceID, chat.ChatSessionID, chat.AgentID, chat.OwnerUserID,
+		title, todoText(in.Why), encoded, todoText(in.Recommendation), todoText(in.NotCovered), todoText(in.Scope),
+		todoText(in.IssueID), task))
+	if err != nil {
+		return OwnerTodo{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return OwnerTodo{}, err
+	}
+	return t, nil
+}
+
+// UpdateOwnerTodo changes an open item of the agent's chat and bumps its
+// revision, so a choice the owner makes on the card they saw before is
+// refused. expectedRevision 0 skips the agent's own revision check.
+func (s *Store) UpdateOwnerTodo(ctx context.Context, chat OwnerTodoChat, id string, expectedRevision int, in OwnerTodoInput) (OwnerTodo, error) {
+	if err := validateTodoPatch(in); err != nil {
+		return OwnerTodo{}, err
+	}
+	var options any
+	if in.Options != nil {
+		normalized, err := normalizeTodoOptions(in.Options)
+		if err != nil {
+			return OwnerTodo{}, err
+		}
+		encoded, err := json.Marshal(normalized)
+		if err != nil {
+			return OwnerTodo{}, err
+		}
+		options = string(encoded)
+	}
+	var title any
+	if in.Title != nil {
+		title = strings.TrimSpace(*in.Title)
+	}
+	t, err := scanOwnerTodo(s.DB.QueryRow(ctx, `
+		WITH t AS (
+			UPDATE router_owner_todo SET
+				title = COALESCE($6, title),
+				why = COALESCE($7, why),
+				options = COALESCE($8::jsonb, options),
+				recommendation = COALESCE($9, recommendation),
+				not_covered = COALESCE($10, not_covered),
+				scope = COALESCE($11, scope),
+				issue_id = CASE WHEN $12::text IS NULL THEN issue_id ELSE NULLIF($12, '')::uuid END,
+				revision = revision + 1,
+				updated_at = now()
+			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND agent_id = $3::uuid AND id = $4::uuid
+			  AND status = 'open' AND ($5 = 0 OR revision = $5)
+			RETURNING *
+		)
+		SELECT `+ownerTodoColumns+` FROM t`,
+		chat.WorkspaceID, chat.ChatSessionID, chat.AgentID, id, expectedRevision,
+		title, in.Why, options, in.Recommendation, in.NotCovered, in.Scope, in.IssueID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OwnerTodo{}, s.whyTodoUnchanged(ctx, chat, id, expectedRevision, TodoOpen)
+	}
+	return t, err
+}
+
+// WithdrawOwnerTodo closes an open item of the agent's chat without a
+// decision: the question went away, or was answered elsewhere.
+func (s *Store) WithdrawOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, reason string) (OwnerTodo, error) {
+	reason = strings.TrimSpace(reason)
+	if len(reason) > maxTodoTextBytes {
+		return OwnerTodo{}, fmt.Errorf("%w: reason is longer than %d bytes", ErrTodoInvalid, maxTodoTextBytes)
+	}
+	t, err := scanOwnerTodo(s.DB.QueryRow(ctx, `
+		WITH t AS (
+			UPDATE router_owner_todo SET status = 'withdrawn', withdrawn_reason = NULLIF($5, ''),
+				withdrawn_at = now(), updated_at = now()
+			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND agent_id = $3::uuid AND id = $4::uuid
+			  AND status = 'open'
+			RETURNING *
+		)
+		SELECT `+ownerTodoColumns+` FROM t`,
+		chat.WorkspaceID, chat.ChatSessionID, chat.AgentID, id, reason))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OwnerTodo{}, s.whyTodoUnchanged(ctx, chat, id, 0, TodoOpen)
+	}
+	return t, err
+}
+
+// DecideOwnerTodo records the owner's choice on an open item of their chat.
+// It is one conditional update: the item must still be open, at the revision
+// the owner saw, in this chat, with the chosen option. Of two concurrent
+// choices exactly one lands; the other gets ErrTodoNotOpen.
+func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key string, revision int) (OwnerTodo, error) {
+	key = strings.TrimSpace(key)
+	if key == "" || revision <= 0 {
+		return OwnerTodo{}, fmt.Errorf("%w: an option key and the revision you saw are required", ErrTodoInvalid)
+	}
+	t, err := scanOwnerTodo(s.DB.QueryRow(ctx, `
+		WITH t AS (
+			UPDATE router_owner_todo SET status = 'decided', chosen_key = $5, chosen_revision = revision,
+				decided_by = $3::uuid, decided_at = now(), updated_at = now()
+			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND owner_user_id = $3::uuid AND id = $4::uuid
+			  AND status = 'open' AND revision = $6
+			  AND options @> jsonb_build_array(jsonb_build_object('key', $5::text))
+			RETURNING *
+		)
+		SELECT `+ownerTodoColumns+` FROM t`,
+		chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID, id, key, revision))
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return t, err
+	}
+	current, getErr := s.GetOwnerTodo(ctx, chat.WorkspaceID, chat.ChatSessionID, id)
+	switch {
+	case getErr != nil:
+		return OwnerTodo{}, getErr
+	case current.OwnerUserID != chat.OwnerUserID:
+		return OwnerTodo{}, ErrTodoNotFound
+	case current.Status != TodoOpen:
+		return OwnerTodo{}, ErrTodoNotOpen
+	case current.Revision != revision:
+		return OwnerTodo{}, ErrTodoStale
+	}
+	return OwnerTodo{}, fmt.Errorf("%w: option %q is not one of this to-do's options", ErrTodoInvalid, key)
+}
+
+// AckOwnerTodo records that the agent read the owner's choice and acted on
+// it. Acknowledging an item already acked returns it unchanged.
+func (s *Store) AckOwnerTodo(ctx context.Context, chat OwnerTodoChat, id string) (OwnerTodo, error) {
+	t, err := scanOwnerTodo(s.DB.QueryRow(ctx, `
+		WITH t AS (
+			UPDATE router_owner_todo SET status = 'acked', acked_at = now(), updated_at = now()
+			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND agent_id = $3::uuid AND id = $4::uuid
+			  AND status = 'decided'
+			RETURNING *
+		)
+		SELECT `+ownerTodoColumns+` FROM t`,
+		chat.WorkspaceID, chat.ChatSessionID, chat.AgentID, id))
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return t, err
+	}
+	current, getErr := s.GetOwnerTodo(ctx, chat.WorkspaceID, chat.ChatSessionID, id)
+	switch {
+	case getErr != nil:
+		return OwnerTodo{}, getErr
+	case current.AgentID != chat.AgentID:
+		return OwnerTodo{}, ErrTodoNotFound
+	case current.Status == TodoAcked:
+		return current, nil
+	}
+	return OwnerTodo{}, ErrTodoNotDecided
+}
+
+// whyTodoUnchanged explains why an agent's write matched no row.
+func (s *Store) whyTodoUnchanged(ctx context.Context, chat OwnerTodoChat, id string, expectedRevision int, wantStatus string) error {
+	current, err := s.GetOwnerTodo(ctx, chat.WorkspaceID, chat.ChatSessionID, id)
+	switch {
+	case err != nil:
+		return err
+	case current.AgentID != chat.AgentID:
+		return ErrTodoNotFound
+	case current.Status != wantStatus:
+		return ErrTodoNotOpen
+	case expectedRevision != 0 && current.Revision != expectedRevision:
+		return ErrTodoStale
+	}
+	return ErrTodoNotFound
+}
+
+// MoveOwnerTodos moves the whole book of chat fromChatID to chat toChatID
+// inside the caller's transaction and returns how many items moved. The chat
+// iteration calls it after it locked the old chat FOR UPDATE: an AddOwnerTodo
+// that holds the chat FOR SHARE has committed by then and its item moves too.
+// A choice the owner makes on the old chat's card after the move matches no
+// row and is refused.
+func MoveOwnerTodos(ctx context.Context, tx pgx.Tx, workspaceID, fromChatID, toChatID string) (int64, error) {
+	tag, err := tx.Exec(ctx, `
+		UPDATE router_owner_todo SET chat_session_id = $3::uuid, updated_at = now()
+		WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid`,
+		workspaceID, fromChatID, toChatID)
+	if err != nil {
+		return 0, fmt.Errorf("move owner to-dos: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// OwnerTodoTurnNote is the line every turn of a chat with the book gets, so
+// a decision is read even when the message that announced it never started a
+// turn.
+func OwnerTodoTurnNote(open, decided int) string {
+	var b strings.Builder
+	b.WriteString("## Owner to-dos\n\n")
+	fmt.Fprintf(&b, "This chat's to-do book has %d open item(s) and %d new decision(s) from the owner.", open, decided)
+	if decided > 0 {
+		b.WriteString(" Read them with `multica todo list`, act on each decision, then `multica todo ack <id>`.")
+	} else {
+		b.WriteString(" Read them with `multica todo list`.")
+	}
+	b.WriteString(" How to write and read the book: \"Owner 待办账本\" in `multica router guide`.")
+	return b.String()
+}
+
+func validateNewTodo(in OwnerTodoInput) (string, []OwnerTodoOption, error) {
+	if in.Title == nil || strings.TrimSpace(*in.Title) == "" {
+		return "", nil, fmt.Errorf("%w: a title is required", ErrTodoInvalid)
+	}
+	if err := validateTodoPatch(in); err != nil {
+		return "", nil, err
+	}
+	options, err := normalizeTodoOptions(in.Options)
+	if err != nil {
+		return "", nil, err
+	}
+	return strings.TrimSpace(*in.Title), options, nil
+}
+
+func validateTodoPatch(in OwnerTodoInput) error {
+	if in.Title != nil {
+		title := strings.TrimSpace(*in.Title)
+		if title == "" {
+			return fmt.Errorf("%w: the title cannot be empty", ErrTodoInvalid)
+		}
+		if utf8.RuneCountInString(title) > maxTodoTitleLen {
+			return fmt.Errorf("%w: the title is longer than %d characters", ErrTodoInvalid, maxTodoTitleLen)
+		}
+	}
+	for name, v := range map[string]*string{"why": in.Why, "recommendation": in.Recommendation, "not_covered": in.NotCovered, "scope": in.Scope} {
+		if v != nil && len(*v) > maxTodoTextBytes {
+			return fmt.Errorf("%w: %s is longer than %d bytes", ErrTodoInvalid, name, maxTodoTextBytes)
+		}
+	}
+	return nil
+}
+
+func normalizeTodoOptions(options []OwnerTodoOption) ([]OwnerTodoOption, error) {
+	if len(options) == 0 {
+		return nil, fmt.Errorf("%w: at least one option is required", ErrTodoInvalid)
+	}
+	if len(options) > MaxTodoOptions {
+		return nil, fmt.Errorf("%w: at most %d options", ErrTodoInvalid, MaxTodoOptions)
+	}
+	seen := make(map[string]bool, len(options))
+	out := make([]OwnerTodoOption, 0, len(options))
+	for _, o := range options {
+		o.Key, o.Label, o.Consequence = strings.TrimSpace(o.Key), strings.TrimSpace(o.Label), strings.TrimSpace(o.Consequence)
+		switch {
+		case o.Key == "" || utf8.RuneCountInString(o.Key) > maxTodoKeyLen:
+			return nil, fmt.Errorf("%w: every option needs a key of 1-%d characters", ErrTodoInvalid, maxTodoKeyLen)
+		case seen[o.Key]:
+			return nil, fmt.Errorf("%w: option key %q appears twice", ErrTodoInvalid, o.Key)
+		case o.Label == "":
+			return nil, fmt.Errorf("%w: option %q needs a label", ErrTodoInvalid, o.Key)
+		case len(o.Label) > maxTodoTextBytes || len(o.Consequence) > maxTodoTextBytes:
+			return nil, fmt.Errorf("%w: option %q is longer than %d bytes", ErrTodoInvalid, o.Key, maxTodoTextBytes)
+		}
+		seen[o.Key] = true
+		out = append(out, o)
+	}
+	return out, nil
+}
+
+func todoText(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimSpace(*s)
+}

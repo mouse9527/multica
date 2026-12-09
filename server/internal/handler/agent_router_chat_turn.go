@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), and the chat layer that owns all Super Agent prompt content (M-250).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), and the chat layer that owns all Super Agent prompt content (M-250), and the owner's to-do line (M-700).
 
 package handler
 
@@ -23,19 +23,24 @@ import (
 //   - A turn in any other chat gets the setup pointer, for the agents that
 //     have one (Mika, router_v1 on).
 //
+//   - A turn in a chat with the owner's to-do book (owner_todo_v1, pilot
+//     list) also gets the count of open items and new decisions, so a
+//     decision is read even when its message never started a turn.
+//
 // Issue tasks get instructions unchanged; so does a failed note read, which
 // must not cost the owner their turn.
 func (h *Handler) withSuperAgentChatLayer(ctx context.Context, task *db.AgentTaskQueue, agent db.Agent, instructions string) string {
 	if !task.ChatSessionID.Valid {
 		return instructions
 	}
+	todos := h.ownerTodoTurnNote(ctx, task, agent)
 	if note := h.superAgentChatNote(ctx, task, agent); note != "" {
 		if own, ok := service.SuperAgentTurnInstructions(agent.SystemKey.String, agent.Name, agent.Instructions); ok {
 			instructions = own
 		}
-		return joinPromptLayers(instructions, note)
+		return joinPromptLayers(joinPromptLayers(instructions, note), todos)
 	}
-	return joinPromptLayers(instructions, h.TaskService.SuperAgentSetupPointer(ctx, agent.SystemKey.String))
+	return joinPromptLayers(joinPromptLayers(instructions, h.TaskService.SuperAgentSetupPointer(ctx, agent.SystemKey.String)), todos)
 }
 
 // superAgentChatNote is agentrouter's Super Agent note for the task's chat,
