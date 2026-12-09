@@ -402,6 +402,34 @@ describe("Router in the chat menu", () => {
     expect(calls("PATCH")[0]).toEqual({ path: "/api/router/subscriptions/sub-1", body: { debounce_seconds: 20 } });
   });
 
+  it("saves the same field twice in one dialog, the second time back to its old value (M-692)", async () => {
+    state.subscriptions = [sub()];
+    const fallback = request.getMockImplementation()!;
+    // The server stores the patch, so the refetch after each save reads it back.
+    request.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        const id = path.split("/").pop();
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        state.subscriptions = (state.subscriptions as { id: string }[]).map((s) => (s.id === id ? { ...s, ...body } : s));
+      }
+      return fallback(path, init);
+    });
+    const dialog = await openSettings();
+    const debounce = within(dialog).getByLabelText(en.batching.debounce);
+    const save = within(dialog).getByRole("button", { name: en.actions.save });
+
+    fireEvent.change(debounce, { target: { value: "20" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(calls("PATCH")).toHaveLength(1));
+    await waitFor(() => expect(save).toBeDisabled());
+
+    fireEvent.change(debounce, { target: { value: "60" } });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(calls("PATCH")).toHaveLength(2));
+    expect(calls("PATCH").map((c) => c.body)).toEqual([{ debounce_seconds: 20 }, { debounce_seconds: 60 }]);
+  });
+
   it("refuses a debounce below the minimum or above a subscription's max wait (M-692)", async () => {
     state.subscriptions = [
       sub(),

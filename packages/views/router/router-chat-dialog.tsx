@@ -250,9 +250,11 @@ function RouterSettingsBody({
   const remove = useRemoveRouterScope();
   const release = useReleaseRouter();
   const [pending, setPending] = useState<PendingScope[]>([]);
-  // What the form opened with: Save writes only the fields changed from it,
-  // so a value changed elsewhere while the form is open is not written back.
-  const [start] = useState<RouterSettingsInput>(() => settingsOf(subs));
+  // The form's baseline: what it opened with, plus each field Save has since
+  // written. Save writes only the fields changed from it, so a value changed
+  // elsewhere while the form is open is not written back, and a field saved
+  // once can be changed again (even back to its old value) and saved.
+  const [start, setStart] = useState<RouterSettingsInput>(() => settingsOf(subs));
   const [settings, setSettings] = useState<RouterSettingsInput>(start);
   const [overlaps, setOverlaps] = useState<Map<string, RouterOverlap[]>>(() => new Map());
   const [releasing, setReleasing] = useState(false);
@@ -265,7 +267,9 @@ function RouterSettingsBody({
   const save = async () => {
     try {
       if (settingsChanged(subs, start, settings)) {
-        await update.mutateAsync({ subs, patch: settingsPatch(start, settings) });
+        const patch = settingsPatch(start, settings);
+        await update.mutateAsync({ subs, patch });
+        setStart((prev) => ({ ...prev, ...patch }));
       }
       if (pending.length > 0) {
         const result = await add.mutateAsync({
