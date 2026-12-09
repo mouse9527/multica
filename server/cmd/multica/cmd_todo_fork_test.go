@@ -69,27 +69,28 @@ func todoRecordFlagsCmd(t *testing.T, args ...string) *cobra.Command {
 	cmd := &cobra.Command{Use: "x"}
 	cmd.Flags().String("option", "", "")
 	cmd.Flags().Int("revision", 0, "")
-	cmd.Flags().String("owner-words", "", "")
 	if err := cmd.Flags().Parse(args); err != nil {
 		t.Fatal(err)
 	}
 	return cmd
 }
 
-// `todo record` names the option, the revision the owner answered and their
-// words; without any of them it sends nothing.
-func TestTodoRecordNeedsOptionRevisionAndWords(t *testing.T) {
-	body, err := todoRecordBody(todoRecordFlagsCmd(t, "--option", " B ", "--revision", "2", "--owner-words", "部署那张选 B"))
+// `todo record` names the option and the revision the agent read; the
+// server finds the owner's message itself. Without either it sends nothing.
+func TestTodoRecordNeedsOptionAndRevision(t *testing.T) {
+	body, err := todoRecordBody(todoRecordFlagsCmd(t, "--option", " B ", "--revision", "2"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body["option_key"] != "B" || body["revision"] != 2 || body["owner_words"] != "部署那张选 B" {
+	if len(body) != 2 || body["option_key"] != "B" || body["revision"] != 2 {
 		t.Fatalf("body = %v", body)
 	}
+	if todoRecordCmd.Flags().Lookup("owner-words") != nil {
+		t.Error("todo record still takes the owner's words from the agent")
+	}
 	for name, args := range map[string][]string{
-		"no option":   {"--revision", "2", "--owner-words", "选 B"},
-		"no revision": {"--option", "B", "--owner-words", "选 B"},
-		"no words":    {"--option", "B", "--revision", "2", "--owner-words", " "},
+		"no option":   {"--revision", "2"},
+		"no revision": {"--option", "B"},
 	} {
 		if _, err := todoRecordBody(todoRecordFlagsCmd(t, args...)); err == nil {
 			t.Errorf("%s: no error", name)
@@ -148,8 +149,8 @@ func TestRouterGuideExplainsTheBookForEverySuperAgentChat(t *testing.T) {
 	book := guide[strings.Index(guide, "## Owner 待办账本"):]
 	for _, want := range []string{
 		"--kind merge --issue M-12 --head", "--kind deploy --issue M-12 --head",
-		"multica todo record <id> --option B --revision", "--owner-words",
-		"「## 已定决定」", "代记", "先问", "一直不变", "Owner 没写编号", "以最后一条为准", "**试点 chat**",
+		"multica todo record <id> --option B --revision",
+		"「## 已定决定」", "代记", "先问", "一直不变", "只是选择、没有别的话", "以最后一条为准", "别执行 3A", "随消息一起记下", "**试点 chat**",
 	} {
 		if !strings.Contains(book, want) {
 			t.Errorf("owner to-do section lacks %q", want)

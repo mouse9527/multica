@@ -13,7 +13,7 @@ import (
 var routerTables = []string{
 	"router_subscription", "router_event", "router_issue_seen", "router_reconcile_cursor",
 	"router_dispatch", "router_subscription_change", "owner_notice", "router_chat_anchor",
-	"router_hold", "router_owner_todo", "router_owner_todo_pilot", "router_owner_todo_detail",
+	"router_hold", "router_owner_todo", "router_owner_todo_pilot", "router_owner_todo_detail", "router_owner_todo_view",
 }
 
 var routerIndexes = []string{

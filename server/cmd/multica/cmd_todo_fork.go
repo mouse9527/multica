@@ -61,13 +61,13 @@ var todoWithdrawCmd = &cobra.Command{
 
 var todoRecordCmd = &cobra.Command{
 	Use:   "record <id>",
-	Short: "Record on its card a choice the owner typed in the chat (\"3B\": the card's number and option)",
+	Short: "Record on its card a plain choice the owner typed in the chat (\"3B\")",
 	Long: "Record on its card a choice the owner typed in this chat instead of choosing in the to-do bar.\n\n" +
-		"The owner's words must name the card by its number (NO in `todo list`, as the to-do bar shows it) with the option, " +
-		"e.g. \"3B\" or \"3 选 B\". Pass the option, the revision of the card the owner answered, and their words verbatim. " +
-		"The server refuses it unless the card is still open at that revision and the owner's latest message since that revision " +
-		"naming the card names exactly that option and contains those words. When it refuses, or the owner named a card " +
-		"any other way (\"部署那张选 B\"), record nothing: ask the owner to choose in the to-do bar or answer with the number and option. " +
+		"Pass the option and the revision of the card you read; the server reads the owner's messages itself. " +
+		"It records only a plain choice: a message that is nothing but the card's number and option (\"3B\", \"3 选 B\", \"3B 5A\"), " +
+		"or the option alone (\"选 B\") when the card was the only open one on the owner's bar. The card must still be at the revision " +
+		"the owner's bar showed when they sent it, and their latest message since must not say anything else about it. " +
+		"When it refuses, record nothing and do not act: ask the owner to choose on the card. " +
 		"The decision counts as the owner's and shows in the to-do bar as recorded by you.",
 	Args: exactArgs(1),
 	RunE: runTodoRecord,
@@ -111,8 +111,7 @@ func init() {
 	todoWithdrawCmd.Flags().String("output", "json", "Output format: table or json")
 	todoAckCmd.Flags().String("output", "json", "Output format: table or json")
 	todoRecordCmd.Flags().String("option", "", "The option key the owner chose, e.g. B")
-	todoRecordCmd.Flags().Int("revision", 0, "Revision of the card the owner answered (from list or get)")
-	todoRecordCmd.Flags().String("owner-words", "", "The owner's message that made the choice, verbatim (the part naming the card's number and option)")
+	todoRecordCmd.Flags().Int("revision", 0, "Revision of the card you read (from list or get)")
 	todoRecordCmd.Flags().String("output", "json", "Output format: table or json")
 }
 
@@ -337,16 +336,13 @@ func runTodoWithdraw(cmd *cobra.Command, args []string) error {
 func todoRecordBody(cmd *cobra.Command) (map[string]any, error) {
 	option, _ := cmd.Flags().GetString("option")
 	revision, _ := cmd.Flags().GetInt("revision")
-	words, _ := cmd.Flags().GetString("owner-words")
 	switch {
 	case strings.TrimSpace(option) == "":
 		return nil, fmt.Errorf("--option is required: the option key the owner chose")
 	case revision <= 0:
-		return nil, fmt.Errorf("--revision is required: the revision of the card the owner answered")
-	case strings.TrimSpace(words) == "":
-		return nil, fmt.Errorf("--owner-words is required: the owner's words, verbatim")
+		return nil, fmt.Errorf("--revision is required: the revision of the card you read")
 	}
-	return map[string]any{"option_key": strings.TrimSpace(option), "revision": revision, "owner_words": words}, nil
+	return map[string]any{"option_key": strings.TrimSpace(option), "revision": revision}, nil
 }
 
 func runTodoRecord(cmd *cobra.Command, args []string) error {

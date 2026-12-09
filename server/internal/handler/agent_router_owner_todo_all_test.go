@@ -96,9 +96,11 @@ func TestOwnerTodoAllOffKeepsThePilotAsItWas(t *testing.T) {
 	if !list.Enabled || list.BookRules {
 		t.Fatalf("pilot chat with owner_todo_all off: enabled %v, book rules %v", list.Enabled, list.BookRules)
 	}
-	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "1B", "message_kind": "message"})
-	record := map[string]any{"option_key": "B", "revision": 1, "owner_words": "1B"}
+	msg := dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "1B", "message_kind": "message"})
+	record := map[string]any{"option_key": "B", "revision": 1}
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/record", record), f.agentA, run)).Want(http.StatusNotFound)
+	view := map[string]any{"message_id": msg, "cards": []map[string]any{{"id": card.ID, "revision": 1, "keys": []string{"A", "B"}}}}
+	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/view", view)).Want(http.StatusNotFound)
 
 	withOwnerTodoAll(t, true)
 	pilotOwnerTodos(t, chat)
@@ -148,10 +150,17 @@ func TestOwnerTodoApprovalCardAPI(t *testing.T) {
 	}
 }
 
-// The agent records a choice the owner typed in the chat: refused while no
-// message of the owner's names the card by its number with the option, or
-// the owner's latest answer names another option, then decided as the
-// owner's choice, marked as recorded in the owner's list. Only a chat run
+// cleanupOwnerTodoViews removes the to-do views of the chats' messages.
+func cleanupOwnerTodoViews(t *testing.T, chats ...string) {
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM router_owner_todo_view WHERE chat_session_id = ANY($1::uuid[])`, chats)
+	})
+}
+
+// The agent records a choice the owner typed in the chat: refused while the
+// owner's message was sent without a record of their to-do bar, or says more
+// than a plain choice, then decided as the owner's choice, marked as recorded
+// in the owner's list. Only the owner reports the bar, and only a chat run
 // records.
 func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	if testHandler == nil {
@@ -162,6 +171,7 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	chat, _ := superAgentChat(t, f.agentA)
 	cleanupOwnerTodos(t, chat)
 	cleanupOwnerTodoDetails(t, chat)
+	cleanupOwnerTodoViews(t, chat)
 	run := chatRun(t, f, chat, testUserID)
 
 	var card agentrouter.OwnerTodo
@@ -169,26 +179,33 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	if card.Number != 1 {
 		t.Fatalf("first card number = %d, want 1", card.Number)
 	}
-	record := map[string]any{"option_key": "B", "revision": 1, "owner_words": "1B"}
+	record := map[string]any{"option_key": "B", "revision": 1}
 	path := "/api/router/todos/" + card.ID + "/record"
-	owner := func(content string) {
-		dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": content, "message_kind": "message"})
+	viewPath := "/api/router/chats/" + chat + "/todos/view"
+	bar := []map[string]any{{"id": card.ID, "revision": 1, "keys": []string{"A", "B"}}}
+	owner := func(content string) string {
+		return dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": content, "message_kind": "message"})
+	}
+	ownerSeeing := func(content string) {
+		msg := owner(content)
+		routerCall(t, newRequest("POST", viewPath, map[string]any{"message_id": msg, "cards": bar})).Want(http.StatusNoContent)
 	}
 
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
-	owner("那就选 B 吧")
-	routerCall(t, asAgent(newRequest("POST", path, map[string]any{"option_key": "B", "revision": 1, "owner_words": "选 B"}), f.agentA, run)).Want(http.StatusBadRequest)
-	owner("那就 1B 吧")
-	routerCall(t, asAgent(newRequest("POST", path, map[string]any{"option_key": "B", "revision": 2, "owner_words": "1B"}), f.agentA, run)).Want(http.StatusConflict)
-	routerCall(t, newRequest("POST", path, record)).Want(http.StatusBadRequest)
-	owner("不对，1A")
+	msg := owner("选 B")
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
-	owner("算了，还是 1B")
+	// Only the owner reports what their bar showed.
+	routerCall(t, asAgent(newRequest("POST", viewPath, map[string]any{"message_id": msg, "cards": bar}), f.agentA, run)).Want(http.StatusForbidden)
+	ownerSeeing("别执行 1A")
+	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
+	ownerSeeing("选 B")
+	routerCall(t, asAgent(newRequest("POST", path, map[string]any{"option_key": "B", "revision": 2}), f.agentA, run)).Want(http.StatusConflict)
+	routerCall(t, newRequest("POST", path, record)).Want(http.StatusBadRequest)
 
 	var got agentrouter.OwnerTodo
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusOK).JSON(&got)
 	if got.Status != agentrouter.TodoDecided || got.DecidedVia == nil || *got.DecidedVia != agentrouter.TodoDecidedByAgent ||
-		got.OwnerWords == nil || *got.OwnerWords != "1B" || got.DecidedBy == nil || *got.DecidedBy != testUserID {
+		got.OwnerWords == nil || *got.OwnerWords != "选 B" || got.DecidedBy == nil || *got.DecidedBy != testUserID {
 		t.Fatalf("recorded = %+v", got)
 	}
 	var list todoList

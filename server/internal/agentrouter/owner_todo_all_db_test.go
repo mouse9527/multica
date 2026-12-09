@@ -3,9 +3,12 @@
 package agentrouter
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -28,12 +31,32 @@ func (e *env) rulesOf(chat string, scope OwnerTodoScope) bool {
 	return in
 }
 
-// ownerSays writes a message of the chat's owner, as the chat input does.
-func (e *env) ownerSays(chat, content string) {
+// ownerSays writes a message of the chat's owner, as the chat input does,
+// without a record of the to-do bar (a client without it).
+func (e *env) ownerSays(chat, content string) string {
 	e.t.Helper()
-	e.fx.Insert(e.t, "chat_message", testutil.Cols{
+	return e.fx.Insert(e.t, "chat_message", testutil.Cols{
 		"chat_session_id": chat, "role": "user", "content": content, "message_kind": "message",
 	})
+}
+
+// ownerSaysSeeing writes a message of the chat's owner and, as the web
+// client does right after the send, the open cards its to-do bar showed.
+func (e *env) ownerSaysSeeing(chat OwnerTodoChat, content string, bar ...OwnerTodo) string {
+	e.t.Helper()
+	id := e.ownerSays(chat.ChatSessionID, content)
+	cards := make([]OwnerTodoViewCard, 0, len(bar))
+	for _, c := range bar {
+		keys := make([]string, 0, len(c.Options))
+		for _, o := range c.Options {
+			keys = append(keys, o.Key)
+		}
+		cards = append(cards, OwnerTodoViewCard{ID: c.ID, Revision: c.Revision, Keys: keys})
+	}
+	if err := e.store.RecordOwnerTodoView(e.ctx, chat, id, cards); err != nil {
+		e.t.Fatalf("record the owner's to-do view: %v", err)
+	}
+	return id
 }
 
 // With owner_todo_all every Super Agent chat has the book and other chats do
@@ -160,11 +183,11 @@ func TestOwnerTodoApprovalCards(t *testing.T) {
 	}
 }
 
-// The agent records a choice the owner typed: it lands only on an open card
-// at the revision the owner answered, with an option of the card, and only
-// when the owner's latest message since that revision naming the card by its
-// number names that option and contains the quoted words, which name it too.
-// The decision is the owner's, marked as recorded.
+// The agent records a choice the owner typed: only a message that is a plain
+// choice, read against the to-do bar the owner's client showed when they
+// sent it, and only while the card is at the revision they saw. The owner's
+// latest message about the card counts. The decision is the owner's, marked
+// as recorded from their message.
 func TestRecordOwnerTodoChoice(t *testing.T) {
 	e := newEnv(t)
 	chat := e.todoChat(e.agentA)
@@ -174,115 +197,147 @@ func TestRecordOwnerTodoChoice(t *testing.T) {
 		t.Fatalf("numbers = %d, %d, want 1, 2", first.Number, card.Number)
 	}
 	task := e.fx.Task(t, e.agentA, testutil.Cols{"runtime_id": e.runtimeOf(e.agentA), "chat_session_id": chat.ChatSessionID, "status": "running"})
-
-	record := func(key string, revision int, words string) (OwnerTodo, error) {
-		return e.store.RecordOwnerTodoChoice(e.ctx, chat, card.ID, key, revision, words, task)
+	record := func(key string, revision int) (OwnerTodo, error) {
+		return e.store.RecordOwnerTodoChoice(e.ctx, chat, card.ID, key, revision, task)
 	}
-
-	// Words nobody wrote, or only the agent or a batch wrote, are refused.
-	if _, err := record("B", 1, "2B"); !errors.Is(err, ErrTodoNoOwnerWords) {
-		t.Fatalf("no owner message: %v, want ErrTodoNoOwnerWords", err)
-	}
-	e.fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat.ChatSessionID, "role": "assistant", "content": "2B 吗？", "message_kind": "message"})
-	e.fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat.ChatSessionID, "role": "user", "content": "batch: 2B", "message_kind": "router_batch"})
-	if _, err := record("B", 1, "2B"); !errors.Is(err, ErrTodoNoOwnerWords) {
-		t.Fatalf("words only the agent and a batch wrote: %v, want ErrTodoNoOwnerWords", err)
-	}
-
-	// Words that do not name the card by its number, or name another card,
-	// are not recorded: the agent asks again.
-	e.ownerSays(chat.ChatSessionID, "部署那张选 B")
-	for _, words := range []string{"部署那张选 B", "1B", "12B"} {
-		if _, err := record("B", 1, words); !errors.Is(err, ErrTodoInvalid) {
-			t.Fatalf("words %q: %v, want ErrTodoInvalid", words, err)
+	refused := func(what string, want error, key string, revision int) {
+		t.Helper()
+		if _, err := record(key, revision); !errors.Is(err, want) {
+			t.Fatalf("%s: %v, want %v", what, err, want)
+		}
+		if got, err := e.store.GetOwnerTodo(e.ctx, e.ws, chat.ChatSessionID, card.ID); err != nil || got.Status != TodoOpen {
+			t.Fatalf("%s: the card = %+v (%v), want it open", what, got, err)
 		}
 	}
 
-	// An answer to an earlier revision does not carry over to the new one.
+	refused("no owner message", ErrTodoNoOwnerAnswer, "B", 1)
+	e.fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat.ChatSessionID, "role": "assistant", "content": "2B？", "message_kind": "message"})
+	e.fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat.ChatSessionID, "role": "user", "content": "2B", "message_kind": "router_batch"})
+	refused("only the agent and a batch wrote it", ErrTodoNoOwnerAnswer, "B", 1)
+
+	// A message sent without a record of the bar, or that says more than a
+	// plain choice, is not recorded.
 	e.ownerSays(chat.ChatSessionID, "2B")
+	refused("a message without the bar it was sent from", ErrTodoChoiceUnclear, "B", 1)
+	for _, words := range []string{"别执行 2A", "2B，但先等复审", "部署那张选 B", "选 B"} {
+		e.ownerSaysSeeing(chat, words, first, card)
+		refused(words, ErrTodoChoiceUnclear, "B", 1)
+	}
+
+	// A plain choice for another card is passed over; one for this card
+	// with another option is not recorded as this one.
+	e.ownerSaysSeeing(chat, "2A", first, card)
+	e.ownerSaysSeeing(chat, "1A", first, card)
+	refused("the owner chose A", ErrTodoChoiceUnclear, "B", 1)
+	refused("the agent read an old revision", ErrTodoStale, "A", 2)
+
+	// An answer typed against an earlier revision does not carry over: the
+	// owner's bar still showed revision 1 when they sent it.
+	e.ownerSaysSeeing(chat, "好的，2B 吧", first, card)
 	scope := "only main at 3f2a9c1"
-	if _, err := e.store.UpdateOwnerTodo(e.ctx, chat, card.ID, 1, OwnerTodoInput{Scope: &scope}); err != nil {
+	moved, err := e.store.UpdateOwnerTodo(e.ctx, chat, card.ID, 1, OwnerTodoInput{Scope: &scope})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := record("B", 1, "2B"); !errors.Is(err, ErrTodoStale) {
-		t.Fatalf("revision the owner answered is gone: %v, want ErrTodoStale", err)
-	}
-	if _, err := record("B", 2, "2B"); !errors.Is(err, ErrTodoNoOwnerWords) {
-		t.Fatalf("words written before the current revision: %v, want ErrTodoNoOwnerWords", err)
-	}
+	refused("an answer to the revision the card left", ErrTodoStale, "B", 2)
 
-	// The owner's latest answer to the card counts: one that took the
-	// choice back, or names two options, is not recorded as either.
-	e.ownerSays(chat.ChatSessionID, "好的，2B，今晚上线")
-	e.ownerSays(chat.ChatSessionID, "不对，2 选 A")
-	if _, err := record("B", 2, "2B"); !errors.Is(err, ErrTodoChoiceUnclear) {
-		t.Fatalf("a choice taken back: %v, want ErrTodoChoiceUnclear", err)
-	}
-	e.ownerSays(chat.ChatSessionID, "2A 还是 2B？我再想想")
-	if _, err := record("A", 2, "2A"); !errors.Is(err, ErrTodoChoiceUnclear) {
-		t.Fatalf("two options in the latest answer: %v, want ErrTodoChoiceUnclear", err)
-	}
-
-	e.ownerSays(chat.ChatSessionID, "就 2B 吧，今晚上线")
-	if _, err := record("C", 2, "2C"); !errors.Is(err, ErrTodoInvalid) {
-		t.Fatalf("an option the card does not have: %v, want ErrTodoInvalid", err)
-	}
-	if _, err := record("B", 2, "  "); !errors.Is(err, ErrTodoInvalid) {
-		t.Fatalf("no owner words: %v, want ErrTodoInvalid", err)
-	}
-	if _, err := record("B", 2, "2B，今晚"); !errors.Is(err, ErrTodoNoOwnerWords) {
-		t.Fatalf("words the latest answer does not contain: %v, want ErrTodoNoOwnerWords", err)
-	}
+	// The owner answers the current card; "1A 2B" chooses for both.
+	e.ownerSaysSeeing(chat, "1A 2B", first, moved)
+	refused("an option the card does not have", ErrTodoInvalid, "C", 2)
 	other := e.todoChat(e.agentB)
-	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, other, card.ID, "B", 2, "就 2B 吧", ""); !errors.Is(err, ErrTodoNotFound) {
+	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, other, card.ID, "B", 2, ""); !errors.Is(err, ErrTodoNotFound) {
 		t.Fatalf("another agent's chat: %v, want ErrTodoNotFound", err)
 	}
-
-	got, err := record("B", 2, "就 2B 吧")
+	got, err := record("B", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != TodoDecided || got.ChosenKey == nil || *got.ChosenKey != "B" || got.ChosenRevision == nil || *got.ChosenRevision != 2 ||
 		got.DecidedBy == nil || *got.DecidedBy != e.user || got.DecidedVia == nil || *got.DecidedVia != TodoDecidedByAgent ||
-		got.OwnerWords == nil || *got.OwnerWords != "就 2B 吧" || got.Number != 2 {
+		got.OwnerWords == nil || *got.OwnerWords != "1A 2B" || got.Number != 2 {
 		t.Fatalf("recorded = %+v", got)
 	}
 	var recordedBy string
 	if err := pool.QueryRow(e.ctx, `SELECT recorded_by_task::text FROM router_owner_todo_detail WHERE todo_id = $1`, card.ID).Scan(&recordedBy); err != nil || recordedBy != task {
 		t.Fatalf("recorded by task %q (%v), want %s", recordedBy, err, task)
 	}
-	if _, err := record("A", 2, "2A"); !errors.Is(err, ErrTodoNotOpen) {
-		t.Fatalf("recording again: %v, want ErrTodoNotOpen", err)
+	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, first.ID, "A", 1, task); err != nil {
+		t.Fatalf("the same message's choice for card 1: %v", err)
 	}
-	if _, err := e.store.DecideOwnerTodo(e.ctx, chat, card.ID, "A", 2); !errors.Is(err, ErrTodoNotOpen) {
-		t.Fatalf("the owner choosing after the record: %v, want ErrTodoNotOpen", err)
+	if _, err := record("A", 2); !errors.Is(err, ErrTodoNotOpen) {
+		t.Fatalf("recording again: %v, want ErrTodoNotOpen", err)
 	}
 	if acked, err := e.store.AckOwnerTodo(e.ctx, chat, card.ID); err != nil || acked.Status != TodoAcked || acked.DecidedVia == nil || *acked.DecidedVia != TodoDecidedByAgent {
 		t.Fatalf("ack of a recorded choice = %+v (%v)", acked, err)
 	}
 
-	// Numbers are never reused: card 2 closed, the next card is 3, so a
-	// "2A" typed against a bar that still showed card 2 names no other card.
-	later := e.addTodo(chat, "Close M-30?")
-	if later.Number != 3 {
-		t.Fatalf("next card number = %d, want 3", later.Number)
+	// "选 B" names the card when it was the only open one on the bar; the
+	// message a choice on a card writes is not an answer.
+	only := e.addTodo(chat, "Close M-30?")
+	if only.Number != 3 {
+		t.Fatalf("next card number = %d, want 3", only.Number)
 	}
-	e.ownerSays(chat.ChatSessionID, "2A")
-	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, later.ID, "A", 1, "2A", task); !errors.Is(err, ErrTodoInvalid) {
-		t.Fatalf("an answer to the closed card 2 on card 3: %v, want ErrTodoInvalid", err)
+	e.ownerSaysSeeing(chat, "选 B", only)
+	e.ownerSays(chat.ChatSessionID, OwnerTodoDecisionMessagePrefix+"Something else → A")
+	if got, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, only.ID, "B", 1, task); err != nil || got.ChosenKey == nil || *got.ChosenKey != "B" {
+		t.Fatalf("选 B with one open card = %+v (%v)", got, err)
 	}
 
 	// An archived chat takes no recorded choice either.
-	e.ownerSays(chat.ChatSessionID, "3A")
+	later := e.addTodo(chat, "Rename the flag?")
+	e.ownerSaysSeeing(chat, "4A", later)
 	e.fx.Exec(t, `UPDATE chat_session SET status = 'archived' WHERE id = $1`, chat.ChatSessionID)
-	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, later.ID, "A", 1, "3A", task); !errors.Is(err, ErrTodoChatInactive) {
+	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, later.ID, "A", 1, task); !errors.Is(err, ErrTodoChatInactive) {
 		t.Fatalf("archived chat: %v, want ErrTodoChatInactive", err)
 	}
 }
 
-// A card's number is its place among all the chat's cards in the order they
-// were written: closing a card renumbers none, and a chat iteration moves
-// the numbers with the book.
+// The owner's to-do view is taken only for a recent message of the owner's
+// in this chat, keeps the first report, and drops cards of other chats; each
+// card's number is the server's.
+func TestRecordOwnerTodoView(t *testing.T) {
+	e := newEnv(t)
+	chat := e.todoChat(e.agentA)
+	card := e.addTodo(chat, "Merge M-12?")
+	elsewhere := e.addTodo(e.todoChat(e.agentA), "Elsewhere")
+	keys := []string{"A", "B"}
+	msg := e.ownerSays(chat.ChatSessionID, "1A")
+	view := []OwnerTodoViewCard{{ID: card.ID, Number: 99, Revision: 1, Keys: keys}, {ID: elsewhere.ID, Revision: 1, Keys: keys}}
+	if err := e.store.RecordOwnerTodoView(e.ctx, chat, msg, view); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.RecordOwnerTodoView(e.ctx, chat, msg, []OwnerTodoViewCard{{ID: card.ID, Revision: 7, Keys: keys}}); err != nil {
+		t.Fatalf("a second report: %v", err)
+	}
+	var stored []OwnerTodoViewCard
+	var raw []byte
+	if err := pool.QueryRow(e.ctx, `SELECT cards FROM router_owner_todo_view WHERE message_id = $1`, msg).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 1 || stored[0].ID != card.ID || stored[0].Number != 1 || stored[0].Revision != 1 {
+		t.Fatalf("stored view = %+v", stored)
+	}
+
+	agentMsg := e.fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat.ChatSessionID, "role": "assistant", "content": "1A", "message_kind": "message"})
+	old := e.fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat.ChatSessionID, "role": "user", "content": "1A", "message_kind": "message",
+		"created_at": time.Now().Add(-time.Hour)})
+	otherChat := e.ownerSays(e.todoChat(e.agentA).ChatSessionID, "1A")
+	for name, id := range map[string]string{"the agent's message": agentMsg, "an old message": old, "another chat's message": otherChat} {
+		if err := e.store.RecordOwnerTodoView(e.ctx, chat, id, nil); !errors.Is(err, ErrTodoNotFound) {
+			t.Errorf("%s: %v, want ErrTodoNotFound", name, err)
+		}
+	}
+	if err := e.store.RecordOwnerTodoView(e.ctx, chat, msg, []OwnerTodoViewCard{{ID: card.ID, Revision: 1}}); !errors.Is(err, ErrTodoInvalid) {
+		t.Errorf("a card without keys: %v, want ErrTodoInvalid", err)
+	}
+}
+
+// A card's number is assigned when it is written and kept: closing a card
+// renumbers none, a chat iteration moves the numbers with the book, and
+// cards written at the same time get distinct numbers.
 func TestOwnerTodoNumbersStay(t *testing.T) {
 	e := newEnv(t)
 	chat := e.todoChat(e.agentA)
@@ -312,8 +367,44 @@ func TestOwnerTodoNumbersStay(t *testing.T) {
 	if err != nil || moved.Number != 2 {
 		t.Fatalf("card 2 after the iteration = %+v (%v)", moved, err)
 	}
-	if three := e.addTodo(next, "Three"); three.Number != 3 {
-		t.Fatalf("first card written in the new chat = %d, want 3", three.Number)
+
+	const n = 8
+	numbers := make(chan int, n)
+	errs := make(chan error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, err := e.store.AddOwnerTodo(e.ctx, next, "", sampleTodo("At once"))
+			if err != nil {
+				errs <- err
+				return
+			}
+			numbers <- c.Number
+		}()
+	}
+	wg.Wait()
+	close(numbers)
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	seen := map[int]bool{}
+	for num := range numbers {
+		if num < 3 || num > 2+n || seen[num] {
+			t.Fatalf("concurrent cards got number %d (seen %v)", num, seen)
+		}
+		seen[num] = true
+	}
+	list, err = e.store.ListOwnerTodos(e.ctx, e.ws, next.ChatSessionID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range list {
+		if c.ID != two.ID && !seen[c.Number] {
+			t.Fatalf("card %s reads number %d, not the one it was written with", c.ID, c.Number)
+		}
 	}
 }
 

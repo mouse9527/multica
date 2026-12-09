@@ -41,6 +41,7 @@ const (
 func (h *Handler) mountOwnerTodos(r chi.Router) {
 	r.Get("/chats/{chatId}/todos", h.ListChatOwnerTodos)
 	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/{todoId}/decide", h.DecideOwnerTodo)
+	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/view", h.RecordOwnerTodoView)
 	r.Get("/todos", h.ListAgentOwnerTodos)
 	r.Post("/todos", h.AddOwnerTodo)
 	r.Get("/todos/{todoId}", h.GetAgentOwnerTodo)
@@ -56,7 +57,7 @@ func (h *Handler) ownerTodoFail(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, agentrouter.ErrTodoStale), errors.Is(err, agentrouter.ErrTodoNotOpen),
 		errors.Is(err, agentrouter.ErrTodoNotDecided), errors.Is(err, agentrouter.ErrTodoChatInactive),
-		errors.Is(err, agentrouter.ErrTodoNoOwnerWords), errors.Is(err, agentrouter.ErrTodoChoiceUnclear):
+		errors.Is(err, agentrouter.ErrTodoNoOwnerAnswer), errors.Is(err, agentrouter.ErrTodoChoiceUnclear):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, agentrouter.ErrTodoInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -277,7 +278,7 @@ func ownerTodoDecisionMessage(todo agentrouter.OwnerTodo) string {
 	if option.Label != "" {
 		choice += ": " + option.Label
 	}
-	return fmt.Sprintf("Decided in the to-do book: %s → %s (to-do %s, revision %d). "+
+	return fmt.Sprintf(agentrouter.OwnerTodoDecisionMessagePrefix+"%s → %s (to-do %s, revision %d). "+
 		"Act on it, then run `multica todo ack %s`.",
 		strings.TrimSpace(todo.Title), choice, todo.ID, todo.Revision, todo.ID)
 }
@@ -492,13 +493,12 @@ func (h *Handler) AckOwnerTodo(w http.ResponseWriter, r *http.Request) {
 }
 
 // RecordOwnerTodoChoiceRequest is a choice the owner typed in the chat, which
-// the agent records on its card.
+// the agent records on its card. The server finds the owner's message
+// itself; key and revision are what the agent read.
 type RecordOwnerTodoChoiceRequest struct {
 	OptionKey string `json:"option_key"`
-	// Revision is the revision of the card the owner answered.
+	// Revision is the revision of the card the agent read.
 	Revision int `json:"revision"`
-	// OwnerWords quotes the owner's message that made the choice.
-	OwnerWords string `json:"owner_words"`
 }
 
 // RecordOwnerTodoChoice records, for the owner, a choice they typed in the
@@ -528,13 +528,48 @@ func (h *Handler) RecordOwnerTodoChoice(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	todo, err := h.routerStore().RecordOwnerTodoChoice(r.Context(), chat, uuidToString(todoID), req.OptionKey, req.Revision, req.OwnerWords, taskID)
+	todo, err := h.routerStore().RecordOwnerTodoChoice(r.Context(), chat, uuidToString(todoID), req.OptionKey, req.Revision, taskID)
 	if err != nil {
 		h.ownerTodoFail(w, r, err)
 		return
 	}
 	h.publishOwnerTodoChanged(chat, todo.ID, "decided", "agent", chat.AgentID)
 	writeJSON(w, http.StatusOK, todo)
+}
+
+// RecordOwnerTodoViewRequest is the to-do bar the owner's client showed when
+// it sent a chat message: the open cards with their revision and option keys.
+type RecordOwnerTodoViewRequest struct {
+	MessageID string                          `json:"message_id"`
+	Cards     []agentrouter.OwnerTodoViewCard `json:"cards"`
+}
+
+// RecordOwnerTodoView records, right after the owner's client sent a chat
+// message, the open cards its to-do bar showed, so a choice typed in that
+// message is recorded against the revision the owner saw. Only the chat's
+// owner, and only in a chat on the book's rules.
+func (h *Handler) RecordOwnerTodoView(w http.ResponseWriter, r *http.Request) {
+	_, todoChat, ok := h.ownerTodoChat(w, r)
+	if !ok {
+		return
+	}
+	if rules, err := h.ownerTodoRulesForChat(r.Context(), todoChat); err != nil {
+		h.ownerTodoFail(w, r, err)
+		return
+	} else if !rules {
+		writeError(w, http.StatusNotFound, "this chat does not record typed choices")
+		return
+	}
+	var req RecordOwnerTodoViewRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := h.routerStore().RecordOwnerTodoView(r.Context(), todoChat, req.MessageID, req.Cards); err != nil {
+		h.ownerTodoFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ownerTodoBook is what a chat turn knows of its chat's book.

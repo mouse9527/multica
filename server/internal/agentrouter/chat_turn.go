@@ -145,10 +145,10 @@ const (
 		"Each card stands on its own: what is decided and why the owner decides it, each option with its consequence (never bare letters), " +
 		"your recommendation, what the approval does not cover, and its scope; name the issue (`--issue`), " +
 		"and make a merge or deploy approval `--kind merge` or `--kind deploy` with the HEAD it approves (`--head`). " +
-		"When the owner answers a card by typing its number and option in this chat (\"3B\": the card's number in the to-do bar and in `multica todo list`, which never changes), " +
-		"record it on that card for them: `multica todo record <id> --option <key> --revision <revision they answered> --owner-words \"<their words naming it, verbatim>\"`. " +
-		"Words that name no card number (\"选 B\", \"the deploy one, B\") or more than one option are not recorded: " +
-		"record nothing and ask which card and option they mean, to choose in the to-do bar or to answer with the number and option. " +
+		"When the owner answers by typing a plain choice in this chat (\"3B\": the card's number in the to-do bar and in `multica todo list`, which never changes; " +
+		"or \"选 B\" while it is the only open card), record it on that card for them: `multica todo record <id> --option <key> --revision <revision you read>`. " +
+		"The server reads their message and the to-do bar they saw when they sent it, and refuses a message that says more than a plain choice " +
+		"(\"别执行 3A\", \"部署那张选 B\") or answers a revision the card has since left: then record nothing and ask them to choose on the card. " +
 		"Act on each decision, write it into the issue's 「## 已定决定」 when the card names an issue, then `multica todo ack <id>`.\n"
 
 	turnReplyFormatBook = "Reply in the owner's language. Do not end a reply with a 「需要你处理」 (\"Needs you\") section or any numbered list of open items: " +

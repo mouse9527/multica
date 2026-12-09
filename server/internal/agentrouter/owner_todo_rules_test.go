@@ -4,6 +4,7 @@ package agentrouter
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -20,10 +21,11 @@ var bookRules = []string{
 	"what the approval does not cover",
 	"`--kind merge` or `--kind deploy` with the HEAD it approves (`--head`)",
 	// The owner's typed answer is recorded on its card, with its revision.
-	"`multica todo record <id> --option <key> --revision <revision they answered> --owner-words",
-	"typing its number and option in this chat",
-	"Words that name no card number",
-	"record nothing and ask which card and option they mean",
+	"`multica todo record <id> --option <key> --revision <revision you read>`",
+	"typing a plain choice in this chat",
+	"or \"选 B\" while it is the only open card",
+	"refuses a message that says more than a plain choice",
+	"record nothing and ask them to choose on the card",
 	"「## 已定决定」",
 	"`multica todo ack <id>`",
 	// No 需要你处理 list; quiet is judged by cards and decisions.
@@ -135,7 +137,7 @@ func TestOwnerTodoTurnNoteMentionsRecording(t *testing.T) {
 		t.Errorf("to-do line does not say how to record a typed choice: %q", note)
 	}
 	// A pilot chat off the book's rules gets the line it had before.
-	if OwnerTodoTurnNote(1, 0, false) != strings.Replace(note, " A choice the owner types in the chat instead (the card's number and option, \"3B\") goes on its card with `multica todo record`.", "", 1) {
+	if OwnerTodoTurnNote(1, 0, false) != strings.Replace(note, " A plain choice the owner types in the chat instead (\"3B\": the card's number and option) goes on its card with `multica todo record`.", "", 1) {
 		t.Error("the record sentence is not the only difference of the pilot's to-do line")
 	}
 }
@@ -149,22 +151,64 @@ func TestOwnerTodoRulesNeedAll(t *testing.T) {
 	}
 }
 
-// What the owner types names a card's option only together with the card's
-// number, standing apart from other letters and digits.
-func TestOwnerTodoChoicesNamedIn(t *testing.T) {
-	card := OwnerTodo{Number: 3, Options: []OwnerTodoOption{{Key: "A"}, {Key: "B"}, {Key: "合并"}}}
-	choices := card.choices()
-	for text, want := range map[string]string{
-		"3B": "B", "#3 b": "B", "3. B": "B", "3：B": "B", "3、B": "B", "3 选 B": "B", "3选择B": "B", "就3B吧": "B",
-		"好的 3A，今晚上线": "A", "1A 3B": "B", "3合并": "合并", "3A 还是 3B": "A,B",
-		"13B": "", "23B": "", "3Bx": "", "3 B2": "", "选 B": "", "部署那张选 B": "", "B": "", "3": "",
+// Only a message that is a plain choice and nothing else names options:
+// numbers and keys of the cards on the owner's bar, or the key alone while
+// the bar showed one open card.
+func TestParseOwnerChoices(t *testing.T) {
+	three := OwnerTodoViewCard{ID: "c3", Number: 3, Revision: 2, Keys: []string{"A", "B", "合并"}}
+	five := OwnerTodoViewCard{ID: "c5", Number: 5, Revision: 1, Keys: []string{"A", "B"}}
+	two := []OwnerTodoViewCard{three, five}
+	one := []OwnerTodoViewCard{three}
+	for _, c := range []struct {
+		text string
+		view []OwnerTodoViewCard
+		want string // "card:key" pairs, sorted; "" for not a plain choice
+	}{
+		{"3B", two, "c3:B"},
+		{"#3 b", two, "c3:B"},
+		{"3. B", two, "c3:B"},
+		{"3：B", two, "c3:B"},
+		{"3、B", two, "c3:B"},
+		{"3 选 B", two, "c3:B"},
+		{"3选择B", two, "c3:B"},
+		{"好的，3B 吧。", two, "c3:B"},
+		{"那就 3B", two, "c3:B"},
+		{"ok 3B!", two, "c3:B"},
+		{"3B 5A", two, "c3:B,c5:A"},
+		{"3B，5A", two, "c3:B,c5:A"},
+		{"3B 3B", two, "c3:B"},
+		{"3合并", two, "c3:合并"},
+		{"选 B", one, "c3:B"},
+		{"B", one, "c3:B"},
+		{"3B", one, "c3:B"},
+		// Not a plain choice: anything more, unknown or ambiguous cards.
+		{"选 B", two, ""},
+		{"别执行 3A", two, ""},
+		{"3A 先别", two, ""},
+		{"不要3A", two, ""},
+		{"3B，但先等复审", two, ""},
+		{"部署那张选 B", two, ""},
+		{"3A 3B", two, ""},
+		{"13B", two, ""},
+		{"3Bx", two, ""},
+		{"4B", two, ""},
+		{"3", two, ""},
+		{"好的", two, ""},
+		{"", two, ""},
+		{"3B", nil, ""},
 	} {
-		if got := strings.Join(choices.named(text), ","); got != want {
-			t.Errorf("%q names %q, want %q", text, got, want)
+		got, ok := parseOwnerChoices(c.text, c.view)
+		var pairs []string
+		for id, ch := range got {
+			pairs = append(pairs, id+":"+ch.key)
 		}
-	}
-	if got := (OwnerTodo{Options: card.Options}).choices().named("0B"); got != nil {
-		t.Errorf("a card without a number is named by %q: %v", "0B", got)
+		sort.Strings(pairs)
+		if s := strings.Join(pairs, ","); s != c.want || ok != (c.want != "") {
+			t.Errorf("%q with %d card(s) = %q (%v), want %q", c.text, len(c.view), s, ok, c.want)
+		}
+		if ch, named := got["c3"]; named && ch.revision != 2 {
+			t.Errorf("%q: revision %d, want the bar's 2", c.text, ch.revision)
+		}
 	}
 }
 
