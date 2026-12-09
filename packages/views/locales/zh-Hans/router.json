@@ -210,6 +210,6 @@
     "kind_merge": "合并审批",
     "kind_deploy": "部署审批",
     "head": "HEAD",
-    "recorded": "按你的消息代记：「{{words}}」"
+    "recorded": "按你的消息代记：\"{{words}}\""
   }
 }
