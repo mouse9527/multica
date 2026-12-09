@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
+	"github.com/multica-ai/multica/server/internal/chatiterate"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
@@ -280,6 +282,81 @@ func TestOwnerTodoPilotIsOneChat(t *testing.T) {
 	pilotOwnerTodos(t)
 	if enabled(chat) {
 		t.Fatal("with no chat listed the chat still has the book")
+	}
+}
+
+// The pilot moves with the book. The pilot chat is iterated while the book
+// is off; switched back on, the new chat shows both items, its agent acks
+// the decision and the owner decides the open one. The old chat, restored
+// from the archive, has no book: its agent cannot write one, so the pilot
+// never has two.
+func TestOwnerTodoPilotSurvivesAnIterationWhileOff(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	f := newRouterFixture(t)
+	withOwnerTodoFlags(t, true)
+	chat, _ := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, chat)
+	cleanupOwnerTodos(t, chat)
+	dbfx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, 'user', 'where were we')`, chat)
+	var open, decided agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Still open")), f.agentA, chatRun(t, f, chat, testUserID))).
+		Want(http.StatusCreated).JSON(&open)
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Decided, not acked")), f.agentA, chatRun(t, f, chat, testUserID))).
+		Want(http.StatusCreated).JSON(&decided)
+	if _, err := agentrouter.NewStore(testPool, testPool).DecideOwnerTodo(ctx, agentrouter.OwnerTodoChat{
+		WorkspaceID: testWorkspaceID, ChatSessionID: chat, AgentID: f.agentA, OwnerUserID: testUserID,
+	}, decided.ID, "A", 1); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE chat_session_id = $1`, chat)
+
+	// Off, with the pilot list kept as it was.
+	withOwnerTodoFlags(t, false)
+	pilotOwnerTodos(t, chat)
+	res, err := testHandler.chatIterate().Iterate(ctx, chatiterate.Input{
+		WorkspaceID: util.MustParseUUID(testWorkspaceID), ChatSessionID: util.MustParseUUID(chat),
+		Trigger: chatiterate.TriggerManual, ActorUserID: testUserID,
+	})
+	if err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	next := util.UUIDToString(res.New.ID)
+	cleanupOwnerTodos(t, next)
+	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM chat_session WHERE id = $1`, next) })
+	routerCall(t, newRequest("GET", "/api/router/chats/"+next+"/todos", nil)).Want(http.StatusNotFound)
+
+	withOwnerTodoFlags(t, true)
+	pilotOwnerTodos(t, chat)
+	var list todoList
+	routerCall(t, newRequest("GET", "/api/router/chats/"+next+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+	if !list.Enabled || len(list.Todos) != 2 {
+		t.Fatalf("new chat's book after turning it back on = %+v, want both items", list)
+	}
+	run := chatRun(t, f, next, testUserID)
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+decided.ID+"/ack", nil), f.agentA, run)).Want(http.StatusOK)
+	var decision struct {
+		Todo agentrouter.OwnerTodo `json:"todo"`
+	}
+	routerCall(t, newRequest("POST", "/api/router/chats/"+next+"/todos/"+open.ID+"/decide", map[string]any{"option_key": "B", "revision": 1})).
+		Want(http.StatusOK).JSON(&decision)
+	if decision.Todo.Status != agentrouter.TodoDecided {
+		t.Fatalf("decision in the new chat = %+v", decision.Todo)
+	}
+
+	// The old chat is restored from the archive.
+	dbfx.Exec(t, `UPDATE chat_session SET status = 'active' WHERE id = $1`, chat)
+	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+	if list.Enabled {
+		t.Fatal("the restored old chat has a book next to the new chat's")
+	}
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("second book")), f.agentA, chatRun(t, f, chat, testUserID))).
+		Want(http.StatusNotFound)
+	routerCall(t, newRequest("GET", "/api/router/chats/"+next+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+	if !list.Enabled {
+		t.Fatal("the new chat lost its book when the old chat was restored")
 	}
 }
 

@@ -20,11 +20,11 @@ import (
 const OwnerTodoV1 = "owner_todo_v1"
 
 // OwnerTodoChatsEnv names the chats that have the book while it is piloted:
-// comma-separated chat session UUIDs. A listed chat keeps the book when it is
-// iterated: the new chat records which listed chat it continues
-// (router_owner_todo_pilot), so the pilot follows the conversation whatever
-// happens to the chat's Router subscriptions, and the agent's other chats
-// stay outside it. Unset or empty means no chat has the book.
+// comma-separated chat session UUIDs. The pilot of a listed chat moves with
+// its book when the chat is iterated (router_owner_todo_pilot), so it follows
+// the conversation whatever happens to the chat's Router subscriptions, and
+// the agent's other chats stay outside it. Unset or empty means no chat has
+// the book.
 const OwnerTodoChatsEnv = "MULTICA_OWNER_TODO_CHATS"
 
 func OwnerTodoV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -38,6 +38,13 @@ func OwnerTodoPilotChats(ctx context.Context, flags *featureflag.Service) []stri
 	if !OwnerTodoV1Enabled(ctx, flags) {
 		return nil
 	}
+	return OwnerTodoListedChats()
+}
+
+// OwnerTodoListedChats returns the listed chats whether or not the book is
+// on: an iteration while it is off still carries a listed chat's pilot to
+// the new chat, so turning it back on finds the book there.
+func OwnerTodoListedChats() []string {
 	return parseOwnerTodoChats(os.Getenv(OwnerTodoChatsEnv))
 }
 

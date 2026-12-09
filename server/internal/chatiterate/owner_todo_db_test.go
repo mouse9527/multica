@@ -3,7 +3,6 @@
 package chatiterate
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -104,10 +103,11 @@ func TestFailedIterationKeepsTheOwnerTodoBook(t *testing.T) {
 	}
 }
 
-// The pilot follows the listed chat through its iterations: the new chat is
-// in it and its agent can write the book, and so is the chat after it. The
-// same agent's other chat stays outside it, also after the pilot chat's
-// subscription was rebound to it, and iterating that chat carries nothing.
+// The pilot moves with the book through the listed chat's iterations: after
+// the pilot chat's subscription was rebound elsewhere, after an iteration
+// while the book was off (nothing read as listed), and the new chat holds it
+// alone, so the listed chat restored from the archive is outside it. The same
+// agent's other chat stays outside it, and iterating it carries nothing.
 func TestIteratedChatInheritsTheOwnerTodoPilot(t *testing.T) {
 	e := newEnv(t)
 	store := agentrouter.NewStore(pool, pool)
@@ -118,7 +118,8 @@ func TestIteratedChatInheritsTheOwnerTodoPilot(t *testing.T) {
 	e.message(other, "user", "hello")
 	e.superAgent(other)
 	pilot := []string{old}
-	e.svc.OwnerTodoPilotChats = func(context.Context) []string { return pilot }
+	listed := pilot
+	e.svc.OwnerTodoListedChats = func() []string { return listed }
 
 	inPilot := func(chat string) bool {
 		t.Helper()
@@ -133,7 +134,11 @@ func TestIteratedChatInheritsTheOwnerTodoPilot(t *testing.T) {
 	if _, err := store.Update(e.ctx, e.ws, sub.ID, agentrouter.UpdateParams{AnchorChatSessionID: &other, Change: change}); err != nil {
 		t.Fatalf("rebind: %v", err)
 	}
-	e.addTodo(old, "Open before iterating")
+	open := e.addTodo(old, "Open before iterating")
+	decided := e.addTodo(old, "Decided before iterating")
+	if _, err := store.DecideOwnerTodo(e.ctx, e.todoChat(old), decided.ID, "A", 1); err != nil {
+		t.Fatal(err)
+	}
 	if !inPilot(old) || inPilot(other) {
 		t.Fatalf("after the rebind: pilot chat in = %v, other chat in = %v", inPilot(old), inPilot(other))
 	}
@@ -143,18 +148,39 @@ func TestIteratedChatInheritsTheOwnerTodoPilot(t *testing.T) {
 		t.Fatalf("iterate: %v", err)
 	}
 	next := util.UUIDToString(res.New.ID)
-	if !res.OwnerTodoPilot || res.OwnerTodos != 1 || !inPilot(next) || inPilot(other) {
-		t.Fatalf("after iterating: carried = %v, moved %d, new chat in = %v, other chat in = %v",
-			res.OwnerTodoPilot, res.OwnerTodos, inPilot(next), inPilot(other))
+	if !res.OwnerTodoPilot || res.OwnerTodos != 2 || !inPilot(next) || inPilot(old) || inPilot(other) {
+		t.Fatalf("after iterating: carried = %v, moved %d, new chat in = %v, old chat in = %v, other chat in = %v",
+			res.OwnerTodoPilot, res.OwnerTodos, inPilot(next), inPilot(old), inPilot(other))
 	}
-	e.addTodo(next, "In the new chat")
 
+	// The book is switched off, so nothing reads as listed, and the chat is
+	// iterated again: book and pilot still move together.
+	listed = nil
 	res, err = e.iterate(next)
 	if err != nil {
-		t.Fatalf("iterate again: %v", err)
+		t.Fatalf("iterate with the book off: %v", err)
 	}
-	if third := util.UUIDToString(res.New.ID); !res.OwnerTodoPilot || res.OwnerTodos != 2 || !inPilot(third) {
-		t.Fatalf("after iterating again: carried = %v, moved %d, third chat in = %v", res.OwnerTodoPilot, res.OwnerTodos, inPilot(third))
+	third := util.UUIDToString(res.New.ID)
+	listed = pilot
+	if !res.OwnerTodoPilot || res.OwnerTodos != 2 || !inPilot(third) || inPilot(next) {
+		t.Fatalf("after iterating with the book off: carried = %v, moved %d, third chat in = %v, second chat in = %v",
+			res.OwnerTodoPilot, res.OwnerTodos, inPilot(third), inPilot(next))
+	}
+	book, err := store.ListOwnerTodos(e.ctx, e.ws, third, false)
+	if err != nil || len(book) != 2 {
+		t.Fatalf("third chat's book = %+v (%v), want both items", book, err)
+	}
+	if _, err := store.AckOwnerTodo(e.ctx, e.todoChat(third), decided.ID); err != nil {
+		t.Fatalf("the third chat's agent cannot ack the decision: %v", err)
+	}
+	if _, err := store.DecideOwnerTodo(e.ctx, e.todoChat(third), open.ID, "B", 1); err != nil {
+		t.Fatalf("the owner cannot decide in the third chat: %v", err)
+	}
+
+	// The listed chat is restored from the archive: it holds no pilot.
+	e.fx.Exec(t, `UPDATE chat_session SET status = 'active' WHERE id = $1`, old)
+	if inPilot(old) || !inPilot(third) {
+		t.Fatalf("after restoring the listed chat: listed chat in = %v, third chat in = %v", inPilot(old), inPilot(third))
 	}
 
 	res, err = e.iterate(other)

@@ -34,7 +34,7 @@ func TestOwnerTodoV1DefaultsOffAndNeedsRouterChat(t *testing.T) {
 }
 
 // The pilot names chats; without any, no chat has the book, and with
-// the flag off the list is ignored.
+// the flag off no chat has it, though the list still reads for iterations.
 func TestOwnerTodoPilotChats(t *testing.T) {
 	const chat = "0190f0aa-0000-7000-8000-000000000001"
 	ctx := context.Background()
@@ -49,6 +49,10 @@ func TestOwnerTodoPilotChats(t *testing.T) {
 	}
 	if got := OwnerTodoPilotChats(ctx, ownerTodoFlags(true, false)); got != nil {
 		t.Fatalf("with owner_todo_v1 off the pilot list = %v, want none", got)
+	}
+	// Iterations carry a listed chat's pilot while the book is off.
+	if got := OwnerTodoListedChats(); !reflect.DeepEqual(got, []string{chat}) {
+		t.Fatalf("listed chats = %v, want [%s] whatever the flag", got, chat)
 	}
 }
 

@@ -5,6 +5,7 @@ package agentrouter
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -306,15 +307,18 @@ func TestChatInOwnerTodoPilot(t *testing.T) {
 	}
 }
 
-// An iteration carries the pilot from a listed chat to the new chat, and on
-// from there; it carries nothing from a chat outside the pilot or with no
-// chat listed, and the carried pilot ends when its listed chat is no longer
-// listed.
+// A pilot has one holder and moves with the book: a listed chat's first
+// iteration hands it to the new chat, later iterations move it on also with
+// nothing listed (the book switched off meanwhile), and the listed chat,
+// restored from the archive, neither holds it nor takes it back by being
+// iterated again. A chat outside the pilot carries nothing, and a pilot ends
+// when its chat is no longer listed.
 func TestCarryOwnerTodoPilot(t *testing.T) {
 	e := newEnv(t)
 	root := e.fx.ChatSession(t, e.agentA)
 	second := e.fx.ChatSession(t, e.agentA)
 	third := e.fx.ChatSession(t, e.agentA)
+	again := e.fx.ChatSession(t, e.agentA)
 	outside := e.fx.ChatSession(t, e.agentA)
 	outsideNext := e.fx.ChatSession(t, e.agentA)
 	pilot := []string{root}
@@ -335,29 +339,46 @@ func TestCarryOwnerTodoPilot(t *testing.T) {
 		}
 		return carried
 	}
-	inPilot := func(c string, list []string) bool {
+	holders := func() (got []string) {
 		t.Helper()
-		got, err := e.store.ChatInOwnerTodoPilot(e.ctx, e.ws, c, list)
-		if err != nil {
-			t.Fatal(err)
+		for _, c := range []string{root, second, third, again, outside, outsideNext} {
+			in, err := e.store.ChatInOwnerTodoPilot(e.ctx, e.ws, c, pilot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if in {
+				got = append(got, c)
+			}
 		}
 		return got
 	}
+	want := func(step string, chats ...string) {
+		t.Helper()
+		if got := holders(); !reflect.DeepEqual(got, chats) {
+			t.Fatalf("%s: pilot held by %v, want %v", step, got, chats)
+		}
+	}
 
-	if carry(outside, outsideNext, pilot) || inPilot(outsideNext, pilot) {
+	want("before any iteration", root)
+	if carry(outside, outsideNext, pilot) {
 		t.Fatal("the pilot was carried from a chat outside it")
 	}
-	if carry(root, second, nil) || inPilot(second, pilot) {
-		t.Fatal("the pilot was carried with no chat listed")
+	want("after iterating a chat outside the pilot", root)
+	if !carry(root, second, pilot) {
+		t.Fatal("the listed chat's iteration did not carry its pilot")
 	}
-	if !carry(root, second, pilot) || !carry(second, third, pilot) {
-		t.Fatal("the pilot was not carried along the iterations")
+	want("after the first iteration", second)
+	if !carry(second, third, nil) {
+		t.Fatal("with nothing listed, the iteration did not move the pilot on")
 	}
-	if !inPilot(second, pilot) || !inPilot(third, pilot) {
-		t.Fatal("the iterated chats are not in the pilot")
+	want("after an iteration with the book off", third)
+	// The listed chat is restored from the archive and iterated again.
+	if carry(root, again, pilot) {
+		t.Fatal("the restored listed chat took its pilot back")
 	}
-	if inPilot(third, []string{outside}) {
-		t.Fatal("a carried pilot outlived its listed chat")
+	want("after iterating the restored listed chat", third)
+	if in, err := e.store.ChatInOwnerTodoPilot(e.ctx, e.ws, third, []string{outside}); err != nil || in {
+		t.Fatalf("a pilot outlived its listing: %v (%v)", in, err)
 	}
 }
 

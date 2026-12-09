@@ -58,9 +58,9 @@ type Service struct {
 	// Tasks queues the new chat's first turn when no waiting turn moved
 	// along (M-498).
 	Tasks *service.TaskService
-	// OwnerTodoPilotChats returns the chats listed for the owner's to-do
-	// pilot (M-700), nil while it is off; nil func means off.
-	OwnerTodoPilotChats func(context.Context) []string
+	// OwnerTodoListedChats returns the chats listed for the owner's to-do
+	// pilot (M-700), also while the book is off; nil means none listed.
+	OwnerTodoListedChats func() []string
 }
 
 // Input names the chat to iterate and why.
@@ -209,10 +209,14 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	if res.OwnerTodos, err = agentrouter.MoveOwnerTodos(ctx, tx, workspaceID, oldID, util.UUIDToString(newID)); err != nil {
 		return Result{}, err
 	}
-	if s.OwnerTodoPilotChats != nil {
-		if res.OwnerTodoPilot, err = agentrouter.CarryOwnerTodoPilot(ctx, tx, workspaceID, oldID, util.UUIDToString(newID), s.OwnerTodoPilotChats(ctx)); err != nil {
-			return Result{}, err
-		}
+	// The pilot moves with the book, also while the book is off, so turning
+	// it back on finds the book and its pilot in the same chat.
+	var listed []string
+	if s.OwnerTodoListedChats != nil {
+		listed = s.OwnerTodoListedChats()
+	}
+	if res.OwnerTodoPilot, err = agentrouter.CarryOwnerTodoPilot(ctx, tx, workspaceID, oldID, util.UUIDToString(newID), listed); err != nil {
+		return Result{}, err
 	}
 	turns, owners, err := waitingTurns(ctx, tx, old.ID, in.ClaimingTaskID)
 	if err != nil {

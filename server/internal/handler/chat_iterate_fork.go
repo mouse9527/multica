@@ -26,14 +26,12 @@ import (
 
 func (h *Handler) chatIterate() *chatiterate.Service {
 	return &chatiterate.Service{
-		DB:         h.DB,
-		Tx:         h.TxStarter,
-		Queries:    h.Queries,
-		Thresholds: chatiterate.ThresholdsFromEnv(),
-		Tasks:      h.TaskService,
-		OwnerTodoPilotChats: func(ctx context.Context) []string {
-			return featureflags.OwnerTodoPilotChats(ctx, h.FeatureFlags)
-		},
+		DB:                   h.DB,
+		Tx:                   h.TxStarter,
+		Queries:              h.Queries,
+		Thresholds:           chatiterate.ThresholdsFromEnv(),
+		Tasks:                h.TaskService,
+		OwnerTodoListedChats: featureflags.OwnerTodoListedChats,
 	}
 }
 

@@ -409,45 +409,52 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 	return OwnerTodo{}, fmt.Errorf("%w: option %q is not one of this to-do's options", ErrTodoInvalid, key)
 }
 
-// ChatInOwnerTodoPilot reports whether the chat is in the pilot: it is one
-// of the listed chats, or continues one of them through chat iterations
-// (CarryOwnerTodoPilot). Nothing else counts, so the agent's other chats stay
-// outside it whatever their Router subscriptions are bound to.
+// ChatInOwnerTodoPilot reports whether the chat holds a pilot: it is a
+// listed chat that was never iterated, or the chat a listed chat's pilot
+// moved to (CarryOwnerTodoPilot). A pilot has one holder, so a listed chat
+// restored from the archive after its iteration is outside it, and so are
+// the agent's other chats whatever their Router subscriptions are bound to.
 func (s *Store) ChatInOwnerTodoPilot(ctx context.Context, workspaceID, chatSessionID string, pilotChats []string) (bool, error) {
 	if len(pilotChats) == 0 {
 		return false, nil
 	}
 	var in bool
 	err := s.DB.QueryRow(ctx, `
-		SELECT $2::uuid = ANY($3::uuid[]) OR EXISTS (
+		SELECT EXISTS (
 			SELECT 1 FROM router_owner_todo_pilot
-			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND pilot_chat_session_id = ANY($3::uuid[]))`,
+			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND pilot_chat_session_id = ANY($3::uuid[])
+		) OR ($2::uuid = ANY($3::uuid[]) AND NOT EXISTS (
+			SELECT 1 FROM router_owner_todo_pilot WHERE pilot_chat_session_id = $2::uuid
+		))`,
 		workspaceID, chatSessionID, pilotChats).Scan(&in)
 	return in, err
 }
 
-// CarryOwnerTodoPilot runs inside a chat iteration: when the old chat is in
-// the pilot, the new chat records the listed chat it continues, so it is in
-// the pilot too. It reports whether it did.
-func CarryOwnerTodoPilot(ctx context.Context, tx pgx.Tx, workspaceID, fromChatID, toChatID string, pilotChats []string) (bool, error) {
-	if len(pilotChats) == 0 {
-		return false, nil
-	}
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO router_owner_todo_pilot (chat_session_id, workspace_id, pilot_chat_session_id)
-		SELECT $3::uuid, $1::uuid, root FROM (
-			SELECT $2::uuid AS root WHERE $2::uuid = ANY($4::uuid[])
-			UNION ALL
-			SELECT pilot_chat_session_id FROM router_owner_todo_pilot
-			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND pilot_chat_session_id = ANY($4::uuid[])
-			LIMIT 1
-		) AS p
-		ON CONFLICT (chat_session_id) DO NOTHING`,
-		workspaceID, fromChatID, toChatID, pilotChats)
+// CarryOwnerTodoPilot runs inside a chat iteration, next to MoveOwnerTodos:
+// a pilot the old chat holds moves to the new chat. A pilot already carried
+// moves on whatever is listed now; a listed chat's first iteration records
+// its pilot, unless the chat no longer holds it (restored after an earlier
+// iteration). It reports whether a pilot moved.
+func CarryOwnerTodoPilot(ctx context.Context, tx pgx.Tx, workspaceID, fromChatID, toChatID string, listedChats []string) (bool, error) {
+	var n int
+	err := tx.QueryRow(ctx, `
+		WITH moved AS (
+			UPDATE router_owner_todo_pilot SET chat_session_id = $3::uuid, updated_at = now()
+			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid
+			RETURNING 1
+		), seeded AS (
+			INSERT INTO router_owner_todo_pilot (pilot_chat_session_id, workspace_id, chat_session_id)
+			SELECT $2::uuid, $1::uuid, $3::uuid
+			WHERE $2::uuid = ANY($4::uuid[]) AND NOT EXISTS (SELECT 1 FROM moved)
+			ON CONFLICT (pilot_chat_session_id) DO NOTHING
+			RETURNING 1
+		)
+		SELECT (SELECT count(*) FROM moved) + (SELECT count(*) FROM seeded)`,
+		workspaceID, fromChatID, toChatID, listedChats).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("carry the owner to-do pilot: %w", err)
 	}
-	return tag.RowsAffected() > 0, nil
+	return n > 0, nil
 }
 
 // AckOwnerTodo records that the agent read the owner's choice and acted on

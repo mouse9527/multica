@@ -13,11 +13,12 @@
 -- saw and is refused once it changed. options is an array of
 -- {key, label, consequence}.
 --
--- router_owner_todo_pilot carries the pilot across chat iterations: the
--- pilot names chats (MULTICA_OWNER_TODO_CHATS), and when one of them, or a
--- chat continuing one, is iterated, the new chat gets a row naming the listed
--- chat it continues. A chat is in the pilot while it, or the listed chat its
--- row names, is listed. Rows are written only while the pilot is on.
+-- router_owner_todo_pilot carries the pilot across chat iterations, like the
+-- book itself. The pilot lists chats (MULTICA_OWNER_TODO_CHATS); once a
+-- listed chat is iterated, its row names the chat that holds its pilot now,
+-- and every later iteration moves the row on, whether or not the book is on
+-- at the time. A listed chat with a row is no longer in the pilot itself, so
+-- restoring it from the archive does not give the pilot a second book.
 --
 -- No foreign keys (repo rule). The secondary index is built concurrently in
 -- 9032; the table starts empty. As in 9004, the DDL runs through EXECUTE
@@ -55,10 +56,11 @@ BEGIN
     $ddl$;
     EXECUTE $ddl$
     CREATE TABLE IF NOT EXISTS router_owner_todo_pilot (
-        chat_session_id       UUID PRIMARY KEY,
+        pilot_chat_session_id UUID PRIMARY KEY,
         workspace_id          UUID NOT NULL,
-        pilot_chat_session_id UUID NOT NULL,
-        created_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+        chat_session_id       UUID NOT NULL,
+        created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
     )
     $ddl$;
 END
