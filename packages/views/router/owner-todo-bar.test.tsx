@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { ApiError } from "@multica/core/api";
@@ -68,10 +68,14 @@ function todo(over: Partial<OwnerTodo> = {}): OwnerTodo {
     scope: "HEAD abc123",
     issue_id: "issue-700",
     issue_identifier: "M-700",
+    kind: "decision",
+    head: null,
     revision: 3,
     status: "open",
     chosen_key: null,
     decided_at: null,
+    decided_via: null,
+    owner_words: null,
     acked_at: null,
     withdrawn_reason: null,
     created_at: "",
@@ -113,14 +117,61 @@ describe("owner to-do bar", () => {
     expect(state.reads).toEqual([]);
   });
 
-  it("renders nothing for a chat outside the pilot or with nothing open or waiting", () => {
+  it("renders nothing for a chat without the book", () => {
     state.book = { enabled: false, chat_active: true, todos: [] };
-    const { container, rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
-    expect(container).toBeEmptyDOMElement();
-    state.book = { enabled: true, chat_active: true, todos: [todo({ status: "acked", chosen_key: "A" })] };
-    rerender(<OwnerTodoBar sessionId="chat-1" />);
+    const { container } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     expect(container).toBeEmptyDOMElement();
     expect(state.reads).toContain("chat-1");
+  });
+
+  // Replies no longer end with a list of open items, so the bar is where the
+  // owner sees that nothing waits on them.
+  it("shows the bar with nothing open or waiting, and says so when opened", () => {
+    state.book = { enabled: true, chat_active: true, todos: [todo({ status: "acked", chosen_key: "A" })] };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(screen.getByRole("button", { name: en.owner_todo.toggle })).toHaveTextContent(n(en.owner_todo.summary, 0));
+    openBar();
+    expect(screen.getByText(en.owner_todo.none)).toBeInTheDocument();
+  });
+
+  it("numbers the open cards in list order, as `multica todo list` does", () => {
+    state.book = {
+      enabled: true,
+      chat_active: true,
+      todos: [todo(), todo({ id: "t4", title: "Deploy M-700?" }), todo({ id: "t2", status: "decided", chosen_key: "B" })],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    openBar();
+    expect(within(screen.getByRole("region", { name: "Merge the release PR?" })).getByText("1.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Deploy M-700?" })).getByText("2.")).toBeInTheDocument();
+  });
+
+  it("labels an approval card and repeats its HEAD in the confirmation", () => {
+    state.book = {
+      enabled: true,
+      chat_active: true,
+      todos: [todo({ kind: "merge", head: "0123456789abcdef" })],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    openBar();
+    const card = screen.getByRole("region", { name: "Merge the release PR?" });
+    expect(within(card).getByText(en.owner_todo.kind_merge)).toBeInTheDocument();
+    expect(within(card).getByText("0123456789abcdef")).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: /A: Merge now/ }));
+    expect(within(screen.getByRole("group")).getByText("0123456789abcdef")).toBeInTheDocument();
+  });
+
+  it("marks a choice the agent recorded from the owner's words", () => {
+    state.book = {
+      enabled: true,
+      chat_active: true,
+      todos: [todo({ status: "decided", chosen_key: "B", decided_via: "agent", owner_words: "选 B" })],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    openBar();
+    expect(screen.getByText(/Merge the release PR\? → B: Wait/)).toHaveTextContent(
+      en.owner_todo.recorded.replace("{{words}}", "选 B"),
+    );
   });
 
   it("counts open items and decisions waiting for the agent", () => {

@@ -205,6 +205,11 @@
     "toast_failed": "선택을 저장하지 못했습니다: {{error}}",
     "toast_wake_failed": "선택을 저장했습니다. 에이전트가 다음 턴에 읽습니다.",
     "toast_wake_skipped": "선택을 저장했지만 에이전트를 깨우지 못했습니다. 이 채팅에서 다시 실행될 때 읽습니다.",
-    "archived": "보관된 채팅이라 여기서 결정할 수 없습니다."
+    "archived": "보관된 채팅이라 여기서 결정할 수 없습니다.",
+    "none": "지금 결정할 일이 없습니다.",
+    "kind_merge": "병합 승인",
+    "kind_deploy": "배포 승인",
+    "head": "HEAD",
+    "recorded": "보낸 메시지에서 대신 기록: “{{words}}”"
   }
 }

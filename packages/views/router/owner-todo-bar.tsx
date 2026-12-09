@@ -1,12 +1,17 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714).
 //
 // Above the chat's input: how many decisions the chat's agent is waiting on,
-// and on demand each card with its options. Choosing an option takes a second
-// confirmation, which repeats what the choice applies to and what it does not
-// cover; the decision then goes to the agent as the owner's message. Decided
-// items fold into one line each. On an archived chat the cards are shown but
-// offer no choice, as the server refuses one. Nothing while the book is
-// empty, for chats outside the pilot, or while `owner_todo_v1` is off.
+// and on demand each card with its options. Open cards are numbered in the
+// order the agent's `multica todo list` gives them, so a "1A" the owner types
+// names the same card for both. Choosing an option takes a second
+// confirmation, which repeats what the choice applies to (the HEAD of an
+// approval included) and what it does not cover; the decision then goes to
+// the agent as the owner's message. Decided items fold into one line each,
+// marked when the agent recorded the choice from the owner's words. On an
+// archived chat the cards are shown but offer no choice, as the server
+// refuses one. In a chat with the book the bar shows even with nothing open,
+// since replies no longer end with a list of open items. Nothing for chats
+// without the book, or while `owner_todo_v1` is off.
 
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -43,7 +48,7 @@ function TodoBook({ chatId }: { chatId: string }) {
   const wsId = useWorkspaceId();
   const { data } = useOwnerTodoBook(wsId, chatId, { enabled: true });
   const parts = data?.enabled ? splitOwnerTodos(data.todos) : null;
-  const visible = !!parts && parts.open.length + parts.decided.length > 0;
+  const visible = !!parts;
   return (
     <CollapsibleSlot slotKey="owner-todo" visible={visible}>
       {parts && visible ? <TodoPanel chatId={chatId} parts={parts} chatActive={data?.chat_active !== false} /> : null}
@@ -84,12 +89,13 @@ function TodoPanel({ chatId, parts, chatActive }: { chatId: string; parts: Parts
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="flex max-h-96 flex-col gap-2 overflow-y-auto border-t p-2">
+            {parts.open.length + parts.decided.length === 0 ? <p>{t(($) => $.owner_todo.none)}</p> : null}
             {!chatActive && parts.open.length > 0 ? <p role="note">{t(($) => $.owner_todo.archived)}</p> : null}
-            {parts.open.map((todo) =>
+            {parts.open.map((todo, i) =>
               chatActive ? (
-                <TodoCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} />
+                <TodoCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} number={i + 1} />
               ) : (
-                <ReadOnlyCard key={todo.id} todo={todo} />
+                <ReadOnlyCard key={todo.id} todo={todo} number={i + 1} />
               ),
             )}
             {parts.decided.length > 0 ? (
@@ -131,7 +137,17 @@ function Detail({ label, text }: { label: string; text: string }) {
   );
 }
 
-function CardShell({ todo, children }: { todo: OwnerTodo; children: ReactNode }) {
+function KindLabel({ todo }: { todo: OwnerTodo }) {
+  const { t } = useT("router");
+  if (todo.kind === "decision") return null;
+  return (
+    <span className="shrink-0 rounded-sm border px-1 text-foreground" data-owner-todo-kind={todo.kind}>
+      {todo.kind === "merge" ? t(($) => $.owner_todo.kind_merge) : t(($) => $.owner_todo.kind_deploy)}
+    </span>
+  );
+}
+
+function CardShell({ todo, number, children }: { todo: OwnerTodo; number: number; children: ReactNode }) {
   const { t } = useT("router");
   return (
     <section
@@ -140,6 +156,10 @@ function CardShell({ todo, children }: { todo: OwnerTodo; children: ReactNode })
       data-owner-todo={todo.id}
     >
       <div className="flex min-w-0 items-baseline gap-1.5">
+        <span className="shrink-0 font-medium text-foreground tabular-nums" data-owner-todo-number={number}>
+          {number}.
+        </span>
+        <KindLabel todo={todo} />
         <IssueLink todo={todo} />
         <span className="min-w-0 break-words font-medium text-foreground">{todo.title}</span>
       </div>
@@ -156,14 +176,15 @@ function CardFacts({ todo }: { todo: OwnerTodo }) {
       <Detail label={t(($) => $.owner_todo.recommendation)} text={todo.recommendation} />
       <Detail label={t(($) => $.owner_todo.not_covered)} text={todo.not_covered} />
       <Detail label={t(($) => $.owner_todo.scope)} text={todo.scope} />
+      <Detail label={t(($) => $.owner_todo.head)} text={todo.head ?? ""} />
     </>
   );
 }
 
 /** An open card of an archived chat: what was asked, with nothing to press. */
-function ReadOnlyCard({ todo }: { todo: OwnerTodo }) {
+function ReadOnlyCard({ todo, number }: { todo: OwnerTodo; number: number }) {
   return (
-    <CardShell todo={todo}>
+    <CardShell todo={todo} number={number}>
       <ul className="flex flex-col gap-1">
         {todo.options.map((o) => (
           <li key={o.key} className="flex flex-col gap-0.5 rounded-md border border-dashed px-2 py-1">
@@ -179,7 +200,7 @@ function ReadOnlyCard({ todo }: { todo: OwnerTodo }) {
   );
 }
 
-function TodoCard({ chatId, todo }: { chatId: string; todo: OwnerTodo }) {
+function TodoCard({ chatId, todo, number }: { chatId: string; todo: OwnerTodo; number: number }) {
   const { t } = useT("router");
   const wsId = useWorkspaceId();
   const decide = useDecideOwnerTodo(wsId, chatId);
@@ -210,7 +231,7 @@ function TodoCard({ chatId, todo }: { chatId: string; todo: OwnerTodo }) {
   };
 
   return (
-    <CardShell todo={todo}>
+    <CardShell todo={todo} number={number}>
       {option ? (
         <div className="flex flex-col gap-1.5 rounded-md bg-muted/60 p-2" role="group" aria-live="polite">
           <p className="font-medium text-foreground">
@@ -218,6 +239,7 @@ function TodoCard({ chatId, todo }: { chatId: string; todo: OwnerTodo }) {
           </p>
           {option.consequence ? <p className="whitespace-pre-wrap break-words">{option.consequence}</p> : null}
           <Detail label={t(($) => $.owner_todo.scope)} text={todo.scope} />
+          <Detail label={t(($) => $.owner_todo.head)} text={todo.head ?? ""} />
           <Detail label={t(($) => $.owner_todo.not_covered)} text={todo.not_covered} />
           <div className="flex gap-1.5">
             <Button
@@ -283,6 +305,12 @@ function ClosedRow({ todo }: { todo: OwnerTodo }) {
         {todo.chosen_key ? ` → ${todo.chosen_key}${chosen ? `: ${chosen.label}` : ""}` : ""}
         <span aria-hidden> · </span>
         {state}
+        {todo.decided_via === "agent" && todo.owner_words ? (
+          <span data-owner-todo-recorded>
+            <span aria-hidden> · </span>
+            {t(($) => $.owner_todo.recorded, { words: todo.owner_words })}
+          </span>
+        ) : null}
       </span>
     </li>
   );

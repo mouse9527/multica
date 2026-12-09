@@ -205,6 +205,11 @@
     "toast_failed": "Não foi possível salvar a escolha: {{error}}",
     "toast_wake_failed": "Escolha salva. O agente a lê no próximo turno.",
     "toast_wake_skipped": "Escolha salva, mas não foi possível acordar o agente. Ele a verá quando rodar de novo neste chat.",
-    "archived": "Este chat está arquivado; não é possível decidir aqui."
+    "archived": "Este chat está arquivado; não é possível decidir aqui.",
+    "none": "Nada para você decidir agora.",
+    "kind_merge": "Aprovação de merge",
+    "kind_deploy": "Aprovação de deploy",
+    "head": "HEAD",
+    "recorded": "registrado a partir da sua mensagem: “{{words}}”"
   }
 }

@@ -205,6 +205,11 @@
     "toast_failed": "Impossible d'enregistrer le choix : {{error}}",
     "toast_wake_failed": "Choix enregistré. L'agent le lira à son prochain tour.",
     "toast_wake_skipped": "Choix enregistré, mais l'agent n'a pas pu être réveillé. Il le verra à sa prochaine exécution dans ce chat.",
-    "archived": "Ce chat est archivé ; impossible de décider ici."
+    "archived": "Ce chat est archivé ; impossible de décider ici.",
+    "none": "Rien à décider pour l'instant.",
+    "kind_merge": "Approbation de fusion",
+    "kind_deploy": "Approbation de déploiement",
+    "head": "HEAD",
+    "recorded": "enregistré d'après votre message : « {{words}} »"
   }
 }

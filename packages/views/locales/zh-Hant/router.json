@@ -205,6 +205,11 @@
     "toast_failed": "選擇沒有儲存：{{error}}",
     "toast_wake_failed": "選擇已儲存，智能體下一輪會讀到。",
     "toast_wake_skipped": "選擇已儲存，但沒能喚醒智能體；它要等下次在這個對話裡執行時才會讀到。",
-    "archived": "這個對話已封存，不能在這裡做決定。"
+    "archived": "這個對話已封存，不能在這裡做決定。",
+    "none": "目前沒有要你決定的事。",
+    "kind_merge": "合併審批",
+    "kind_deploy": "部署審批",
+    "head": "HEAD",
+    "recorded": "按你的訊息代記：「{{words}}」"
   }
 }

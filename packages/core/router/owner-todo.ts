@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714).
 //
 // The decisions the chat's agent asks of the owner. The book is read once and
 // then follows the WebSocket: the server announces chat:owner_todo to the
@@ -28,6 +28,22 @@ export const OwnerTodoStatusSchema = z
   .enum(["open", "decided", "acked", "withdrawn"])
   .catch("withdrawn");
 
+/** An approval card (merge, deploy) or an ordinary decision. */
+export const OwnerTodoKindSchema = z
+  .enum(["decision", "merge", "deploy"])
+  .nullable()
+  .optional()
+  .catch("decision")
+  .transform((v) => v ?? "decision");
+
+/** Who made the decision: the owner on the card, or the agent from their words. */
+export const OwnerTodoDecidedViaSchema = z
+  .enum(["owner", "agent"])
+  .nullable()
+  .optional()
+  .catch(null)
+  .transform((v) => v ?? null);
+
 export const OwnerTodoSchema = z.object({
   id: z.string(),
   chat_session_id: z.string().default(""),
@@ -43,10 +59,16 @@ export const OwnerTodoSchema = z.object({
   scope: z.string().default(""),
   issue_id: nullableString,
   issue_identifier: nullableString,
+  kind: OwnerTodoKindSchema,
+  /** The commit an approval card is for. */
+  head: nullableString,
   revision: z.number().int().default(1),
   status: OwnerTodoStatusSchema,
   chosen_key: nullableString,
   decided_at: nullableString,
+  decided_via: OwnerTodoDecidedViaSchema,
+  /** The owner's words the agent recorded the choice from. */
+  owner_words: nullableString,
   acked_at: nullableString,
   withdrawn_reason: nullableString,
   created_at: z.string().default(""),

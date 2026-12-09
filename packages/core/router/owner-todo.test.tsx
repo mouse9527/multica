@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recorded choices (M-714).
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -70,10 +70,14 @@ function todo(over: Partial<OwnerTodo> = {}): OwnerTodo {
     scope: "",
     issue_id: null,
     issue_identifier: null,
+    kind: "decision",
+    head: null,
     revision: 1,
     status: "open",
     chosen_key: null,
     decided_at: null,
+    decided_via: null,
+    owner_words: null,
     acked_at: null,
     withdrawn_reason: null,
     created_at: "",
@@ -115,6 +119,29 @@ describe("owner to-do reads", () => {
     expect(got.chat_active).toBe(true);
     expect(got.todos[0]).toMatchObject({ id: "t1", title: "", revision: 1, issue_id: null, chosen_key: null });
     expect(got.todos[0]!.options).toEqual([{ key: "A", label: "", consequence: "" }]);
+    // A server from before approval cards sends none of their fields.
+    expect(got.todos[0]).toMatchObject({ kind: "decision", head: null, decided_via: null, owner_words: null });
+  });
+
+  it("reads an approval card and a choice the agent recorded", async () => {
+    answer = () => ({
+      body: {
+        enabled: true,
+        todos: [
+          { id: "t1", status: "open", kind: "merge", head: "0123abcd" },
+          { id: "t2", status: "decided", chosen_key: "B", decided_via: "agent", owner_words: "选 B" },
+        ],
+      },
+    });
+    const got = await getOwnerTodoBook("ws", "chat-1");
+    expect(got.todos[0]).toMatchObject({ kind: "merge", head: "0123abcd" });
+    expect(got.todos[1]).toMatchObject({ kind: "decision", decided_via: "agent", owner_words: "选 B" });
+  });
+
+  it("reads an unknown kind as a plain decision and an unknown source as none", async () => {
+    answer = () => ({ body: { enabled: true, todos: [{ id: "t1", status: "decided", kind: "release", decided_via: "robot" }] } });
+    const got = await getOwnerTodoBook("ws", "chat-1");
+    expect(got.todos[0]).toMatchObject({ kind: "decision", decided_via: null });
   });
 
   it("reads a malformed answer as an empty, disabled book", async () => {
