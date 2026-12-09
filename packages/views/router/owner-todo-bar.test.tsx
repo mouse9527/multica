@@ -1,10 +1,15 @@
 // Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714).
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { ApiError } from "@multica/core/api";
 import type { OwnerTodo, OwnerTodoBook, OwnerTodoDecision } from "@multica/core/router";
 import { renderWithI18n } from "../test/i18n";
 import en from "../locales/en/router.json";
+import {
+  OWNER_TODO_SEEN_MIN_MS,
+  ownerTodoSightingKey,
+  ownerTodoSightings,
+} from "@multica/core/router/owner-todo-view";
 import { OwnerTodoBar } from "./owner-todo-bar";
 
 type DecideInput = { todoId: string; optionKey: string; revision: number };
@@ -308,5 +313,87 @@ describe("owner to-do bar", () => {
     expect(screen.queryByRole("button", { name: en.owner_todo.confirm })).not.toBeInTheDocument();
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
     expect(state.decide).not.toHaveBeenCalled();
+  });
+});
+
+// The bar notes which revision of a card the owner has looked at: the card in
+// view in the open bar, with the page visible. A typed choice is only
+// recorded on a card the owner looked at.
+describe("owner to-do bar sightings", () => {
+  let observers: { callback: IntersectionObserverCallback; disconnected: boolean }[];
+  let visibility: DocumentVisibilityState;
+  let visibilitySpy: { mockRestore: () => void };
+
+  beforeEach(() => {
+    observers = [];
+    visibility = "visible";
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          this.entry = { callback, disconnected: false };
+          observers.push(this.entry);
+        }
+        entry: { callback: IntersectionObserverCallback; disconnected: boolean };
+        observe() {}
+        unobserve() {}
+        takeRecords() {
+          return [];
+        }
+        disconnect() {
+          this.entry.disconnected = true;
+        }
+      },
+    );
+    visibilitySpy = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    visibilitySpy.mockRestore();
+  });
+
+  const inView = (ratio: number) => {
+    const live = observers.filter((o) => !o.disconnected);
+    act(() => {
+      for (const o of live) {
+        o.callback(
+          [
+            {
+              isIntersecting: ratio > 0,
+              intersectionRatio: ratio,
+              rootBounds: { height: 384 },
+              intersectionRect: { height: ratio * 100 },
+            } as unknown as IntersectionObserverEntry,
+          ],
+          {} as IntersectionObserver,
+        );
+      }
+    });
+  };
+  const seen = (chat: string) => ownerTodoSightings.seenRevision(ownerTodoSightingKey("ws-1", chat, "t1"), Date.now() + OWNER_TODO_SEEN_MIN_MS);
+
+  it("notes the card's revision while it is in view in the open bar", () => {
+    renderWithI18n(<OwnerTodoBar sessionId="chat-seen" />);
+    openBar();
+    expect(observers.length).toBeGreaterThan(0);
+    inView(1);
+    expect(seen("chat-seen")).toBe(3);
+  });
+
+  it("notes nothing for a card scrolled mostly out of view, or a hidden page", () => {
+    renderWithI18n(<OwnerTodoBar sessionId="chat-half" />);
+    openBar();
+    inView(0.5);
+    expect(seen("chat-half")).toBeNull();
+
+    visibility = "hidden";
+    inView(1);
+    expect(seen("chat-half")).toBeNull();
+  });
+
+  it("notes nothing while the bar stays folded", () => {
+    renderWithI18n(<OwnerTodoBar sessionId="chat-folded" />);
+    expect(seen("chat-folded")).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+// Modified for the mouse9527/multica fork (M-714): sendChatMessage can send under a submission id.
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
@@ -4782,15 +4783,19 @@ export class ApiClient {
     sessionId: string,
     content: string,
     attachmentIds?: string[],
-    options?: { queue?: boolean },
+    options?: { queue?: boolean; submissionId?: string },
   ): Promise<SendChatMessageResponse> {
     const body: {
       content: string;
       steer: boolean;
       attachment_ids?: string[];
+      submission_id?: string;
     } = { content, steer: options?.queue !== true };
     if (attachmentIds && attachmentIds.length > 0) {
       body.attachment_ids = attachmentIds;
+    }
+    if (options?.submissionId) {
+      body.submission_id = options.submissionId;
     }
     const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/messages`, {
       method: "POST",

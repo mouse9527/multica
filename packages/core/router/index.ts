@@ -97,14 +97,18 @@ export {
 } from "./owner-todo";
 export type { OwnerTodo, OwnerTodoBook, OwnerTodoDecision, OwnerTodoOption } from "./owner-todo";
 export {
+  OWNER_TODO_SEEN_MIN_MS,
   OwnerTodoDraftTracker,
+  OwnerTodoSightings,
   ownerTodoReportOf,
+  ownerTodoSightingKey,
+  ownerTodoSightings,
   ownerTodoViewOf,
   postOwnerTodoView,
   reportOwnerTodoView,
   useOwnerTodoDraftReport,
 } from "./owner-todo-view";
-export type { OwnerTodoReportCard, OwnerTodoViewCard } from "./owner-todo-view";
+export type { OwnerTodoReportCard, OwnerTodoStartCard, OwnerTodoViewCard } from "./owner-todo-view";
 export type { RouterWorkingAction, RouterWorkingContext, RouterWorkingEvent } from "./working";
 export type { AddRouterScopesInput, AddRouterScopesResult, RouterReleaseMode } from "./mutations";
 

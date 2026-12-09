@@ -575,15 +575,20 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // reads as "posted but the box is still full", and a rejected one keeps
       // the draft for retry (ChatInput never cleared it).
       // mouse9527/multica fork (M-714): report what the owner's to-do bar
-      // showed while they wrote, before the send, so it is on the server by
-      // the time the message's turn can start. Never fails the send.
+      // showed while they wrote under a fresh submission id, before the send,
+      // and send under that id, so the report belongs to this message and is
+      // on the server by the time its turn can start. Never fails the send.
       const ownerTodoReport = ownerTodoDraftReport(sessionId);
-      if (ownerTodoReport) await reportOwnerTodoView(wsId, sessionId, finalContent, ownerTodoReport);
+      const submissionId = ownerTodoReport
+        ? await reportOwnerTodoView(wsId, sessionId, finalContent, ownerTodoReport)
+        : null;
       let result;
       try {
-        result = options?.queue
-          ? await api.sendChatMessage(sessionId, finalContent, attachmentIds, options)
-          : await api.sendChatMessage(sessionId, finalContent, attachmentIds);
+        result = submissionId
+          ? await api.sendChatMessage(sessionId, finalContent, attachmentIds, { ...options, submissionId })
+          : options?.queue
+            ? await api.sendChatMessage(sessionId, finalContent, attachmentIds, options)
+            : await api.sendChatMessage(sessionId, finalContent, attachmentIds);
       } catch (err) {
         apiLogger.error("sendChatMessage.error", { sessionId, err });
         if (handleArchivedSend(err)) return false; // mouse9527/multica fork (M-473)

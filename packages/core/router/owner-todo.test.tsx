@@ -21,10 +21,12 @@ import {
 } from "./owner-todo";
 import {
   OwnerTodoDraftTracker,
+  OwnerTodoSightings,
   ownerTodoReportOf,
   ownerTodoViewOf,
   reportOwnerTodoView,
   OWNER_TODO_REPORT_MAX_CONTENT,
+  OWNER_TODO_SEEN_MIN_MS,
 } from "./owner-todo-view";
 import { routerKeys } from "./queries";
 
@@ -331,14 +333,70 @@ describe("owner to-do view", () => {
   });
 
   const card = (id: string, revision: number, keys = ["A", "B"]) => ({ id, revision, keys });
+  const seenCard = (id: string, revision: number, seen = true, keys = ["A", "B"]) => ({ id, revision, keys, seen });
+  const MIN = OWNER_TODO_SEEN_MIN_MS;
 
-  it("confirms only cards on the bar, unchanged, from the draft's start to the send", () => {
+  describe("sightings: the revision the owner has looked at", () => {
+    it("counts a revision once it has been on screen long enough", () => {
+      const s = new OwnerTodoSightings();
+      expect(s.seenRevision("k", 0)).toBeNull();
+      s.show("k", 1, 0);
+      expect(s.seenRevision("k", MIN - 1)).toBeNull();
+      expect(s.seenRevision("k", MIN)).toBe(1);
+      // Folded away after that: still looked at.
+      s.hide("k", MIN + 10);
+      expect(s.seenRevision("k", MIN * 10)).toBe(1);
+    });
+
+    it("does not count a glance, folded away too soon", () => {
+      const s = new OwnerTodoSightings();
+      s.show("k", 1, 0);
+      s.hide("k", MIN - 1);
+      expect(s.seenRevision("k", MIN * 10)).toBeNull();
+    });
+
+    it("keeps the old revision while the new one has not been on screen long enough", () => {
+      const s = new OwnerTodoSightings();
+      s.show("k", 1, 0);
+      s.hide("k", MIN);
+      // The card changes while the bar is folded: nothing new is noted.
+      expect(s.seenRevision("k", MIN * 5)).toBe(1);
+      // The bar is opened on the new revision: only after a while.
+      s.show("k", 2, MIN * 5);
+      expect(s.seenRevision("k", MIN * 5 + 100)).toBe(1);
+      expect(s.seenRevision("k", MIN * 6)).toBe(2);
+    });
+
+    it("moves on when the card changes on screen, after a while", () => {
+      const s = new OwnerTodoSightings();
+      s.show("k", 1, 0);
+      s.show("k", 2, MIN);
+      expect(s.seenRevision("k", MIN + 100)).toBe(1);
+      expect(s.seenRevision("k", MIN * 2)).toBe(2);
+    });
+
+    it("keeps cards and chats apart", () => {
+      const s = new OwnerTodoSightings();
+      s.show("a", 1, 0);
+      expect(s.seenRevision("b", MIN * 2)).toBeNull();
+    });
+  });
+
+  it("confirms only cards looked at before the draft, unchanged until the send", () => {
     const report = ownerTodoReportOf(
-      [card("same", 1), card("moved", 1), card("gone", 1), card("rekeyed", 1)],
-      [card("same", 1), card("moved", 2), card("rekeyed", 1, ["A", "C"]), card("new", 1)],
+      [
+        seenCard("same", 1),
+        seenCard("unseen", 1, false),
+        seenCard("moved", 1),
+        seenCard("gone", 1),
+        seenCard("rekeyed", 1),
+      ],
+      [card("same", 1), card("unseen", 1), card("moved", 2), card("rekeyed", 1, ["A", "C"]), card("new", 1)],
     );
     expect(report).toEqual([
       { ...card("same", 1), confirmed: true },
+      // In the cache but never looked at (the bar folded): not confirmed.
+      { ...card("unseen", 1), confirmed: false },
       // The revision the owner began writing against, not the cache's new one.
       { ...card("moved", 1), confirmed: false },
       { ...card("gone", 1), confirmed: false },
@@ -346,46 +404,86 @@ describe("owner to-do view", () => {
       { ...card("new", 1), confirmed: false },
     ]);
     expect(ownerTodoReportOf(null, [card("same", 1)])).toBeNull();
-    expect(ownerTodoReportOf([card("same", 1)], null)).toBeNull();
+    expect(ownerTodoReportOf([seenCard("same", 1)], null)).toBeNull();
   });
 
-  it("takes the bar when the owner begins a draft, and again at the send", () => {
-    let current = book();
-    const tracker = new OwnerTodoDraftTracker("chat-1", "");
-    expect(tracker.reportAtSend(current)).toBeNull();
-    tracker.onDraft("3", () => current);
-    // The card changes while the owner writes; the cache now shows revision 3.
-    current = book({ todos: [todo({ revision: 3 })] });
-    tracker.onDraft("3A", () => current);
-    expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
-    // A new draft begun after the change confirms the card.
-    tracker.onDraft("", () => current);
-    tracker.onDraft("1A", () => current);
-    expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
+  describe("the draft tracker", () => {
+    const seenAt = (revisions: Record<string, number>) => (id: string, revision: number) => revisions[id] === revision;
+
+    it("confirms a card looked at before the owner began writing", () => {
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      expect(tracker.reportAtSend(book())).toBeNull();
+      tracker.onDraft("1", () => book(), seenAt({ t1: 2 }));
+      tracker.onDraft("1A", () => book(), seenAt({}));
+      expect(tracker.reportAtSend(book())).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: true }]);
+    });
+
+    it("does not confirm a card whose new revision came in while the bar was folded", () => {
+      // The owner looked at revision 1; the cache has revision 2.
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      tracker.onDraft("1A", () => book(), seenAt({ t1: 1 }));
+      expect(tracker.reportAtSend(book())).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
+    });
+
+    it("does not confirm a card that changed while the owner wrote", () => {
+      let current = book();
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      tracker.onDraft("1", () => current, seenAt({ t1: 2 }));
+      current = book({ todos: [todo({ revision: 3 })] });
+      tracker.onDraft("1A", () => current, seenAt({ t1: 3 }));
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
+      // A new draft begun once the owner has looked at the new revision.
+      tracker.onDraft("", () => current, seenAt({ t1: 3 }));
+      tracker.onDraft("1A", () => current, seenAt({ t1: 3 }));
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
+    });
+
+    it("reports nothing for a draft begun before it was followed, or before the bar loaded", () => {
+      const restored = new OwnerTodoDraftTracker("chat-1", "1A");
+      restored.onDraft("1A ", () => book(), seenAt({ t1: 2 }));
+      expect(restored.reportAtSend(book())).toBeNull();
+      const early = new OwnerTodoDraftTracker("chat-1", "");
+      early.onDraft("1", () => undefined, seenAt({ t1: 2 }));
+      expect(early.reportAtSend(book())).toBeNull();
+    });
+
+    it("keeps the draft's start across a failed send, and starts over after a sent one", () => {
+      let current = book();
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      tracker.onDraft("1A", () => current, seenAt({ t1: 2 }));
+      // The send fails: the draft stays, and the card changes before the retry.
+      current = book({ todos: [todo({ revision: 3 })] });
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
+      // The draft clears once a send goes through.
+      tracker.onDraft("", () => current, seenAt({ t1: 3 }));
+      expect(tracker.reportAtSend(current)).toBeNull();
+    });
   });
 
-  it("reports nothing for a draft begun before it was followed, or before the bar loaded", () => {
-    const restored = new OwnerTodoDraftTracker("chat-1", "3A");
-    restored.onDraft("3A ", () => book());
-    expect(restored.reportAtSend(book())).toBeNull();
-    const early = new OwnerTodoDraftTracker("chat-1", "");
-    early.onDraft("3", () => undefined);
-    expect(early.reportAtSend(book())).toBeNull();
-  });
-
-  it("reports before the send with the text, and never fails it", async () => {
+  it("reports before the send under a fresh submission id, and never fails it", async () => {
     const cards = [{ ...card("t1", 2), confirmed: true }];
-    await reportOwnerTodoView("ws", "chat-1", "1A", cards);
-    const post = calls.find((c) => c.method === "POST")!;
-    expect(post.url).toBe("https://api.example.test/api/router/chats/chat-1/todos/view");
-    expect(JSON.parse(post.body!)).toEqual({ content: "1A", cards });
+    const first = await reportOwnerTodoView("ws", "chat-1", "1A", cards);
+    const second = await reportOwnerTodoView("ws", "chat-1", "1A", cards);
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).not.toBe(first);
+    const posts = calls.filter((c) => c.method === "POST");
+    expect(posts[0]!.url).toBe("https://api.example.test/api/router/chats/chat-1/todos/view");
+    expect(JSON.parse(posts[0]!.body!)).toEqual({ submission_id: first, content: "1A", cards });
 
-    await reportOwnerTodoView("ws", "chat-1", "1A", null);
-    await reportOwnerTodoView("ws", "chat-1", "1A", []);
-    await reportOwnerTodoView("ws", "chat-1", "x".repeat(OWNER_TODO_REPORT_MAX_CONTENT + 1), cards);
-    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    expect(await reportOwnerTodoView("ws", "chat-1", "1A", null)).toBeNull();
+    expect(await reportOwnerTodoView("ws", "chat-1", "1A", [])).toBeNull();
+    expect(await reportOwnerTodoView("ws", "chat-1", "x".repeat(OWNER_TODO_REPORT_MAX_CONTENT + 1), cards)).toBeNull();
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(2);
 
+    // A failed report: the message goes without a submission id.
     answer = () => ({ status: 500, body: { error: "boom" } });
-    await expect(reportOwnerTodoView("ws", "chat-1", "1B", cards)).resolves.toBeUndefined();
+    expect(await reportOwnerTodoView("ws", "chat-1", "1B", cards)).toBeNull();
+  });
+
+  it("sends a chat message under the submission id", async () => {
+    answer = () => ({ body: { message_id: "m-1", task_id: "t-1", created_at: "2026-12-10T00:00:00Z" } });
+    await new ApiClient("https://api.example.test").sendChatMessage("chat-1", "1A", undefined, { submissionId: "sub-1" });
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(JSON.parse(post.body!)).toEqual({ content: "1A", steer: true, submission_id: "sub-1" });
   });
 });

@@ -14,8 +14,12 @@
 // open, since replies no longer end with a list of open items; a pilot chat
 // with owner_todo_all off keeps the pilot's bar: hidden while empty, no
 // numbers. Nothing for chats without the book, or while `owner_todo_v1` is off.
+// While an open card is on screen (bar open, card in view, page visible) the
+// bar notes its revision as looked at (ownerTodoSightings), which is what a
+// typed choice is checked against: the chat input reports a card as
+// confirmed only when the owner had looked at its revision before writing.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
 import { useFeatureEnabled } from "@multica/core/config";
@@ -28,6 +32,7 @@ import {
   useOwnerTodoBook,
   type OwnerTodo,
 } from "@multica/core/router";
+import { ownerTodoSightingKey, ownerTodoSightings } from "@multica/core/router/owner-todo-view";
 import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { ChevronRight, ListTodo } from "@multica/ui/icons";
@@ -103,7 +108,7 @@ function TodoPanel({
           </span>
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <div className="flex max-h-96 flex-col gap-2 overflow-y-auto border-t p-2">
+          <div className="flex max-h-96 flex-col gap-2 overflow-y-auto border-t p-2" data-owner-todo-list>
             {parts.open.length + parts.decided.length === 0 ? <p>{t(($) => $.owner_todo.none)}</p> : null}
             {!chatActive && parts.open.length > 0 ? <p role="note">{t(($) => $.owner_todo.archived)}</p> : null}
             {parts.open.map((todo) => {
@@ -163,10 +168,66 @@ function KindLabel({ todo }: { todo: OwnerTodo }) {
   );
 }
 
-function CardShell({ todo, number, children }: { todo: OwnerTodo; number: number | null; children: ReactNode }) {
+/** How much of a card must be in view for the owner to be looking at it. */
+const IN_VIEW_RATIO = 0.9;
+
+/**
+ * Notes the card's revision in ownerTodoSightings while it is on screen: in
+ * the open bar's list, at least IN_VIEW_RATIO of it in view (or filling that
+ * much of the list when it is taller), and the page visible. Without
+ * IntersectionObserver nothing is noted, so no typed choice is recorded.
+ */
+function useOwnerTodoSighting(chatId: string, todo: OwnerTodo): RefObject<HTMLElement | null> {
+  const wsId = useWorkspaceId();
+  const ref = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined" || typeof document === "undefined") return;
+    const key = ownerTodoSightingKey(wsId, chatId, todo.id);
+    let inView = false;
+    const update = () => {
+      if (inView && document.visibilityState === "visible") ownerTodoSightings.show(key, todo.revision, Date.now());
+      else ownerTodoSightings.hide(key, Date.now());
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const listHeight = e.rootBounds?.height ?? 0;
+          inView =
+            e.isIntersecting &&
+            (e.intersectionRatio >= IN_VIEW_RATIO ||
+              (listHeight > 0 && e.intersectionRect.height >= listHeight * IN_VIEW_RATIO));
+        }
+        update();
+      },
+      { root: el.closest("[data-owner-todo-list]"), threshold: [0, 0.5, IN_VIEW_RATIO, 1] },
+    );
+    observer.observe(el);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", update);
+      ownerTodoSightings.hide(key, Date.now());
+    };
+  }, [wsId, chatId, todo.id, todo.revision]);
+  return ref;
+}
+
+function CardShell({
+  todo,
+  number,
+  cardRef,
+  children,
+}: {
+  todo: OwnerTodo;
+  number: number | null;
+  cardRef?: RefObject<HTMLElement | null>;
+  children: ReactNode;
+}) {
   const { t } = useT("router");
   return (
     <section
+      ref={cardRef}
       aria-label={todo.title}
       className="flex flex-col gap-1.5 rounded-md border bg-background p-2"
       data-owner-todo={todo.id}
@@ -224,6 +285,7 @@ function TodoCard({ chatId, todo, number }: { chatId: string; todo: OwnerTodo; n
   const decide = useDecideOwnerTodo(wsId, chatId);
   const [picked, setPicked] = useState<string | null>(null);
   const option = todo.options.find((o) => o.key === picked) ?? null;
+  const cardRef = useOwnerTodoSighting(chatId, todo);
 
   const confirm = () => {
     if (!option) return;
@@ -249,7 +311,7 @@ function TodoCard({ chatId, todo, number }: { chatId: string; todo: OwnerTodo; n
   };
 
   return (
-    <CardShell todo={todo} number={number}>
+    <CardShell todo={todo} number={number} cardRef={cardRef}>
       {option ? (
         <div className="flex flex-col gap-1.5 rounded-md bg-muted/60 p-2" role="group" aria-live="polite">
           <p className="font-medium text-foreground">
