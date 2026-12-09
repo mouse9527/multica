@@ -2,8 +2,9 @@
 //
 // The decisions the chat's agent asks of the owner. The book is read once and
 // then follows the WebSocket: the server announces chat:owner_todo to the
-// chat's creator whenever the agent writes the book or the owner decides, and
-// a reconnect reads it again. It never polls.
+// chat's creator whenever the agent writes the book or the owner decides,
+// archiving or restoring the chat (chat:session_updated with a status) and a
+// reconnect read it again. It never polls.
 
 import { useEffect } from "react";
 import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -54,6 +55,8 @@ export const OwnerTodoSchema = z.object({
 
 export const OwnerTodoBookSchema = z.object({
   enabled: z.boolean().default(false),
+  /** False once the chat is archived: the server refuses choices on it. */
+  chat_active: z.boolean().default(true),
   todos: z
     .array(OwnerTodoSchema)
     .nullable()
@@ -72,7 +75,7 @@ export type OwnerTodoBook = z.infer<typeof OwnerTodoBookSchema>;
 export type OwnerTodoDecision = z.infer<typeof OwnerTodoDecisionSchema>;
 
 /** What the bar shows when the book cannot be read: nothing. */
-export const EMPTY_OWNER_TODO_BOOK: OwnerTodoBook = { enabled: false, todos: [] };
+export const EMPTY_OWNER_TODO_BOOK: OwnerTodoBook = { enabled: false, chat_active: true, todos: [] };
 
 function scoped(wsId: string, init: RequestInit = {}): RequestInit {
   return { ...init, headers: { "X-Workspace-Slug": "", "X-Workspace-ID": wsId } };
@@ -125,6 +128,11 @@ export function isOwnerTodoFor(payload: unknown, chatId: string): boolean {
   );
 }
 
+/** Whether a chat:session_updated payload archives or restores chatId. */
+export function isChatStatusChangeFor(payload: unknown, chatId: string): boolean {
+  return isOwnerTodoFor(payload, chatId) && typeof (payload as { status?: unknown }).status === "string";
+}
+
 /** The open items, then the decisions the agent has not acknowledged. */
 export function splitOwnerTodos(todos: OwnerTodo[]): { open: OwnerTodo[]; decided: OwnerTodo[]; closed: OwnerTodo[] } {
   return {
@@ -155,6 +163,9 @@ export function useOwnerTodoBook(wsId: string, chatId: string, { enabled }: { en
     const unsubs = [
       subscribe("chat:owner_todo", (payload) => {
         if (isOwnerTodoFor(payload, chatId)) void refreshOwnerTodoBook(qc, wsId, chatId);
+      }),
+      subscribe("chat:session_updated", (payload) => {
+        if (isChatStatusChangeFor(payload, chatId)) void refreshOwnerTodoBook(qc, wsId, chatId);
       }),
       onReconnect(() => {
         void refreshOwnerTodoBook(qc, wsId, chatId);

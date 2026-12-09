@@ -10,6 +10,7 @@ import { ApiClient, setApiInstance } from "../api";
 import {
   decideOwnerTodo,
   getOwnerTodoBook,
+  isChatStatusChangeFor,
   isOwnerTodoFor,
   ownerTodoKey,
   splitOwnerTodos,
@@ -111,13 +112,19 @@ describe("owner to-do reads", () => {
     const got = await getOwnerTodoBook("ws", "chat-1");
     expect(calls).toEqual([{ method: "GET", url: "https://api.example.test/api/router/chats/chat-1/todos?all=true" }]);
     expect(got.enabled).toBe(true);
+    expect(got.chat_active).toBe(true);
     expect(got.todos[0]).toMatchObject({ id: "t1", title: "", revision: 1, issue_id: null, chosen_key: null });
     expect(got.todos[0]!.options).toEqual([{ key: "A", label: "", consequence: "" }]);
   });
 
   it("reads a malformed answer as an empty, disabled book", async () => {
     answer = () => ({ body: { enabled: "yes", todos: "nope" } });
-    expect(await getOwnerTodoBook("ws", "chat-1")).toEqual({ enabled: false, todos: [] });
+    expect(await getOwnerTodoBook("ws", "chat-1")).toEqual({ enabled: false, chat_active: true, todos: [] });
+  });
+
+  it("reads whether the chat still takes choices", async () => {
+    answer = () => ({ body: { enabled: true, chat_active: false, todos: [todo()] } });
+    expect((await getOwnerTodoBook("ws", "chat-1")).chat_active).toBe(false);
   });
 
   it("reads an unknown status as closed, so it is never offered for a choice", async () => {
@@ -148,6 +155,13 @@ describe("helpers", () => {
     expect(isOwnerTodoFor({ chat_session_id: "chat-1" }, "chat-1")).toBe(true);
     expect(isOwnerTodoFor({ chat_session_id: "chat-2" }, "chat-1")).toBe(false);
     expect(isOwnerTodoFor(null, "chat-1")).toBe(false);
+  });
+
+  it("matches archive and restore of the chat, not renames or other chats", () => {
+    expect(isChatStatusChangeFor({ chat_session_id: "chat-1", status: "archived" }, "chat-1")).toBe(true);
+    expect(isChatStatusChangeFor({ chat_session_id: "chat-1", status: "active" }, "chat-1")).toBe(true);
+    expect(isChatStatusChangeFor({ chat_session_id: "chat-1", title: "Renamed" }, "chat-1")).toBe(false);
+    expect(isChatStatusChangeFor({ chat_session_id: "chat-2", status: "archived" }, "chat-1")).toBe(false);
   });
 
   it("splits the book into open, decided and closed items", () => {
@@ -186,6 +200,22 @@ describe("useOwnerTodoBook", () => {
     await waitFor(() => expect(reads()).toBe(3));
   });
 
+  it("reads again when the chat is archived elsewhere, so the cards stop offering choices", async () => {
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useOwnerTodoBook("ws", "chat-1", { enabled: true }), { wrapper });
+    await waitFor(() => expect(result.current.data?.chat_active).toBe(true));
+    answer = () => ({ body: { enabled: true, chat_active: false, todos: [todo()] } });
+
+    emit("chat:session_updated", { chat_session_id: "chat-1", title: "Renamed" });
+    emit("chat:session_updated", { chat_session_id: "chat-2", status: "archived" });
+    await Promise.resolve();
+    expect(reads()).toBe(1);
+
+    emit("chat:session_updated", { chat_session_id: "chat-1", status: "archived" });
+    await waitFor(() => expect(result.current.data?.chat_active).toBe(false));
+    expect(reads()).toBe(2);
+  });
+
   it("reads nothing while off", async () => {
     const { wrapper } = setup();
     renderHook(() => useOwnerTodoBook("ws", "chat-1", { enabled: false }), { wrapper });
@@ -198,7 +228,7 @@ describe("useOwnerTodoBook", () => {
 describe("useDecideOwnerTodo", () => {
   it("puts the decided item into the cached book and reads the book again", async () => {
     const { qc, wrapper } = setup();
-    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), { enabled: true, todos: [todo()] });
+    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), { enabled: true, chat_active: true, todos: [todo()] });
     answer = (method) =>
       method === "POST"
         ? { body: { todo: todo({ status: "decided", chosen_key: "A" }), wake: "sent" } }

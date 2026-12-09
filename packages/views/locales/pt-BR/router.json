@@ -203,6 +203,7 @@
     "history": "Anteriores: {{n}}",
     "toast_stale": "Esta pendência mudou ou já foi decidida. Confira de novo.",
     "toast_failed": "Não foi possível salvar a escolha: {{error}}",
-    "toast_wake_failed": "Escolha salva. O agente a lê no próximo turno."
+    "toast_wake_failed": "Escolha salva. O agente a lê no próximo turno.",
+    "archived": "Este chat está arquivado; não é possível decidir aqui."
   }
 }

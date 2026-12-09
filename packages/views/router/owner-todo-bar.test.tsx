@@ -85,6 +85,7 @@ beforeEach(() => {
   state.flag = true;
   state.book = {
     enabled: true,
+    chat_active: true,
     todos: [
       todo(),
       todo({ id: "t2", title: "Rename the flag?", status: "decided", chosen_key: "B", issue_id: null, issue_identifier: null }),
@@ -111,10 +112,10 @@ describe("owner to-do bar", () => {
   });
 
   it("renders nothing for a chat outside the pilot or with nothing open or waiting", () => {
-    state.book = { enabled: false, todos: [] };
+    state.book = { enabled: false, chat_active: true, todos: [] };
     const { container, rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     expect(container).toBeEmptyDOMElement();
-    state.book = { enabled: true, todos: [todo({ status: "acked", chosen_key: "A" })] };
+    state.book = { enabled: true, chat_active: true, todos: [todo({ status: "acked", chosen_key: "A" })] };
     rerender(<OwnerTodoBar sessionId="chat-1" />);
     expect(container).toBeEmptyDOMElement();
     expect(state.reads).toContain("chat-1");
@@ -194,5 +195,29 @@ describe("owner to-do bar", () => {
       fireEvent.click(screen.getByRole("button", { name: en.owner_todo.confirm }));
     });
     expect(state.info).toHaveBeenCalledWith(en.owner_todo.toast_wake_failed);
+  });
+
+  it("shows an archived chat's open cards without any choice to press", () => {
+    state.book = { ...state.book!, chat_active: false };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    openBar();
+    expect(screen.getByRole("note")).toHaveTextContent(en.owner_todo.archived);
+    const card = screen.getByRole("region", { name: "Merge the release PR?" });
+    expect(within(card).getByText("A: Merge now")).toBeInTheDocument();
+    expect(within(card).getByText("Ships today")).toBeInTheDocument();
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText(/Rename the flag\? → B: Wait/)).toBeInTheDocument();
+  });
+
+  it("drops a pending confirmation when the chat is archived meanwhile", () => {
+    const { rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    openBar();
+    fireEvent.click(screen.getByRole("button", { name: /A: Merge now/ }));
+    expect(screen.getByRole("button", { name: en.owner_todo.confirm })).toBeInTheDocument();
+    state.book = { ...state.book!, chat_active: false };
+    rerender(<OwnerTodoBar sessionId="chat-1" />);
+    expect(screen.queryByRole("button", { name: en.owner_todo.confirm })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group")).not.toBeInTheDocument();
+    expect(state.decide).not.toHaveBeenCalled();
   });
 });

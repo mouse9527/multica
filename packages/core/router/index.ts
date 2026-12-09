@@ -84,6 +84,7 @@ export {
   decideOwnerTodo,
   EMPTY_OWNER_TODO_BOOK,
   getOwnerTodoBook,
+  isChatStatusChangeFor,
   isOwnerTodoFor,
   OWNER_TODO_FLAG,
   OwnerTodoBookSchema,

@@ -203,6 +203,7 @@
     "history": "更早的 {{n}} 件",
     "toast_stale": "这件待办已经改过或已被决定，请重新查看。",
     "toast_failed": "选择没有保存：{{error}}",
-    "toast_wake_failed": "选择已保存，智能体下一轮会读到。"
+    "toast_wake_failed": "选择已保存，智能体下一轮会读到。",
+    "archived": "这个对话已归档，不能在这里做决定。"
   }
 }
