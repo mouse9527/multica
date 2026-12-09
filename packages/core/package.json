@@ -102,6 +102,7 @@
     "./router": "./router/index.ts",
     "./router/schemas": "./router/schemas.ts",
     "./router/pending-helpers": "./router/pending-helpers.ts",
+    "./router/owner-todo-view": "./router/owner-todo-view.ts",
     "./chat-iterate": "./chat-iterate/index.ts",
     "./evolution": "./evolution/index.ts",
     "./mcp-oauth": "./mcp-oauth/index.ts",

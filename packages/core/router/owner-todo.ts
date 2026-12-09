@@ -11,7 +11,7 @@ import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient }
 import { z } from "zod";
 import { api, parseWithFallback } from "../api";
 import { useWS } from "../realtime/provider";
-import { routerKeys } from "./queries";
+import { ownerTodoKey } from "./owner-todo-view";
 
 /** Frontend flag: the owner's to-do bar; on only while router_chat is. */
 export const OWNER_TODO_FLAG = "owner_todo_v1";
@@ -141,7 +141,7 @@ export async function decideOwnerTodo(
   return parsed.data;
 }
 
-export const ownerTodoKey = (wsId: string, chatId: string) => [...routerKeys.all(wsId), "owner-todos", chatId] as const;
+export { ownerTodoKey };
 
 export function ownerTodoBookOptions(wsId: string, chatId: string) {
   return queryOptions({

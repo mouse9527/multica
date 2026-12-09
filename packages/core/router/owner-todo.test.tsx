@@ -19,6 +19,8 @@ import {
   type OwnerTodo,
   type OwnerTodoBook,
 } from "./owner-todo";
+import { captureOwnerTodoView, ownerTodoViewOf } from "./owner-todo-view";
+import { routerKeys } from "./queries";
 
 const ws = vi.hoisted(() => {
   const handlers = new Map<string, Set<(payload: unknown) => void>>();
@@ -298,5 +300,49 @@ describe("useDecideOwnerTodo", () => {
     await expect(
       act(() => result.current.mutateAsync({ todoId: "t1", optionKey: "A", revision: 1 })),
     ).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("owner to-do view", () => {
+  const book = (over: Partial<OwnerTodoBook> = {}): OwnerTodoBook => ({
+    enabled: true,
+    book_rules: true,
+    chat_active: true,
+    todos: [todo({ revision: 2 }), todo({ id: "t2", status: "decided", chosen_key: "A" })],
+    ...over,
+  });
+
+  it("keys the book like the rest of the Router caches", () => {
+    expect(ownerTodoKey("ws", "chat-1")).toEqual([...routerKeys.all("ws"), "owner-todos", "chat-1"]);
+  });
+
+  it("reads the open cards the bar shows, and nothing off the book's rules", () => {
+    expect(ownerTodoViewOf(book())).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"] }]);
+    expect(ownerTodoViewOf(book({ book_rules: false }))).toBeNull();
+    expect(ownerTodoViewOf(book({ chat_active: false }))).toBeNull();
+    expect(ownerTodoViewOf(book({ enabled: false }))).toBeNull();
+    expect(ownerTodoViewOf(undefined)).toBeNull();
+  });
+
+  it("reports the bar as it was when the send started, with the sent message's id", async () => {
+    const { qc } = setup();
+    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), book());
+    const report = captureOwnerTodoView(qc, "ws", "chat-1");
+    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), book({ todos: [todo({ revision: 3 })] }));
+    report("m-1");
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(post.url).toBe("https://api.example.test/api/router/chats/chat-1/todos/view");
+    expect(JSON.parse(post.body!)).toEqual({ message_id: "m-1", cards: [{ id: "t1", revision: 2, keys: ["A", "B"] }] });
+  });
+
+  it("reports nothing before the bar loaded, and a failed report fails nothing", async () => {
+    const { qc } = setup();
+    captureOwnerTodoView(qc, "ws", "chat-1")("m-1");
+    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), book());
+    answer = () => ({ status: 500, body: { error: "boom" } });
+    expect(() => captureOwnerTodoView(qc, "ws", "chat-1")("m-2")).not.toThrow();
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
+    expect(JSON.parse(calls.find((c) => c.method === "POST")!.body!).message_id).toBe("m-2");
   });
 });

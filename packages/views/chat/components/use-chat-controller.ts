@@ -53,7 +53,9 @@ import type {
 import { useT } from "../../i18n";
 import { useAppForeground } from "../../common/use-app-foreground";
 // Modified for the mouse9527/multica fork (M-473): a send refused because the chat moved on.
+// Modified for the mouse9527/multica fork (M-714): report the owner's to-do bar with each sent message.
 import { useChatArchivedSendFailure } from "../../chat-iterate/chat-iterated-banner";
+import { captureOwnerTodoView } from "@multica/core/router/owner-todo-view";
 
 const uiLogger = createLogger("chat.ui");
 const apiLogger = createLogger("chat.api");
@@ -571,6 +573,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // draft is never cleared, before the roundtrip settles — a slow send never
       // reads as "posted but the box is still full", and a rejected one keeps
       // the draft for retry (ChatInput never cleared it).
+      const reportOwnerTodoView = captureOwnerTodoView(qc, wsId, sessionId); // mouse9527/multica fork (M-714)
       let result;
       try {
         result = options?.queue
@@ -600,6 +603,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
         messageId: result.message_id,
         taskId: result.task_id,
       });
+      reportOwnerTodoView(result.message_id); // mouse9527/multica fork (M-714)
 
       // Render the accepted message from the server response. Prime the message
       // caches BEFORE publishing the session so the first useQuery read after
@@ -686,6 +690,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       setActiveSession,
       t,
       handleArchivedSend,
+      wsId, // mouse9527/multica fork (M-714)
     ],
   );
 

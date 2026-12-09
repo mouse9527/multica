@@ -96,6 +96,8 @@ export {
   useOwnerTodoBook,
 } from "./owner-todo";
 export type { OwnerTodo, OwnerTodoBook, OwnerTodoDecision, OwnerTodoOption } from "./owner-todo";
+export { captureOwnerTodoView, ownerTodoViewOf, postOwnerTodoView } from "./owner-todo-view";
+export type { OwnerTodoViewCard } from "./owner-todo-view";
 export type { RouterWorkingAction, RouterWorkingContext, RouterWorkingEvent } from "./working";
 export type { AddRouterScopesInput, AddRouterScopesResult, RouterReleaseMode } from "./mutations";
 
