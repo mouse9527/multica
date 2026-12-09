@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the first reply of a continued chat (M-498).
+// Added by the mouse9527/multica fork: the first reply of a continued chat (M-498), in a chat with the owner's to-do book (M-714).
 
 package chatiterate
 
@@ -70,9 +70,15 @@ func BuildHandoff(m Material) string {
 	fmt.Fprintf(&b, "1. 第一行不要写 `%s`，这一轮一定要让 Owner 知道。\n", agentrouter.QuietReplyMarker)
 	fmt.Fprintf(&b, "2. 一两句话说明：对话已从「%s」接到这里，为什么接过来。\n", displayTitle(m.OldTitle))
 	b.WriteString("3. 目前在跟进的事项：每项一句话，写清楚现在到哪一步、在等谁。\n")
-	fmt.Fprintf(&b, "4. 结尾单独一节「%s」，编号列出每一项现在要 Owner 处理或决定的事，每项自成一体："+
-		"要决定或要做什么、为什么、各个选项和它们的后果（不要只写字母）、你的推荐（一句话）、批准不包括什么。"+
-		"不要写「见上文」「同前」，也不要引用旧对话或已折叠的消息，Owner 只读这一条也能做决定。没有要 Owner 处理的事时写「目前没有」。\n", OwnerAsksHeading)
+	if m.OwnerTodoBook {
+		fmt.Fprintf(&b, "4. 结尾不写「%s」，也不编号列出要 Owner 处理的事：这个对话有待办账本，旧对话账本里未结的卡和已决定还没确认的决定都已搬到这里，"+
+			"Owner 在待办条里能看到。先用 `multica todo list` 核对；下面材料里要 Owner 决定、却还没有卡的事，用 `multica todo add` 补成卡"+
+			"（每张卡自成一体，写法见 `multica router guide` 的「Owner 待办账本」），在回复里用一句话说补了哪几张。\n", OwnerAsksHeading)
+	} else {
+		fmt.Fprintf(&b, "4. 结尾单独一节「%s」，编号列出每一项现在要 Owner 处理或决定的事，每项自成一体："+
+			"要决定或要做什么、为什么、各个选项和它们的后果（不要只写字母）、你的推荐（一句话）、批准不包括什么。"+
+			"不要写「见上文」「同前」，也不要引用旧对话或已折叠的消息，Owner 只读这一条也能做决定。没有要 Owner 处理的事时写「目前没有」。\n", OwnerAsksHeading)
+	}
 	b.WriteString("5. 下面的材料可能已经过时：写之前用 `multica issue get` 和 `multica issue comment list` 核对每个事项的当前状态和最新的决定卡，已经处理掉的不要再列。\n")
 	b.WriteString("6. 这一轮的输入里如果还有 Owner 的消息或事件批次，一并处理，在同一条回复里回答。\n")
 

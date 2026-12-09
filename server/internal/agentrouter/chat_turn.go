@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the create warning (M-194), the reply format (M-206), wakeups on issues in scope (M-208), its short form (M-423), lettered options (M-686), and numbering 需要你处理 from 1 in every reply (M-696).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the create warning (M-194), the reply format (M-206), wakeups on issues in scope (M-208), its short form (M-423), lettered options (M-686), numbering 需要你处理 from 1 in every reply (M-696), and the owner's to-do book in place of 需要你处理 (M-714).
 
 package agentrouter
 
@@ -35,7 +35,9 @@ type chatTurnScope struct {
 // but a turn the owner starts would otherwise not know the chat is a Super
 // Agent at all. The turns a chat wakeup starts get it too, which is where the
 // wakeup rules have to reach. It is "" for a chat no subscription is bound to.
-func (s *Store) ChatTurnNote(ctx context.Context, workspaceID, chatSessionID string) (string, error) {
+// book says the chat has the owner's to-do book (OwnerTodoScope): its turns
+// ask the owner through the book instead of the 「需要你处理」 list.
+func (s *Store) ChatTurnNote(ctx context.Context, workspaceID, chatSessionID string, book bool) (string, error) {
 	rows, err := s.DB.Query(ctx, `
 		SELECT s.id::text, s.enabled, s.paused_reason,
 		       CASE WHEN s.scope_type = 'issue_tree' THEN 'issue tree ' || COALESCE(
@@ -63,10 +65,10 @@ func (s *Store) ChatTurnNote(ctx context.Context, workspaceID, chatSessionID str
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
-	return buildChatTurnNote(scopes), nil
+	return buildChatTurnNote(scopes, book), nil
 }
 
-func buildChatTurnNote(scopes []chatTurnScope) string {
+func buildChatTurnNote(scopes []chatTurnScope, book bool) string {
 	if len(scopes) == 0 {
 		return ""
 	}
@@ -85,6 +87,12 @@ func buildChatTurnNote(scopes []chatTurnScope) string {
 	}
 	b.WriteString(turnSubscribedMeans)
 	b.WriteString(turnWakeupSplit)
+	if book {
+		b.WriteString(turnOwnerDecisionsBook)
+		b.WriteString(turnReplyFormatBook)
+		b.WriteString(turnGuidePointerBook)
+		return b.String()
+	}
 	b.WriteString(turnOwnerDecisions)
 	b.WriteString(turnReplyFormat)
 	b.WriteString(turnGuidePointer)
@@ -122,4 +130,32 @@ const (
 
 	turnGuidePointer = "Reasons and examples for these rules, what a Super Agent does itself and what it hands off, and the commands for its settings are in `multica router guide` " +
 		"(\"自己新建的 issue 在不在范围里\", \"chat wakeup 和事件批次的分工\", \"请 Owner 决定的事\", \"没事可报的批次\", \"每次回复的格式\")."
+)
+
+// In a chat with the owner's to-do book (M-714) the book is where the owner
+// decides: the to-do bar above the chat input lists every open card, so a
+// reply no longer ends with the numbered 「需要你处理」 list, a "1A" is no
+// longer read against such lists, and a batch is quiet when it brings no new
+// card and no new decision. These replace turnOwnerDecisions and
+// turnReplyFormat there; with the book off the chat gets those again.
+const (
+	turnOwnerDecisionsBook = "This chat has the owner's to-do book: every decision or approval you ask of the owner, merging and deploying included, " +
+		"goes into it as a card (`multica todo add`), one matter per card, never only in a reply. " +
+		"Each card stands on its own: what is decided and why the owner decides it, each option with its consequence (never bare letters), " +
+		"your recommendation, what the approval does not cover, and its scope; name the issue (`--issue`), " +
+		"and make a merge or deploy approval `--kind merge` or `--kind deploy` with the HEAD it approves (`--head`). " +
+		"When the owner answers a card by typing in this chat (\"选 B\", \"1A\": a number is the card's place among the open cards, as the to-do bar and `multica todo list` order them), " +
+		"record it on that card for them: `multica todo record <id> --option <key> --revision <revision they answered> --owner-words \"<their words, verbatim>\"`, " +
+		"only when their words name one card and one of its options beyond doubt; otherwise record nothing and ask which card and option they mean. " +
+		"Act on each decision, write it into the issue's 「## 已定决定」 when the card names an issue, then `multica todo ack <id>`.\n"
+
+	turnReplyFormatBook = "Reply in the owner's language. Do not end a reply with a 「需要你处理」 (\"Needs you\") section or any numbered list of open items: " +
+		"the to-do bar shows every open card; say in one line of the body when you add, change or withdraw one. " +
+		"Steps that are not the owner's turn yet get no card until they are; notices belong in the body. " +
+		"A batch that leads to no new or changed card and brings no new decision of the owner's must not alert them (the batch says how, e.g. a first line `" + QuietReplyMarker + "`). " +
+		"Write times in the owner's time zone. Merged is not fixed: until it is deployed, say so and ask for deploying with a card. " +
+		"Before relaying an issue, read its current status and latest comments, in a turn a wakeup starts too.\n"
+
+	turnGuidePointerBook = "Reasons and examples for these rules, what a Super Agent does itself and what it hands off, and the commands for its settings are in `multica router guide` " +
+		"(\"自己新建的 issue 在不在范围里\", \"chat wakeup 和事件批次的分工\", \"Owner 待办账本\", \"没事可报的批次\")."
 )

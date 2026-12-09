@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router notices in the Router chat (M-111), Router inbox S3a (M-118) and S3b (M-133), quiet batch replies (M-210), slim chat batches (M-240), a chat's pending events (M-659), and sending a batch when it is due (M-671).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router notices in the Router chat (M-111), Router inbox S3a (M-118) and S3b (M-133), quiet batch replies (M-210), slim chat batches (M-240), a chat's pending events (M-659), sending a batch when it is due (M-671), and the owner's to-do book rules in chat batches (M-714).
 
 package agentrouter
 
@@ -103,6 +103,12 @@ func Register(ctx context.Context, flags *featureflag.Service, bus *events.Bus, 
 		if chat && flags.IsEnabled(ctx, FlagBatchSlim, false) {
 			d.Slim = true
 			slog.Info("router: slim chat batches enabled")
+		}
+		if chat {
+			d.OwnerTodo = OwnerTodoScopeFromFlags(ctx, flags)
+			if !d.OwnerTodo.None() {
+				slog.Info("router: owner to-do book rules in chat batches", "all_super_agent_chats", d.OwnerTodo.All, "pilot_chats", len(d.OwnerTodo.Pilot))
+			}
 		}
 		if err := jobs.Register(DispatchJob(d)); err != nil {
 			slog.Error("router: register dispatch job", "error", err)

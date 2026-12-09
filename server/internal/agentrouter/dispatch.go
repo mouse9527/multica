@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), sending a batch when it is due (M-671), lettered options (M-686), and numbering 需要你处理 from 1 in every reply (M-696).
+// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), sending a batch when it is due (M-671), lettered options (M-686), numbering 需要你处理 from 1 in every reply (M-696), and the owner's to-do book rules in chat batches (M-714).
 
 package agentrouter
 
@@ -86,6 +86,9 @@ type Dispatcher struct {
 	// Slim leaves out of chat batches the rules every chat turn's Super Agent
 	// note already carries (the router_batch_slim feature, chat_slim.go).
 	Slim bool
+	// OwnerTodo says which chats have the owner's to-do book: their batches
+	// carry the book's rules (owner_todo_rules.go).
+	OwnerTodo OwnerTodoScope
 
 	lastPrune atomic.Int64
 }
@@ -460,10 +463,16 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 			return outcomeWaiting, "", err
 		}
 	}
+	book := false
+	if chatID != "" {
+		if book, err = ChatHasOwnerTodoBook(ctx, tx, sub.WorkspaceID, chatID, d.OwnerTodo); err != nil {
+			return outcomeWaiting, "", err
+		}
+	}
 	note := buildNote(noteInput{
 		sub: sub, anchorKey: anchorKey, scopeLabel: scopeLabel(ctx, tx, sub),
 		batch: batch, inflight: inflight, inflightTotal: total, now: time.Now(), chat: chatID != "", quiet: d.Quiet, slim: d.Slim,
-		shadow: shadow, shadowTotal: shadowTotal,
+		book: book, shadow: shadow, shadowTotal: shadowTotal,
 	})
 
 	if testHookBeforeEnqueue != nil {
@@ -892,6 +901,8 @@ type noteInput struct {
 	quiet bool
 	// slim: a chat batch leaves out the rules the chat turn note carries (M-240).
 	slim bool
+	// book: the chat has the owner's to-do book (M-714).
+	book bool
 	// shadow lists the inbox items the hold would have taken (M-97), of
 	// shadowTotal not yet listed.
 	shadow      []shadowHold
@@ -1014,12 +1025,16 @@ func buildNote(in noteInput) string {
 	}
 	fmt.Fprintf(&b, "Super Agent batch for subscription %s (%s, anchor %s): %d new event(s).\n", id, in.scopeLabel, in.anchorKey, others)
 	if in.chat {
+		replyRule, boundary := chatBatchReplyRule(in.quiet), chatBatchBoundary(in.slim)
+		if in.book {
+			replyRule, boundary = chatBatchReplyRuleBook(in.quiet), chatBatchBoundaryBook(in.slim)
+		}
 		b.WriteString("The Super Agent dispatcher wrote this message into your chat with the owner; the owner did not. " +
 			"You are the Super Agent for this scope. Read the events, check current state where it matters, and act. " +
 			"Your own actions are left out and never start a batch: those of your turns in this chat. " +
 			"What your agent does in issue tasks or other chats comes in like anyone else's, so work you hand to your own agent is reported here too. " +
-			chatBatchReplyRule(in.quiet) +
-			chatBatchBoundary(in.slim) +
+			replyRule +
+			boundary +
 			"When the owner asks you something here, answer directly only if one sentence from current state answers it; " +
 			"otherwise open an issue, hand it off and reply with one line naming the issue and who has it.\n\n")
 	} else {

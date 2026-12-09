@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), in every Super Agent chat, with approval cards and choices the agent records for the owner (M-714).
 
 package handler
 
@@ -47,6 +47,7 @@ func (h *Handler) mountOwnerTodos(r chi.Router) {
 	r.Patch("/todos/{todoId}", h.UpdateOwnerTodo)
 	r.Post("/todos/{todoId}/withdraw", h.WithdrawOwnerTodo)
 	r.Post("/todos/{todoId}/ack", h.AckOwnerTodo)
+	r.Post("/todos/{todoId}/record", h.RecordOwnerTodoChoice)
 }
 
 func (h *Handler) ownerTodoFail(w http.ResponseWriter, r *http.Request, err error) {
@@ -54,7 +55,8 @@ func (h *Handler) ownerTodoFail(w http.ResponseWriter, r *http.Request, err erro
 	case errors.Is(err, agentrouter.ErrTodoNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, agentrouter.ErrTodoStale), errors.Is(err, agentrouter.ErrTodoNotOpen),
-		errors.Is(err, agentrouter.ErrTodoNotDecided), errors.Is(err, agentrouter.ErrTodoChatInactive):
+		errors.Is(err, agentrouter.ErrTodoNotDecided), errors.Is(err, agentrouter.ErrTodoChatInactive),
+		errors.Is(err, agentrouter.ErrTodoNoOwnerWords):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, agentrouter.ErrTodoInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -150,13 +152,11 @@ func (h *Handler) agentTodoChat(w http.ResponseWriter, r *http.Request) (agentro
 }
 
 // ownerTodoEnabledForChat reports whether the chat has the book: the flag is
-// on and the chat is a pilot chat or continues one through iterations.
+// on and the chat is a Super Agent chat with owner_todo_all on, or a pilot
+// chat or one that continues it through iterations.
 func (h *Handler) ownerTodoEnabledForChat(ctx context.Context, chat agentrouter.OwnerTodoChat) (bool, error) {
-	chats := featureflags.OwnerTodoPilotChats(ctx, h.FeatureFlags)
-	if len(chats) == 0 {
-		return false, nil
-	}
-	return h.routerStore().ChatInOwnerTodoPilot(ctx, chat.WorkspaceID, chat.ChatSessionID, chats)
+	return agentrouter.ChatHasOwnerTodoBook(ctx, h.routerStore().DB, chat.WorkspaceID, chat.ChatSessionID,
+		agentrouter.OwnerTodoScopeFromFlags(ctx, h.FeatureFlags))
 }
 
 func todoChatOf(chat db.ChatSession) agentrouter.OwnerTodoChat {
@@ -350,6 +350,10 @@ type OwnerTodoRequest struct {
 	NotCovered     *string                       `json:"not_covered"`
 	Scope          *string                       `json:"scope"`
 	Issue          *string                       `json:"issue"`
+	// Kind is decision (the default), merge or deploy; Head the commit SHA
+	// a merge or deploy approval is for ("" clears it on an update).
+	Kind *string `json:"kind"`
+	Head *string `json:"head"`
 	// Revision, on an update, is the revision the agent read; 0 skips the
 	// check.
 	Revision int `json:"revision"`
@@ -359,7 +363,7 @@ type OwnerTodoRequest struct {
 func (h *Handler) todoInput(w http.ResponseWriter, r *http.Request, req OwnerTodoRequest) (agentrouter.OwnerTodoInput, bool) {
 	in := agentrouter.OwnerTodoInput{
 		Title: req.Title, Why: req.Why, Options: req.Options, Recommendation: req.Recommendation,
-		NotCovered: req.NotCovered, Scope: req.Scope,
+		NotCovered: req.NotCovered, Scope: req.Scope, Kind: req.Kind, Head: req.Head,
 	}
 	if req.Issue != nil {
 		ref := strings.TrimSpace(*req.Issue)
@@ -471,21 +475,69 @@ func (h *Handler) AckOwnerTodo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, todo)
 }
 
-// ownerTodoTurnNote is the to-do line of a chat turn, or "" when the chat
-// has no book or the read fails, which must not cost the turn.
-func (h *Handler) ownerTodoTurnNote(ctx context.Context, task *db.AgentTaskQueue, agent db.Agent) string {
+// RecordOwnerTodoChoiceRequest is a choice the owner typed in the chat, which
+// the agent records on its card.
+type RecordOwnerTodoChoiceRequest struct {
+	OptionKey string `json:"option_key"`
+	// Revision is the revision of the card the owner answered.
+	Revision int `json:"revision"`
+	// OwnerWords quotes the owner's message that made the choice.
+	OwnerWords string `json:"owner_words"`
+}
+
+// RecordOwnerTodoChoice records, for the owner, a choice they typed in the
+// chat instead of choosing on the card. The agent is already in the turn
+// that read the owner's message, so unlike the owner's own choice it sends no
+// message into the chat; the bar refreshes and marks the decision as recorded
+// by the agent.
+func (h *Handler) RecordOwnerTodoChoice(w http.ResponseWriter, r *http.Request) {
+	chat, taskID, ok := h.agentTodoChat(w, r)
+	if !ok {
+		return
+	}
+	todoID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "todoId"), "to-do id")
+	if !ok {
+		return
+	}
+	var req RecordOwnerTodoChoiceRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	todo, err := h.routerStore().RecordOwnerTodoChoice(r.Context(), chat, uuidToString(todoID), req.OptionKey, req.Revision, req.OwnerWords, taskID)
+	if err != nil {
+		h.ownerTodoFail(w, r, err)
+		return
+	}
+	h.publishOwnerTodoChanged(chat, todo.ID, "decided", "agent", chat.AgentID)
+	writeJSON(w, http.StatusOK, todo)
+}
+
+// ownerTodoBookOfTask reports whether the chat of a chat task has the book. A
+// failed read counts as no book: it must not cost the turn, which then gets
+// the rules of a chat without the book.
+func (h *Handler) ownerTodoBookOfTask(ctx context.Context, task *db.AgentTaskQueue, agent db.Agent) bool {
 	if !task.ChatSessionID.Valid {
-		return ""
+		return false
 	}
 	chat := agentrouter.OwnerTodoChat{WorkspaceID: uuidToString(agent.WorkspaceID), ChatSessionID: uuidToString(task.ChatSessionID)}
 	in, err := h.ownerTodoEnabledForChat(ctx, chat)
-	if err == nil && !in {
+	if err != nil {
+		slog.Warn("owner to-do: book lookup failed; claiming as a chat without the book",
+			"task_id", uuidToString(task.ID), "chat_session_id", uuidToString(task.ChatSessionID), "error", err)
+		return false
+	}
+	return in
+}
+
+// ownerTodoTurnNote is the to-do line of a chat turn, or "" when the chat
+// has no book or the read fails, which must not cost the turn.
+func (h *Handler) ownerTodoTurnNote(ctx context.Context, task *db.AgentTaskQueue, agent db.Agent, book bool) string {
+	if !book {
 		return ""
 	}
-	var open, decided int
-	if err == nil {
-		open, decided, err = h.routerStore().OwnerTodoCounts(ctx, chat.WorkspaceID, chat.ChatSessionID)
-	}
+	chat := agentrouter.OwnerTodoChat{WorkspaceID: uuidToString(agent.WorkspaceID), ChatSessionID: uuidToString(task.ChatSessionID)}
+	open, decided, err := h.routerStore().OwnerTodoCounts(ctx, chat.WorkspaceID, chat.ChatSessionID)
 	if err != nil {
 		slog.Warn("owner to-do: turn note read failed; claiming without it",
 			"task_id", uuidToString(task.ID), "chat_session_id", uuidToString(task.ChatSessionID), "error", err)

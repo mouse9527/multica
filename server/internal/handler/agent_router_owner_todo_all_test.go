@@ -1,0 +1,188 @@
+// Added by the mouse9527/multica fork: the owner's to-do book in every Super Agent chat, approval cards and recorded choices (M-714).
+
+package handler
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/agentrouter"
+	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
+)
+
+// withOwnerTodoAll turns the book on with owner_todo_all on or off and an
+// empty pilot.
+func withOwnerTodoAll(t *testing.T, all bool) {
+	t.Helper()
+	provider := featureflag.NewStaticProvider()
+	for _, key := range []string{featureflags.RouterV1, featureflags.RouterDispatch, featureflags.RouterChat, featureflags.OwnerTodoV1} {
+		provider.Set(key, featureflag.Rule{Default: true})
+	}
+	provider.Set(featureflags.OwnerTodoAll, featureflag.Rule{Default: all})
+	orig := testHandler.FeatureFlags
+	testHandler.FeatureFlags = featureflag.NewService(provider)
+	t.Cleanup(func() { testHandler.FeatureFlags = orig })
+	t.Setenv(featureflags.OwnerTodoChatsEnv, "")
+}
+
+// cleanupOwnerTodoDetails removes the detail rows of the chats' items. Register
+// it after cleanupOwnerTodos: cleanups run last first, so the details go
+// while their items are still there to name them.
+func cleanupOwnerTodoDetails(t *testing.T, chats ...string) {
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM router_owner_todo_detail WHERE todo_id IN (
+			SELECT id FROM router_owner_todo WHERE chat_session_id = ANY($1::uuid[]))`, chats)
+	})
+}
+
+// With owner_todo_all every Super Agent chat has the book without a pilot
+// list, and a chat without a subscription does not; turning it off takes
+// the chats back out.
+func TestOwnerTodoAllGivesEverySuperAgentChatTheBook(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newRouterFixture(t)
+	withOwnerTodoAll(t, true)
+	chat, _ := superAgentChat(t, f.agentA)
+	plain := dbfx.ChatSession(t, f.agentA)
+	cleanupOwnerTodos(t, chat, plain)
+	cleanupOwnerTodoDetails(t, chat, plain)
+	run := chatRun(t, f, chat, testUserID)
+	plainRun := chatRun(t, f, plain, testUserID)
+
+	var list todoList
+	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+	if !list.Enabled {
+		t.Fatal("a Super Agent chat has no book with owner_todo_all on")
+	}
+	routerCall(t, newRequest("GET", "/api/router/chats/"+plain+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+	if list.Enabled {
+		t.Fatal("a chat without a subscription has the book")
+	}
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Merge?")), f.agentA, run)).Want(http.StatusCreated)
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Merge?")), f.agentA, plainRun)).Want(http.StatusNotFound)
+
+	withOwnerTodoAll(t, false)
+	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+	if list.Enabled {
+		t.Fatal("with owner_todo_all off a chat outside the pilot keeps the book")
+	}
+}
+
+// Approval cards through the API: a merge approval needs its issue and HEAD,
+// and both show in the owner's list.
+func TestOwnerTodoApprovalCardAPI(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newRouterFixture(t)
+	withOwnerTodoAll(t, true)
+	chat, _ := superAgentChat(t, f.agentA)
+	cleanupOwnerTodos(t, chat)
+	cleanupOwnerTodoDetails(t, chat)
+	run := chatRun(t, f, chat, testUserID)
+
+	body := todoBody("Merge M-12?")
+	body["kind"] = "merge"
+	body["issue"] = f.root
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", body), f.agentA, run)).Want(http.StatusBadRequest)
+	body["head"] = "3F2A9C1"
+	var card agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", body), f.agentA, run)).Want(http.StatusCreated).JSON(&card)
+	if card.Kind != agentrouter.TodoKindMerge || card.Head == nil || *card.Head != "3f2a9c1" {
+		t.Fatalf("merge approval = kind %q head %v", card.Kind, card.Head)
+	}
+	var moved agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("PATCH", "/api/router/todos/"+card.ID, map[string]any{"head": "4b5c6d7", "revision": 1}), f.agentA, run)).
+		Want(http.StatusOK).JSON(&moved)
+	if moved.Revision != 2 || moved.Head == nil || *moved.Head != "4b5c6d7" {
+		t.Fatalf("after a new HEAD = revision %d head %v", moved.Revision, moved.Head)
+	}
+	var list todoList
+	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+	if len(list.Todos) != 1 || list.Todos[0].Kind != agentrouter.TodoKindMerge || list.Todos[0].Head == nil || *list.Todos[0].Head != "4b5c6d7" {
+		t.Fatalf("owner's list = %+v", list.Todos)
+	}
+}
+
+// The agent records a choice the owner typed in the chat: refused while no
+// message of the owner's has the words, then decided as the owner's choice,
+// marked as recorded in the owner's list. Only a chat run records.
+func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newRouterFixture(t)
+	withOwnerTodoAll(t, true)
+	chat, _ := superAgentChat(t, f.agentA)
+	cleanupOwnerTodos(t, chat)
+	cleanupOwnerTodoDetails(t, chat)
+	run := chatRun(t, f, chat, testUserID)
+
+	var card agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Deploy the fix?")), f.agentA, run)).Want(http.StatusCreated).JSON(&card)
+	record := map[string]any{"option_key": "B", "revision": 1, "owner_words": "选 B"}
+	path := "/api/router/todos/" + card.ID + "/record"
+
+	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
+	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "那就选 B 吧", "message_kind": "message"})
+	routerCall(t, asAgent(newRequest("POST", path, map[string]any{"option_key": "B", "revision": 2, "owner_words": "选 B"}), f.agentA, run)).Want(http.StatusConflict)
+	routerCall(t, newRequest("POST", path, record)).Want(http.StatusBadRequest)
+
+	var got agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusOK).JSON(&got)
+	if got.Status != agentrouter.TodoDecided || got.DecidedVia == nil || *got.DecidedVia != agentrouter.TodoDecidedByAgent ||
+		got.OwnerWords == nil || *got.OwnerWords != "选 B" || got.DecidedBy == nil || *got.DecidedBy != testUserID {
+		t.Fatalf("recorded = %+v", got)
+	}
+	var list todoList
+	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
+	if len(list.Todos) != 1 || list.Todos[0].DecidedVia == nil || *list.Todos[0].DecidedVia != agentrouter.TodoDecidedByAgent {
+		t.Fatalf("owner's list = %+v", list.Todos)
+	}
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/ack", nil), f.agentA, run)).Want(http.StatusOK)
+}
+
+// A turn of a Super Agent chat with the book gets the book's rules and the
+// to-do line, without the 「需要你处理」 list; with owner_todo_all off the same
+// chat gets the earlier rules and no to-do line.
+func TestOwnerTodoAllTurnRules(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	withOwnerTodoAll(t, true)
+	rc := newRouterChat(t, ctx)
+	cleanupOwnerTodos(t, rc.sessionID)
+
+	sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "anything new?")
+	got := claimAndDecodeAgent(t, rc.runtimeID).Instructions
+	for _, want := range []string{
+		superAgentNoteMarker,
+		"This chat has the owner's to-do book",
+		"`multica todo record <id>",
+		"Do not end a reply with a 「需要你处理」",
+		"## Owner to-dos",
+		"This chat's to-do book has 0 open item(s) and 0 new decision(s) from the owner.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("instructions with the book lack %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "numbered from 1 in every reply") {
+		t.Errorf("instructions with the book still ask for the numbered list:\n%s", got)
+	}
+
+	withOwnerTodoAll(t, false)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE chat_session_id = $1 AND status IN ('queued', 'dispatched', 'running')`, rc.sessionID)
+	sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "and now?")
+	got = claimAndDecodeAgent(t, rc.runtimeID).Instructions
+	if strings.Contains(got, "## Owner to-dos") || strings.Contains(got, "to-do book") || !strings.Contains(got, "numbered from 1 in every reply") {
+		t.Errorf("instructions with owner_todo_all off:\n%s", got)
+	}
+}

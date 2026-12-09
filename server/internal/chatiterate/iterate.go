@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353).
+// Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353), with the owner's to-do book (M-714).
 //
 // Package chatiterate continues a long-running chat in a new chat. A chat
 // resumes the same provider session on every turn, so its context only grows;
@@ -61,6 +61,10 @@ type Service struct {
 	// OwnerTodoListedChats returns the chats listed for the owner's to-do
 	// pilot (M-700), also while the book is off; nil means none listed.
 	OwnerTodoListedChats func() []string
+	// OwnerTodoBook reports whether a chat has the owner's to-do book
+	// (M-714), read inside the iteration once the book and the bindings
+	// moved; nil means no chat has it.
+	OwnerTodoBook func(ctx context.Context, q Querier, workspaceID, chatSessionID string) (bool, error)
 }
 
 // Input names the chat to iterate and why.
@@ -230,6 +234,11 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	material.Trigger, material.EstimatedTokens, material.Threshold = in.Trigger, in.EstimatedTokens, in.Threshold
 	material.Wakeups = len(res.Wakeups)
 	material.Turns = len(res.Turns)
+	if s.OwnerTodoBook != nil {
+		if material.OwnerTodoBook, err = s.OwnerTodoBook(ctx, tx, workspaceID, util.UUIDToString(newID)); err != nil {
+			return Result{}, fmt.Errorf("owner to-do book of the new chat: %w", err)
+		}
+	}
 	if material.OwnerAsks, err = loadOwnerAsks(ctx, tx, old.ID); err != nil {
 		return Result{}, err
 	}

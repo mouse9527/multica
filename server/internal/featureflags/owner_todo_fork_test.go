@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), in every Super Agent chat (M-714).
 
 package featureflags
 
@@ -62,6 +62,33 @@ func TestFrontendOwnerTodoFollowsTheFlag(t *testing.T) {
 		got, ok := EvaluateFrontendPublicFlags(context.Background(), ownerTodoFlags(true, on))[OwnerTodoV1]
 		if !ok || got != on {
 			t.Errorf("owner_todo_v1=%v: published %v (present %v)", on, got, ok)
+		}
+	}
+}
+
+// owner_todo_all is off by default and needs owner_todo_v1 (M-714): turning
+// either off takes every Super Agent chat back to the earlier rules.
+func TestOwnerTodoAllNeedsTheBook(t *testing.T) {
+	ctx := context.Background()
+	if OwnerTodoAllEnabled(ctx, ownerTodoFlags(true, true)) {
+		t.Fatal("owner_todo_all must default to off")
+	}
+	for _, c := range []struct {
+		routerChat, ownerTodo, all, want bool
+	}{
+		{true, true, true, true},
+		{true, false, true, false},
+		{false, true, true, false},
+		{true, true, false, false},
+	} {
+		provider := featureflag.NewStaticProvider()
+		provider.Set(RouterV1, featureflag.Rule{Default: c.routerChat})
+		provider.Set(RouterDispatch, featureflag.Rule{Default: c.routerChat})
+		provider.Set(RouterChat, featureflag.Rule{Default: c.routerChat})
+		provider.Set(OwnerTodoV1, featureflag.Rule{Default: c.ownerTodo})
+		provider.Set(OwnerTodoAll, featureflag.Rule{Default: c.all})
+		if got := OwnerTodoAllEnabled(ctx, featureflag.NewService(provider)); got != c.want {
+			t.Errorf("%+v: owner_todo_all reads %v", c, got)
 		}
 	}
 }

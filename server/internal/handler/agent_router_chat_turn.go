@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), and the chat layer that owns all Super Agent prompt content (M-250), and the owner's to-do line (M-700).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), and the chat layer that owns all Super Agent prompt content (M-250), the owner's to-do line (M-700), and the to-do book's rules (M-714).
 
 package handler
 
@@ -20,12 +20,15 @@ import (
 //     Agent and what its scopes are. A system agent whose built-in task rules
 //     conflict with that role runs on its identity and notes only
 //     (service.SuperAgentTurnInstructions).
+//
 //   - A turn in any other chat gets the setup pointer, for the agents that
 //     have one (Mika, router_v1 on).
 //
-//   - A turn in a chat with the owner's to-do book (owner_todo_v1, pilot
-//     list) also gets the count of open items and new decisions, so a
-//     decision is read even when its message never started a turn.
+//   - A turn in a chat with the owner's to-do book (owner_todo_v1, and
+//     owner_todo_all or the pilot list) also gets the count of open items and
+//     new decisions, so a decision is read even when its message never
+//     started a turn, and its Super Agent note carries the book's rules in
+//     place of the 「需要你处理」 list.
 //
 // Issue tasks get instructions unchanged; so does a failed note read, which
 // must not cost the owner their turn.
@@ -33,8 +36,9 @@ func (h *Handler) withSuperAgentChatLayer(ctx context.Context, task *db.AgentTas
 	if !task.ChatSessionID.Valid {
 		return instructions
 	}
-	todos := h.ownerTodoTurnNote(ctx, task, agent)
-	if note := h.superAgentChatNote(ctx, task, agent); note != "" {
+	book := h.ownerTodoBookOfTask(ctx, task, agent)
+	todos := h.ownerTodoTurnNote(ctx, task, agent, book)
+	if note := h.superAgentChatNote(ctx, task, agent, book); note != "" {
 		if own, ok := service.SuperAgentTurnInstructions(agent.SystemKey.String, agent.Name, agent.Instructions); ok {
 			instructions = own
 		}
@@ -46,11 +50,11 @@ func (h *Handler) withSuperAgentChatLayer(ctx context.Context, task *db.AgentTas
 // superAgentChatNote is agentrouter's Super Agent note for the task's chat,
 // or "" when router_chat is off, no subscription is bound to the chat, or the
 // read fails.
-func (h *Handler) superAgentChatNote(ctx context.Context, task *db.AgentTaskQueue, agent db.Agent) string {
+func (h *Handler) superAgentChatNote(ctx context.Context, task *db.AgentTaskQueue, agent db.Agent, book bool) string {
 	if !featureflags.RouterChatEnabled(ctx, h.FeatureFlags) {
 		return ""
 	}
-	note, err := h.routerStore().ChatTurnNote(ctx, uuidToString(agent.WorkspaceID), uuidToString(task.ChatSessionID))
+	note, err := h.routerStore().ChatTurnNote(ctx, uuidToString(agent.WorkspaceID), uuidToString(task.ChatSessionID), book)
 	if err != nil {
 		slog.Warn("router: super agent chat note failed; claiming without it",
 			"task_id", uuidToString(task.ID), "chat_session_id", uuidToString(task.ChatSessionID), "error", err)

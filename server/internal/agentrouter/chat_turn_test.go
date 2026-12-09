@@ -8,7 +8,7 @@ import (
 )
 
 func TestChatTurnNoteNamesScopesAndWhatSubscribedMeans(t *testing.T) {
-	if got := buildChatTurnNote(nil); got != "" {
+	if got := buildChatTurnNote(nil, false); got != "" {
 		t.Fatalf("no bound subscription: note = %q, want none", got)
 	}
 	rate := "rate"
@@ -16,7 +16,7 @@ func TestChatTurnNoteNamesScopesAndWhatSubscribedMeans(t *testing.T) {
 		{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true},
 		{SubscriptionID: "sub-2", Label: "project multica", Enabled: false, PausedReason: &rate},
 		{SubscriptionID: "sub-3", Label: "issue tree M-90", Enabled: false},
-	})
+	}, false)
 	for _, want := range []string{
 		"## Super Agent",
 		"This chat is a Super Agent (technical name: router)",
@@ -61,7 +61,7 @@ var ownerDecisionLetterRules = []string{
 // format and the owner-decision rule the batches carry (M-206), lettered
 // options included (M-686).
 func TestChatTurnNoteStatesReplyFormat(t *testing.T) {
-	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}})
+	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}}, false)
 	wants := append([]string{"Every decision you ask of the owner must stand on its own"}, ownerDecisionLetterRules...)
 	for _, want := range append(wants, turnReplyFormatRules...) {
 		if !strings.Contains(note, want) {
@@ -79,7 +79,7 @@ func TestChatTurnNoteStatesReplyFormat(t *testing.T) {
 // rules reach it: say what kind a wakeup on an issue in scope is, and read
 // current state when it fires (M-208).
 func TestChatTurnNoteStatesWakeupRules(t *testing.T) {
-	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}})
+	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}}, false)
 	for _, want := range []string{
 		"do not create a chat wakeup (`--until-*` condition or `--every` check) for an issue in scope",
 		"a timed retry or reminder on one is fine if your reply says which it is",
@@ -118,7 +118,7 @@ var turnReplyFormatRules = []string{
 // short form and leaves reasons and examples to the guide: none of the long
 // batch rules is in it, and it stays well under their size (M-423).
 func TestChatTurnNoteIsShort(t *testing.T) {
-	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}})
+	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}}, false)
 	long := routerSubscribedMeans + routerWakeupSplit + routerOwnerDecisions + routerReplyFormat
 	for name, rule := range map[string]string{
 		"routerSubscribedMeans": routerSubscribedMeans,
@@ -171,7 +171,7 @@ func TestRulesNumberNeedsYouFromOneInEveryReply(t *testing.T) {
 			}
 		}
 	}
-	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}})
+	note := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}}, false)
 	for _, wants := range replyNumberingRules {
 		for _, want := range wants {
 			if !strings.Contains(note, want) {
