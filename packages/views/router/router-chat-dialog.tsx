@@ -55,7 +55,7 @@ import { X } from "@multica/ui/icons";
 import { useT, useTimeAgo } from "../i18n";
 import {
   DEFAULT_ROUTER_SETTINGS,
-  mixedBatching,
+  emptyAtStart,
   newScopeSettings,
   settingsChanged,
   settingsOf,
@@ -250,24 +250,29 @@ function RouterSettingsBody({
   const remove = useRemoveRouterScope();
   const release = useReleaseRouter();
   const [pending, setPending] = useState<PendingScope[]>([]);
-  const [settings, setSettings] = useState<RouterSettingsInput>(() => settingsOf(subs));
+  // What the form opened with: Save writes only the fields changed from it,
+  // so a value changed elsewhere while the form is open is not written back.
+  const [start] = useState<RouterSettingsInput>(() => settingsOf(subs));
+  const [settings, setSettings] = useState<RouterSettingsInput>(start);
   const [overlaps, setOverlaps] = useState<Map<string, RouterOverlap[]>>(() => new Map());
   const [releasing, setReleasing] = useState(false);
   const busy = add.isPending || update.isPending || pause.isPending || remove.isPending || release.isPending;
   const paused = routerStatus(subs).kind === "paused";
-  const dirty = pending.length > 0 || settingsChanged(subs, settings);
+  const dirty = pending.length > 0 || settingsChanged(subs, start, settings);
 
   const fail = (e: unknown) => toast.error(t(($) => $.toast.failed, { error: errorText(e) }));
 
   const save = async () => {
     try {
-      if (settingsChanged(subs, settings)) await update.mutateAsync({ subs, patch: settingsPatch(subs, settings) });
+      if (settingsChanged(subs, start, settings)) {
+        await update.mutateAsync({ subs, patch: settingsPatch(start, settings) });
+      }
       if (pending.length > 0) {
         const result = await add.mutateAsync({
           chatSessionId: session.id,
           agentId: session.agent_id,
           scopes: pending.map(({ scope_type, scope_id }) => ({ scope_type, scope_id })),
-          settings: newScopeSettings(subs, settings),
+          settings: newScopeSettings(subs, start, settings),
           board,
           existing: allSubs,
           allowOverlap: [...overlaps.keys()],
@@ -346,8 +351,8 @@ function RouterSettingsBody({
         <RouterSettingsFields
           value={settings}
           onChange={setSettings}
-          invalid={!validBatchingFor(subs, settings)}
-          mixed={mixedBatching(subs)}
+          invalid={!validBatchingFor(subs, start, settings)}
+          mixed={emptyAtStart(start)}
           disabled={busy}
         />
         <RouterHealth subs={subs} />
@@ -361,7 +366,7 @@ function RouterSettingsBody({
           <Button variant="outline" onClick={togglePause} disabled={busy}>
             {paused ? t(($) => $.actions.resume) : t(($) => $.actions.pause)}
           </Button>
-          <Button onClick={save} disabled={busy || !dirty || !validSettingsFor(subs, settings)} aria-busy={busy}>
+          <Button onClick={save} disabled={busy || !dirty || !validSettingsFor(subs, start, settings)} aria-busy={busy}>
             {t(($) => $.actions.save)}
           </Button>
         </div>

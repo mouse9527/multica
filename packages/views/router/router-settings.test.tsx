@@ -384,6 +384,24 @@ describe("Router in the chat menu", () => {
     expect(calls("PATCH")[0]).toEqual({ path: "/api/router/subscriptions/sub-1", body: { debounce_seconds: 30 } });
   });
 
+  it("does not write back a value changed elsewhere while the form is open (M-692)", async () => {
+    state.subscriptions = [sub()];
+    const { qc } = show(<Harness chat={session} />, { staleTime: Infinity });
+    openMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: en.menu.settings }));
+    const dialog = await screen.findByRole("dialog", { name: en.dialog.title_settings });
+    expect(within(dialog).getByLabelText(en.batching.max_wait)).toHaveValue(600);
+
+    // The owner raises max wait through the CLI; the same subscription refreshes in the open form.
+    state.subscriptions = [sub({ max_wait_seconds: 900 })];
+    await act(() => qc.invalidateQueries({ queryKey: routerKeys.all("ws-1") }));
+
+    fireEvent.change(within(dialog).getByLabelText(en.batching.debounce), { target: { value: "20" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: en.actions.save }));
+    await waitFor(() => expect(calls("PATCH")).toHaveLength(1));
+    expect(calls("PATCH")[0]).toEqual({ path: "/api/router/subscriptions/sub-1", body: { debounce_seconds: 20 } });
+  });
+
   it("refuses a debounce below the minimum or above a subscription's max wait (M-692)", async () => {
     state.subscriptions = [
       sub(),

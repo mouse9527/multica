@@ -35,7 +35,7 @@ function subscriptionSettings(sub: RouterSubscription): RouterSettingsInput {
 }
 
 /** Batching fields the Router's subscriptions disagree on. */
-export function mixedBatching(subs: RouterSubscription[]): Set<BatchingKey> {
+function mixedBatching(subs: RouterSubscription[]): Set<BatchingKey> {
   return new Set(BATCHING_KEYS.filter((key) => subs.some((sub) => sub[key] !== subs[0]?.[key])));
 }
 
@@ -53,11 +53,12 @@ export function settingsOf(subs: RouterSubscription[]): RouterSettingsInput {
 }
 
 /**
- * What Save writes to every subscription: only the fields changed from where
- * the form started, so the rest keep each subscription's own value.
+ * What Save writes to every subscription: only the fields the member changed
+ * from `start`, the form's values when it opened. Comparing with `start`
+ * rather than the live subscriptions keeps a value changed elsewhere while
+ * the form is open from being written back over.
  */
-export function settingsPatch(subs: RouterSubscription[], s: RouterSettingsInput): Partial<RouterSettingsInput> {
-  const start = settingsOf(subs);
+export function settingsPatch(start: RouterSettingsInput, s: RouterSettingsInput): Partial<RouterSettingsInput> {
   const patch: Partial<RouterSettingsInput> = {};
   for (const key of BATCHING_KEYS) {
     if (!Number.isNaN(s[key]) && s[key] !== start[key]) patch[key] = s[key];
@@ -67,10 +68,19 @@ export function settingsPatch(subs: RouterSubscription[], s: RouterSettingsInput
   return patch;
 }
 
+/** Fields that opened empty because the subscriptions disagreed; left empty, they are kept. */
+export function emptyAtStart(start: RouterSettingsInput): Set<BatchingKey> {
+  return new Set(BATCHING_KEYS.filter((key) => Number.isNaN(start[key])));
+}
+
 /** Settings for a scope added from the settings page: the first scope's, with the form's changes. */
-export function newScopeSettings(subs: RouterSubscription[], s: RouterSettingsInput): RouterSettingsInput {
+export function newScopeSettings(
+  subs: RouterSubscription[],
+  start: RouterSettingsInput,
+  s: RouterSettingsInput,
+): RouterSettingsInput {
   const first = subs[0];
-  return first ? { ...subscriptionSettings(first), ...settingsPatch(subs, s) } : s;
+  return first ? { ...subscriptionSettings(first), ...settingsPatch(start, s) } : s;
 }
 
 /** The server's batching limits (agentrouter.Batching.Validate). */
@@ -90,23 +100,35 @@ export function validSettings(s: RouterSettingsInput): boolean {
 }
 
 /**
- * Whether every subscription stays within the server's limits once the form
- * is saved: a new debounce, say, must not exceed any subscription's max wait.
- * Only a field the subscriptions disagree on may be left empty.
+ * Whether every subscription, as it is now, stays within the server's limits
+ * once the form is saved: a new debounce, say, must not exceed any
+ * subscription's max wait. Only a field that opened empty may be left empty.
  */
-export function validBatchingFor(subs: RouterSubscription[], s: RouterSettingsInput): boolean {
-  const mixed = mixedBatching(subs);
-  if (BATCHING_KEYS.some((key) => Number.isNaN(s[key]) && !mixed.has(key))) return false;
-  const patch = settingsPatch(subs, s);
+export function validBatchingFor(
+  subs: RouterSubscription[],
+  start: RouterSettingsInput,
+  s: RouterSettingsInput,
+): boolean {
+  const keep = emptyAtStart(start);
+  if (BATCHING_KEYS.some((key) => Number.isNaN(s[key]) && !keep.has(key))) return false;
+  const patch = settingsPatch(start, s);
   return subs.every((sub) => validBatching({ ...subscriptionSettings(sub), ...patch }));
 }
 
-export function validSettingsFor(subs: RouterSubscription[], s: RouterSettingsInput): boolean {
-  return s.event_types.length > 0 && validBatchingFor(subs, s);
+export function validSettingsFor(
+  subs: RouterSubscription[],
+  start: RouterSettingsInput,
+  s: RouterSettingsInput,
+): boolean {
+  return s.event_types.length > 0 && validBatchingFor(subs, start, s);
 }
 
-/** Whether Save would change any subscription. */
-export function settingsChanged(subs: RouterSubscription[], s: RouterSettingsInput): boolean {
-  const patch = settingsPatch(subs, s);
+/** Whether Save would change any subscription as it is now. */
+export function settingsChanged(
+  subs: RouterSubscription[],
+  start: RouterSettingsInput,
+  s: RouterSettingsInput,
+): boolean {
+  const patch = settingsPatch(start, s);
   return subs.some((sub) => Object.keys(routerSettingsDiff(sub, patch)).length > 0);
 }
