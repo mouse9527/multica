@@ -17,13 +17,16 @@
 --   card: the owner's message, and the agent run that recorded it. A decided
 --   card without them was chosen by the owner on the card.
 --
--- router_owner_todo_view: what the owner's to-do bar showed when they sent a
--- chat message (the open cards with the revision and option keys on screen),
--- written by the owner's client right after the send. A typed choice is only
--- recorded against the revision of the card the owner saw.
+-- router_owner_todo_view: what the owner's to-do bar showed while they wrote
+-- a chat message, reported by their client before it sends the message, with
+-- the text it is about to send: the open cards with the revision and option
+-- keys on screen, each marked confirmed when it was already on the bar,
+-- unchanged, before they began writing. It is matched to the message by chat,
+-- text and time, so it is in place before the message's turn can start. A
+-- typed choice is only recorded on a confirmed card at the revision reported.
+-- Rows older than a week are purged as new ones are written.
 --
--- todo_id is router_owner_todo.id and message_id chat_message.id. No foreign
--- keys (repo rule). As in 9031, the DDL runs through EXECUTE inside a DO block
+-- todo_id is router_owner_todo.id. No foreign keys (repo rule). As in 9031, the DDL runs through EXECUTE inside a DO block
 -- so sqlc does not see the tables.
 
 DO $router$
@@ -53,9 +56,10 @@ BEGIN
 
     EXECUTE $ddl$
     CREATE TABLE IF NOT EXISTS router_owner_todo_view (
-        message_id       UUID PRIMARY KEY,
+        id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         workspace_id     UUID NOT NULL,
         chat_session_id  UUID NOT NULL,
+        content          TEXT NOT NULL,
         cards            JSONB NOT NULL,
         created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
     )

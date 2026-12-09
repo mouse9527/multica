@@ -96,10 +96,10 @@ func TestOwnerTodoAllOffKeepsThePilotAsItWas(t *testing.T) {
 	if !list.Enabled || list.BookRules {
 		t.Fatalf("pilot chat with owner_todo_all off: enabled %v, book rules %v", list.Enabled, list.BookRules)
 	}
-	msg := dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "1B", "message_kind": "message"})
+	view := map[string]any{"content": "1B", "cards": []map[string]any{{"id": card.ID, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}}}
+	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "1B", "message_kind": "message"})
 	record := map[string]any{"option_key": "B", "revision": 1}
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/record", record), f.agentA, run)).Want(http.StatusNotFound)
-	view := map[string]any{"message_id": msg, "cards": []map[string]any{{"id": card.ID, "revision": 1, "keys": []string{"A", "B"}}}}
 	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/view", view)).Want(http.StatusNotFound)
 
 	withOwnerTodoAll(t, true)
@@ -182,20 +182,21 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	record := map[string]any{"option_key": "B", "revision": 1}
 	path := "/api/router/todos/" + card.ID + "/record"
 	viewPath := "/api/router/chats/" + chat + "/todos/view"
-	bar := []map[string]any{{"id": card.ID, "revision": 1, "keys": []string{"A", "B"}}}
+	bar := []map[string]any{{"id": card.ID, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}}
 	owner := func(content string) string {
 		return dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": content, "message_kind": "message"})
 	}
+	// The owner's client reports the bar, then sends the message.
 	ownerSeeing := func(content string) {
-		msg := owner(content)
-		routerCall(t, newRequest("POST", viewPath, map[string]any{"message_id": msg, "cards": bar})).Want(http.StatusNoContent)
+		routerCall(t, newRequest("POST", viewPath, map[string]any{"content": content, "cards": bar})).Want(http.StatusNoContent)
+		owner(content)
 	}
 
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
-	msg := owner("选 B")
+	owner("选 B")
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
 	// Only the owner reports what their bar showed.
-	routerCall(t, asAgent(newRequest("POST", viewPath, map[string]any{"message_id": msg, "cards": bar}), f.agentA, run)).Want(http.StatusForbidden)
+	routerCall(t, asAgent(newRequest("POST", viewPath, map[string]any{"content": "选 B", "cards": bar}), f.agentA, run)).Want(http.StatusForbidden)
 	ownerSeeing("别执行 1A")
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
 	ownerSeeing("选 B")
@@ -214,6 +215,42 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 		t.Fatalf("owner's list = %+v", list.Todos)
 	}
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/ack", nil), f.agentA, run)).Want(http.StatusOK)
+}
+
+// The owner's client reports the bar before it sends: through the real send
+// path, the report is in place by the time the message's turn is claimed,
+// so the turn records the owner's "1B" at once.
+func TestOwnerTodoReportIsReadyForTheTurn(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	withOwnerTodoAll(t, true)
+	rc := newRouterChat(t, ctx)
+	cleanupOwnerTodos(t, rc.sessionID)
+	cleanupOwnerTodoDetails(t, rc.sessionID)
+	cleanupOwnerTodoViews(t, rc.sessionID)
+
+	title, why := "Deploy the fix?", "the release waits on it"
+	card, err := agentrouter.NewStore(testPool, testPool).AddOwnerTodo(ctx, agentrouter.OwnerTodoChat{
+		WorkspaceID: testWorkspaceID, ChatSessionID: rc.sessionID, AgentID: rc.agentID, OwnerUserID: testUserID,
+	}, "", agentrouter.OwnerTodoInput{Title: &title, Why: &why, Options: []agentrouter.OwnerTodoOption{
+		{Key: "A", Label: "Deploy now"}, {Key: "B", Label: "Wait"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bar := []map[string]any{{"id": card.ID, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}}
+	routerCall(t, newRequest("POST", "/api/router/chats/"+rc.sessionID+"/todos/view", map[string]any{"content": "1B", "cards": bar})).Want(http.StatusNoContent)
+	task := sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "1B")
+	claimAndDecodeAgent(t, rc.runtimeID)
+
+	var got agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/record", map[string]any{"option_key": "B", "revision": 1}), rc.agentID, task)).
+		Want(http.StatusOK).JSON(&got)
+	if got.Status != agentrouter.TodoDecided || got.ChosenKey == nil || *got.ChosenKey != "B" || got.OwnerWords == nil || *got.OwnerWords != "1B" {
+		t.Fatalf("recorded = %+v", got)
+	}
 }
 
 // A turn of a Super Agent chat with the book gets the book's rules and the

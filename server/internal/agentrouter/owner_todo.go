@@ -516,8 +516,11 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 //     A message with anything more ("别执行 3A", "3B 但先等复审") is not, and
 //     neither is one sent from a client that did not report its to-do bar.
 //   - The card's number and revision are read from the to-do bar the owner's
-//     client showed when they sent it (RecordOwnerTodoView), so an answer
-//     typed against a card that has since changed is stale.
+//     client showed while they wrote it, reported before the send
+//     (RecordOwnerTodoView). The card must have been on the bar, unchanged,
+//     from before they began writing until they sent it (confirmed), and at
+//     that revision now: an answer written while the card changed, or
+//     against a card that has changed since, is not recorded.
 //   - The owner's latest message since the card was written that is not a
 //     plain choice for other cards is that answer, so a later message that
 //     takes it back, or says anything else, leaves the card open.
@@ -572,6 +575,9 @@ func (s *Store) RecordOwnerTodoChoice(ctx context.Context, chat OwnerTodoChat, i
 		return OwnerTodo{}, err
 	}
 	switch {
+	case !answer.confirmed:
+		return OwnerTodo{}, fmt.Errorf("%w: the card changed or appeared on their to-do bar while they were writing; "+
+			"ask them to choose on the current card", ErrTodoChoiceUnclear)
 	case answer.revision != card.Revision:
 		return OwnerTodo{}, fmt.Errorf("%w: the owner answered revision %d of the card as their to-do bar showed it, and it is at revision %d now; "+
 			"ask them to choose on the current card", ErrTodoStale, answer.revision, card.Revision)
@@ -617,82 +623,146 @@ const ownerAnswerScan = 50
 // ownerAnswer is the owner's typed answer to one card.
 type ownerAnswer struct {
 	messageID, content, key string
-	// revision is the card's revision on the owner's to-do bar when they
-	// sent the message.
-	revision int
+	// revision is the card's revision on the owner's to-do bar while they
+	// wrote the message; confirmed says it was there, unchanged, from before
+	// they began writing until they sent it.
+	revision  int
+	confirmed bool
 }
+
+// ownerMessage is one of the owner's chat messages read for an answer.
+type ownerMessage struct{ id, content string }
 
 // ownerAnswerTo finds the owner's answer to the card: going back from their
 // latest message, past plain choices for other cards and the messages their
 // choices on cards write, the first message must be a plain choice for this
-// card, sent with a record of the bar they saw. Anything else refuses.
+// card, sent with a report of the bar they saw. Anything else refuses.
 func ownerAnswerTo(ctx context.Context, tx pgx.Tx, card OwnerTodo) (ownerAnswer, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT m.id::text, m.content, v.cards FROM chat_message m
-		LEFT JOIN router_owner_todo_view v ON v.message_id = m.id AND v.chat_session_id = m.chat_session_id
+		SELECT m.id::text, m.content FROM chat_message m
 		WHERE m.chat_session_id = $1::uuid AND m.role = 'user' AND m.message_kind = 'message' AND m.created_at >= $2
 		ORDER BY m.created_at DESC, m.id DESC
 		LIMIT $3`, card.ChatSessionID, card.CreatedAt, ownerAnswerScan)
 	if err != nil {
 		return ownerAnswer{}, err
 	}
-	defer rows.Close()
+	var msgs []ownerMessage
 	for rows.Next() {
-		var messageID, content string
-		var cards []byte
-		if err := rows.Scan(&messageID, &content, &cards); err != nil {
+		var m ownerMessage
+		if err := rows.Scan(&m.id, &m.content); err != nil {
+			rows.Close()
 			return ownerAnswer{}, err
 		}
-		if strings.HasPrefix(content, OwnerTodoDecisionMessagePrefix) {
+		msgs = append(msgs, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return ownerAnswer{}, err
+	}
+	for _, m := range msgs {
+		if strings.HasPrefix(m.content, OwnerTodoDecisionMessagePrefix) {
 			continue
 		}
-		if cards == nil {
-			return ownerAnswer{}, fmt.Errorf("%w: their latest message was sent without a record of the to-do bar they saw", ErrTodoChoiceUnclear)
+		view, err := ownerViewFor(ctx, tx, m.id)
+		if err != nil {
+			return ownerAnswer{}, err
 		}
-		var view []OwnerTodoViewCard
-		if err := json.Unmarshal(cards, &view); err != nil {
-			return ownerAnswer{}, fmt.Errorf("decode the owner's to-do view: %w", err)
+		if view == nil {
+			return ownerAnswer{}, fmt.Errorf("%w: their latest message was sent without a report of the to-do bar they saw", ErrTodoChoiceUnclear)
 		}
-		choices, ok := parseOwnerChoices(content, view)
+		choices, ok := parseOwnerChoices(m.content, view)
 		if !ok {
 			return ownerAnswer{}, fmt.Errorf("%w: their latest message is not a plain choice (\"3B\", or \"选 B\" with one open card)", ErrTodoChoiceUnclear)
 		}
 		if c, mine := choices[card.ID]; mine {
-			return ownerAnswer{messageID: messageID, content: content, key: c.key, revision: c.revision}, nil
+			return ownerAnswer{messageID: m.id, content: m.content, key: c.key, revision: c.revision, confirmed: c.confirmed}, nil
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return ownerAnswer{}, err
 	}
 	return ownerAnswer{}, ErrTodoNoOwnerAnswer
 }
 
-// OwnerTodoViewCard is an open card as the owner's to-do bar showed it when
-// they sent a chat message: its revision and option keys. Number is the
-// card's own number, filled in by the server.
-type OwnerTodoViewCard struct {
-	ID       string   `json:"id"`
-	Number   int      `json:"number"`
-	Revision int      `json:"revision"`
-	Keys     []string `json:"keys"`
+// ownerViewFor reads the to-do bar the owner's client reported for a message:
+// a report from this chat with the message's exact text, written before the
+// message and after the owner's previous one, within ownerTodoViewLead of it.
+// None, or reports that disagree (two tabs sending the same text), and it
+// returns nil: the message has no bar to read a choice against.
+func ownerViewFor(ctx context.Context, tx pgx.Tx, messageID string) ([]OwnerTodoViewCard, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT v.cards FROM chat_message m
+		JOIN router_owner_todo_view v ON v.chat_session_id = m.chat_session_id AND v.content = m.content
+		WHERE m.id = $1::uuid
+		  AND v.created_at <= m.created_at
+		  AND v.created_at >= m.created_at - make_interval(secs => $2)
+		  AND v.created_at > COALESCE((
+			SELECT max(p.created_at) FROM chat_message p
+			WHERE p.chat_session_id = m.chat_session_id AND p.role = 'user' AND p.message_kind = 'message'
+			  AND (p.created_at, p.id) < (m.created_at, m.id)
+		  ), '-infinity'::timestamptz)
+		LIMIT 2`, messageID, ownerTodoViewLead.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	var found [][]byte
+	for rows.Next() {
+		var cards []byte
+		if err := rows.Scan(&cards); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		found = append(found, cards)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(found) != 1 {
+		return nil, nil
+	}
+	view := []OwnerTodoViewCard{}
+	if err := json.Unmarshal(found[0], &view); err != nil {
+		return nil, fmt.Errorf("decode the owner's to-do view: %w", err)
+	}
+	return view, nil
 }
 
-// maxTodoViewCards caps the cards one view records.
+// OwnerTodoViewCard is a card as the owner's to-do bar showed it while they
+// wrote a chat message: its revision and option keys, and whether it was on
+// the bar, unchanged, from before they began writing until they sent it.
+// Number is the card's own number, filled in by the server.
+type OwnerTodoViewCard struct {
+	ID        string   `json:"id"`
+	Number    int      `json:"number"`
+	Revision  int      `json:"revision"`
+	Keys      []string `json:"keys"`
+	Confirmed bool     `json:"confirmed"`
+}
+
+// maxTodoViewCards caps the cards one report records.
 const maxTodoViewCards = 100
 
-// ownerTodoViewWindow is how long after a message its view is taken.
-const ownerTodoViewWindow = 10 * time.Minute
+// maxTodoViewContent is the longest message text a report is kept for: a
+// longer message is never a plain choice.
+const maxTodoViewContent = 200
+
+// ownerTodoViewLead is how long before its message a report may be written:
+// the client reports right before it sends.
+const ownerTodoViewLead = 2 * time.Minute
+
+// ownerTodoViewKeep is how long reports are kept, for a message whose turn
+// starts late (queued behind a long one).
+const ownerTodoViewKeep = 7 * 24 * time.Hour
 
 var todoIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// RecordOwnerTodoView records the open cards the owner's to-do bar showed
-// when they sent a chat message, as their client reports it right after the
-// send. The first report for a message stands. Cards of other chats are
-// dropped, and each card's number is the server's. The message must be the
-// owner's, in this chat, and recent.
-func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, messageID string, cards []OwnerTodoViewCard) error {
-	if !todoIDPattern.MatchString(messageID) {
-		return fmt.Errorf("%w: message_id is a UUID", ErrTodoInvalid)
+// RecordOwnerTodoView records what the owner's to-do bar showed while they
+// wrote a chat message, as their client reports it right before sending the
+// message with that text. It commits before the send starts, so the report is
+// there before the message's turn can run; ownerViewFor matches it to the
+// message. Cards of other chats are dropped, and each card's number is the
+// server's. A text too long to be a plain choice is not kept.
+func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, content string, cards []OwnerTodoViewCard) error {
+	if strings.TrimSpace(content) == "" {
+		return fmt.Errorf("%w: content is the message about to be sent", ErrTodoInvalid)
 	}
 	if len(cards) > maxTodoViewCards {
 		return fmt.Errorf("%w: at most %d cards", ErrTodoInvalid, maxTodoViewCards)
@@ -708,6 +778,9 @@ func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, mes
 			}
 		}
 		ids = append(ids, c.ID)
+	}
+	if utf8.RuneCountInString(content) > maxTodoViewContent {
+		return nil
 	}
 	numbers := map[string]int{}
 	rows, err := s.DB.Query(ctx, `
@@ -737,39 +810,30 @@ func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, mes
 		if !ok {
 			continue
 		}
-		view = append(view, OwnerTodoViewCard{ID: strings.ToLower(c.ID), Number: n, Revision: c.Revision, Keys: c.Keys})
+		view = append(view, OwnerTodoViewCard{ID: strings.ToLower(c.ID), Number: n, Revision: c.Revision, Keys: c.Keys, Confirmed: c.Confirmed})
 	}
 	encoded, err := json.Marshal(view)
 	if err != nil {
 		return err
 	}
-	var found bool
-	err = s.DB.QueryRow(ctx, `
-		WITH msg AS (
-			SELECT m.id FROM chat_message m
-			WHERE m.id = $3::uuid AND m.chat_session_id = $2::uuid AND m.role = 'user' AND m.message_kind = 'message'
-			  AND m.created_at > now() - make_interval(secs => $5)
-		), ins AS (
-			INSERT INTO router_owner_todo_view (message_id, workspace_id, chat_session_id, cards)
-			SELECT id, $1::uuid, $2::uuid, $4::jsonb FROM msg
-			ON CONFLICT (message_id) DO NOTHING
+	if _, err := s.DB.Exec(ctx, `
+		WITH purge AS (
+			DELETE FROM router_owner_todo_view WHERE created_at < now() - make_interval(secs => $5)
 		)
-		SELECT EXISTS (SELECT 1 FROM msg)`,
-		chat.WorkspaceID, chat.ChatSessionID, messageID, encoded, ownerTodoViewWindow.Seconds()).Scan(&found)
-	if err != nil {
+		INSERT INTO router_owner_todo_view (workspace_id, chat_session_id, content, cards)
+		VALUES ($1::uuid, $2::uuid, $3, $4::jsonb)`,
+		chat.WorkspaceID, chat.ChatSessionID, content, encoded, ownerTodoViewKeep.Seconds()); err != nil {
 		return err
-	}
-	if !found {
-		return ErrTodoNotFound
 	}
 	return nil
 }
 
-// ownerChoice is the option a typed answer chose on one card, and the
-// card's revision on the owner's bar.
+// ownerChoice is the option a typed answer chose on one card, and the card
+// as the owner's bar showed it.
 type ownerChoice struct {
-	key      string
-	revision int
+	key       string
+	revision  int
+	confirmed bool
 }
 
 // ownerChoicePrefixes may open a plain choice ("好的，3B").
@@ -820,7 +884,7 @@ func parseOwnerChoices(content string, view []OwnerTodoViewCard) (map[string]own
 		if prev, seen := out[hit.card.ID]; seen && prev.key != hit.key {
 			return nil, false
 		}
-		out[hit.card.ID] = ownerChoice{key: hit.key, revision: hit.card.Revision}
+		out[hit.card.ID] = ownerChoice{key: hit.key, revision: hit.card.Revision, confirmed: hit.card.Confirmed}
 		s = s[end:]
 	}
 	return out, len(out) > 0

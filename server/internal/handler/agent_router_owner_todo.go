@@ -537,17 +537,20 @@ func (h *Handler) RecordOwnerTodoChoice(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, todo)
 }
 
-// RecordOwnerTodoViewRequest is the to-do bar the owner's client showed when
-// it sent a chat message: the open cards with their revision and option keys.
+// RecordOwnerTodoViewRequest is the to-do bar the owner's client showed while
+// they wrote a chat message, and the text it is about to send: the cards with
+// their revision, option keys and whether each was on the bar, unchanged,
+// from before they began writing.
 type RecordOwnerTodoViewRequest struct {
-	MessageID string                          `json:"message_id"`
-	Cards     []agentrouter.OwnerTodoViewCard `json:"cards"`
+	Content string                          `json:"content"`
+	Cards   []agentrouter.OwnerTodoViewCard `json:"cards"`
 }
 
-// RecordOwnerTodoView records, right after the owner's client sent a chat
-// message, the open cards its to-do bar showed, so a choice typed in that
-// message is recorded against the revision the owner saw. Only the chat's
-// owner, and only in a chat on the book's rules.
+// RecordOwnerTodoView records, right before the owner's client sends a chat
+// message, what its to-do bar showed while they wrote it, so a choice typed
+// in that message is recorded only on a card they saw, at its revision. It
+// commits before the send, so the report is there before the message's turn
+// can start. Only the chat's owner, and only in a chat on the book's rules.
 func (h *Handler) RecordOwnerTodoView(w http.ResponseWriter, r *http.Request) {
 	_, todoChat, ok := h.ownerTodoChat(w, r)
 	if !ok {
@@ -565,7 +568,7 @@ func (h *Handler) RecordOwnerTodoView(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if err := h.routerStore().RecordOwnerTodoView(r.Context(), todoChat, req.MessageID, req.Cards); err != nil {
+	if err := h.routerStore().RecordOwnerTodoView(r.Context(), todoChat, req.Content, req.Cards); err != nil {
 		h.ownerTodoFail(w, r, err)
 		return
 	}

@@ -155,7 +155,9 @@ func TestOwnerTodoRulesNeedAll(t *testing.T) {
 // numbers and keys of the cards on the owner's bar, or the key alone while
 // the bar showed one open card.
 func TestParseOwnerChoices(t *testing.T) {
-	three := OwnerTodoViewCard{ID: "c3", Number: 3, Revision: 2, Keys: []string{"A", "B", "合并"}}
+	three := OwnerTodoViewCard{ID: "c3", Number: 3, Revision: 2, Keys: []string{"A", "B", "合并"}, Confirmed: true}
+	// Card 5 turned up on the bar while the owner wrote: it still counts
+	// for the cards a choice could name.
 	five := OwnerTodoViewCard{ID: "c5", Number: 5, Revision: 1, Keys: []string{"A", "B"}}
 	two := []OwnerTodoViewCard{three, five}
 	one := []OwnerTodoViewCard{three}
@@ -206,8 +208,11 @@ func TestParseOwnerChoices(t *testing.T) {
 		if s := strings.Join(pairs, ","); s != c.want || ok != (c.want != "") {
 			t.Errorf("%q with %d card(s) = %q (%v), want %q", c.text, len(c.view), s, ok, c.want)
 		}
-		if ch, named := got["c3"]; named && ch.revision != 2 {
-			t.Errorf("%q: revision %d, want the bar's 2", c.text, ch.revision)
+		if ch, named := got["c3"]; named && (ch.revision != 2 || !ch.confirmed) {
+			t.Errorf("%q: revision %d confirmed %v, want the bar's 2, confirmed", c.text, ch.revision, ch.confirmed)
+		}
+		if ch, named := got["c5"]; named && ch.confirmed {
+			t.Errorf("%q: card 5 reads as confirmed", c.text)
 		}
 	}
 }

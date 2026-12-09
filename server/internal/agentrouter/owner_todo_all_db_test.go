@@ -3,12 +3,10 @@
 package agentrouter
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -32,7 +30,7 @@ func (e *env) rulesOf(chat string, scope OwnerTodoScope) bool {
 }
 
 // ownerSays writes a message of the chat's owner, as the chat input does,
-// without a record of the to-do bar (a client without it).
+// without a report of the to-do bar (a client without it).
 func (e *env) ownerSays(chat, content string) string {
 	e.t.Helper()
 	return e.fx.Insert(e.t, "chat_message", testutil.Cols{
@@ -40,23 +38,36 @@ func (e *env) ownerSays(chat, content string) string {
 	})
 }
 
-// ownerSaysSeeing writes a message of the chat's owner and, as the web
-// client does right after the send, the open cards its to-do bar showed.
-func (e *env) ownerSaysSeeing(chat OwnerTodoChat, content string, bar ...OwnerTodo) string {
-	e.t.Helper()
-	id := e.ownerSays(chat.ChatSessionID, content)
-	cards := make([]OwnerTodoViewCard, 0, len(bar))
-	for _, c := range bar {
+// barOf is cards as the owner's to-do bar shows them; confirmed says they
+// were there, unchanged, from before the owner began writing.
+func barOf(confirmed bool, cards ...OwnerTodo) []OwnerTodoViewCard {
+	out := make([]OwnerTodoViewCard, 0, len(cards))
+	for _, c := range cards {
 		keys := make([]string, 0, len(c.Options))
 		for _, o := range c.Options {
 			keys = append(keys, o.Key)
 		}
-		cards = append(cards, OwnerTodoViewCard{ID: c.ID, Revision: c.Revision, Keys: keys})
+		out = append(out, OwnerTodoViewCard{ID: c.ID, Revision: c.Revision, Keys: keys, Confirmed: confirmed})
 	}
-	if err := e.store.RecordOwnerTodoView(e.ctx, chat, id, cards); err != nil {
+	return out
+}
+
+// reportBar reports the owner's to-do bar for a message about to be sent, as
+// the web client does before the send.
+func (e *env) reportBar(chat OwnerTodoChat, content string, bar []OwnerTodoViewCard) {
+	e.t.Helper()
+	if err := e.store.RecordOwnerTodoView(e.ctx, chat, content, bar); err != nil {
 		e.t.Fatalf("record the owner's to-do view: %v", err)
 	}
-	return id
+}
+
+// ownerSaysSeeing reports the to-do bar and then sends the owner's message,
+// as the web client does; the cards on the bar were there, unchanged, from
+// before the owner began writing.
+func (e *env) ownerSaysSeeing(chat OwnerTodoChat, content string, bar ...OwnerTodo) string {
+	e.t.Helper()
+	e.reportBar(chat, content, barOf(true, bar...))
+	return e.ownerSays(chat.ChatSessionID, content)
 }
 
 // With owner_todo_all every Super Agent chat has the book and other chats do
@@ -184,8 +195,9 @@ func TestOwnerTodoApprovalCards(t *testing.T) {
 }
 
 // The agent records a choice the owner typed: only a message that is a plain
-// choice, read against the to-do bar the owner's client showed when they
-// sent it, and only while the card is at the revision they saw. The owner's
+// choice, read against the to-do bar the owner's client showed while they
+// wrote it, only on a card that stayed unchanged on the bar while they wrote,
+// and only while the card is at the revision they saw. The owner's
 // latest message about the card counts. The decision is the owner's, marked
 // as recorded from their message.
 func TestRecordOwnerTodoChoice(t *testing.T) {
@@ -230,6 +242,18 @@ func TestRecordOwnerTodoChoice(t *testing.T) {
 	e.ownerSaysSeeing(chat, "1A", first, card)
 	refused("the owner chose A", ErrTodoChoiceUnclear, "B", 1)
 	refused("the agent read an old revision", ErrTodoStale, "A", 2)
+
+	// The card changed, or appeared, on the bar while the owner was writing:
+	// the bar at the send shows the card's current revision, but the owner
+	// began writing against another one, so the choice is not theirs to read.
+	e.reportBar(chat, "2B", append(barOf(true, first), barOf(false, card)...))
+	e.ownerSays(chat.ChatSessionID, "2B")
+	refused("a card that changed while the owner wrote", ErrTodoChoiceUnclear, "B", 1)
+	// "选 B" against one confirmed card is not a plain choice when another
+	// card turned up on the bar while the owner wrote.
+	e.reportBar(chat, "选 B", append(barOf(true, card), barOf(false, first)...))
+	e.ownerSays(chat.ChatSessionID, "选 B")
+	refused("选 B with a card that turned up while writing", ErrTodoChoiceUnclear, "B", 1)
 
 	// An answer typed against an earlier revision does not carry over: the
 	// owner's bar still showed revision 1 when they sent it.
@@ -292,46 +316,80 @@ func TestRecordOwnerTodoChoice(t *testing.T) {
 	}
 }
 
-// The owner's to-do view is taken only for a recent message of the owner's
-// in this chat, keeps the first report, and drops cards of other chats; each
-// card's number is the server's.
-func TestRecordOwnerTodoView(t *testing.T) {
+// A report of the owner's to-do bar keeps the server's numbers and drops
+// cards of other chats; a text too long to be a plain choice is not kept.
+// It belongs to the owner's next message with the same text in the chat:
+// not to another text, not to a message sent before it or after a later
+// message, not when it is older than the lead, and not when two reports for
+// the text disagree.
+func TestOwnerTodoViewMatchesItsMessage(t *testing.T) {
 	e := newEnv(t)
 	chat := e.todoChat(e.agentA)
 	card := e.addTodo(chat, "Merge M-12?")
 	elsewhere := e.addTodo(e.todoChat(e.agentA), "Elsewhere")
 	keys := []string{"A", "B"}
-	msg := e.ownerSays(chat.ChatSessionID, "1A")
-	view := []OwnerTodoViewCard{{ID: card.ID, Number: 99, Revision: 1, Keys: keys}, {ID: elsewhere.ID, Revision: 1, Keys: keys}}
-	if err := e.store.RecordOwnerTodoView(e.ctx, chat, msg, view); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.store.RecordOwnerTodoView(e.ctx, chat, msg, []OwnerTodoViewCard{{ID: card.ID, Revision: 7, Keys: keys}}); err != nil {
-		t.Fatalf("a second report: %v", err)
-	}
-	var stored []OwnerTodoViewCard
-	var raw []byte
-	if err := pool.QueryRow(e.ctx, `SELECT cards FROM router_owner_todo_view WHERE message_id = $1`, msg).Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &stored); err != nil {
-		t.Fatal(err)
-	}
-	if len(stored) != 1 || stored[0].ID != card.ID || stored[0].Number != 1 || stored[0].Revision != 1 {
-		t.Fatalf("stored view = %+v", stored)
+	viewOf := func(msg string) []OwnerTodoViewCard {
+		t.Helper()
+		tx, err := pool.Begin(e.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(e.ctx) }()
+		view, err := ownerViewFor(e.ctx, tx, msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
 	}
 
-	agentMsg := e.fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat.ChatSessionID, "role": "assistant", "content": "1A", "message_kind": "message"})
-	old := e.fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat.ChatSessionID, "role": "user", "content": "1A", "message_kind": "message",
-		"created_at": time.Now().Add(-time.Hour)})
-	otherChat := e.ownerSays(e.todoChat(e.agentA).ChatSessionID, "1A")
-	for name, id := range map[string]string{"the agent's message": agentMsg, "an old message": old, "another chat's message": otherChat} {
-		if err := e.store.RecordOwnerTodoView(e.ctx, chat, id, nil); !errors.Is(err, ErrTodoNotFound) {
-			t.Errorf("%s: %v, want ErrTodoNotFound", name, err)
-		}
+	e.reportBar(chat, "1A", []OwnerTodoViewCard{{ID: card.ID, Number: 99, Revision: 1, Keys: keys, Confirmed: true}, {ID: elsewhere.ID, Revision: 1, Keys: keys, Confirmed: true}})
+	msg := e.ownerSays(chat.ChatSessionID, "1A")
+	if got := viewOf(msg); len(got) != 1 || got[0].ID != card.ID || got[0].Number != 1 || got[0].Revision != 1 || !got[0].Confirmed {
+		t.Fatalf("the message's view = %+v", got)
 	}
-	if err := e.store.RecordOwnerTodoView(e.ctx, chat, msg, []OwnerTodoViewCard{{ID: card.ID, Revision: 1}}); !errors.Is(err, ErrTodoInvalid) {
+	// The same text again, without a new report: the earlier report belongs
+	// to the earlier message.
+	again := e.ownerSays(chat.ChatSessionID, "1A")
+	if got := viewOf(again); got != nil {
+		t.Fatalf("a report taken by an earlier message = %+v", got)
+	}
+	// Another text, a report sent after the message, an old report.
+	e.reportBar(chat, "1B", barOf(true, card))
+	other := e.ownerSays(chat.ChatSessionID, "1 选 B")
+	if got := viewOf(other); got != nil {
+		t.Fatalf("a report for another text = %+v", got)
+	}
+	late := e.ownerSays(chat.ChatSessionID, "1A 吧")
+	e.reportBar(chat, "1A 吧", barOf(true, card))
+	if got := viewOf(late); got != nil {
+		t.Fatalf("a report sent after the message = %+v", got)
+	}
+	// In a chat with no earlier message, only the lead keeps an old report out.
+	quiet := e.todoChat(e.agentA)
+	quietCard := e.addTodo(quiet, "Quiet")
+	e.reportBar(quiet, "1A", barOf(true, quietCard))
+	e.fx.Exec(t, `UPDATE router_owner_todo_view SET created_at = now() - interval '10 minutes' WHERE chat_session_id = $1`, quiet.ChatSessionID)
+	if got := viewOf(e.ownerSays(quiet.ChatSessionID, "1A")); got != nil {
+		t.Fatalf("a report older than the lead = %+v", got)
+	}
+	// Two tabs report different bars for the same text: neither is read.
+	e.reportBar(chat, "1B", barOf(true, card))
+	e.reportBar(chat, "1B", barOf(false, card))
+	if got := viewOf(e.ownerSays(chat.ChatSessionID, "1B")); got != nil {
+		t.Fatalf("two disagreeing reports = %+v", got)
+	}
+
+	var n int
+	long := strings.Repeat("长", maxTodoViewContent+1)
+	e.reportBar(chat, long, barOf(true, card))
+	if err := pool.QueryRow(e.ctx, `SELECT count(*) FROM router_owner_todo_view WHERE content = $1`, long).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("a long text's report kept: %d (%v)", n, err)
+	}
+	if err := e.store.RecordOwnerTodoView(e.ctx, chat, "1A", []OwnerTodoViewCard{{ID: card.ID, Revision: 1}}); !errors.Is(err, ErrTodoInvalid) {
 		t.Errorf("a card without keys: %v, want ErrTodoInvalid", err)
+	}
+	if err := e.store.RecordOwnerTodoView(e.ctx, chat, " ", nil); !errors.Is(err, ErrTodoInvalid) {
+		t.Errorf("no text: %v, want ErrTodoInvalid", err)
 	}
 }
 
