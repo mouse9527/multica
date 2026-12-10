@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), a choice the owner can undo for a few seconds (M-741).
 
 package chatiterate
 
@@ -13,6 +13,13 @@ import (
 
 func (e *env) todoChat(chat string) agentrouter.OwnerTodoChat {
 	return agentrouter.OwnerTodoChat{WorkspaceID: e.ws, ChatSessionID: chat, AgentID: e.agent, OwnerUserID: e.user}
+}
+
+// settleTodo moves the owner's choice on the card back past the undo window
+// (M-741), so the agent can act on it and acknowledge it.
+func (e *env) settleTodo(id string) {
+	e.t.Helper()
+	e.fx.Exec(e.t, `UPDATE router_owner_todo SET decided_at = decided_at - interval '11 seconds' WHERE id = $1`, id)
 }
 
 func (e *env) addTodo(chat, title string) agentrouter.OwnerTodo {
@@ -42,6 +49,7 @@ func TestIterateCarriesTheOwnerTodoBook(t *testing.T) {
 	if _, err := store.DecideOwnerTodo(e.ctx, e.todoChat(old), decided.ID, "B", 1); err != nil {
 		t.Fatal(err)
 	}
+	e.settleTodo(decided.ID)
 
 	res, err := e.iterate(old)
 	if err != nil {
@@ -142,6 +150,7 @@ func TestIteratedChatInheritsTheOwnerTodoPilot(t *testing.T) {
 	if _, err := store.DecideOwnerTodo(e.ctx, e.todoChat(old), decided.ID, "A", 1); err != nil {
 		t.Fatal(err)
 	}
+	e.settleTodo(decided.ID)
 	if !inPilot(old) || inPilot(other) {
 		t.Fatalf("after the rebind: pilot chat in = %v, other chat in = %v", inPilot(old), inPilot(other))
 	}

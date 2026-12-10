@@ -152,6 +152,7 @@ func TestRouterGuideExplainsTheBookForEverySuperAgentChat(t *testing.T) {
 		"multica todo record <id> --option B --revision",
 		"「## 已定决定」", "代记", "先问", "一直不变", "只是选择、没有别的话", "以最后一条为准", "别执行 3A", "随消息一起记下", "**试点 chat**",
 		"合并、部署审批待办同样代记", "不再弹确认框",
+		"10 秒内 Owner 还能撤销", "**不要处理 `settling` 的待办**", "`multica todo ack` 这时会被拒绝", "代记的决定没有 10 秒撤销",
 	} {
 		if !strings.Contains(book, want) {
 			t.Errorf("owner to-do section lacks %q", want)

@@ -28,6 +28,7 @@ func withOwnerTodoFlags(t *testing.T, on bool) {
 	testHandler.FeatureFlags = featureflag.NewService(provider)
 	t.Cleanup(func() { testHandler.FeatureFlags = orig })
 	t.Setenv(featureflags.OwnerTodoChatsEnv, "")
+	holdOwnerTodoHandOvers(t)
 }
 
 // pilotOwnerTodos lists these chats for the pilot.
@@ -170,12 +171,19 @@ func TestOwnerTodoAgentWritesOwnerDecides(t *testing.T) {
 		Wake string                `json:"wake"`
 	}
 	routerCall(t, decide(chat, 2)).Want(http.StatusOK).JSON(&decided)
-	if decided.Todo.Status != agentrouter.TodoDecided || decided.Todo.ChosenKey == nil || *decided.Todo.ChosenKey != "B" || decided.Wake != ownerTodoWakeSent {
+	if decided.Todo.Status != agentrouter.TodoDecided || decided.Todo.ChosenKey == nil || *decided.Todo.ChosenKey != "B" ||
+		decided.Wake != ownerTodoWakeScheduled || !decided.Todo.Settling() {
 		t.Fatalf("decide = %+v", decided)
 	}
 	routerCall(t, decide(chat, 2)).Want(http.StatusConflict)
+	if n := ownerTodoDecisionMessages(t, chat); n != 0 {
+		t.Fatalf("%d decision message(s) while the owner can still undo, want none", n)
+	}
 
-	// The decision reaches the agent as the owner's message, bound to a turn.
+	// The decision reaches the agent once it settled, as the owner's
+	// message, bound to a turn.
+	settleOwnerTodo(t, todo.ID)
+	handOverOwnerTodo(t, chat, todo.ID)
 	var content, role string
 	var hasTask bool
 	if err := testPool.QueryRow(context.Background(), `
@@ -221,6 +229,7 @@ func TestOwnerTodoDecisionStaysWhenTheWakeIsSkipped(t *testing.T) {
 		t.Fatalf("decide with the agent archived = %+v", decided)
 	}
 	dbfx.Exec(t, `UPDATE agent SET archived_at = NULL WHERE id = $1`, f.agentA)
+	settleOwnerTodo(t, todo.ID)
 
 	var list struct {
 		Todos []agentrouter.OwnerTodo `json:"todos"`
@@ -312,6 +321,7 @@ func TestOwnerTodoPilotSurvivesAnIterationWhileOff(t *testing.T) {
 	}, decided.ID, "A", 1); err != nil {
 		t.Fatal(err)
 	}
+	settleOwnerTodo(t, decided.ID)
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE chat_session_id = $1`, chat)
 
 	// Off, with the pilot list kept as it was.
@@ -417,6 +427,7 @@ func TestOwnerTodoTurnNote(t *testing.T) {
 	if _, err := store.DecideOwnerTodo(ctx, todoChat, decided.ID, "A", 1); err != nil {
 		t.Fatal(err)
 	}
+	settleOwnerTodo(t, decided.ID)
 
 	sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "anything new?")
 	got := claimAndDecodeAgent(t, rc.runtimeID).Instructions

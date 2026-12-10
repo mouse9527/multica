@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), open cards on the chat's badge (M-733).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), open cards on the chat's badge (M-733), undoing a choice before it reaches the agent (M-741).
 //
 // The decisions the chat's agent asks of the owner. The book is read once and
 // then follows the WebSocket: the server announces chat:owner_todo to the
@@ -80,6 +80,20 @@ export const OwnerTodoSchema = z.object({
   withdrawn_reason: nullableString,
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
+  /**
+   * Milliseconds left, when the server answered, for the owner to undo the
+   * choice they made on the card; 0 once it reached the agent, and for a
+   * choice the agent recorded from the owner's words. 0 from a server
+   * without undo.
+   */
+  undo_left_ms: z.number().nonnegative().catch(0).default(0),
+  /**
+   * Not from the server: when, in this client's clock, the owner can no
+   * longer undo the choice. Set from undo_left_ms as each answer carrying the
+   * card arrives (stampOwnerTodoUndo), so every card keeps its own deadline
+   * however the cached book is patched afterwards.
+   */
+  undo_until: z.number().catch(0).default(0),
 });
 
 export const OwnerTodoBookSchema = z.object({
@@ -101,8 +115,15 @@ export const OwnerTodoBookSchema = z.object({
 
 const OwnerTodoDecisionSchema = z.object({
   todo: OwnerTodoSchema,
+  /**
+   * scheduled: the choice reaches the agent once the owner can no longer
+   * undo it; skipped / failed: no turn will come by itself to read it; sent:
+   * a server without undo sent it at once.
+   */
   wake: z.string().default(""),
 });
+
+const OwnerTodoUndoSchema = z.object({ todo: OwnerTodoSchema });
 
 export type OwnerTodoOption = z.infer<typeof OwnerTodoOptionSchema>;
 export type OwnerTodo = z.infer<typeof OwnerTodoSchema>;
@@ -116,12 +137,23 @@ function scoped(wsId: string, init: RequestInit = {}): RequestInit {
   return { ...init, headers: { "X-Workspace-Slug": "", "X-Workspace-ID": wsId } };
 }
 
+/**
+ * The card as it arrived at receivedAt, with the deadline of its undo in this
+ * client's clock: undo_left_ms counted from its arrival. Not counting from the
+ * server's own clock keeps a skewed client clock out of it.
+ */
+export function stampOwnerTodoUndo(todo: OwnerTodo, receivedAt: number): OwnerTodo {
+  return { ...todo, undo_until: todo.undo_left_ms > 0 ? receivedAt + todo.undo_left_ms : 0 };
+}
+
 /** The chat's book, with the latest acknowledged and withdrawn items. */
 export async function getOwnerTodoBook(wsId: string, chatId: string): Promise<OwnerTodoBook> {
   const raw = await api.request(`/api/router/chats/${encodeURIComponent(chatId)}/todos?all=true`, scoped(wsId));
-  return parseWithFallback(raw, OwnerTodoBookSchema, EMPTY_OWNER_TODO_BOOK, {
+  const receivedAt = Date.now();
+  const book = parseWithFallback(raw, OwnerTodoBookSchema, EMPTY_OWNER_TODO_BOOK, {
     endpoint: "GET /api/router/chats/:id/todos",
   });
+  return { ...book, todos: book.todos.map((todo) => stampOwnerTodoUndo(todo, receivedAt)) };
 }
 
 /** The owner's choice on the revision of the card they saw. */
@@ -137,9 +169,30 @@ export async function decideOwnerTodo(
       body: JSON.stringify({ option_key: input.optionKey, revision: input.revision }),
     }),
   );
+  const receivedAt = Date.now();
   const parsed = OwnerTodoDecisionSchema.safeParse(raw);
   if (!parsed.success) throw new Error("POST /api/router/chats/:id/todos/:id/decide: unexpected response");
-  return parsed.data;
+  return { ...parsed.data, todo: stampOwnerTodoUndo(parsed.data.todo, receivedAt) };
+}
+
+/**
+ * Takes back the owner's choice on the card while it can still be undone.
+ * decidedAt names the choice (the card's decided_at as shown): the server
+ * refuses the undo when the card holds another one by now.
+ */
+export async function undoOwnerTodo(
+  wsId: string,
+  chatId: string,
+  input: { todoId: string; decidedAt: string },
+): Promise<OwnerTodo> {
+  const raw = await api.request(
+    `/api/router/chats/${encodeURIComponent(chatId)}/todos/${encodeURIComponent(input.todoId)}/undo`,
+    scoped(wsId, { method: "POST", body: JSON.stringify({ decided_at: input.decidedAt }) }),
+  );
+  const receivedAt = Date.now();
+  const parsed = OwnerTodoUndoSchema.safeParse(raw);
+  if (!parsed.success) throw new Error("POST /api/router/chats/:id/todos/:id/undo: unexpected response");
+  return stampOwnerTodoUndo(parsed.data.todo, receivedAt);
 }
 
 export { ownerTodoKey };
@@ -175,6 +228,37 @@ export function splitOwnerTodos(todos: OwnerTodo[]): { open: OwnerTodo[]; decide
     decided: todos.filter((t) => t.status === "decided"),
     closed: todos.filter((t) => t.status === "acked" || t.status === "withdrawn"),
   };
+}
+
+/**
+ * When the owner can no longer undo the choice on a decided card, in this
+ * client's clock (undo_until, stamped when the card arrived). 0 when the card
+ * cannot be undone.
+ */
+export function ownerTodoUndoDeadline(todo: OwnerTodo): number {
+  if (todo.status !== "decided" || todo.decided_via === "agent" || !todo.decided_at || todo.undo_left_ms <= 0) return 0;
+  return todo.undo_until;
+}
+
+/** Words that may open a recommendation before the option it names ("推荐 A：…", "Recommend B"). */
+const RECOMMENDATION_LEAD = /^(?:我们|我)?(?:推荐|建议|recommended|recommend|suggested|suggest)?\s*(?:选择|选|option)?\s*[:：]?\s*/i;
+
+/**
+ * The option a card's recommendation names, when it opens with one ("A: the
+ * checks are green", "推荐 B：先等复审"): the longest option key the text
+ * starts with, case as written, followed by anything but a letter or digit.
+ * null when it names none, so no option is marked.
+ */
+export function recommendedOptionKey(todo: Pick<OwnerTodo, "recommendation" | "options">): string | null {
+  const text = todo.recommendation.trim().replace(RECOMMENDATION_LEAD, "");
+  let best: string | null = null;
+  for (const { key } of todo.options) {
+    if (!key || !text.startsWith(key)) continue;
+    const next = text.slice(key.length, key.length + 1);
+    if (next && /[\p{L}\p{N}]/u.test(next)) continue;
+    if (!best || key.length > best.length) best = key;
+  }
+  return best;
 }
 
 /**
@@ -231,6 +315,28 @@ export function useDecideOwnerTodo(wsId: string, chatId: string) {
       void qc.invalidateQueries({ queryKey: ownerTodoKey(wsId, chatId) });
       // The chat's badge counts its open cards (M-733); chat:owner_todo
       // refreshes it too, this covers a socket that is down.
+      void qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    },
+  });
+}
+
+/**
+ * Takes back the owner's choice. The card, open again, replaces the cached
+ * one; the book is read again either way, so a refused undo (the choice
+ * already reached the agent) shows where the card stands. Callers attach
+ * their feedback to the returned promise.
+ */
+export function useUndoOwnerTodo(wsId: string, chatId: string) {
+  const qc = useQueryClient();
+  return useMutation<OwnerTodo, Error, { todoId: string; decidedAt: string }>({
+    mutationFn: (input) => undoOwnerTodo(wsId, chatId, input),
+    onSuccess: (todo) => {
+      qc.setQueryData<OwnerTodoBook>(ownerTodoKey(wsId, chatId), (book) =>
+        book ? { ...book, todos: book.todos.map((t) => (t.id === todo.id ? todo : t)) } : book,
+      );
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ownerTodoKey(wsId, chatId) });
       void qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
     },
   });

@@ -29,6 +29,7 @@ func withOwnerTodoAll(t *testing.T, all bool) {
 	testHandler.FeatureFlags = featureflag.NewService(provider)
 	t.Cleanup(func() { testHandler.FeatureFlags = orig })
 	t.Setenv(featureflags.OwnerTodoChatsEnv, "")
+	holdOwnerTodoHandOvers(t)
 }
 
 // cleanupOwnerTodoDetails removes the detail rows of the chats' items. Register
@@ -233,6 +234,17 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	routerCall(t, newRequest("GET", "/api/router/chats/"+chat+"/todos", nil)).Want(http.StatusOK).JSON(&list)
 	if len(list.Todos) != 1 || list.Todos[0].DecidedVia == nil || *list.Todos[0].DecidedVia != agentrouter.TodoDecidedByAgent {
 		t.Fatalf("owner's list = %+v", list.Todos)
+	}
+	// A recorded choice settles at once: the turn that recorded it read the
+	// owner's message, so it cannot be undone and the agent sees it decided.
+	if list.Todos[0].UndoLeftMs != 0 {
+		t.Fatalf("recorded choice has %d ms to undo, want 0", list.Todos[0].UndoLeftMs)
+	}
+	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+card.ID+"/undo", undoBody(list.Todos[0]))).Want(http.StatusConflict)
+	var seen agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("GET", "/api/router/todos/"+card.ID, nil), f.agentA, run)).Want(http.StatusOK).JSON(&seen)
+	if seen.Status != agentrouter.TodoDecided || seen.ChosenKey == nil || *seen.ChosenKey != "B" {
+		t.Fatalf("agent's view of a recorded choice = %+v", seen)
 	}
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/ack", nil), f.agentA, run)).Want(http.StatusOK)
 

@@ -804,6 +804,9 @@ func main() {
 	go inboxTrimmer.Run(sweepCtx)
 	go runEnvironmentLogSweeper(sweepCtx, queries)
 	go runCommentIdempotencySweeper(sweepCtx, queries)
+	// mouse9527/multica fork: hands over the owner to-do decisions a stopped
+	// server had scheduled (M-741). Inert unless owner_todo_v1 is on.
+	go h.RunOwnerTodoHandOvers(sweepCtx)
 	if h.ConnectedApps != nil {
 		go h.ConnectedApps.RunSweeper(sweepCtx)
 	}

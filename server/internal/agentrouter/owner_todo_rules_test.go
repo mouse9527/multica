@@ -151,12 +151,12 @@ func TestChatBatchOfAChatWithTheBook(t *testing.T) {
 }
 
 func TestOwnerTodoTurnNoteMentionsRecording(t *testing.T) {
-	note := OwnerTodoTurnNote(1, 0, true)
+	note := OwnerTodoTurnNote(1, 0, 0, true)
 	if !strings.Contains(note, "`multica todo record`") || !strings.Contains(note, "the card's number and option") {
 		t.Errorf("to-do line does not say how to record a typed choice: %q", note)
 	}
 	// A pilot chat off the book's rules gets the line it had before.
-	if OwnerTodoTurnNote(1, 0, false) != strings.Replace(note, " A plain choice the owner types in the chat instead (\"3B\": the card's number and option) goes on its card with `multica todo record`.", "", 1) {
+	if OwnerTodoTurnNote(1, 0, 0, false) != strings.Replace(note, " A plain choice the owner types in the chat instead (\"3B\": the card's number and option) goes on its card with `multica todo record`.", "", 1) {
 		t.Error("the record sentence is not the only difference of the pilot's to-do line")
 	}
 }

@@ -1,6 +1,6 @@
 # Owner 待办账本（M-700、M-714、M-732、M-733、M-746）
 
-一个 chat 一本账本：智能体把要 Owner 拍板的事写成结构化的卡（要定什么、为什么、选项和后果、推荐、批准不包括什么、作用范围、关联 issue），Owner 在 chat 输入框上方的待办条里点选项、再确认一次就算定了。决定以 Owner 的身份写进 chat，叫醒智能体；智能体处理完调 `multica todo ack`。
+一个 chat 一本账本：智能体把要 Owner 拍板的事写成结构化的卡（要定什么、为什么、选项和后果、推荐、批准不包括什么、作用范围、关联 issue），Owner 在 chat 输入框上方的待办条里点一下选项就定了，10 秒内可以撤销（M-741）。10 秒后决定以 Owner 的身份写进 chat，叫醒智能体；智能体处理完调 `multica todo ack`。
 
 开关 `owner_todo_v1`（`FF_OWNER_TODO_V1`），默认关闭，并且只在 `router_chat` 打开时生效。关闭时接口返回 404、前端不显示待办条、回合说明里没有待办这一行，和之前完全一样。开关打开后，只有试点的 chat 有账本：`MULTICA_OWNER_TODO_CHATS` 是逗号分隔的 chat UUID。试点挑的是一个 Super Agent chat，不是一个智能体，也不看 Router 订阅：同一个智能体的其他 chat 都不在试点里，订阅单独改绑到别的 chat 也不会把试点带走。试点归属和账本一起迁移：名单里的 chat 第一次迭代时，迭代事务在新表 `router_owner_todo_pilot` 里记一行「名单里的这个 chat，试点现在在哪个 chat」，指向新 chat；之后每次迭代都把这一行改到新的 chat。迁移不看开关：开关临时关闭期间发生的迭代照样把账本和试点一起搬走，重新打开后新 chat 直接能看到、能确认（迭代时读名单不看开关，已经迁移过的试点不看名单）。一个试点只有一个持有者：chat 在试点里，当且仅当它是某条记录当前指向的 chat、并且记录的源 chat 还在名单里，或者它在名单里、但从没迭代过。所以迭代后把旧 chat 从归档里恢复，旧 chat 不在试点里，它的智能体不能再建卡，也不会出现第二本账本；恢复的旧 chat 再迭代也拿不回试点。从名单里删掉一个 chat，它的试点（不管现在在哪个 chat）随之结束。删掉再把同一个 chat 加回名单，试点回到它当前的后继 chat（那一行还在），不会回到这个 chat 本身；要让这个 chat 重新开始一本账本，先在 `router_owner_todo_pilot` 里删掉 `pilot_chat_session_id` 等于它的那一行。不设、为空或全是无效 UUID 时没有任何 chat 有账本。
 
@@ -15,15 +15,20 @@
 - 安静批次（`[无需你处理]`）看这一批有没有新写、改动或撤回卡、有没有 Owner 新做的决定要处理，不再要求静默回复也列出全部未结事项。
 - chat 迭代的交接（`chatiterate.BuildHandoff`）不再要求新 chat 第一条回复列「需要你处理」，而是先 `multica todo list` 核对，把材料里还没有卡的事补成卡。
 
-其余 chat 照旧拿原来的规则，逐字不变。账本可用和账本规则分开判定：`owner_todo_all` 关闭时，试点 chat 仍有账本，但规则、待办条和接口都和 M-700 一样：回复末尾照旧列「需要你处理」，回合说明的待办一行不提代记，待办条在没有未结和待确认的卡时隐藏、不显示编号，`todo record` 返回 404。回滚：关掉 `owner_todo_all`（或 `owner_todo_v1`）并重启服务端，所有 chat 回到原来的规则和显示，试点 chat 回到 M-700 的样子；账本里的卡保留，重新打开后照样在。`multica router guide` 两套规则都写着：开头「有待办账本的 chat」一节说明怎么看出这一轮在账本规则下（Super Agent 说明里有「This chat has the owner's to-do book」），只有「## Owner to-dos」一节的是试点 chat，照旧规则做。
+其余 chat 照旧拿原来的规则，逐字不变。账本可用和账本规则分开判定：`owner_todo_all` 关闭时，试点 chat 仍有账本，但规则、待办条和接口都和 M-700 一样：回复末尾照旧列「需要你处理」，回合说明的待办一行不提代记，待办条不显示编号，`todo record` 返回 404。回滚：关掉 `owner_todo_all`（或 `owner_todo_v1`）并重启服务端，所有 chat 回到原来的规则和显示，试点 chat 回到 M-700 的样子；账本里的卡保留，重新打开后照样在。`multica router guide` 两套规则都写着：开头「有待办账本的 chat」一节说明怎么看出这一轮在账本规则下（Super Agent 说明里有「This chat has the owner's to-do book」），只有「## Owner to-dos」一节的是试点 chat，照旧规则做。
 
-待办条：账本列表接口多一个 `book_rules`，在账本规则下为 true。这时待办条一直显示（没有未结的卡时收成一行「待办 0 件」，展开写「目前没有要你决定的事」），因为回复末尾不再列未结事项；每张未结的卡显示自己的编号。
+待办条：账本列表接口多一个 `book_rules`，在账本规则下为 true，这时每张未结的卡显示自己的编号。M-714 起账本规则下的待办条一直显示（没有未结的卡时收成一行「待办 0 件」）；M-741 改为不管哪种 chat，待办为 0 件时整条隐藏（见下）。
 
 ### 输入框上方的区域（M-732）
 
 Super Agent chat 和有账本的 chat 里，chat wakeup 的「等待中」提醒条、待办条、待发送事件条和排队消息条放进输入框上方的同一个区域（`RouterChatDock`）：和输入框同一列（`CHAT_GUTTER` + `CHAT_COLUMN`），左右边对齐，从上到下依次排列。区域有最大高度（所在面板高度的 40%，最多 28rem），超出时在区域内滚动，不挤掉对话。上游的提醒条和排队条组件不改：区域只通过它们的 `data-slot` 去掉各自的边距、排队条的内缩和压在输入框下面的负边距。其他 chat、以及 `router_chat` 和 `owner_todo_v1` 都关着时，提醒条和排队条照上游原样显示。
 
-待办条有未结的卡时默认展开，没有时收成一行；Owner 手动收起或展开后保持，直到未结的卡有增减（来了新卡会再展开）。展开后每张卡只显示编号、标题（审批卡带「合并审批」「部署审批」标签）和选项按钮；点标题展开这张卡的详情：关联 issue、为什么要你定、各选项的后果、推荐、批准不包括什么、作用范围、HEAD。点选项后仍要再点一次「确认」，确认框里重复后果、作用范围、HEAD 和批准不包括什么。已决定、等智能体处理的卡缩成一行：「3 号 · 已选 A，等 Mika 处理 · <标题>」（试点 chat 没有编号时以标题开头），代记的另外标出 Owner 的原话。
+待办条只在有未结的卡、或有刚点完还能撤销的卡时显示，并默认展开；两样都没有时整条隐藏，不留占位，已决定、等智能体处理的卡不单独撑住这一条（M-741，Owner 待办卡 25 号）。最后一张卡的撤销窗口结束，待办条随之消失；来了新卡自动出现。Owner 手动收起或展开后保持，直到这些卡有增减（来了新卡会再展开）。字号和对话正文一样（`text-body`），选项、卡标题、撤销和展开按钮的触摸区都不小于 44px（M-741）：
+
+- **只有一张未结的卡**：整张展开。标题（审批卡带「合并审批」「部署审批」标签）下面直接显示为什么要你定、推荐，每个选项是一行宽的按钮，按钮里写着这个选项的后果；推荐里点名的选项（推荐文字以选项键开头，如「A：…」「推荐 B：…」）标「推荐」。关联 issue、作用范围、HEAD、批准不包括什么折成卡片底部一行小字。
+- **有多张未结的卡**：一张卡一行，编号、标题，右边是选项按钮（窄屏时换到下一行）。点标题把这张卡原地展开成上面那样，同一时间只展开一张，展开另一张时前一张收回。
+- **点一下就定**：点选项立即提交，不再有确认框，合并、部署审批卡也一样。卡片原地变成「已选 B：<选项> · 撤销 · 8 秒」，倒计时按服务端返回的剩余毫秒数（`undo_left_ms`）从这张卡到达时算起，不看客户端时钟和服务端时钟的差：每个带着卡的响应（列表、点选、撤销）一到，前端就给其中每张卡记下本机时钟上的截止时间（`undo_until`），之后缓存里只改了别的卡（另一张卡点选或撤销的响应），这张卡的截止时间也不变，重新读列表失败时也一样。点撤销会带上这次选择的 `decided_at`，卡回到未结；倒计时结束后缩成下面的一行。撤销被拒（已经交给智能体）时提示「已经交给智能体处理，不能撤销了」。
+- 已决定、等智能体处理的卡缩成一行：「3 号 · 已选 A，等 Mika 处理 · <标题>」（试点 chat 没有编号时以标题开头），代记的另外标出 Owner 的原话。代记的决定没有撤销按钮。
 
 Owner 点选后写进 chat 的「Decided in the to-do book: …」消息改成字段都加引号的格式：`card 3 "<标题>" → option "<键>": "<选项文案>" (to-do <id>, revision <r>). …`，标题、键和文案都是 JSON 字符串，里面有「→」、冒号或引号也不会把字段切错（M-732 审查 R1）；没有编号的卡省掉编号，没有文案的选项省掉 `: "…"`。智能体收到的仍是完整的英文消息（卡、选项、to-do id、版本、`multica todo ack` 命令）；网页和桌面端在对话里把它显示成 Owner 一侧的一行：「在 3 号卡选了 A：批准」，不显示英文指令、to-do id 和命令（`packages/core/router/owner-todo-message.ts` 按服务端 `ownerTodoDecisionMessage` 的格式逐字解析，只认这个格式）。没有编号的卡显示成「在 "<标题>" 上选了 A：批准」。上线前写下的旧格式消息（`<标题> → <键>: <文案>`）标题和文案里都可能有「→」，没法可靠拆开，整段显示成「在待办里选了：<原文>」，不猜键和文案。
 
@@ -92,7 +97,7 @@ M-714 里合并审批、部署审批和写出后改过的卡（版本大于 1）
 
 新表 `router_owner_todo` 和 `router_owner_todo_pilot`（迁移 9031，索引 9032；down 时 DROP，不改现有表）。M-714 在迁移 9033 里加两张新表（down 时都 DROP），不改 9031 的表：`router_owner_todo_detail` 一行对应一张卡（`todo_id`），存编号 `number`、审批卡的 `kind`（`merge`、`deploy`，其余是 `decision`）和 `head_sha`，以及代记的决定的 `owner_words`、`owner_message_id` 和 `recorded_by_task`；`router_owner_todo_view` 一行是发送前的一份报告，以这次发送的 `submission_id` 为主键，存这个 chat、要发的原文（`content`）和 Owner 写这条消息时待办条上的卡（`cards`，JSONB，每张卡带 `confirmed`）。迁移里给已有的卡补编号，往新表插行，不动旧表。API 里的卡多了 `number`（见「卡的编号」）、`kind`、`head`、`decided_via`（`owner` / `agent`，未决定时为空）和 `owner_words`，Owner 的列表多了 `book_rules`。每行属于写它的那个 chat（`chat_session_id`），`agent_id`、`owner_user_id` 是写入时 chat 的智能体和创建人。
 
-状态：`open` →（Owner 点选）`decided` →（智能体确认）`acked`；或 `open` →（智能体撤回）`withdrawn`。`revision` 是智能体改卡的次数，改选项、后果、作用范围都会加一。
+状态：`open` →（Owner 点选）`decided` →（智能体确认）`acked`；或 `open` →（智能体撤回）`withdrawn`。M-741 起 Owner 点选后 10 秒内可以撤销：`decided` →（Owner 撤销）`open`，清掉选择（`chosen_key`、`chosen_revision`、`decided_by`、`decided_at`），版本不变。`revision` 是智能体改卡的次数，改选项、后果、作用范围都会加一。
 
 ## 归属和 chat 迭代
 
@@ -112,22 +117,42 @@ Owner（chat 的创建人，不能是智能体运行）：
 
 - `GET /chats/{chatId}/todos?all=true`：`{enabled, chat_active, todos}`。chat 不在试点里时 `enabled=false`；chat 已归档时 `chat_active=false`。
 - `POST /chats/{chatId}/todos/view`，`{submission_id, content, cards: [{id, revision, keys, confirmed}]}`（M-714，只在账本规则下）：网页和桌面端发一条消息之前，报告 Owner 写这条消息时待办条上的卡、要发的原文和这次发送的 `submission_id`，成功 204。见上文「代记 Owner 打字的选择」。
-- `POST /chats/{chatId}/todos/{todoId}/decide`，`{option_key, revision}`：一条条件更新（`status='open' AND revision=$rev`，在这个 chat、属于这个 Owner、选项存在），并发双击只有一次成功，另一次 409；旧版本 409；chat 已归档 409；别的 chat 或别人的卡 404。成功后以 Owner 身份往这个 chat 发一条「Decided in the to-do book: …」消息，走和 Owner 打字同样的路径（同样的权限检查，排队或叫醒智能体）。决定先提交、消息后发：消息发不出去（智能体已归档、没有权限、入队失败）时决定仍然保留，响应里 `wake` 是 `skipped` 或 `failed`，智能体下一轮从回合说明里看到有新决定。
+- `POST /chats/{chatId}/todos/{todoId}/decide`，`{option_key, revision}`：一条条件更新（`status='open' AND revision=$rev`，在这个 chat、属于这个 Owner、选项存在），并发双击只有一次成功，另一次 409；旧版本 409；chat 已归档 409；别的 chat 或别人的卡 404。决定先提交；撤销窗口（10 秒）结束后，再以 Owner 身份往这个 chat 发一条「Decided in the to-do book: …」消息，走和 Owner 打字同样的路径（同样的权限检查，排队或叫醒智能体）。响应里 `wake` 是 `scheduled`（窗口结束后发）；当下就知道发不出去（智能体已归档、没有权限）时是 `skipped`，读不到智能体时是 `failed`，决定都仍然保留，智能体下一轮从回合说明里看到有新决定。见下文「撤销」。
+- `POST /chats/{chatId}/todos/{todoId}/undo`（M-741），`{decided_at}`：撤销 Owner 在卡上的那一次选择，`decided_at` 是 Owner 按撤销时卡上显示的选择时间（缺了或格式不对 400）。只在卡是 `decided`、卡上的选择就是这一次（`decided_at` 相同）、是在卡上点选的（不是代记）、智能体还没 `ack`、而且离点选不到 10 秒时成功，卡回到 `open`，返回 `{todo}`；卡上已经是另一次选择（另一个标签页撤销后又重新点选）409「the to-do changed since you read it」，不动新的选择；其余情况 409（「the choice can no longer be undone: it was already handed to the agent」）；chat 已归档 409；别的 chat 或别人的卡 404；智能体运行调用 403。
 
 智能体（只能在正在运行的 chat 回合里，作用于这个回合所在的 chat）：
 
-- `GET /todos`、`GET /todos/{id}`、`POST /todos`、`PATCH /todos/{id}`（可带 `revision` 校验）、`POST /todos/{id}/withdraw`、`POST /todos/{id}/ack`。对应 CLI `multica todo list|get|add|update|withdraw|ack`。别的 chat 的卡 404；智能体不能点选。
+- `GET /todos`、`GET /todos/{id}`、`POST /todos`、`PATCH /todos/{id}`（可带 `revision` 校验）、`POST /todos/{id}/withdraw`、`POST /todos/{id}/ack`。对应 CLI `multica todo list|get|add|update|withdraw|ack`。别的 chat 的卡 404；智能体不能点选。Owner 还能撤销的选择，这两个读接口里显示为 `status: "settling"`，不带选择（`chosen_key`、`chosen_revision`、`decided_by`、`decided_at`、`decided_via` 为空），`ack` 返回 409，见下文「撤销」。
 - `POST /todos/{id}/record`，`{option_key, revision}`（M-714，只在账本规则下）：代记 Owner 打字对一张卡的选择，对应 `multica todo record`；合并审批、部署审批和改过的卡同样可以代记（M-732）。
 
 每次写入都向 chat 创建人发 realtime 事件 `chat:owner_todo`（只带 id），前端收到后重新读账本。
 
 ## 回合说明
 
-账本开着的 chat，每一轮的说明末尾多一行「## Owner to-dos」：这个 chat 有几件未结、几件 Owner 新做的决定，以及用 `multica todo list` / `multica todo ack` 处理。所以即使叫醒消息没发出去，智能体下一轮也会读到决定。怎么写卡、怎么读决定写在 `multica router guide` 的「Owner 待办账本」一节。
+账本开着的 chat，每一轮的说明末尾多一行「## Owner to-dos」：这个 chat 有几件未结、几件 Owner 新做的决定，以及用 `multica todo list` / `multica todo ack` 处理。还能撤销的选择不算新决定；有这样的卡时多一句「N more choice(s) the owner just made can still be undone … do not act on them」。所以即使叫醒消息没发出去，智能体下一轮也会读到决定。怎么写卡、怎么读决定写在 `multica router guide` 的「Owner 待办账本」一节。
+
+## 撤销（M-741）
+
+Owner 在卡上点选后 10 秒内可以撤销（`agentrouter.OwnerTodoUndoWindow`，SQL 里是 `interval '10 seconds'`）。没有新表、新列，也没有迁移：窗口由已有的 `decided_at` 和数据库时钟算出。
+
+- **撤销**：一条条件更新，条件写在 `UPDATE` 里：`status='decided'`、`decided_at` 等于请求里的那一次选择、`decided_at > clock_timestamp() - 10s`、卡没有代记的原话（`router_owner_todo_detail.owner_words` 为空）。用 `clock_timestamp()` 而不是事务开始时间，等锁的撤销按它真正执行的时刻判断。绑定 `decided_at` 是为了两个标签页：一页撤销了 A 又改选 B，另一页迟到的「撤销 A」不会撤掉 B。智能体 `ack` 过的卡状态已是 `acked`，不会被撤销。
+- **叫醒推迟到窗口结束**：点选的请求里不再发消息，而是在服务端进程里定一个窗口剩余时长的定时器。到时间先做一条什么也不改的条件更新（`SettleOwnerTodoDecision`，`SET status = status`）：卡还是同一次点选（`decided_at` 相同）、已经过了窗口，才命中并发「Decided in the to-do book」消息；撤销了、撤销后又重新点选（新的点选有自己的定时器）、已 `ack`、卡被迭代搬走，都什么也不发；数据库时钟慢于服务端、还在窗口里时，再等剩下的时间。两边都在数据库时钟上判断窗口；这条更新会写出新的行版本，同时在跑的撤销要么先提交（更新不再命中），要么等它提交后按当时的时钟重新判断条件（已过窗口，被拒），所以「撤销成功」和「消息发出」不会同时发生。
+- **消息只发一次：先占卡，再发送**（审查 R4）：交出前先在卡上写「占用」（`ClaimOwnerTodoHandOver`）：把这次交出的 `submission_id` 写进 `router_owner_todo_detail.owner_message_id`。这个 id 是由卡 id、卡此刻所在的 chat 和 `decided_at` 算出的 UUIDv5（`agentrouter.OwnerTodoHandOverSubmission`）。写入是一条条件 upsert，只在以下条件都满足时生效：卡在这个 chat 里、还是这次选择（`decided_at` 相同）、`decided`、已过窗口、不是代记，并且这一列为空或者已经是同一个占用。只有占到的交出才发送，并且就用这个占用作为 `submission_id`，走带回执的发送（`SendDirectChatMessageWithSubmission`）。发出后把这一列改成消息 id（`MarkOwnerTodoHandedOver`，只改仍是这个占用的行）。没有放进同一个事务，因为发送的事务在上游的 `TaskService` 里；这里用的是等效的持久去重：
+  - 占用写不进去：不发，列仍为空，扫描下一轮再交。
+  - 发出后标记写不进去，或者服务端在发送和标记之间停了：列里留着占用。它指明消息发在哪个 chat，扫描只在卡还在这个 chat 时重交，重交用的是同一个 `submission_id`，按回执重放，不会再写消息。卡被迭代到新 chat 后，新 chat 算出的占用对不上，扫描不再列出，也占不到；再删掉旧 chat（消息和回执一起删掉），也不会再发。
+  - 服务端在占用和发送之间停了：扫描在同一个 chat 里用同一个占用补发一次，然后写标记。如果补发前 chat 就被迭代了，就不再发（智能体下一轮从回合说明读到这个决定），不冒重复发的风险。
+  - 定时器、补发扫描和另一台服务端同时交出同一张卡时，占到的都是同一个占用，发送在锁住 chat 后先查回执，只写一次消息。
+- **服务端在窗口内重启**：定时器丢了，由补发扫描接上。每台服务端每 15 秒跑一次 `RunOwnerTodoHandOvers`（`server/cmd/server/main.go` 里一行薄钩子，`owner_todo_v1` 关闭时什么都不做）：找出最近 1 小时内在卡上点选、已过窗口、还没 `ack`、卡所在的 chat 没归档、智能体没归档，而且还没交出过的卡，逐张按上面的流程交出（重新核对窗口和撤销、智能体能否叫醒、chat 是否还有账本）。「交出过」记在卡自己身上，就是上面的占用和标记（`router_owner_todo_detail.owner_message_id`；代记的决定这一列本来就是 Owner 打字的那条消息，并且有 `owner_words`；在卡上点选的决定没有 `owner_words`，所以不影响 `decided_via`）。列为空、或者是这张卡在当前 chat 的占用，才会列出；是别的 chat 的占用或者已经是消息 id，就不列出。这个记录跟着卡走：消息发出后、智能体 `ack` 前 chat 被迭代，卡搬到新 chat，记录也在；Owner 再把旧 chat 删掉（旧消息和发送回执一起删掉），这次选择也不会在新 chat 再发一次。交出过的选择不能再撤销或重选，所以记录一直是这次选择的。扫描还会在这张卡的智能体和 Owner 的所有 chat 里找「Decided in the to-do book … (to-do <id>, revision …」消息，找到就不再发。没有迁移：用的是迁移 9033 已有的列。每轮按 `(decided_at, id)` 每次读 50 张、一页接一页读完，交不出去的卡（智能体不能叫醒、chat 没有账本了）再多也不会挡住排在后面的卡。撤销了的卡已经回到 `open`，不会被补发。所以重启后最多晚 15 秒左右叫醒，不会重复发。超过 1 小时还没交出的（比如智能体一直不能叫醒），只留给回合说明，智能体下一轮照样看到有新决定。
+- **智能体在窗口内 `ack`**：被拒绝，409「the owner can still undo this choice for a few seconds」。条件写在 `ack` 的 `UPDATE` 里（`NOT` 上面那个可撤销条件），和撤销一样按数据库时钟判断，所以正在跑的智能体发来迟到的 `ack` 不会提前把选择定死、让 Owner 的撤销被拒、让消息不发。
+- **智能体在窗口内读账本**：`GET /todos`、`GET /todos/{id}` 把这张卡显示为 `settling`，不带选择；回合说明不把它算作新决定，并提醒不要处理。所以窗口内即使智能体因为别的事在跑，也拿不到这个选择，`ack` 也会被拒绝（见上）。旧版 CLI 原样显示 `settling` 状态和空的 CHOSEN 一列，不需要升级 CLI。
+- **代记（打字选卡）不能撤销**：智能体代记 Owner 打的「3B」时，它所在的这一轮已经读到了 Owner 的消息，服务端拦不住它据此执行；Owner 打字也不是误点。所以代记的决定立即生效：`undo_left_ms` 为 0，撤销返回 409，智能体立即看到 `decided`。
+- 卡多了 `undo_left_ms`：读到这张卡时离撤销截止还剩多少毫秒，不能撤销时为 0。
 
 ## 部署顺序
 
 M-714：先跑迁移 9033，再换新的服务端（读卡的查询会读 `router_owner_todo_detail`，表不在时所有账本接口都会失败，开关关着也一样）；网页和桌面端跟服务端一起换（发消息前报告待办条，没有报告的消息不能代记）；再发布带 `multica todo record`、`--kind`/`--head` 和新 guide 的 CLI，升级各台机器的 daemon；最后设 `FF_OWNER_TODO_ALL=true` 并重启服务端。回滚：先关 `FF_OWNER_TODO_ALL`；回滚服务端前不要回滚迁移 9033。
+
+M-741：没有迁移。服务端和网页、桌面端一起换。只换了服务端、旧网页还在时：旧网页仍弹确认框，确认后的决定照样在 10 秒后才交给智能体，旧网页没有撤销按钮；`wake` 是 `scheduled`，旧网页不提示。只换了网页、旧服务端还在时：选项点一下就提交，旧服务端立即叫醒智能体，响应里没有 `undo_left_ms`，网页不显示撤销按钮。补发扫描只认点选之后没有决定消息的卡；上线前点选、当时已经立即发过消息的卡，扫描不会再发。CLI 不用跟着发：`multica router guide` 的新说明随下一次 CLI 发布生效，在那之前回合说明里那一句已经提醒智能体不要处理 `settling` 的卡。回滚：回滚服务端和网页即可，窗口内的卡回滚后就是普通的已决定卡。
 
 M-746：没有迁移。服务端和网页、桌面端一起换：只换服务端时，旧网页按上线前的旧格式读新消息，整段显示成「在待办里选了：to-do "<标题>" → option "A": "<文案>"」，不显示编号和英文指令；只换网页时，旧服务端写的 `card 3 "…"` 消息照样按标题显示。CLI 随后发布（guide 的用词）。回滚：回滚服务端和网页即可，已写下的新格式消息在旧网页上照上面整段显示，不影响智能体读决定。
 
@@ -146,6 +171,16 @@ CI 里的测试：`server/internal/agentrouter/owner_todo_db_test.go`（生命�
 M-714：`server/internal/agentrouter/owner_todo_all_db_test.go`（全部 Super Agent chat 有账本、普通 chat 没有、解绑后有未结卡仍保留、账本规则只在 `owner_todo_all` 下、审批卡（合并和部署都要 HEAD）的校验和改 HEAD 加版本、编号写卡时分配、并发写卡不重号、不复用并随迭代搬走、待办条报告的校验和只属于自己那次发送（别的 chat 的卡丢掉、编号用服务端的、长消息不存、同一个 id 以第一份为准；发送失败留下的报告不被同样原文的消息借用，重试和别的标签页各用各的报告，消息之后才到的报告、原文不同的报告、别的 chat 的报告都不算）、代记的各种拒绝（没有回答、没有报告、不只是选择、点了别的卡、改口、报告里没确认过（写的时候卡变了或新出现了卡）、对着旧版本回答、智能体读的旧版本）和成功（「1A 2B」「选 B」，跳过点选消息）、批次按账本规则换规则且试点 chat 在开关关闭时照旧）、`server/internal/agentrouter/owner_todo_rules_test.go`（回合说明和批次的规则文本、没有账本时逐字不变、只是选择的解析）、`server/internal/handler/agent_router_owner_todo_all_test.go`（开关、关掉后试点 chat 回到 M-700（`book_rules` 为 false、不能代记、回合说明照旧）、审批卡、报告和代记接口、走真实发送路径：另一个标签页不带报告发同样的原文不能代记、发送失败后重试的那条在回合领取时报告已就位并代记成功、回合说明）、`server/internal/chatiterate/owner_todo_all_test.go`（交接）、`server/internal/featureflags/owner_todo_fork_test.go`、`server/cmd/multica/cmd_todo_fork_test.go`（`todo record`、编号、guide）、迁移往返测试、`packages/core/router/owner-todo.test.tsx`（确认：写的过程中变了的、新出现的、关掉的、改了选项的卡都不算；恢复的草稿和待办条未读到时不报告；发送失败后草稿的起点保留、发出后重来；每次发送一个新 id、报告带 id 和原文、报告失败就不带 id；发送接口带上 `submission_id`）。
 
 M-732：`server/internal/agentrouter/owner_todo_all_db_test.go`（打字选合并审批卡按当前版本和 HEAD 代记；写的过程中 HEAD 改过的部署审批卡拒绝、没改过的代记；写出后改过、Owner 开始写之前就改好的普通卡按当前版本代记）、`server/internal/handler/agent_router_owner_todo_all_test.go`（接口上改过的卡和合并审批卡代记成功，「别执行 3A」和写的过程中改过的审批卡 409）、`server/internal/handler/agent_router_owner_todo_test.go`（点选消息带编号，标题、键、文案加引号，含「→」和引号时字段不错位）、`server/internal/agentrouter/owner_todo_rules_test.go`（规则文本不再有「Never record a merge or deploy approval」和确认框）、`server/cmd/multica/cmd_todo_fork_test.go`（guide 写着审批卡同样代记、不再弹确认框）、`packages/core/router/owner-todo-message.test.ts`（点选消息的解析，和服务端格式一致，标题和文案里有「→」、冒号、引号时字段不错位，旧格式整段读成一段文字，别的消息不认）、`packages/core/router/owner-todo.test.tsx`（审批卡和改过的卡照常报告、发送；起点取第一次插入：第一次按键后、写进 store 前换版的卡不算确认过；没有编辑就出现的草稿、和编辑出来的文字不同的草稿（按 Tab 后放回排队的旧消息）不报告）、`packages/views/router/owner-todo-composer.test.tsx`（只在空输入框里的插入标记起点，Tab 和删除不算，输入框有字或在输入框外不算，卸载后不再标记；每次编辑后读输入框文字，粘贴等由编辑器自己插入的内容在事件处理完后再读）、`packages/views/router/owner-todo-bar.test.tsx`（有未结的卡默认展开、手动收起后保持、来新卡再展开；没有未结的卡收成一行；卡只显示编号、标题和选项，点标题看详情；已决定的卡一行「No. 3 · chose B, waiting for Mika」；归档 chat 只读）、`packages/views/router/owner-todo-message.test.tsx`（对话里显示一行「在 3 号卡选了 A：测试：批准」，不显示 to-do id 和命令；文案里的「→」留在文案里；旧格式整段显示）、`packages/views/router/router-chat-dock.test.tsx`（开关关闭或普通 chat 照上游排列；Super Agent chat 和有账本的 chat 放进同一个区域，顺序和高度上限）。区域的宽度、对齐和滚动是 CSS，单测里不算，要上线后在真实页面上核对。
+
+M-741 审查 R4 补的：`server/internal/agentrouter/owner_todo_undo_db_test.go`（窗口内、别的选择、别的 chat 都占不到；同一个 chat 再占拿到同一个占用；已占用、没标记的卡在它的 chat 里照常列出；卡被迭代搬走后，旧 chat 的占用不再列出，新 chat 也占不到；用别的占用写标记不生效，标记写入后不再列出、也占不到；已 `ack` 的占不到；`submission_id` 区分卡、chat 和选择）、`server/internal/handler/agent_router_owner_todo_undo_test.go` 的 `TestOwnerTodoHandOverClaimedBeforeTheSend`（占用写入失败时不发，扫描补发一次；发送后标记写入失败时只有一条消息，列里留着占用；占用后、发送前重启，扫描补发一条并写上标记，再扫不再列出；占用后重启、扫描前 chat 被迭代；最后用真实接口续聊并删掉旧 chat，四张卡都不再列出，新 chat 里没有决定消息）。
+
+M-741 审查 R3 补的：`server/internal/agentrouter/owner_todo_undo_db_test.go`（标记为交出过的选择，所有 chat 里都没有消息也不再列出；标记后卡仍读作 Owner 自己点选的；R4 起标记先写占用，见上）、`server/internal/handler/agent_router_owner_todo_undo_test.go`（交出后、`ack` 前续聊，再用真实的删除接口删掉旧 chat，旧消息没了，扫描不再列出这次选择，新 chat 也没有决定消息）。
+
+M-741 审查 R2 补的：`server/internal/agentrouter/owner_todo_undo_db_test.go`（按 `(decided_at, id)` 一页一张读完；消息在旧 chat、卡被迭代搬到新 chat 后不再列出，还没交出的卡在新 chat 照常列出；归档 chat 里的不列）、`server/internal/handler/agent_router_owner_todo_undo_test.go`（交出后、`ack` 前迭代 chat，新 chat 不再收到决定消息；每页一张时，排在两张交不出去的卡后面的那张照样交出）。
+
+M-741 审查 R1 补的：`server/internal/agentrouter/owner_todo_undo_db_test.go`（窗口内 `ack` 被拒、过了窗口 `ack` 成功；撤销另一次选择被拒；撤销后重新点选，迟到的「撤销第一次」不动第二次；补发扫描只列已过窗口、没 `ack`、不是代记、1 小时内、chat 里还没有这张卡决定消息的选择，别的卡的消息不算；选择的 `submission_id` 随卡和 `decided_at` 而定）、`server/internal/handler/agent_router_owner_todo_undo_test.go`（撤销不带 `decided_at` 400；窗口内智能体 `ack` 409；迟到的撤销 409 且第二次选择仍在窗口内；同一次选择再交一次不多发消息、扫描不再列出；服务端在窗口内停掉（定时器不跑）后，扫描在窗口内不交、过窗口交出一条、撤销的那张不交、再扫一遍不多发）、`packages/core/router/owner-todo.test.tsx`（每个响应给卡记下截止时间；撤销请求带 `decided_at`；撤销一张卡后另一张卡的截止时间不变，重新读列表失败时也是）、`packages/views/router/owner-todo-bar.test.tsx`（每张卡按自己的截止时间倒数；没有未结和可撤销的卡时整条隐藏，只剩等智能体处理的卡也隐藏；来新卡再出现；最后一张卡的撤销窗口结束后隐藏）。
+
+M-741：`server/internal/agentrouter/owner_todo_undo_db_test.go`（窗口内 `undo_left_ms` 在 0 到 10000 之间、智能体视图是 `settling` 且不带选择、计数算作 settling；别人和别的 chat 撤销 404；撤销后卡回到未结、版本不变；再撤销 409；撤销后和重新点选后，旧的那次叫醒都不发；过了窗口撤销 409、计数算作已决定、叫醒拿到这次决定；窗口内已 ack 的撤销 409、不叫醒；归档的 chat 撤销 409）、`server/internal/agentrouter/owner_todo_test.go`（回合说明里 settling 的那一句、`ForAgent`、Go 和 SQL 里的窗口一致）、`server/internal/handler/agent_router_owner_todo_undo_test.go`（点选返回 `scheduled` 且窗口内不发消息；智能体列表和单张都是 `settling`；提前触发的叫醒再等剩下的时间；智能体运行撤销 403；撤销后叫醒不发消息；重新点选、过了窗口后撤销 409，叫醒只发一条消息；窗口内已 ack 的撤销 409）、`server/internal/handler/agent_router_owner_todo_test.go`、`server/internal/handler/agent_router_owner_todo_all_test.go`（代记的决定 `undo_left_ms` 为 0、撤销 409、智能体立即看到 `decided`）、`server/cmd/multica/cmd_todo_fork_test.go`（guide 写着 10 秒撤销、不要处理 settling、代记不能撤销）、`packages/core/router/owner-todo.test.tsx`（`undo_left_ms` 的读取和缺省、撤销接口和缓存、撤销截止按收到响应的时间算、推荐选项的识别）、`packages/views/router/owner-todo-bar.test.tsx`（一张卡整块展开：理由、推荐、各选项后果、推荐标记、底部小字；多张卡一行一张、点哪张展开哪张、同时只展开一张；点一下就定、审批卡也一样、不弹确认；原地显示「已选 B」和撤销倒计时、点撤销调接口；只有一张刚点完的卡时待办条保持展开；窗口过后缩成一行；撤销被拒的提示；代记的决定没有撤销；归档 chat 只读）。字号、44px 触摸区、窄屏换行和展开动画是 CSS，单测里不算，要上线后在真实页面上（电脑和手机宽度）核对。
 
 M-746：`server/internal/handler/agent_router_owner_todo_test.go`（点选消息以 `to-do "<标题>"` 开头，有没有编号都不带号）、`packages/core/router/owner-todo-message.test.ts`（新格式和 M-746 之前的 `card 3 "…"`、`card "…"` 都按标题读出，不带编号）、`packages/views/router/owner-todo-message.test.tsx`（对话里显示「prod 换镜像：选了 A（测试：批准）」，旧消息里的编号不显示，英文「Merge?: chose B」）、`server/internal/agentrouter/owner_todo_rules_test.go`（回合说明写着对 Owner 称「待办」、不用编号、已定决定不报条目号）、`server/cmd/multica/cmd_todo_fork_test.go`（guide 两节写着同样的规则，例子里不再有「第 3 张」「号卡」）。
 

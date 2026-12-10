@@ -4,20 +4,58 @@ package agentrouter
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOwnerTodoTurnNote(t *testing.T) {
-	quiet := OwnerTodoTurnNote(2, 0, false)
-	if !strings.Contains(quiet, "2 open item(s) and 0 new decision(s)") || strings.Contains(quiet, "todo ack") || strings.Contains(quiet, "todo record") {
+	quiet := OwnerTodoTurnNote(2, 0, 0, false)
+	if !strings.Contains(quiet, "2 open item(s) and 0 new decision(s)") || strings.Contains(quiet, "todo ack") || strings.Contains(quiet, "todo record") ||
+		strings.Contains(quiet, "settling") {
 		t.Errorf("note without decisions = %q", quiet)
 	}
-	withDecision := OwnerTodoTurnNote(0, 1, false)
+	withDecision := OwnerTodoTurnNote(0, 1, 0, false)
 	for _, want := range []string{"## Owner to-dos", "0 open item(s) and 1 new decision(s)", "`multica todo list`", "`multica todo ack <id>`", "Owner 待办账本"} {
 		if !strings.Contains(withDecision, want) {
 			t.Errorf("note with a decision lacks %q: %q", want, withDecision)
 		}
+	}
+	settling := OwnerTodoTurnNote(1, 0, 2, true)
+	for _, want := range []string{"1 open item(s) and 0 new decision(s)", "2 more choice(s)", "`settling`", "do not act on them"} {
+		if !strings.Contains(settling, want) {
+			t.Errorf("note with settling choices lacks %q: %q", want, settling)
+		}
+	}
+}
+
+// A choice the owner can still undo reaches the agent as settling, without
+// the option; once settled, and for any other item, the agent sees it as is.
+func TestOwnerTodoForAgent(t *testing.T) {
+	key, rev, by, via := "A", 2, "owner-1", TodoDecidedByOwner
+	at := time.Now()
+	decided := OwnerTodo{Status: TodoDecided, ChosenKey: &key, ChosenRevision: &rev, DecidedBy: &by, DecidedAt: &at, DecidedVia: &via, UndoLeftMs: 4000}
+	seen := decided.ForAgent()
+	if seen.Status != TodoSettling || seen.ChosenKey != nil || seen.ChosenRevision != nil || seen.DecidedBy != nil || seen.DecidedAt != nil || seen.DecidedVia != nil {
+		t.Fatalf("settling choice as the agent sees it = %+v", seen)
+	}
+	if decided.ChosenKey == nil || decided.Status != TodoDecided {
+		t.Fatal("ForAgent changed the owner's item")
+	}
+	decided.UndoLeftMs = 0
+	if seen := decided.ForAgent(); seen.Status != TodoDecided || seen.ChosenKey == nil {
+		t.Fatalf("settled choice as the agent sees it = %+v", seen)
+	}
+	if seen := (OwnerTodo{Status: TodoOpen, UndoLeftMs: 4000}).ForAgent(); seen.Status != TodoOpen {
+		t.Fatalf("open item as the agent sees it = %+v", seen)
+	}
+}
+
+// The window in Go and in SQL are the same span.
+func TestOwnerTodoUndoWindowMatchesSQL(t *testing.T) {
+	if want := fmt.Sprintf("interval '%d seconds'", int(OwnerTodoUndoWindow/time.Second)); ownerTodoUndoInterval != want {
+		t.Fatalf("ownerTodoUndoInterval = %q, want %q", ownerTodoUndoInterval, want)
 	}
 }
 
