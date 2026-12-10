@@ -35,6 +35,7 @@ vi.mock("@multica/core/auth", () => ({
 import { DesktopNavigationProvider, routeContentLinkPath } from "./navigation";
 import { currentPath, useNavigation } from "@multica/views/navigation";
 import { useTabStore, getActiveTab } from "@/stores/tab-store";
+import { useLandingPageStore } from "@multica/core/paths/landing-page-store";
 
 let unbindWorkspaces: () => void = () => {};
 
@@ -188,6 +189,42 @@ describe("push", () => {
     getAdapter().push("/butter/issues");
 
     expect(getActiveTab(useTabStore.getState())?.url).toBe("/butter/issues");
+  });
+
+  // mouse9527/multica fork (M-752): with the landing page set to chat the
+  // switchers push the target's chat, which must resume just like Issues.
+  describe("with the landing page set to chat", () => {
+    beforeEach(() => useLandingPageStore.getState().setPage("chat"));
+    afterEach(() => useLandingPageStore.getState().setPage("issues"));
+
+    it("pushing another workspace's chat restores its last active tab", () => {
+      const store = useTabStore.getState();
+      store.switchWorkspace("butter", "/butter/projects");
+      store.switchWorkspace("acme");
+      const getAdapter = renderProvider();
+
+      getAdapter().push("/butter/chat");
+
+      const s = useTabStore.getState();
+      expect(s.activeWorkspaceSlug).toBe("butter");
+      expect(getActiveTab(s)?.url).toBe("/butter/projects");
+    });
+
+    it("lands on chat when switching to a workspace with no tabs yet", () => {
+      const getAdapter = renderProvider();
+
+      getAdapter().push("/butter/chat");
+
+      expect(getActiveTab(useTabStore.getState())?.url).toBe("/butter/chat");
+    });
+
+    it("an Issues root push also opens a tab-less workspace on chat", () => {
+      const getAdapter = renderProvider();
+
+      getAdapter().push("/butter/issues");
+
+      expect(getActiveTab(useTabStore.getState())?.url).toBe("/butter/chat");
+    });
   });
 
   it("still opens a deeper cross-workspace path under Issues", () => {

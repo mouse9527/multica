@@ -194,6 +194,13 @@ export function useSettingsSearchIndex(
         title: t(($) => $.issue.opening.title),
         description: `${t(($) => $.issue.opening.page)} · ${t(($) => $.issue.opening.peek)}`,
       },
+      // mouse9527/multica fork (M-752): personal default landing page.
+      {
+        tab: "preferences",
+        anchor: "landing-page",
+        title: t(($) => $.preferences.landing_page.title),
+        description: t(($) => $.preferences.landing_page.hint),
+      },
       {
         tab: "preferences",
         anchor: "inbox-bar",

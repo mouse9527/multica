@@ -279,6 +279,30 @@ describe("proxy root and locale handling", () => {
     );
   });
 
+  // mouse9527/multica fork (M-752): personal default landing page.
+  it("redirects logged-in root visits to chat when the landing page is chat", () => {
+    expect(
+      redirectLocation("/", {
+        multica_logged_in: "1",
+        last_workspace_slug: "acme",
+        multica_landing_page: "chat",
+      }),
+    ).toBe("https://app.multica.test/acme/chat");
+  });
+
+  it.each(["issues", "inbox", ""])(
+    "falls back to issues for landing page cookie %j",
+    (value) => {
+      expect(
+        redirectLocation("/", {
+          multica_logged_in: "1",
+          last_workspace_slug: "acme",
+          multica_landing_page: value,
+        }),
+      ).toBe("https://app.multica.test/acme/issues");
+    },
+  );
+
   it("forwards locale on login requests", () => {
     const res = proxy(makeRequest("/login", { "multica-locale": "zh-Hans" }));
 

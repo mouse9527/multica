@@ -34,6 +34,7 @@ import zhHansProjects from "../locales/zh-Hans/projects.json";
 import { registerComposerFocus } from "../issues/components/composer-focus";
 import { SearchCommand } from "./search-command";
 import { DOC_SEARCH_DEBOUNCE_MS } from "./use-doc-search";
+import { useLandingPageStore } from "@multica/core/paths/landing-page-store";
 
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
@@ -942,6 +943,21 @@ describe("SearchCommand", () => {
       fireEvent.click(await rowText("Acme Corp"));
 
       expect(mockPush).toHaveBeenCalledWith("/acme-hq/issues");
+    });
+
+    // mouse9527/multica fork (M-752): personal default landing page.
+    it("switches to a workspace's chat when the landing page is chat", async () => {
+      useLandingPageStore.getState().setPage("chat");
+      try {
+        const user = userEvent.setup();
+        renderSearch();
+        await user.type(input(), "acme");
+        fireEvent.click(await rowText("Acme Corp"));
+
+        expect(mockPush).toHaveBeenCalledWith("/acme-hq/chat");
+      } finally {
+        useLandingPageStore.getState().setPage("issues");
+      }
     });
   });
 

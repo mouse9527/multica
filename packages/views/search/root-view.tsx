@@ -8,7 +8,9 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { inboxUnreadSummaryOptions, unreadWorkspaceIds } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { issueViewTarget } from "@multica/core/issue-views/view-target";
-import { paths, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+// Modified by the mouse9527/multica fork (M-752): switching opens the personal landing page.
+import { landingPathFor } from "@multica/core/paths/landing-page-store";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type { InboxWorkspaceUnread } from "@multica/core/types";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
@@ -383,9 +385,9 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
               data-type="workspace"
               key={ws.id}
               value={`workspace:${ws.id}`}
-              // Web lands on the target's Issues; the desktop adapter reads
-              // this same push as "resume the workspace's last active tab".
-              onSelect={() => palette.navigate(paths.workspace(ws.slug).issues())}
+              // Web lands on the target's landing page; the desktop adapter
+              // reads this same push as "resume the workspace's last active tab".
+              onSelect={() => palette.navigate(landingPathFor(ws.slug))}
               className={ROW_CLASS}
             >
               <WorkspaceAvatar name={ws.name} avatarUrl={ws.avatar_url} size="sm" />

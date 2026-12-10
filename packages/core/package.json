@@ -204,6 +204,8 @@
     "./session-prompt": "./session-prompt/index.ts",
     "./star-prompt": "./star-prompt/index.ts",
     "./paths": "./paths/index.ts",
+    "./paths/landing-page": "./paths/landing-page.ts",
+    "./paths/landing-page-store": "./paths/landing-page-store.ts",
     "./hooks": "./hooks.tsx",
     "./hooks/*": "./hooks/*.ts",
     "./query-client": "./query-client.ts",

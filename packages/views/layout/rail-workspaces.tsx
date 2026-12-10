@@ -13,6 +13,9 @@ import {
   unreadWorkspaceIds,
 } from "@multica/core/inbox/queries";
 import { paths, useCurrentWorkspace } from "@multica/core/paths";
+// Modified by the mouse9527/multica fork (M-752): switching opens the personal landing page.
+import { workspaceLandingPath } from "@multica/core/paths/landing-page";
+import { useLandingPageStore } from "@multica/core/paths/landing-page-store";
 import type { Invitation, Workspace } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
 import {
@@ -151,6 +154,7 @@ export function RailWorkspaces() {
 
   // Right-click on the tile opens a menu for the current workspace itself.
   const tileMenu = useRowMenu();
+  const landingPage = useLandingPageStore((s) => s.page);
 
   const current = workspaces.find((ws) => ws.id === wsId) ?? workspace;
   if (!current) return null;
@@ -212,7 +216,7 @@ export function RailWorkspaces() {
                         }
                       : undefined
                   }
-                  render={<AppLink href={paths.workspace(ws.slug).issues()} />}
+                  render={<AppLink href={workspaceLandingPath(ws.slug, landingPage)} />}
                 >
                   <WorkspaceAvatar name={ws.name} avatarUrl={ws.avatar_url} size="sm" />
                   <span className="min-w-0 flex-1 truncate">{ws.name}</span>
