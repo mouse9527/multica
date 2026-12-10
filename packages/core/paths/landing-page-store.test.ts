@@ -4,13 +4,16 @@
 // Added by the mouse9527/multica fork: personal default landing page (M-752).
 // jsdom rather than node: the store mirrors the choice into `document.cookie`
 // and persists through localStorage, both of which node would skip.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Workspace } from "../types";
+import { defaultStorage } from "../platform/storage";
 import { LANDING_PAGE_COOKIE } from "./landing-page";
 import {
   getLandingPage,
   landingPathFor,
   useLandingPageStore,
 } from "./landing-page-store";
+import { resolvePostAuthDestination } from "./resolve";
 
 const STORAGE_KEY = "multica_landing_page";
 
@@ -36,6 +39,7 @@ function clearCookie() {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   useLandingPageStore.getState().setPage("issues");
   localStorage.removeItem(STORAGE_KEY);
   clearCookie();
@@ -133,6 +137,38 @@ describe("useLandingPageStore", () => {
       deliverStorageEvent("some_other_key");
 
       expect(useLandingPageStore.getState().page).toBe("chat");
+    });
+  });
+
+  describe("when the browser blocks site storage or cookies", () => {
+    const denied = () => {
+      throw new DOMException("The operation is insecure.", "SecurityError");
+    };
+
+    it("resolves the issues landing instead of throwing when storage cannot be read", () => {
+      vi.spyOn(defaultStorage, "getItem").mockImplementation(denied);
+      const acme = { id: "id-acme", slug: "acme" } as Workspace;
+
+      expect(getLandingPage()).toBe("issues");
+      expect(landingPathFor("acme")).toBe("/acme/issues");
+      // The OAuth callback and sign-in pages resolve their destination here.
+      expect(resolvePostAuthDestination([acme], true)).toBe("/acme/issues");
+    });
+
+    it("still records the choice when the cookie cannot be written", () => {
+      Object.defineProperty(document, "cookie", {
+        configurable: true,
+        get: () => "",
+        set: denied,
+      });
+      try {
+        expect(() => useLandingPageStore.getState().setPage("chat")).not.toThrow();
+        expect(getLandingPage()).toBe("chat");
+        expect(landingPathFor("acme")).toBe("/acme/chat");
+      } finally {
+        // Drop the own property so the prototype's real accessor is back.
+        delete (document as { cookie?: string }).cookie;
+      }
     });
   });
 });

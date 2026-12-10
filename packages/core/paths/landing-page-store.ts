@@ -32,12 +32,19 @@ function syncLandingPageCookie(page: LandingPage): void {
     typeof location !== "undefined" && location.protocol === "https:"
       ? "; Secure"
       : "";
-  if (page === DEFAULT_LANDING_PAGE) {
-    document.cookie = `${LANDING_PAGE_COOKIE}=; path=/; max-age=0; SameSite=Lax${secure}`;
-    return;
-  }
   const oneYear = 60 * 60 * 24 * 365;
-  document.cookie = `${LANDING_PAGE_COOKIE}=${page}; path=/; max-age=${oneYear}; SameSite=Lax${secure}`;
+  const cookie =
+    page === DEFAULT_LANDING_PAGE
+      ? `${LANDING_PAGE_COOKIE}=; path=/; max-age=0; SameSite=Lax${secure}`
+      : `${LANDING_PAGE_COOKIE}=${page}; path=/; max-age=${oneYear}; SameSite=Lax${secure}`;
+  // A document that may not set cookies (blocked cookies, sandboxed frame)
+  // throws a `SecurityError` here. The proxy then keeps its default; the
+  // in-app landing still follows the stored choice.
+  try {
+    document.cookie = cookie;
+  } catch {
+    // Nothing to fall back to: the cookie is only a mirror for the proxy.
+  }
 }
 
 export const useLandingPageStore = create<LandingPageStore>()(
@@ -80,11 +87,16 @@ if (typeof window !== "undefined") {
   });
 }
 
-/** The persisted choice, or null when storage holds none. */
+/**
+ * The persisted choice, or null when storage holds none, cannot be parsed, or
+ * cannot be read at all: a browser that blocks site storage throws a
+ * `SecurityError` on access, and the sign-in callback resolves its landing
+ * through here, so a failed read must fall back instead of throwing.
+ */
 function readStoredLandingPage(): LandingPage | null {
-  const raw = defaultStorage.getItem(STORAGE_KEY);
-  if (raw === null) return null;
   try {
+    const raw = defaultStorage.getItem(STORAGE_KEY);
+    if (raw === null) return null;
     return parseLandingPage((JSON.parse(raw) as { state?: { page?: unknown } }).state?.page);
   } catch {
     return null;
