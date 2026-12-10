@@ -53,9 +53,9 @@ import type {
 import { useT } from "../../i18n";
 import { useAppForeground } from "../../common/use-app-foreground";
 // Modified for the mouse9527/multica fork (M-473): a send refused because the chat moved on.
-// Modified for the mouse9527/multica fork (M-714): report the owner's to-do bar with each sent message.
+// Modified for the mouse9527/multica fork (M-714): report the owner's to-do bar with each sent message; a typed approval is confirmed on the bar, not sent.
 import { useChatArchivedSendFailure } from "../../chat-iterate/chat-iterated-banner";
-import { reportOwnerTodoView, useOwnerTodoDraftReport } from "@multica/core/router/owner-todo-view";
+import { reportOwnerTodoView, useOwnerTodoSend } from "@multica/core/router/owner-todo-view";
 
 const uiLogger = createLogger("chat.ui");
 const apiLogger = createLogger("chat.api");
@@ -329,7 +329,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
 
   const qc = useQueryClient();
   const handleArchivedSend = useChatArchivedSendFailure(wsId); // mouse9527/multica fork (M-473)
-  const ownerTodoDraftReport = useOwnerTodoDraftReport(wsId, activeSessionId); // mouse9527/multica fork (M-714)
+  const ownerTodoSend = useOwnerTodoSend(wsId, activeSessionId); // mouse9527/multica fork (M-714)
+  const { t: tRouter } = useT("router"); // mouse9527/multica fork (M-714)
   const createSession = useCreateChatSession();
   const markRead = useMarkChatSessionRead();
   const setSessionProject = useSetChatSessionProject();
@@ -535,6 +536,12 @@ export function useChatController(opts?: { isActive?: boolean }) {
 
       const finalContent = content;
       const isNewSession = !activeSessionId;
+      // mouse9527/multica fork (M-714): a draft that chooses on a merge or
+      // deploy approval is not sent; the owner confirms it above the input.
+      if (activeSessionId && ownerTodoSend.holdsApproval(activeSessionId, finalContent)) {
+        toast.info(tRouter(($) => $.owner_todo.approval_not_sent));
+        return false;
+      }
 
       apiLogger.info("sendChatMessage.start", {
         sessionId: activeSessionId,
@@ -578,7 +585,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // showed while they wrote under a fresh submission id, before the send,
       // and send under that id, so the report belongs to this message and is
       // on the server by the time its turn can start. Never fails the send.
-      const ownerTodoReport = ownerTodoDraftReport(sessionId);
+      const ownerTodoReport = ownerTodoSend.report(sessionId);
       const submissionId = ownerTodoReport
         ? await reportOwnerTodoView(wsId, sessionId, finalContent, ownerTodoReport)
         : null;
@@ -699,8 +706,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
       setActiveSession,
       t,
       handleArchivedSend,
-      wsId, // mouse9527/multica fork (M-714)
-      ownerTodoDraftReport, // mouse9527/multica fork (M-714)
+      ownerTodoSend, // mouse9527/multica fork (M-714)
+      tRouter, // mouse9527/multica fork (M-714)
     ],
   );
 

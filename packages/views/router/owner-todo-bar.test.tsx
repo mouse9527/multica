@@ -1,15 +1,10 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714).
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards, recorded choices and typed approvals the owner confirms (M-714).
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { ApiError } from "@multica/core/api";
 import type { OwnerTodo, OwnerTodoBook, OwnerTodoDecision } from "@multica/core/router";
 import { renderWithI18n } from "../test/i18n";
 import en from "../locales/en/router.json";
-import {
-  OWNER_TODO_SEEN_MIN_MS,
-  ownerTodoSightingKey,
-  ownerTodoSightings,
-} from "@multica/core/router/owner-todo-view";
 import { OwnerTodoBar } from "./owner-todo-bar";
 
 type DecideInput = { todoId: string; optionKey: string; revision: number };
@@ -23,6 +18,8 @@ const state = vi.hoisted(() => ({
   info: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
+  drafts: {} as Record<string, string>,
+  clearDraft: vi.fn(),
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -45,11 +42,20 @@ vi.mock("../chat/components/collapsible-slot", () => ({
     visible ? <div data-testid="slot">{children}</div> : null,
 }));
 vi.mock("sonner", () => ({ toast: { info: state.info, warning: state.warning, error: state.error, success: vi.fn() } }));
+vi.mock("@multica/core/chat", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/chat")>();
+  const store = () => ({ inputDrafts: state.drafts, clearInputDraft: state.clearDraft });
+  const useChatStore = Object.assign((select: (s: ReturnType<typeof store>) => unknown) => select(store()), {
+    getState: store,
+  });
+  return { ...actual, useChatStore };
+});
 vi.mock("@multica/core/router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/router")>();
   return {
     OWNER_TODO_FLAG: "owner_todo_v1",
     splitOwnerTodos: actual.splitOwnerTodos,
+    ownerTodoTypedApprovals: actual.ownerTodoTypedApprovals,
     useOwnerTodoBook: (_ws: string, chatId: string) => {
       state.reads.push(chatId);
       return { data: state.book };
@@ -110,6 +116,8 @@ beforeEach(() => {
   state.info.mockReset();
   state.warning.mockReset();
   state.error.mockReset();
+  state.drafts = {};
+  state.clearDraft.mockReset();
 });
 
 function openBar() {
@@ -316,84 +324,116 @@ describe("owner to-do bar", () => {
   });
 });
 
-// The bar notes which revision of a card the owner has looked at: the card in
-// view in the open bar, with the page visible. A typed choice is only
-// recorded on a card the owner looked at.
-describe("owner to-do bar sightings", () => {
-  let observers: { callback: IntersectionObserverCallback; disconnected: boolean }[];
-  let visibility: DocumentVisibilityState;
-  let visibilitySpy: { mockRestore: () => void };
+// A merge or deploy approval is never recorded from typed words: while the
+// draft is a plain choice naming one, the bar shows that card's version, HEAD
+// and option above itself, and only the owner's confirmation decides it.
+describe("typed approvals", () => {
+  const LONG_WHY = "Why this needs you. ".repeat(80);
+  const merge = (over: Partial<OwnerTodo> = {}) =>
+    todo({ kind: "merge", head: "0123456789abcdef", revision: 4, why: LONG_WHY, ...over });
+  const panel = () => screen.getByRole("region", { name: en.owner_todo.approval_title });
+  const shown = (key: string, label: string) =>
+    en.owner_todo.confirm_title.replace("{{key}}", key).replace("{{label}}", label);
 
   beforeEach(() => {
-    observers = [];
-    visibility = "visible";
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        constructor(callback: IntersectionObserverCallback) {
-          this.entry = { callback, disconnected: false };
-          observers.push(this.entry);
-        }
-        entry: { callback: IntersectionObserverCallback; disconnected: boolean };
-        observe() {}
-        unobserve() {}
-        takeRecords() {
-          return [];
-        }
-        disconnect() {
-          this.entry.disconnected = true;
-        }
-      },
-    );
-    visibilitySpy = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+    state.book = { enabled: true, book_rules: true, chat_active: true, todos: [merge(), todo({ id: "t5", number: 5, title: "Rename the flag?" })] };
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    visibilitySpy.mockRestore();
+  it("shows the version, HEAD and option of an approval typed with the bar folded, and decides nothing by itself", () => {
+    state.drafts = { "chat-1": "1A" };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const box = within(panel());
+    expect(box.getByText(en.owner_todo.kind_merge)).toBeInTheDocument();
+    expect(box.getByRole("link", { name: "M-700" })).toBeInTheDocument();
+    expect(box.getByText("4")).toBeInTheDocument();
+    expect(box.getByText("0123456789abcdef")).toBeInTheDocument();
+    expect(box.getByText(shown("A", "Merge now"))).toBeInTheDocument();
+    expect(box.getByText("Ships today")).toBeInTheDocument();
+    expect(box.getByText("HEAD abc123")).toBeInTheDocument();
+    expect(state.decide).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
   });
 
-  const inView = (ratio: number) => {
-    const live = observers.filter((o) => !o.disconnected);
-    act(() => {
-      for (const o of live) {
-        o.callback(
-          [
-            {
-              isIntersecting: ratio > 0,
-              intersectionRatio: ratio,
-              rootBounds: { height: 384 },
-              intersectionRect: { height: ratio * 100 },
-            } as unknown as IntersectionObserverEntry,
-          ],
-          {} as IntersectionObserver,
-        );
-      }
+  // R5: a long card fills the open bar while its HEAD sits below the fold.
+  // Typing its choice still needs a confirmation that shows the HEAD.
+  it("still asks for the confirmation when the bar is open on a long card whose HEAD is out of view", () => {
+    const { rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    openBar();
+    expect(screen.getByRole("region", { name: "Merge the release PR?" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: en.owner_todo.approval_title })).not.toBeInTheDocument();
+    state.drafts = { "chat-1": "好的，1A 吧" };
+    rerender(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(panel()).getByText("0123456789abcdef")).toBeInTheDocument();
+    expect(state.decide).not.toHaveBeenCalled();
+  });
+
+  it("decides the approval at the version shown once confirmed, and clears the draft", async () => {
+    state.decide.mockResolvedValue({ todo: merge({ status: "decided", chosen_key: "A" }), wake: "sent" });
+    state.drafts = { "chat-1": "1A" };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    await act(async () => {
+      fireEvent.click(within(panel()).getByRole("button", { name: en.owner_todo.confirm }));
     });
-  };
-  const seen = (chat: string) => ownerTodoSightings.seenRevision(ownerTodoSightingKey("ws-1", chat, "t1"), Date.now() + OWNER_TODO_SEEN_MIN_MS);
-
-  it("notes the card's revision while it is in view in the open bar", () => {
-    renderWithI18n(<OwnerTodoBar sessionId="chat-seen" />);
-    openBar();
-    expect(observers.length).toBeGreaterThan(0);
-    inView(1);
-    expect(seen("chat-seen")).toBe(3);
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "A", revision: 4 });
+    expect(state.clearDraft).toHaveBeenCalledWith("chat-1");
+    expect(state.error).not.toHaveBeenCalled();
   });
 
-  it("notes nothing for a card scrolled mostly out of view, or a hidden page", () => {
-    renderWithI18n(<OwnerTodoBar sessionId="chat-half" />);
-    openBar();
-    inView(0.5);
-    expect(seen("chat-half")).toBeNull();
-
-    visibility = "hidden";
-    inView(1);
-    expect(seen("chat-half")).toBeNull();
+  // R5 regression: the card's version changes while the owner has the
+  // confirmation in front of them; it shows the new HEAD, says the card
+  // changed, and confirming decides the version now shown.
+  it("shows a long card's new version and HEAD when it changes under the confirmation", async () => {
+    state.decide.mockResolvedValue({ todo: merge({ status: "decided", chosen_key: "A", revision: 5 }), wake: "sent" });
+    state.drafts = { "chat-1": "1A" };
+    const { rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(panel()).queryByText(en.owner_todo.approval_changed)).not.toBeInTheDocument();
+    state.book = { ...state.book!, todos: [merge({ revision: 5, head: "fedcba9876543210" }), ...state.book!.todos.slice(1)] };
+    rerender(<OwnerTodoBar sessionId="chat-1" />);
+    const box = within(panel());
+    expect(box.getByRole("note")).toHaveTextContent(en.owner_todo.approval_changed);
+    expect(box.getByText("fedcba9876543210")).toBeInTheDocument();
+    expect(box.queryByText("0123456789abcdef")).not.toBeInTheDocument();
+    expect(box.getByText("5")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(box.getByRole("button", { name: en.owner_todo.confirm }));
+    });
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "A", revision: 5 });
   });
 
-  it("notes nothing while the bar stays folded", () => {
-    renderWithI18n(<OwnerTodoBar sessionId="chat-folded" />);
-    expect(seen("chat-folded")).toBeNull();
+  it("says the card changed when the server refuses the confirmed version, and keeps the draft", async () => {
+    state.decide.mockRejectedValue(new ApiError("the to-do changed since you read it; read it again", 409, "Conflict"));
+    state.drafts = { "chat-1": "1A" };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    await act(async () => {
+      fireEvent.click(within(panel()).getByRole("button", { name: en.owner_todo.confirm }));
+    });
+    expect(state.error).toHaveBeenCalledWith(en.owner_todo.toast_stale);
+    expect(state.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("keeps a draft that also chooses on an ordinary card once the approval is confirmed", async () => {
+    state.decide.mockResolvedValue({ todo: merge({ status: "decided", chosen_key: "A" }), wake: "sent" });
+    state.drafts = { "chat-1": "1A 5B" };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    await act(async () => {
+      fireEvent.click(within(panel()).getByRole("button", { name: en.owner_todo.confirm }));
+    });
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "A", revision: 4 });
+    expect(state.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("shows nothing for an ordinary card, words around the choice, or an archived chat", () => {
+    state.drafts = { "chat-1": "5B" };
+    const first = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(screen.queryByRole("region", { name: en.owner_todo.approval_title })).not.toBeInTheDocument();
+    first.unmount();
+    state.drafts = { "chat-1": "别执行 1A" };
+    const second = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(screen.queryByRole("region", { name: en.owner_todo.approval_title })).not.toBeInTheDocument();
+    second.unmount();
+    state.drafts = { "chat-1": "1A" };
+    state.book = { ...state.book!, chat_active: false };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(screen.queryByRole("region", { name: en.owner_todo.approval_title })).not.toBeInTheDocument();
   });
 });

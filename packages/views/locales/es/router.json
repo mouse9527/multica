@@ -210,6 +210,10 @@
     "kind_merge": "Aprobación de merge",
     "kind_deploy": "Aprobación de despliegue",
     "head": "HEAD",
-    "recorded": "registrado a partir de tu mensaje: «{{words}}»"
+    "recorded": "registrado a partir de tu mensaje: «{{words}}»",
+    "approval_title": "Confirma la aprobación que escribiste",
+    "revision": "Versión",
+    "approval_changed": "Esta tarjeta cambió. Revísala antes de confirmar.",
+    "approval_not_sent": "Una aprobación escrita no se envía. Confírmala encima del cuadro de texto."
   }
 }

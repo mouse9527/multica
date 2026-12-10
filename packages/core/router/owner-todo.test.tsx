@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recorded choices (M-714).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, recorded choices and typed approvals the owner confirms (M-714).
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -21,13 +21,17 @@ import {
 } from "./owner-todo";
 import {
   OwnerTodoDraftTracker,
-  OwnerTodoSightings,
+  isOwnerTodoApproval,
   ownerTodoReportOf,
+  ownerTodoTypedApprovals,
   ownerTodoViewOf,
+  parseOwnerChoices,
   reportOwnerTodoView,
+  useOwnerTodoSend,
   OWNER_TODO_REPORT_MAX_CONTENT,
-  OWNER_TODO_SEEN_MIN_MS,
 } from "./owner-todo-view";
+import { createChatStore, registerChatStore, useChatStore } from "../chat";
+import { defaultStorage } from "../platform/storage";
 import { routerKeys } from "./queries";
 
 const ws = vi.hoisted(() => {
@@ -333,70 +337,14 @@ describe("owner to-do view", () => {
   });
 
   const card = (id: string, revision: number, keys = ["A", "B"]) => ({ id, revision, keys });
-  const seenCard = (id: string, revision: number, seen = true, keys = ["A", "B"]) => ({ id, revision, keys, seen });
-  const MIN = OWNER_TODO_SEEN_MIN_MS;
 
-  describe("sightings: the revision the owner has looked at", () => {
-    it("counts a revision once it has been on screen long enough", () => {
-      const s = new OwnerTodoSightings();
-      expect(s.seenRevision("k", 0)).toBeNull();
-      s.show("k", 1, 0);
-      expect(s.seenRevision("k", MIN - 1)).toBeNull();
-      expect(s.seenRevision("k", MIN)).toBe(1);
-      // Folded away after that: still looked at.
-      s.hide("k", MIN + 10);
-      expect(s.seenRevision("k", MIN * 10)).toBe(1);
-    });
-
-    it("does not count a glance, folded away too soon", () => {
-      const s = new OwnerTodoSightings();
-      s.show("k", 1, 0);
-      s.hide("k", MIN - 1);
-      expect(s.seenRevision("k", MIN * 10)).toBeNull();
-    });
-
-    it("keeps the old revision while the new one has not been on screen long enough", () => {
-      const s = new OwnerTodoSightings();
-      s.show("k", 1, 0);
-      s.hide("k", MIN);
-      // The card changes while the bar is folded: nothing new is noted.
-      expect(s.seenRevision("k", MIN * 5)).toBe(1);
-      // The bar is opened on the new revision: only after a while.
-      s.show("k", 2, MIN * 5);
-      expect(s.seenRevision("k", MIN * 5 + 100)).toBe(1);
-      expect(s.seenRevision("k", MIN * 6)).toBe(2);
-    });
-
-    it("moves on when the card changes on screen, after a while", () => {
-      const s = new OwnerTodoSightings();
-      s.show("k", 1, 0);
-      s.show("k", 2, MIN);
-      expect(s.seenRevision("k", MIN + 100)).toBe(1);
-      expect(s.seenRevision("k", MIN * 2)).toBe(2);
-    });
-
-    it("keeps cards and chats apart", () => {
-      const s = new OwnerTodoSightings();
-      s.show("a", 1, 0);
-      expect(s.seenRevision("b", MIN * 2)).toBeNull();
-    });
-  });
-
-  it("confirms only cards looked at before the draft, unchanged until the send", () => {
+  it("confirms only cards on the bar, unchanged, from the draft's start to the send", () => {
     const report = ownerTodoReportOf(
-      [
-        seenCard("same", 1),
-        seenCard("unseen", 1, false),
-        seenCard("moved", 1),
-        seenCard("gone", 1),
-        seenCard("rekeyed", 1),
-      ],
-      [card("same", 1), card("unseen", 1), card("moved", 2), card("rekeyed", 1, ["A", "C"]), card("new", 1)],
+      [card("same", 1), card("moved", 1), card("gone", 1), card("rekeyed", 1)],
+      [card("same", 1), card("moved", 2), card("rekeyed", 1, ["A", "C"]), card("new", 1)],
     );
     expect(report).toEqual([
       { ...card("same", 1), confirmed: true },
-      // In the cache but never looked at (the bar folded): not confirmed.
-      { ...card("unseen", 1), confirmed: false },
       // The revision the owner began writing against, not the cache's new one.
       { ...card("moved", 1), confirmed: false },
       { ...card("gone", 1), confirmed: false },
@@ -404,60 +352,157 @@ describe("owner to-do view", () => {
       { ...card("new", 1), confirmed: false },
     ]);
     expect(ownerTodoReportOf(null, [card("same", 1)])).toBeNull();
-    expect(ownerTodoReportOf([seenCard("same", 1)], null)).toBeNull();
+    expect(ownerTodoReportOf([card("same", 1)], null)).toBeNull();
   });
 
   describe("the draft tracker", () => {
-    const seenAt = (revisions: Record<string, number>) => (id: string, revision: number) => revisions[id] === revision;
-
-    it("confirms a card looked at before the owner began writing", () => {
+    it("confirms a card on the bar, unchanged, since the owner began writing", () => {
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
       expect(tracker.reportAtSend(book())).toBeNull();
-      tracker.onDraft("1", () => book(), seenAt({ t1: 2 }));
-      tracker.onDraft("1A", () => book(), seenAt({}));
+      tracker.onDraft("1", () => book());
+      tracker.onDraft("1A", () => book());
       expect(tracker.reportAtSend(book())).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: true }]);
-    });
-
-    it("does not confirm a card whose new revision came in while the bar was folded", () => {
-      // The owner looked at revision 1; the cache has revision 2.
-      const tracker = new OwnerTodoDraftTracker("chat-1", "");
-      tracker.onDraft("1A", () => book(), seenAt({ t1: 1 }));
-      expect(tracker.reportAtSend(book())).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
     });
 
     it("does not confirm a card that changed while the owner wrote", () => {
       let current = book();
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
-      tracker.onDraft("1", () => current, seenAt({ t1: 2 }));
+      tracker.onDraft("1", () => current);
       current = book({ todos: [todo({ revision: 3 })] });
-      tracker.onDraft("1A", () => current, seenAt({ t1: 3 }));
+      tracker.onDraft("1A", () => current);
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
-      // A new draft begun once the owner has looked at the new revision.
-      tracker.onDraft("", () => current, seenAt({ t1: 3 }));
-      tracker.onDraft("1A", () => current, seenAt({ t1: 3 }));
+      // A new draft begun on the new revision.
+      tracker.onDraft("", () => current);
+      tracker.onDraft("1A", () => current);
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
     });
 
     it("reports nothing for a draft begun before it was followed, or before the bar loaded", () => {
       const restored = new OwnerTodoDraftTracker("chat-1", "1A");
-      restored.onDraft("1A ", () => book(), seenAt({ t1: 2 }));
+      restored.onDraft("1A ", () => book());
       expect(restored.reportAtSend(book())).toBeNull();
       const early = new OwnerTodoDraftTracker("chat-1", "");
-      early.onDraft("1", () => undefined, seenAt({ t1: 2 }));
+      early.onDraft("1", () => undefined);
       expect(early.reportAtSend(book())).toBeNull();
     });
 
     it("keeps the draft's start across a failed send, and starts over after a sent one", () => {
       let current = book();
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
-      tracker.onDraft("1A", () => current, seenAt({ t1: 2 }));
+      tracker.onDraft("1A", () => current);
       // The send fails: the draft stays, and the card changes before the retry.
       current = book({ todos: [todo({ revision: 3 })] });
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
       // The draft clears once a send goes through.
-      tracker.onDraft("", () => current, seenAt({ t1: 3 }));
+      tracker.onDraft("", () => current);
       expect(tracker.reportAtSend(current)).toBeNull();
     });
+  });
+
+  it("reads a plain choice the way the server does", () => {
+    const three = { id: "c3", number: 3, keys: ["A", "B", "合并"] };
+    const five = { id: "c5", number: 5, keys: ["A", "B"] };
+    const two = [three, five];
+    const one = [three];
+    // Mirrors agentrouter.TestParseOwnerChoices: "card:key" pairs, sorted; "" for not a plain choice.
+    const cases: [string, typeof two, string][] = [
+      ["3B", two, "c3:B"],
+      ["#3 b", two, "c3:B"],
+      ["3. B", two, "c3:B"],
+      ["3：B", two, "c3:B"],
+      ["3、B", two, "c3:B"],
+      ["3 选 B", two, "c3:B"],
+      ["3选择B", two, "c3:B"],
+      ["好的，3B 吧。", two, "c3:B"],
+      ["那就 3B", two, "c3:B"],
+      ["ok 3B!", two, "c3:B"],
+      ["3B 5A", two, "c3:B,c5:A"],
+      ["3B，5A", two, "c3:B,c5:A"],
+      ["3B 3B", two, "c3:B"],
+      ["3合并", two, "c3:合并"],
+      ["选 B", one, "c3:B"],
+      ["B", one, "c3:B"],
+      ["3B", one, "c3:B"],
+      ["选 B", two, ""],
+      ["别执行 3A", two, ""],
+      ["3A 先别", two, ""],
+      ["不要3A", two, ""],
+      ["3B，但先等复审", two, ""],
+      ["部署那张选 B", two, ""],
+      ["3A 3B", two, ""],
+      ["13B", two, ""],
+      ["3Bx", two, ""],
+      ["4B", two, ""],
+      ["3", two, ""],
+      ["好的", two, ""],
+      ["", two, ""],
+      ["3B", [], ""],
+    ];
+    for (const [text, cards, want] of cases) {
+      const got = parseOwnerChoices(text, cards);
+      const pairs = got ? [...got].map(([id, key]) => `${id}:${key}`).sort().join(",") : "";
+      expect({ text, cards: cards.length, got: pairs }).toEqual({ text, cards: cards.length, got: want });
+    }
+  });
+
+  describe("typed approvals", () => {
+    const merge = todo({ id: "m", number: 1, kind: "merge", head: "abc1234", issue_id: "i", issue_identifier: "M-1", revision: 4 });
+    const deploy = todo({ id: "d", number: 2, kind: "deploy", head: "def5678", issue_id: "i", issue_identifier: "M-1" });
+    const plain = todo({ id: "p", number: 3 });
+    const approvals = (b: OwnerTodoBook | undefined, draft: string) => {
+      const r = ownerTodoTypedApprovals(b, draft);
+      return { approvals: r.approvals.map((a) => `${a.todo.id}:${a.key}`), others: r.others };
+    };
+
+    it("tells a plain choice on a merge or deploy card apart, in the bar's order", () => {
+      const b = book({ todos: [merge, deploy, plain] });
+      expect(approvals(b, "1A")).toEqual({ approvals: ["m:A"], others: false });
+      expect(approvals(b, "好的，2B 1a 吧")).toEqual({ approvals: ["m:A", "d:B"], others: false });
+      expect(approvals(b, "1A 3B")).toEqual({ approvals: ["m:A"], others: true });
+      expect(approvals(b, "3B")).toEqual({ approvals: [], others: true });
+      expect(isOwnerTodoApproval(merge) && isOwnerTodoApproval(deploy) && !isOwnerTodoApproval(plain)).toBe(true);
+    });
+
+    it("holds nothing that is not a plain choice, or off the book's rules", () => {
+      const b = book({ todos: [merge, plain] });
+      expect(approvals(b, "别执行 1A")).toEqual({ approvals: [], others: false });
+      expect(approvals(b, "1A，但先等复审")).toEqual({ approvals: [], others: false });
+      expect(approvals(book({ todos: [merge], book_rules: false }), "1A")).toEqual({ approvals: [], others: false });
+      expect(approvals(book({ todos: [merge], chat_active: false }), "1A")).toEqual({ approvals: [], others: false });
+      expect(approvals(undefined, "1A")).toEqual({ approvals: [], others: false });
+    });
+
+    it("takes a bare key when the approval is the only open card", () => {
+      expect(approvals(book({ todos: [merge] }), "选 B")).toEqual({ approvals: ["m:B"], others: false });
+    });
+
+    it("keeps showing the open approvals of a draft once another it named is decided", () => {
+      const decided = { ...merge, status: "decided" as const, chosen_key: "A" };
+      expect(approvals(book({ todos: [decided, deploy, plain] }), "1A 2B")).toEqual({ approvals: ["d:B"], others: false });
+    });
+  });
+
+  it("holds a typed approval back from the send, and reports an ordinary card typed on the bar", () => {
+    registerChatStore(createChatStore({ storage: defaultStorage }));
+    const { qc, wrapper } = setup();
+    qc.setQueryData(
+      ownerTodoKey("ws", "chat-1"),
+      book({ todos: [todo({ id: "m", kind: "merge", head: "abc1234", revision: 2 }), todo({ id: "p", number: 3 })] }),
+    );
+    const { result } = renderHook(() => useOwnerTodoSend("ws", "chat-1"), { wrapper });
+    expect(result.current.holdsApproval("chat-1", "1A")).toBe(true);
+    expect(result.current.holdsApproval("chat-1", "1A 3B")).toBe(true);
+    expect(result.current.holdsApproval("chat-1", "3B")).toBe(false);
+    expect(result.current.holdsApproval("chat-1", "别执行 1A")).toBe(false);
+    expect(result.current.holdsApproval("chat-2", "1A")).toBe(false);
+    act(() => useChatStore.getState().setInputDraft("chat-1", "3B"));
+    expect(result.current.report("chat-1")).toEqual([
+      { id: "m", revision: 2, keys: ["A", "B"], confirmed: true },
+      { id: "p", revision: 1, keys: ["A", "B"], confirmed: true },
+    ]);
+    expect(result.current.report("chat-2")).toBeNull();
+    act(() => useChatStore.getState().clearInputDraft("chat-1"));
+    expect(result.current.report("chat-1")).toBeNull();
   });
 
   it("reports before the send under a fresh submission id, and never fails it", async () => {

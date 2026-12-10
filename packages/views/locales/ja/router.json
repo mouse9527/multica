@@ -210,6 +210,10 @@
     "kind_merge": "マージ承認",
     "kind_deploy": "デプロイ承認",
     "head": "HEAD",
-    "recorded": "あなたのメッセージから代理で記録：「{{words}}」"
+    "recorded": "あなたのメッセージから代理で記録：「{{words}}」",
+    "approval_title": "入力した承認を確認",
+    "revision": "バージョン",
+    "approval_changed": "このカードは変更されました。確認してから承認してください。",
+    "approval_not_sent": "入力だけでは承認は送信されません。入力欄の上で確認してください。"
   }
 }

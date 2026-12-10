@@ -14,25 +14,29 @@
 // open, since replies no longer end with a list of open items; a pilot chat
 // with owner_todo_all off keeps the pilot's bar: hidden while empty, no
 // numbers. Nothing for chats without the book, or while `owner_todo_v1` is off.
-// While an open card is on screen (bar open, card in view, page visible) the
-// bar notes its revision as looked at (ownerTodoSightings), which is what a
-// typed choice is checked against: the chat input reports a card as
-// confirmed only when the owner had looked at its revision before writing.
+// A merge or deploy approval is never recorded from typed words: while the
+// draft in the chat's input is a plain choice naming one ("1A"), the bar shows
+// that card's version, HEAD and chosen option above itself, open or folded,
+// and only the owner's confirmation there decides it, at the version shown.
+// If the card changes meanwhile the panel shows the new version and says so;
+// a confirmation the server refuses as stale leaves the current card shown.
 
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
+import { useChatStore } from "@multica/core/chat";
 import { useFeatureEnabled } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import {
   OWNER_TODO_FLAG,
+  ownerTodoTypedApprovals,
   splitOwnerTodos,
   useDecideOwnerTodo,
   useOwnerTodoBook,
   type OwnerTodo,
+  type OwnerTodoOption,
 } from "@multica/core/router";
-import { ownerTodoSightingKey, ownerTodoSightings } from "@multica/core/router/owner-todo-view";
 import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { ChevronRight, ListTodo } from "@multica/ui/icons";
@@ -82,7 +86,8 @@ function TodoPanel({
   const { t } = useT("router");
   const [open, setOpen] = useState(false);
   return (
-    <div className="px-4 pb-2" data-owner-todo-open={parts.open.length}>
+    <div className="flex flex-col gap-2 px-4 pb-2" data-owner-todo-open={parts.open.length}>
+      {chatActive && numbered ? <TypedApprovals chatId={chatId} /> : null}
       <Collapsible
         open={open}
         onOpenChange={setOpen}
@@ -108,7 +113,7 @@ function TodoPanel({
           </span>
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <div className="flex max-h-96 flex-col gap-2 overflow-y-auto border-t p-2" data-owner-todo-list>
+          <div className="flex max-h-96 flex-col gap-2 overflow-y-auto border-t p-2">
             {parts.open.length + parts.decided.length === 0 ? <p>{t(($) => $.owner_todo.none)}</p> : null}
             {!chatActive && parts.open.length > 0 ? <p role="note">{t(($) => $.owner_todo.archived)}</p> : null}
             {parts.open.map((todo) => {
@@ -168,66 +173,18 @@ function KindLabel({ todo }: { todo: OwnerTodo }) {
   );
 }
 
-/** How much of a card must be in view for the owner to be looking at it. */
-const IN_VIEW_RATIO = 0.9;
-
-/**
- * Notes the card's revision in ownerTodoSightings while it is on screen: in
- * the open bar's list, at least IN_VIEW_RATIO of it in view (or filling that
- * much of the list when it is taller), and the page visible. Without
- * IntersectionObserver nothing is noted, so no typed choice is recorded.
- */
-function useOwnerTodoSighting(chatId: string, todo: OwnerTodo): RefObject<HTMLElement | null> {
-  const wsId = useWorkspaceId();
-  const ref = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === "undefined" || typeof document === "undefined") return;
-    const key = ownerTodoSightingKey(wsId, chatId, todo.id);
-    let inView = false;
-    const update = () => {
-      if (inView && document.visibilityState === "visible") ownerTodoSightings.show(key, todo.revision, Date.now());
-      else ownerTodoSightings.hide(key, Date.now());
-    };
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          const listHeight = e.rootBounds?.height ?? 0;
-          inView =
-            e.isIntersecting &&
-            (e.intersectionRatio >= IN_VIEW_RATIO ||
-              (listHeight > 0 && e.intersectionRect.height >= listHeight * IN_VIEW_RATIO));
-        }
-        update();
-      },
-      { root: el.closest("[data-owner-todo-list]"), threshold: [0, 0.5, IN_VIEW_RATIO, 1] },
-    );
-    observer.observe(el);
-    document.addEventListener("visibilitychange", update);
-    return () => {
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", update);
-      ownerTodoSightings.hide(key, Date.now());
-    };
-  }, [wsId, chatId, todo.id, todo.revision]);
-  return ref;
-}
-
 function CardShell({
   todo,
   number,
-  cardRef,
   children,
 }: {
   todo: OwnerTodo;
   number: number | null;
-  cardRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
   const { t } = useT("router");
   return (
     <section
-      ref={cardRef}
       aria-label={todo.title}
       className="flex flex-col gap-1.5 rounded-md border bg-background p-2"
       data-owner-todo={todo.id}
@@ -260,6 +217,136 @@ function CardFacts({ todo }: { todo: OwnerTodo }) {
   );
 }
 
+/**
+ * Decides a card at the revision it was shown with, and tells the owner how
+ * it went. Resolves to whether the choice was saved; a refusal because the
+ * card changed or was decided meanwhile says so, and the book is read again.
+ */
+function useDecideFeedback(chatId: string) {
+  const { t } = useT("router");
+  const wsId = useWorkspaceId();
+  const decide = useDecideOwnerTodo(wsId, chatId);
+  const decideOn = (todo: OwnerTodo, optionKey: string): Promise<boolean> =>
+    decide.mutateAsync({ todoId: todo.id, optionKey, revision: todo.revision }).then(
+      (res) => {
+        if (res.wake === "failed") {
+          toast.info(t(($) => $.owner_todo.toast_wake_failed));
+        } else if (res.wake === "skipped") {
+          // The agent is archived or the owner may no longer run it, so no
+          // turn will come by itself to read the choice.
+          toast.warning(t(($) => $.owner_todo.toast_wake_skipped));
+        }
+        return true;
+      },
+      (e: unknown) => {
+        if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
+          toast.error(t(($) => $.owner_todo.toast_stale));
+        } else {
+          toast.error(t(($) => $.owner_todo.toast_failed, { error: e instanceof Error ? e.message : String(e) }));
+        }
+        return false;
+      },
+    );
+  return { decideOn, pending: decide.isPending };
+}
+
+/**
+ * The merge and deploy approvals the chat's draft chooses, for the owner to
+ * confirm: typing one records nothing and the draft is not sent. Once the
+ * last of them is confirmed and the draft chooses nothing else, the draft is
+ * cleared.
+ */
+function TypedApprovals({ chatId }: { chatId: string }) {
+  const { t } = useT("router");
+  const wsId = useWorkspaceId();
+  const { data } = useOwnerTodoBook(wsId, chatId, { enabled: true });
+  const draft = useChatStore((s) => s.inputDrafts[chatId] ?? "");
+  const { approvals, others } = ownerTodoTypedApprovals(data, draft);
+  if (approvals.length === 0) return null;
+  const onDecided = (id: string) => {
+    if (!others && approvals.length === 1 && approvals[0]?.todo.id === id) useChatStore.getState().clearInputDraft(chatId);
+  };
+  return (
+    <section
+      aria-label={t(($) => $.owner_todo.approval_title)}
+      className="flex flex-col gap-2 rounded-lg border border-brand/40 bg-background p-2 text-caption text-muted-foreground"
+      data-owner-todo-typed-approvals
+    >
+      <p className="font-medium text-foreground">{t(($) => $.owner_todo.approval_title)}</p>
+      {approvals.map(({ todo, key }) => (
+        <TypedApproval
+          key={todo.id}
+          chatId={chatId}
+          todo={todo}
+          option={todo.options.find((o) => o.key === key)}
+          onDecided={onDecided}
+        />
+      ))}
+    </section>
+  );
+}
+
+function TypedApproval({
+  chatId,
+  todo,
+  option,
+  onDecided,
+}: {
+  chatId: string;
+  todo: OwnerTodo;
+  option: OwnerTodoOption | undefined;
+  onDecided: (id: string) => void;
+}) {
+  const { t } = useT("router");
+  const { decideOn, pending } = useDecideFeedback(chatId);
+  // The version the panel first showed: a newer one is pointed out, so the
+  // owner checks the card again before confirming it.
+  const firstRevision = useRef(todo.revision);
+  if (!option) return null;
+  const confirm = () => {
+    void decideOn(todo, option.key).then((ok) => {
+      if (ok) onDecided(todo.id);
+    });
+  };
+  return (
+    <div
+      role="group"
+      aria-label={todo.title}
+      aria-live="polite"
+      className="flex flex-col gap-1 rounded-md bg-muted/60 p-2"
+      data-owner-todo-typed={todo.id}
+      data-owner-todo-revision={todo.revision}
+    >
+      {todo.revision !== firstRevision.current ? (
+        <p role="note" className="font-medium text-foreground">
+          {t(($) => $.owner_todo.approval_changed)}
+        </p>
+      ) : null}
+      <div className="flex min-w-0 items-baseline gap-1.5">
+        {todo.number > 0 ? (
+          <span className="shrink-0 font-medium text-foreground tabular-nums">{todo.number}.</span>
+        ) : null}
+        <KindLabel todo={todo} />
+        <IssueLink todo={todo} />
+        <span className="min-w-0 break-words font-medium text-foreground">{todo.title}</span>
+      </div>
+      <Detail label={t(($) => $.owner_todo.revision)} text={String(todo.revision)} />
+      <Detail label={t(($) => $.owner_todo.head)} text={todo.head ?? ""} />
+      <Detail label={t(($) => $.owner_todo.scope)} text={todo.scope} />
+      <p className="font-medium text-foreground">
+        {t(($) => $.owner_todo.confirm_title, { key: option.key, label: option.label })}
+      </p>
+      {option.consequence ? <p className="whitespace-pre-wrap break-words">{option.consequence}</p> : null}
+      <Detail label={t(($) => $.owner_todo.not_covered)} text={todo.not_covered} />
+      <div className="flex gap-1.5">
+        <Button type="button" size="xs" disabled={pending} aria-busy={pending} onClick={confirm}>
+          {pending ? t(($) => $.owner_todo.deciding) : t(($) => $.owner_todo.confirm)}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** An open card of an archived chat: what was asked, with nothing to press. */
 function ReadOnlyCard({ todo, number }: { todo: OwnerTodo; number: number | null }) {
   return (
@@ -281,37 +368,19 @@ function ReadOnlyCard({ todo, number }: { todo: OwnerTodo; number: number | null
 
 function TodoCard({ chatId, todo, number }: { chatId: string; todo: OwnerTodo; number: number | null }) {
   const { t } = useT("router");
-  const wsId = useWorkspaceId();
-  const decide = useDecideOwnerTodo(wsId, chatId);
   const [picked, setPicked] = useState<string | null>(null);
   const option = todo.options.find((o) => o.key === picked) ?? null;
-  const cardRef = useOwnerTodoSighting(chatId, todo);
+  const { decideOn, pending } = useDecideFeedback(chatId);
 
   const confirm = () => {
     if (!option) return;
-    decide.mutateAsync({ todoId: todo.id, optionKey: option.key, revision: todo.revision }).then(
-      (res) => {
-        if (res.wake === "failed") {
-          toast.info(t(($) => $.owner_todo.toast_wake_failed));
-        } else if (res.wake === "skipped") {
-          // The agent is archived or the owner may no longer run it, so no
-          // turn will come by itself to read the choice.
-          toast.warning(t(($) => $.owner_todo.toast_wake_skipped));
-        }
-      },
-      (e: unknown) => {
-        setPicked(null);
-        if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
-          toast.error(t(($) => $.owner_todo.toast_stale));
-          return;
-        }
-        toast.error(t(($) => $.owner_todo.toast_failed, { error: e instanceof Error ? e.message : String(e) }));
-      },
-    );
+    void decideOn(todo, option.key).then((ok) => {
+      if (!ok) setPicked(null);
+    });
   };
 
   return (
-    <CardShell todo={todo} number={number} cardRef={cardRef}>
+    <CardShell todo={todo} number={number}>
       {option ? (
         <div className="flex flex-col gap-1.5 rounded-md bg-muted/60 p-2" role="group" aria-live="polite">
           <p className="font-medium text-foreground">
@@ -325,17 +394,17 @@ function TodoCard({ chatId, todo, number }: { chatId: string; todo: OwnerTodo; n
             <Button
               type="button"
               size="xs"
-              disabled={decide.isPending}
-              aria-busy={decide.isPending}
+              disabled={pending}
+              aria-busy={pending}
               onClick={confirm}
             >
-              {decide.isPending ? t(($) => $.owner_todo.deciding) : t(($) => $.owner_todo.confirm)}
+              {pending ? t(($) => $.owner_todo.deciding) : t(($) => $.owner_todo.confirm)}
             </Button>
             <Button
               type="button"
               size="xs"
               variant="outline"
-              disabled={decide.isPending}
+              disabled={pending}
               onClick={() => setPicked(null)}
             >
               {t(($) => $.owner_todo.cancel)}

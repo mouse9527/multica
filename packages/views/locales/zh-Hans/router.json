@@ -210,6 +210,10 @@
     "kind_merge": "合并审批",
     "kind_deploy": "部署审批",
     "head": "HEAD",
-    "recorded": "按你的消息代记：\"{{words}}\""
+    "recorded": "按你的消息代记：\"{{words}}\"",
+    "approval_title": "确认你打字选的审批",
+    "revision": "版本",
+    "approval_changed": "这张卡刚改过，请核对后再确认。",
+    "approval_not_sent": "审批不能只靠打字发送，请在输入框上方确认。"
   }
 }

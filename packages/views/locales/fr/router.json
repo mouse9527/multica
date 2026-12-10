@@ -210,6 +210,10 @@
     "kind_merge": "Approbation de fusion",
     "kind_deploy": "Approbation de déploiement",
     "head": "HEAD",
-    "recorded": "enregistré d'après votre message : « {{words}} »"
+    "recorded": "enregistré d'après votre message : « {{words}} »",
+    "approval_title": "Confirmez l’approbation saisie",
+    "revision": "Version",
+    "approval_changed": "Cette carte a changé. Vérifiez-la avant de confirmer.",
+    "approval_not_sent": "Une approbation saisie n’est pas envoyée. Confirmez-la au-dessus de la zone de saisie."
   }
 }
