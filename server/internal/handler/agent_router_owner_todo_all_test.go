@@ -240,7 +240,7 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	if list.Todos[0].UndoLeftMs != 0 {
 		t.Fatalf("recorded choice has %d ms to undo, want 0", list.Todos[0].UndoLeftMs)
 	}
-	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+card.ID+"/undo", nil)).Want(http.StatusConflict)
+	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+card.ID+"/undo", undoBody(list.Todos[0]))).Want(http.StatusConflict)
 	var seen agentrouter.OwnerTodo
 	routerCall(t, asAgent(newRequest("GET", "/api/router/todos/"+card.ID, nil), f.agentA, run)).Want(http.StatusOK).JSON(&seen)
 	if seen.Status != agentrouter.TodoDecided || seen.ChosenKey == nil || *seen.ChosenKey != "B" {

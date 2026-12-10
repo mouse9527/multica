@@ -99,6 +99,36 @@ func ownerTodoDecisionMessages(t *testing.T, chatID string) int {
 	return n
 }
 
+// undoBody names the choice on the card to take back.
+func undoBody(todo agentrouter.OwnerTodo) map[string]any {
+	at := ""
+	if todo.DecidedAt != nil {
+		at = todo.DecidedAt.Format(time.RFC3339Nano)
+	}
+	return map[string]any{"decided_at": at}
+}
+
+// sweepOwnerTodo runs the hand-over sweep for this card only: the sweep reads
+// every workspace, and other packages' cards in the shared database are not
+// this test's to hand over.
+func sweepOwnerTodo(t *testing.T, todoID string) bool {
+	t.Helper()
+	ctx := context.Background()
+	due, err := testHandler.routerStore().ListOwnerTodoHandOvers(ctx, ownerTodoSweepWithin, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range due {
+		if d.TodoID == todoID {
+			if err := testHandler.handOverOwnerTodoDue(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+			return true
+		}
+	}
+	return false
+}
+
 type ownerTodoDecideResponse struct {
 	Todo agentrouter.OwnerTodo `json:"todo"`
 	Wake string                `json:"wake"`
@@ -134,9 +164,9 @@ func TestOwnerTodoUndoWithinTheWindow(t *testing.T) {
 			map[string]any{"option_key": key, "revision": todo.Revision})).Want(http.StatusOK).JSON(&res)
 		return res
 	}
-	undo := func() *testutil.Response {
+	undo := func(choice agentrouter.OwnerTodo) *testutil.Response {
 		t.Helper()
-		return routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/undo", nil))
+		return routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/undo", undoBody(choice)))
 	}
 	agentSees := func() agentrouter.OwnerTodo {
 		t.Helper()
@@ -165,17 +195,21 @@ func TestOwnerTodoUndoWithinTheWindow(t *testing.T) {
 		t.Fatalf("ran %d hand-over(s), %d pending after; want 1 and 1", n, held.pending())
 	}
 
-	// An agent run cannot undo the owner's choice.
-	routerCall(t, asAgent(newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/undo", nil), f.agentA, run)).Want(http.StatusForbidden)
+	// An agent run cannot undo the owner's choice, nor acknowledge it while
+	// the owner can.
+	routerCall(t, asAgent(newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/undo", undoBody(first.Todo)), f.agentA, run)).Want(http.StatusForbidden)
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+todo.ID+"/ack", nil), f.agentA, run)).Want(http.StatusConflict)
+	// An undo names the choice it takes back.
+	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/undo", nil)).Want(http.StatusBadRequest)
 	var undone struct {
 		Todo agentrouter.OwnerTodo `json:"todo"`
 	}
-	undo().Want(http.StatusOK).JSON(&undone)
+	undo(first.Todo).Want(http.StatusOK).JSON(&undone)
 	if undone.Todo.Status != agentrouter.TodoOpen || undone.Todo.ChosenKey != nil || undone.Todo.DecidedAt != nil ||
 		undone.Todo.Revision != todo.Revision || undone.Todo.UndoLeftMs != 0 {
 		t.Fatalf("undone = %+v, want the card open at its revision", undone.Todo)
 	}
-	undo().Want(http.StatusConflict)
+	undo(first.Todo).Want(http.StatusConflict)
 	if seen := agentSees(); seen.Status != agentrouter.TodoOpen {
 		t.Fatalf("agent's view after the undo = %+v", seen)
 	}
@@ -184,12 +218,19 @@ func TestOwnerTodoUndoWithinTheWindow(t *testing.T) {
 		t.Fatalf("%d decision message(s) after the undo, want none", n)
 	}
 
-	// The owner chooses again and lets it settle.
-	if second := decide("B"); second.Wake != ownerTodoWakeScheduled {
+	// The owner chooses again. A late undo of the first choice, from a tab
+	// that still showed it, leaves the second one alone.
+	second := decide("B")
+	if second.Wake != ownerTodoWakeScheduled {
 		t.Fatalf("second decide = %+v", second)
 	}
+	undo(first.Todo).Want(http.StatusConflict)
+	if seen := agentSees(); seen.Status != agentrouter.TodoSettling {
+		t.Fatalf("agent's view after a late undo of the first choice = %+v, want the second still settling", seen)
+	}
+	// It settles.
 	settleOwnerTodo(t, todo.ID)
-	undo().Want(http.StatusConflict)
+	undo(second.Todo).Want(http.StatusConflict)
 	if seen := agentSees(); seen.Status != agentrouter.TodoDecided || seen.ChosenKey == nil || *seen.ChosenKey != "B" {
 		t.Fatalf("agent's view once settled = %+v", seen)
 	}
@@ -200,10 +241,69 @@ func TestOwnerTodoUndoWithinTheWindow(t *testing.T) {
 	if n := ownerTodoDecisionMessages(t, chat); n != 1 {
 		t.Fatalf("%d decision message(s) once settled, want 1", n)
 	}
+	// Handed over again (another server, a late timer), it writes nothing
+	// more, and the sweep no longer lists it.
+	handOverOwnerTodo(t, chat, todo.ID)
+	if n := ownerTodoDecisionMessages(t, chat); n != 1 {
+		t.Fatalf("%d decision message(s) after a second hand-over, want 1", n)
+	}
+	if sweepOwnerTodo(t, todo.ID) {
+		t.Fatal("the sweep lists a choice whose decision message is in the chat")
+	}
 }
 
-// A choice the agent acknowledged within the window can no longer be
-// undone.
+// A server that stopped inside the undo window never ran the hand-over it
+// scheduled: the sweep hands the settled choice over, once, and leaves an
+// undone one alone.
+func TestOwnerTodoHandOverSweep(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newRouterFixture(t)
+	withOwnerTodoFlags(t, true)
+	held := holdOwnerTodoHandOvers(t)
+	chat, _ := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, chat)
+	cleanupOwnerTodos(t, chat)
+	run := chatRun(t, f, chat, testUserID)
+	add := func(title string) agentrouter.OwnerTodo {
+		t.Helper()
+		var todo agentrouter.OwnerTodo
+		routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody(title)), f.agentA, run)).Want(http.StatusCreated).JSON(&todo)
+		return todo
+	}
+	decide := func(todo agentrouter.OwnerTodo) agentrouter.OwnerTodo {
+		t.Helper()
+		var res ownerTodoDecideResponse
+		routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/decide",
+			map[string]any{"option_key": "A", "revision": todo.Revision})).Want(http.StatusOK).JSON(&res)
+		return res.Todo
+	}
+
+	kept, taken := add("Merge the release PR?"), add("Rename the flag?")
+	decide(kept)
+	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+taken.ID+"/undo", undoBody(decide(taken)))).Want(http.StatusOK)
+	// The server stops: its timers never run.
+	held.funcs, held.waits = nil, nil
+	if sweepOwnerTodo(t, kept.ID) {
+		t.Fatal("the sweep hands over a choice the owner can still undo")
+	}
+	settleOwnerTodo(t, kept.ID)
+	if !sweepOwnerTodo(t, kept.ID) {
+		t.Fatal("the sweep does not list the settled choice")
+	}
+	if n := ownerTodoDecisionMessages(t, chat); n != 1 {
+		t.Fatalf("%d decision message(s) after the sweep, want 1", n)
+	}
+	if sweepOwnerTodo(t, kept.ID) || sweepOwnerTodo(t, taken.ID) {
+		t.Fatal("the sweep lists a choice already handed over, or one undone")
+	}
+	if n := ownerTodoDecisionMessages(t, chat); n != 1 {
+		t.Fatalf("%d decision message(s) after a second pass, want 1", n)
+	}
+}
+
+// A choice the agent acknowledged can no longer be undone.
 func TestOwnerTodoUndoRefusedOnceAcknowledged(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -218,6 +318,11 @@ func TestOwnerTodoUndoRefusedOnceAcknowledged(t *testing.T) {
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Rename the flag?")), f.agentA, run)).Want(http.StatusCreated).JSON(&todo)
 	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/decide", map[string]any{"option_key": "A", "revision": 1})).
 		Want(http.StatusOK)
+	// The agent cannot acknowledge it while the owner can undo it.
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+todo.ID+"/ack", nil), f.agentA, run)).Want(http.StatusConflict)
+	settleOwnerTodo(t, todo.ID)
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+todo.ID+"/ack", nil), f.agentA, run)).Want(http.StatusOK)
-	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/undo", nil)).Want(http.StatusConflict)
+	var acked agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("GET", "/api/router/todos/"+todo.ID, nil), f.agentA, run)).Want(http.StatusOK).JSON(&acked)
+	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/undo", undoBody(acked))).Want(http.StatusConflict)
 }

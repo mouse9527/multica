@@ -321,6 +321,7 @@ func TestOwnerTodoPilotSurvivesAnIterationWhileOff(t *testing.T) {
 	}, decided.ID, "A", 1); err != nil {
 		t.Fatal(err)
 	}
+	settleOwnerTodo(t, decided.ID)
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE chat_session_id = $1`, chat)
 
 	// Off, with the pilot list kept as it was.

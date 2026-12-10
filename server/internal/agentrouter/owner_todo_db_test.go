@@ -248,6 +248,7 @@ func TestMoveOwnerTodosCarriesTheBook(t *testing.T) {
 	if _, err := e.store.DecideOwnerTodo(e.ctx, to, open.ID, "A", 1); err != nil {
 		t.Fatalf("choice in the new chat: %v", err)
 	}
+	e.settle(decided.ID)
 	if _, err := e.store.AckOwnerTodo(e.ctx, to, decided.ID); err != nil {
 		t.Fatalf("ack in the new chat: %v", err)
 	}
