@@ -231,7 +231,11 @@ func (h *Handler) publishOwnerTodoChanged(chat agentrouter.OwnerTodoChat, todoID
 // for a chat on the book's rules, where the bar shows even while empty and
 // numbers the cards; a pilot chat with owner_todo_all off gets false and the
 // bar it had in the pilot. chat_active is false for an archived chat, where
-// the bar offers no choice.
+// the bar offers no choice. place_numbers says a card's number is its place
+// among the open cards and a report keeps the numbers the owner's bar showed
+// (M-746): a client numbers its bar by places only when the server says so,
+// and otherwise keeps the stored numbers an earlier server reads reports
+// against.
 func (h *Handler) ListChatOwnerTodos(w http.ResponseWriter, r *http.Request) {
 	chat, todoChat, ok := h.ownerTodoChat(w, r)
 	if !ok {
@@ -244,7 +248,7 @@ func (h *Handler) ListChatOwnerTodos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !in {
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "book_rules": false, "chat_active": active, "todos": []agentrouter.OwnerTodo{}})
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "book_rules": false, "chat_active": active, "place_numbers": true, "todos": []agentrouter.OwnerTodo{}})
 		return
 	}
 	rules, err := h.ownerTodoRulesForChat(r.Context(), todoChat)
@@ -257,7 +261,7 @@ func (h *Handler) ListChatOwnerTodos(w http.ResponseWriter, r *http.Request) {
 		h.ownerTodoFail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "book_rules": rules, "chat_active": active, "todos": todos})
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "book_rules": rules, "chat_active": active, "place_numbers": true, "todos": todos})
 }
 
 type DecideOwnerTodoRequest struct {

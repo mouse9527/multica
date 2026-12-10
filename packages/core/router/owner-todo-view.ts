@@ -10,8 +10,14 @@
 // The bar and the report number the cards from the cached book here
 // (ownerTodoPlaces), not from the server's `number`: a choice or an undo
 // replaces one cached card, so the server numbers of the others would be
-// stale until the book is read again (duplicates, gaps). The chat input takes the bar when the owner begins a draft (their
-// first insertion into the empty composer, bound to the text it produced) and
+// stale until the book is read again (duplicates, gaps). Only a server that
+// says so (`place_numbers`) reads a report's numbers as places; with an
+// earlier server, before the deploy or after a rollback, the bar and the
+// report keep each card's stored number, the one that server reads reports
+// against (ownerTodoNumbers).
+//
+// The chat input takes the bar when the owner begins a draft (their first
+// insertion into the empty composer, bound to the text it produced) and
 // again right before the send: a card
 // is confirmed only when it was on the bar, unchanged, the whole time. The
 // client reports this, with the text and a fresh submission id, before the
@@ -78,12 +84,23 @@ export function ownerTodoPlaces(todos: readonly OwnerTodo[]): Map<string, number
 }
 
 /**
+ * Each open card's number on the bar of this book: its place (ownerTodoPlaces)
+ * when the server numbers cards by place, otherwise the card's stored number
+ * as the server sent it (none when 0), which never changes and which an
+ * earlier server reads a typed choice against.
+ */
+export function ownerTodoNumbers(book: Pick<OwnerTodoBook, "place_numbers" | "todos">): Map<string, number> {
+  if (book.place_numbers === true) return ownerTodoPlaces(book.todos);
+  return new Map(book.todos.filter((t) => t.status === "open" && t.number > 0).map((t) => [t.id, t.number]));
+}
+
+/**
  * The open cards a book shows on the bar, or null when the bar records no
  * typed choices: not loaded, not on the book's rules, or an archived chat.
  */
 export function ownerTodoViewOf(book: OwnerTodoBook | undefined): OwnerTodoViewCard[] | null {
   if (!book?.enabled || !book.book_rules || !book.chat_active) return null;
-  const places = ownerTodoPlaces(book.todos);
+  const places = ownerTodoNumbers(book);
   return book.todos
     .filter((t) => t.status === "open")
     .sort(compareOwnerTodosByWriting)

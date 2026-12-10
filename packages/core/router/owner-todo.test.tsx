@@ -26,6 +26,7 @@ import {
 } from "./owner-todo";
 import {
   OwnerTodoDraftTracker,
+  ownerTodoNumbers,
   ownerTodoPlaces,
   ownerTodoReportOf,
   ownerTodoViewOf,
@@ -145,6 +146,17 @@ describe("owner to-do reads", () => {
     // Nor does one from before undo.
     expect(got.todos[0]!.undo_left_ms).toBe(0);
     expect(got.book_rules).toBe(false);
+    // Nor does one from before ordinal numbers (M-746).
+    expect(got.place_numbers).toBeUndefined();
+  });
+
+  it("reads whether the server numbers open cards by their place, anything but true as no", async () => {
+    answer = () => ({ body: { enabled: true, book_rules: true, place_numbers: true, todos: [] } });
+    expect((await getOwnerTodoBook("ws", "chat-1")).place_numbers).toBe(true);
+    answer = () => ({ body: { enabled: true, book_rules: true, place_numbers: "yes", todos: [] } });
+    const got = await getOwnerTodoBook("ws", "chat-1");
+    expect(got.enabled).toBe(true);
+    expect(got.place_numbers).toBeUndefined();
   });
 
   it("reads the card numbers and whether the chat runs on the book's rules", async () => {
@@ -450,6 +462,7 @@ describe("owner to-do view", () => {
   const book = (over: Partial<OwnerTodoBook> = {}): OwnerTodoBook => ({
     enabled: true,
     book_rules: true,
+    place_numbers: true,
     chat_active: true,
     todos: [todo({ revision: 2 }), todo({ id: "t2", status: "decided", chosen_key: "A" })],
     ...over,
@@ -488,6 +501,34 @@ describe("owner to-do view", () => {
       { id: "first", number: 1, revision: 1, keys: ["A", "B"] },
       { id: "early", number: 2, revision: 1, keys: ["A", "B"] },
       { id: "late", number: 3, revision: 1, keys: ["A", "B"] },
+    ]);
+  });
+
+  // M-746 review R3: a server from before ordinal numbers (not deployed yet,
+  // or rolled back) does not say place_numbers and reads "2B" against each
+  // card's stored number, so the bar shows and reports those numbers.
+  it("keeps each open card's stored number when the server does not number cards by place", () => {
+    const todos = [
+      todo({ id: "gone", status: "acked", chosen_key: "A", number: 1, created_at: "2026-12-10T08:00:01Z" }),
+      todo({ id: "b", number: 2, created_at: "2026-12-10T08:00:02Z" }),
+      todo({ id: "c", number: 3, created_at: "2026-12-10T08:00:03Z" }),
+      todo({ id: "unnumbered", number: 0, created_at: "2026-12-10T08:00:04Z" }),
+    ];
+    const old = book({ place_numbers: undefined, todos });
+    expect([...ownerTodoNumbers(old)]).toEqual([
+      ["b", 2],
+      ["c", 3],
+    ]);
+    expect(ownerTodoViewOf(old)?.map((c) => [c.id, c.number])).toEqual([
+      ["b", 2],
+      ["c", 3],
+      ["unnumbered", 0],
+    ]);
+    // The same book from a server that says it numbers by place.
+    expect(ownerTodoViewOf(book({ todos }))?.map((c) => [c.id, c.number])).toEqual([
+      ["b", 1],
+      ["c", 2],
+      ["unnumbered", 3],
     ]);
   });
 
@@ -739,6 +780,46 @@ describe("owner to-do view", () => {
       qc.setQueryData(ownerTodoKey("ws", "chat-2"), abc(true));
     });
     expect(result.current.report("chat-1")?.every((c) => c.confirmed)).toBe(true);
+    act(() => useChatStore.getState().clearInputDraft("chat-1"));
+  });
+
+  // M-746 review R3: the server is rolled back (or deployed) while the owner
+  // writes. The reconnect reads the book again under the other numbering, so
+  // the numbers the owner was reading may no longer be the ones the server
+  // reads "2B" against: the send confirms none of the renumbered cards.
+  it("confirms no card renumbered by a server rollback while the owner writes", () => {
+    registerChatStore(createChatStore({ storage: defaultStorage }));
+    const { qc, wrapper } = setup();
+    const todos = [
+      todo({ id: "gone", status: "acked", chosen_key: "A", number: 1, created_at: "2026-12-10T08:00:01Z" }),
+      todo({ id: "b", number: 2, created_at: "2026-12-10T08:00:02Z" }),
+      todo({ id: "c", number: 3, created_at: "2026-12-10T08:00:03Z" }),
+    ];
+    qc.setQueryData(ownerTodoKey("ws", "chat-1"), book({ todos }));
+    const { result } = renderHook(() => useOwnerTodoSend("ws", "chat-1"), { wrapper });
+    act(() => {
+      result.current.markEdit();
+      result.current.markTyped("2B");
+    });
+    act(() => useChatStore.getState().setInputDraft("chat-1", "2B"));
+    act(() => {
+      qc.setQueryData(ownerTodoKey("ws", "chat-1"), book({ place_numbers: undefined, todos }));
+    });
+    expect(result.current.report("chat-1")?.map((c) => [c.id, c.number, c.confirmed])).toEqual([
+      ["b", 1, false],
+      ["c", 2, false],
+    ]);
+    // A draft begun on the rolled-back server is read with its numbers.
+    act(() => useChatStore.getState().clearInputDraft("chat-1"));
+    act(() => {
+      result.current.markEdit();
+      result.current.markTyped("2B");
+    });
+    act(() => useChatStore.getState().setInputDraft("chat-1", "2B"));
+    expect(result.current.report("chat-1")?.map((c) => [c.id, c.number, c.confirmed])).toEqual([
+      ["b", 2, true],
+      ["c", 3, true],
+    ]);
     act(() => useChatStore.getState().clearInputDraft("chat-1"));
   });
 

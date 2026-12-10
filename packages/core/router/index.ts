@@ -104,6 +104,7 @@ export type { OwnerTodo, OwnerTodoBook, OwnerTodoDecision, OwnerTodoOption } fro
 export {
   compareOwnerTodosByWriting,
   OwnerTodoDraftTracker,
+  ownerTodoNumbers,
   ownerTodoPlaces,
   ownerTodoReportOf,
   ownerTodoViewOf,

@@ -63,6 +63,10 @@ func TestOwnerTodoAllGivesEverySuperAgentChatTheBook(t *testing.T) {
 	if !list.Enabled || !list.BookRules {
 		t.Fatalf("a Super Agent chat with owner_todo_all on: enabled %v, book rules %v", list.Enabled, list.BookRules)
 	}
+	// The client numbers the bar by places only on a server that says so (M-746).
+	if !list.PlaceNumbers {
+		t.Fatal("the book does not say its cards are numbered by their place")
+	}
 	routerCall(t, newRequest("GET", "/api/router/chats/"+plain+"/todos", nil)).Want(http.StatusOK).JSON(&list)
 	if list.Enabled {
 		t.Fatal("a chat without a subscription has the book")

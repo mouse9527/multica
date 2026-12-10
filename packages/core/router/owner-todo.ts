@@ -61,10 +61,11 @@ export const OwnerTodoSchema = z.object({
   issue_id: nullableString,
   issue_identifier: nullableString,
   /**
-   * An open card's place among the chat's open cards, oldest first, from 1
-   * (M-746): the number on the bar a "2B" the owner types names. It moves as
-   * cards close or arrive, so a send reports the numbers the owner saw. 0 for
-   * a card that is not open, or from a server that sends none.
+   * From a server with place_numbers, an open card's place among the chat's
+   * open cards, oldest first, from 1 (M-746), and 0 for a card that is not
+   * open; from an earlier server, the card's stored number, which never
+   * changes. The bar numbers cards through ownerTodoNumbers, not this field
+   * directly. 0 from a server that sends none.
    */
   number: z.number().int().nonnegative().catch(0).default(0),
   kind: OwnerTodoKindSchema,
@@ -107,6 +108,13 @@ export const OwnerTodoBookSchema = z.object({
   book_rules: z.boolean().catch(false).default(false),
   /** False once the chat is archived: the server refuses choices on it. */
   chat_active: z.boolean().default(true),
+  /**
+   * True from a server that numbers open cards by their place and reads a
+   * typed choice against the numbers the owner's bar reported (M-746). From
+   * an earlier server it is missing: the bar then keeps each card's stored
+   * number, the one that server reads reports against (ownerTodoNumbers).
+   */
+  place_numbers: z.boolean().optional().catch(undefined),
   todos: z
     .array(OwnerTodoSchema)
     .nullable()

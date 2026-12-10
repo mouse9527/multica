@@ -28,7 +28,10 @@
 // `multica todo list` shows too, so the owner can type "2B". It is counted
 // from the cached book (ownerTodoPlaces), the same way the report a send
 // makes counts it; it moves as cards close or arrive, and the server reads a
-// typed choice against the numbers the owner saw. Cards
+// typed choice against the numbers the owner saw. Only a server that says so
+// (`place_numbers`) reads them that way: with an earlier one (before the
+// deploy, or after a rollback) the bar keeps each card's stored number, the
+// one that server reads a typed choice against (ownerTodoNumbers). Cards
 // show in the order they were written; decided ones have no number. A pilot
 // chat with owner_todo_all off shows no numbers. On an archived chat
 // the cards are shown but offer no choice, as the server refuses one.
@@ -43,7 +46,7 @@ import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import {
   compareOwnerTodosByWriting,
   OWNER_TODO_FLAG,
-  ownerTodoPlaces,
+  ownerTodoNumbers,
   ownerTodoUndoDeadline,
   recommendedOptionKey,
   splitOwnerTodos,
@@ -99,6 +102,7 @@ function TodoBook({ chatId, agentName }: { chatId: string; agentName: string | n
           undoLeft={undoLeft}
           chatActive={data?.chat_active !== false}
           numbered={data?.book_rules === true}
+          placeNumbers={data?.place_numbers === true}
           agentName={agentName}
         />
       ) : null}
@@ -149,6 +153,7 @@ function TodoPanel({
   undoLeft,
   chatActive,
   numbered,
+  placeNumbers,
   agentName,
 }: {
   chatId: string;
@@ -157,6 +162,7 @@ function TodoPanel({
   undoLeft: (todo: OwnerTodo) => number;
   chatActive: boolean;
   numbered: boolean;
+  placeNumbers: boolean;
   agentName: string | null;
 }) {
   const { t } = useT("router");
@@ -169,7 +175,7 @@ function TodoPanel({
   const single = parts.open.length === 1;
   // Numbered from the cache as it is now, like the report a send makes: a
   // choice or an undo patches one cached card before the book is read again.
-  const places = ownerTodoPlaces(parts.open);
+  const places = ownerTodoNumbers({ place_numbers: placeNumbers, todos: parts.open });
   const numberOf = (todo: OwnerTodo) => (numbered ? (places.get(todo.id) ?? null) : null);
   return (
     <Collapsible

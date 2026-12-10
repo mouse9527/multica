@@ -46,7 +46,7 @@ vi.mock("@multica/core/router", async (importOriginal) => {
   return {
     OWNER_TODO_FLAG: "owner_todo_v1",
     splitOwnerTodos: actual.splitOwnerTodos,
-    ownerTodoPlaces: actual.ownerTodoPlaces,
+    ownerTodoNumbers: actual.ownerTodoNumbers,
     compareOwnerTodosByWriting: actual.compareOwnerTodosByWriting,
     ownerTodoUndoDeadline: actual.ownerTodoUndoDeadline,
     recommendedOptionKey: actual.recommendedOptionKey,
@@ -123,6 +123,7 @@ beforeEach(() => {
   state.book = {
     enabled: true,
     book_rules: true,
+    place_numbers: true,
     chat_active: true,
     todos: [
       todo(),
@@ -163,6 +164,7 @@ function card(title: string) {
 const twoOpen = (): OwnerTodoBook => ({
   enabled: true,
   book_rules: true,
+  place_numbers: true,
   chat_active: true,
   todos: [todo(), todo({ id: "t4", number: 2, title: "Deploy M-700?", recommendation: "推荐 B：先等复审" })],
 });
@@ -188,6 +190,7 @@ describe("owner to-do bar", () => {
     state.book = {
       enabled: true,
       book_rules: true,
+      place_numbers: true,
       chat_active: true,
       todos: [todo({ id: "t2", status: "decided", chosen_key: "B" }), todo({ id: "t3", status: "acked", chosen_key: "A" })],
     };
@@ -201,7 +204,7 @@ describe("owner to-do bar", () => {
 
   it("goes away once the last choice's undo window ends", () => {
     vi.useFakeTimers();
-    state.book = { enabled: true, book_rules: true, chat_active: true, todos: [justDecided(2_000)] };
+    state.book = { enabled: true, book_rules: true, place_numbers: true, chat_active: true, todos: [justDecided(2_000)] };
     const { container } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     expect(screen.getByRole("button", { name: undoLabel(2) })).toBeInTheDocument();
     act(() => {
@@ -221,6 +224,7 @@ describe("owner to-do bar", () => {
     state.book = {
       enabled: true,
       book_rules: true,
+      place_numbers: true,
       chat_active: true,
       todos: [
         todo({ id: "t4", title: "Deploy M-700?", number: 2, created_at: "2026-12-10T08:00:02.123Z" }),
@@ -245,6 +249,7 @@ describe("owner to-do bar", () => {
     state.book = {
       enabled: true,
       book_rules: true,
+      place_numbers: true,
       chat_active: true,
       // Undone just now: the undone card and the other both came back as 1.
       todos: [
@@ -269,6 +274,28 @@ describe("owner to-do bar", () => {
     expect(within(card("Deploy M-700?")).getByText("1.")).toBeInTheDocument();
     expect(within(card("Rename the flag?")).getByText("2.")).toBeInTheDocument();
     expect(screen.queryByText("3.")).not.toBeInTheDocument();
+  });
+
+  // M-746 review R3: a server from before ordinal numbers (not deployed yet,
+  // or rolled back) reads "2B" against each card's stored number and does not
+  // say `place_numbers`. The bar then keeps the stored numbers, gaps and all,
+  // so what the owner types names the card that server finds.
+  it("keeps each card's stored number when the server does not number cards by place", () => {
+    state.book = {
+      enabled: true,
+      book_rules: true,
+      chat_active: true,
+      // Card 1 closed earlier: the old server still numbers the others 2 and 3.
+      todos: [
+        todo({ status: "acked", chosen_key: "A", number: 1, created_at: "2026-12-10T08:00:01Z" }),
+        todo({ id: "t4", title: "Deploy M-700?", number: 2, created_at: "2026-12-10T08:00:02Z" }),
+        todo({ id: "t5", title: "Rename the flag?", number: 3, created_at: "2026-12-10T08:00:03Z" }),
+      ],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(card("Deploy M-700?")).getByText("2.")).toBeInTheDocument();
+    expect(within(card("Rename the flag?")).getByText("3.")).toBeInTheDocument();
+    expect(screen.queryByText("1.")).not.toBeInTheDocument();
   });
 
   // A pilot chat with owner_todo_all off keeps the bar of the pilot.
@@ -303,7 +330,7 @@ describe("owner to-do bar", () => {
   });
 
   it("labels an approval card and shows its HEAD on the small line", () => {
-    state.book = { enabled: true, book_rules: true, chat_active: true, todos: [todo({ kind: "merge", head: "0123456789abcdef" })] };
+    state.book = { enabled: true, book_rules: true, place_numbers: true, chat_active: true, todos: [todo({ kind: "merge", head: "0123456789abcdef" })] };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     const approval = card("Merge the release PR?");
     expect(within(approval).getByText(en.owner_todo.kind_merge)).toBeInTheDocument();
@@ -423,6 +450,7 @@ describe("owner to-do bar", () => {
     state.book = {
       enabled: true,
       book_rules: true,
+      place_numbers: true,
       chat_active: true,
       todos: [
         todo({ id: "t0", number: 1, title: "First" }),
