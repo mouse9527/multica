@@ -52,6 +52,9 @@ import { useChatInputFocus } from "./use-chat-input-focus";
 import { useChatOpenReveal } from "./use-chat-open-reveal";
 import { ChatWindowMessages } from "./chat-window-messages";
 import { ChatInput } from "./chat-input";
+// Modified by the mouse9527/multica fork (M-733): open owner to-do cards keep the badge.
+import { chatShowsBadge } from "@multica/core/chat/owner-todo-badge";
+import { useOwnerTodoBadgeLabel } from "../../router/owner-todo-badge";
 import { useChatAnnotations } from "./use-chat-annotations";
 import { ChatQueue } from "./chat-queue";
 import { ChatWakeupStrip, useChatWakeups } from "./chat-wakeups";
@@ -660,6 +663,7 @@ function SessionDropdown({
   onArchiveSession: (session: ChatSession) => void;
 }) {
   const { t } = useT("chat");
+  const ownerTodoBadgeLabel = useOwnerTodoBadgeLabel(); // mouse9527/multica fork (M-733)
   const wsId = useWorkspaceId();
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const activeSession = sessions.find((s) => s.id === activeSessionId);
@@ -751,7 +755,7 @@ function SessionDropdown({
     (s) => s.id !== activeSessionId && inFlightSessionIds.has(s.id),
   ).length;
   const otherUnreadCount = sessions.filter(
-    (s) => s.id !== activeSessionId && s.has_unread,
+    (s) => s.id !== activeSessionId && chatShowsBadge(s), // mouse9527/multica fork (M-733)
   ).length;
 
   // Archive (not hard-delete) is the reversible, one-click default here — the
@@ -824,6 +828,8 @@ function SessionDropdown({
     const isRunning = !!pendingTask;
     const showCompleted = completedFlashIds.has(session.id) && !isCurrent;
     const showUnread = session.has_unread && !isCurrent;
+    // mouse9527/multica fork (M-733): the dot also stays for open to-do cards.
+    const showBadge = chatShowsBadge(session, isCurrent);
     const isRenaming = renamingId === session.id;
     const isConfirmingStop = confirmingStopId === session.id && !!pendingTask;
     const isConfirmingAction = isConfirmingStop;
@@ -961,10 +967,10 @@ function SessionDropdown({
               <div className="flex h-7 items-center justify-end gap-1.5 text-caption text-muted-foreground [@media(hover:hover)]:group-hover/history-row:hidden [@media(hover:hover)]:group-focus-within/history-row:hidden">
                 {isRunning && <Loader2 className="size-3 animate-spin" />}
                 {showCompleted && !isRunning && <Check className="size-3 text-emerald-500" />}
-                {showUnread && !isRunning && !showCompleted && (
+                {showBadge && !isRunning && !showCompleted && (
                   <span
-                    aria-label={t(($) => $.window.unread)}
-                    title={t(($) => $.window.unread)}
+                    aria-label={ownerTodoBadgeLabel(session) ?? t(($) => $.window.unread)}
+                    title={ownerTodoBadgeLabel(session) ?? t(($) => $.window.unread)}
                     className="size-1.5 rounded-full bg-brand"
                   />
                 )}

@@ -2149,6 +2149,12 @@ export function useRealtimeSync(
       invalidateSessionLists();
     });
 
+    // Modified by the mouse9527/multica fork (M-733): a card written, decided
+    // or withdrawn changes the chat's open to-do count on its badge.
+    const unsubChatOwnerTodo = ws.on("chat:owner_todo", () => {
+      invalidateSessionLists();
+    });
+
     const unsubChatSessionRead = ws.on("chat:session_read", (p) => {
       const payload = p as { chat_session_id: string };
       chatWsLogger.info("chat:session_read (global)", payload);
@@ -2248,6 +2254,7 @@ export function useRealtimeSync(
       unsubTaskCancelled();
       unsubTaskCompleted();
       unsubTaskFailed();
+      unsubChatOwnerTodo(); // mouse9527/multica fork (M-733)
       unsubChatSessionRead();
       unsubChatSessionCreated();
       unsubChatSessionDeleted();

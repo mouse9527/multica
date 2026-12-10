@@ -14,6 +14,8 @@ import type {
   ChatQuickActionsPendingState,
   ChatSession,
 } from "../types/chat";
+// Modified by the mouse9527/multica fork (M-733): open owner to-do cards count.
+import { chatShowsBadge } from "./owner-todo-badge";
 
 /**
  * How long a quick-actions pending marker may stay unresolved before a client
@@ -129,7 +131,8 @@ export function sortChatSessions(sessions: ChatSession[]): ChatSession[] {
  * half of that guarantee (MUL-4372).
  */
 export function countUnreadChatSessions(sessions: ChatSession[]): number {
-  return sessions.filter((s) => s.has_unread && s.status !== "archived").length;
+  // Modified by the mouse9527/multica fork (M-733): open owner to-do cards count.
+  return sessions.filter((s) => chatShowsBadge(s) && s.status !== "archived").length;
 }
 
 export function chatPinnedAgentsOptions(wsId: string) {

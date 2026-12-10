@@ -99,6 +99,7 @@
     "./chat/message-cache": "./chat/message-cache.ts",
     "./chat/use-quick-actions-pending-timeout": "./chat/use-quick-actions-pending-timeout.ts",
     "./chat/unread": "./chat/unread.ts",
+    "./chat/owner-todo-badge": "./chat/owner-todo-badge.ts",
     "./router": "./router/index.ts",
     "./router/schemas": "./router/schemas.ts",
     "./router/pending-helpers": "./router/pending-helpers.ts",

@@ -2722,6 +2722,8 @@ export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
   status: z.enum(["active", "archived"]).catch("active"),
   has_unread: z.boolean().default(false),
   unread_count: z.number().optional(),
+  // Modified by the mouse9527/multica fork (M-733): open owner to-do cards.
+  owner_todo_open: z.number().int().nonnegative().optional().catch(undefined),
   last_message: ChatLastMessageSchema.nullable().optional().catch(undefined),
   pinned: z.boolean().optional(),
   channel_source: ChatChannelSourceSchema.optional().catch(undefined),

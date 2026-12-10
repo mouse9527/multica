@@ -12,6 +12,8 @@ import { BOTTOM_BAR_ICON_ITEM_CLASS } from "../../layout/bottom-bar-styles";
 import { AppLink } from "../../navigation";
 import { chatActivity } from "./chat-bar-sessions";
 import { useFormatTimeAgo } from "./use-format-time-ago";
+// Modified by the mouse9527/multica fork (M-733): open owner to-do cards keep the badge.
+import { chatShowsBadge } from "@multica/core/chat/owner-todo-badge";
 
 /** Recent chats only: the Chat page is the full history. */
 const MAX_HISTORY = 30;
@@ -115,7 +117,7 @@ export function ChatBarHistory({
                     <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
                       {running ? (
                         <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
-                      ) : session.has_unread ? (
+                      ) : chatShowsBadge(session) ? ( // mouse9527/multica fork (M-733)
                         <span className="size-1.5 rounded-full bg-brand" />
                       ) : null}
                     </span>

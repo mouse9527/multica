@@ -59,6 +59,9 @@ import { SessionRenameInput } from "./session-rename-input";
 import { RouterChatListMarker } from "../../router/router-chat-marker";
 // Modified by the mouse9527/multica fork (M-363): who is at work for each Super Agent chat.
 import { RouterChatListWorkingSync } from "../../router/router-chat-list-working";
+// Modified by the mouse9527/multica fork (M-733): open owner to-do cards keep the badge.
+import { chatBadgeCount } from "@multica/core/chat/owner-todo-badge";
+import { useOwnerTodoBadgeLabel } from "../../router/owner-todo-badge";
 
 const apiLogger = createLogger("chat.api");
 
@@ -121,6 +124,7 @@ export function ChatThreadList({
 }) {
   const { t } = useT("chat");
   const { t: tLayout } = useT("layout");
+  const ownerTodoBadgeLabel = useOwnerTodoBadgeLabel(); // mouse9527/multica fork (M-733)
   const locale = useLocale();
   const wsId = useWorkspaceId();
   // Null-safe slug (not useWorkspacePaths, which throws): the list renders in
@@ -342,7 +346,7 @@ export function ChatThreadList({
     const agentOffline = agent
       ? presence.byAgent.get(agent.id)?.availability === "offline"
       : false;
-    const unread = isCurrent ? 0 : (session.unread_count ?? 0);
+    const unread = chatBadgeCount(session, isCurrent); // mouse9527/multica fork (M-733)
     const isConfirmingDelete = confirmingDeleteId === session.id;
     const isConfirmingStop = confirmingStopId === session.id && !!pendingTask;
     const isConfirmingAction = isConfirmingDelete || isConfirmingStop;
@@ -547,7 +551,7 @@ export function ChatThreadList({
                   </div>
                   {unread > 0 && (
                     <span
-                      aria-label={t(($) => $.session_history.row_subtitle.new_reply)}
+                      aria-label={ownerTodoBadgeLabel(session) ?? t(($) => $.session_history.row_subtitle.new_reply)}
                       // Softer, warmer red than the vivid `destructive` token —
                       // an IM unread badge, not an error.
                       className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[oklch(0.62_0.14_18)] px-1 text-micro font-semibold text-white"

@@ -367,6 +367,22 @@ describe("useRealtimeSync — ws instance change", () => {
     }
   });
 
+  // Added by the mouse9527/multica fork (M-733): the chat list carries each
+  // chat's open to-do cards, so a card written, decided or withdrawn reads it
+  // again and the badge follows without a reload.
+  it("reads the chat list again when a chat's to-do book changes", async () => {
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+    const handler = vi.mocked(ws.on).mock.calls.find(([event]) => event === "chat:owner_todo")?.[1];
+    expect(handler).toBeDefined();
+    invalidateSpy.mockClear();
+    await act(async () => {
+      handler!({ chat_session_id: "chat-1", todo_id: "todo-1", action: "withdrawn" });
+    });
+    const calls = invalidateSpy.mock.calls.map((call: [{ queryKey?: unknown }, ...unknown[]]) => call[0].queryKey);
+    expect(calls).toContainEqual(chatKeys.sessions("ws-1"));
+  });
+
   it("invalidates per-chat-session caches (no wsId in key) on ws instance change", () => {
     // These keys are not under the ["chat", wsId] prefix, so they need their
     // own recovery invalidation when reconnecting after missed chat/task events.
