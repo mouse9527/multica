@@ -356,42 +356,78 @@ describe("owner to-do view", () => {
     it("confirms a card on the bar, unchanged, since the owner began writing", () => {
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
       expect(tracker.reportAtSend(book())).toBeNull();
-      tracker.onDraft("1", () => book());
-      tracker.onDraft("1A", () => book());
+      tracker.onEdit(book());
+      tracker.onDraft("1");
+      tracker.onDraft("1A");
       expect(tracker.reportAtSend(book())).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: true }]);
     });
 
     it("does not confirm a card that changed while the owner wrote", () => {
       let current = book();
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
-      tracker.onDraft("1", () => current);
+      tracker.onEdit(current);
+      tracker.onDraft("1");
       current = book({ todos: [todo({ revision: 3 })] });
-      tracker.onDraft("1A", () => current);
+      tracker.onDraft("1A");
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
       // A new draft begun on the new revision.
-      tracker.onDraft("", () => current);
-      tracker.onDraft("1A", () => current);
+      tracker.onDraft("");
+      tracker.onEdit(current);
+      tracker.onDraft("1A");
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
     });
 
-    it("reports nothing for a draft begun before it was followed, or before the bar loaded", () => {
+    // Review R1: the composer writes the store only after a debounce that each
+    // keystroke restarts. A card that changes after the first keystroke but
+    // before the draft reaches the store was not on the bar when the owner
+    // began: the start is the first edit, not the store write.
+    it("starts at the owner's first edit, not when the debounced draft reaches the store", () => {
+      let current = book();
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      tracker.onEdit(current);
+      current = book({ todos: [todo({ revision: 3 })] });
+      tracker.onDraft("3A");
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
+    });
+
+    it("keeps a new start made while the store still holds the emptied draft", () => {
+      let current = book();
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      tracker.onEdit(current);
+      tracker.onDraft("2B");
+      current = book({ todos: [todo({ revision: 3 })] });
+      // The owner clears the composer and types again before the store
+      // catches up with the empty draft.
+      tracker.onEdit(current);
+      tracker.onDraft("");
+      tracker.onDraft("1A");
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
+    });
+
+    it("reports nothing for a draft begun without an edit, before it was followed, or before the bar loaded", () => {
+      const inserted = new OwnerTodoDraftTracker("chat-1", "");
+      inserted.onDraft("1A");
+      expect(inserted.reportAtSend(book())).toBeNull();
       const restored = new OwnerTodoDraftTracker("chat-1", "1A");
-      restored.onDraft("1A ", () => book());
+      restored.onEdit(book());
+      restored.onDraft("1A ");
       expect(restored.reportAtSend(book())).toBeNull();
       const early = new OwnerTodoDraftTracker("chat-1", "");
-      early.onDraft("1", () => undefined);
+      early.onEdit(undefined);
+      early.onDraft("1");
       expect(early.reportAtSend(book())).toBeNull();
     });
 
     it("keeps the draft's start across a failed send, and starts over after a sent one", () => {
       let current = book();
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
-      tracker.onDraft("1A", () => current);
+      tracker.onEdit(current);
+      tracker.onDraft("1A");
       // The send fails: the draft stays, and the card changes before the retry.
       current = book({ todos: [todo({ revision: 3 })] });
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
       // The draft clears once a send goes through.
-      tracker.onDraft("", () => current);
+      tracker.onDraft("");
       expect(tracker.reportAtSend(current)).toBeNull();
     });
   });
@@ -406,7 +442,7 @@ describe("owner to-do view", () => {
       book({ todos: [todo({ id: "m", kind: "merge", head: "abc1234", revision: 2 }), todo({ id: "p", number: 3 })] }),
     );
     const { result } = renderHook(() => useOwnerTodoSend("ws", "chat-1"), { wrapper });
-    expect(Object.keys(result.current)).toEqual(["report"]);
+    act(() => result.current.markEdit());
     act(() => useChatStore.getState().setInputDraft("chat-1", "1A"));
     expect(result.current.report("chat-1")).toEqual([
       { id: "m", revision: 2, keys: ["A", "B"], confirmed: true },

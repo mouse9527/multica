@@ -2,10 +2,11 @@
 //
 // The agent records a choice the owner types in a Super Agent chat ("3B") on
 // its card only against what the owner's to-do bar showed while they
-// wrote it. The chat input takes the bar when the owner begins a draft and
-// again right before the send: a card is confirmed only when it was on the
-// bar, unchanged, the whole time. The client reports this, with the text and a
-// fresh submission id, before the send, then sends under that id: the server
+// wrote it. The chat input takes the bar when the owner begins a draft (their
+// first edit of the empty composer) and again right before the send: a card
+// is confirmed only when it was on the bar, unchanged, the whole time. The
+// client reports this, with the text and a fresh submission id, before the
+// send, then sends under that id: the server
 // finds the report through the send's receipt, so it belongs to that one
 // message and is in place before its turn can start.
 //
@@ -81,14 +82,23 @@ export function ownerTodoReportOf(
 }
 
 /**
- * Follows one chat's draft: the bar when the owner began writing it (the
- * draft went from empty to text). A draft that already had text when the
- * tracker started (restored after a reload, or left from another session)
- * has no known start, so its message reports nothing.
+ * Follows one chat's draft: the bar when the owner began writing it. The
+ * start is the owner's first edit of an empty composer (onEdit, from the
+ * composer's own input events), not the draft reaching the chat store: the
+ * composer writes the store only after a debounce that each keystroke
+ * restarts, so a card changed between the first keystroke and that write
+ * would otherwise count as seen before the owner wrote (M-732 review R1).
+ * The draft going from empty to text takes the bar of the latest such edit;
+ * a draft begun without one (voice, an inserted prompt), or that already had
+ * text when the tracker started (restored after a reload, or left from
+ * another session), has no known start, so its message reports nothing.
  */
 export class OwnerTodoDraftTracker {
   private started: boolean;
   private atStart: OwnerTodoViewCard[] | null = null;
+  // The bar at the latest edit of an empty composer, until a draft takes it.
+  // undefined: no such edit since; null: one, before the bar loaded.
+  private edited: OwnerTodoViewCard[] | null | undefined = undefined;
 
   constructor(
     readonly chatId: string,
@@ -97,8 +107,19 @@ export class OwnerTodoDraftTracker {
     this.started = draft.trim() !== "";
   }
 
-  /** Called with the chat's draft on every change; book reads the bar now. */
-  onDraft(draft: string, book: () => OwnerTodoBook | undefined): void {
+  /**
+   * Called when the owner edits an empty composer (a key, an input, the
+   * start of a composition, a paste or a drop), before the edit lands; book
+   * reads the bar now. A later one replaces it: an empty composer means a
+   * new start. Kept across the store catching up with an emptied draft, so
+   * a draft begun again right after it is emptied keeps its own start.
+   */
+  onEdit(book: OwnerTodoBook | undefined): void {
+    this.edited = ownerTodoViewOf(book);
+  }
+
+  /** Called with the chat's draft on every change. */
+  onDraft(draft: string): void {
     if (draft.trim() === "") {
       this.started = false;
       this.atStart = null;
@@ -106,7 +127,8 @@ export class OwnerTodoDraftTracker {
     }
     if (this.started) return;
     this.started = true;
-    this.atStart = ownerTodoViewOf(book());
+    this.atStart = this.edited ?? null;
+    this.edited = undefined;
   }
 
   /** The report for sending the draft now, given the bar now. */
@@ -169,6 +191,8 @@ function bookIn(qc: QueryClient, wsId: string, chatId: string): OwnerTodoBook | 
 export type OwnerTodoSend = {
   /** What to report when sending to chatId: null for any other chat or an unknown start. */
   report: (chatId: string) => OwnerTodoReportCard[] | null;
+  /** The owner is about to edit an empty composer: the bar now is where their draft starts. */
+  markEdit: () => void;
 };
 
 /** Follows the draft of the chat the composer is on, for the report a send makes. */
@@ -182,7 +206,7 @@ export function useOwnerTodoSend(wsId: string, chatId: string | null): OwnerTodo
     const draftOf = (s: { inputDrafts?: Record<string, string> } | undefined) => s?.inputDrafts?.[chatId] ?? "";
     const t = new OwnerTodoDraftTracker(chatId, draftOf(useChatStore.getState()));
     tracker.current = t;
-    return useChatStore.subscribe((s) => t.onDraft(draftOf(s), () => bookIn(qc, wsId, chatId)));
+    return useChatStore.subscribe((s) => t.onDraft(draftOf(s)));
   }, [qc, wsId, chatId]);
   const report = useCallback(
     (sentChatId: string) => {
@@ -192,5 +216,9 @@ export function useOwnerTodoSend(wsId: string, chatId: string | null): OwnerTodo
     },
     [qc, wsId],
   );
-  return { report };
+  const markEdit = useCallback(() => {
+    const t = tracker.current;
+    if (t) t.onEdit(bookIn(qc, wsId, t.chatId));
+  }, [qc, wsId]);
+  return { report, markEdit };
 }
