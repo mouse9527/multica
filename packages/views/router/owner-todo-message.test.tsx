@@ -20,7 +20,7 @@ function bubble(content: string, locale: "en" | "zh-Hans" = "zh-Hans") {
 
 describe("the owner's choice on a card in their chat", () => {
   it("shows one line naming the card's number and the option, without the agent's instructions", () => {
-    const { container } = bubble(`Decided in the to-do book: M-729 测试卡 Y → A: 测试：批准 (card 3, to-do ${ID}, revision 2). ${ACK}`);
+    const { container } = bubble(`Decided in the to-do book: 测试卡 Y → A: 测试：批准 (card 3, to-do ${ID}, revision 2). ${ACK}`);
     expect(container).toHaveTextContent(/^在 3 号卡选了 A：测试：批准$/);
     expect(screen.queryByText(/multica todo ack/)).not.toBeInTheDocument();
     expect(screen.queryByText(new RegExp(ID))).not.toBeInTheDocument();
