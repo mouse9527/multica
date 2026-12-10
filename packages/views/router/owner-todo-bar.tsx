@@ -1,27 +1,34 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741).
 //
 // Above the chat's input, in the same column as it (RouterChatDock): how many
 // decisions the chat's agent is waiting on and, open by default while any
-// card is open, each card with its options. A card shows its number, title
-// and options; why, what it does not cover, its scope and HEAD show when the
-// owner opens that card. In a chat on the book's rules (`book_rules`,
-// owner_todo_all) each open card shows its own number, the one
-// `multica todo list` shows and that is never given to another card, so a
-// "3B" the owner types names one card for both; the agent records that typed
-// choice on any card, approvals included, with no confirmation above the
-// input (M-732). Choosing an option on the bar takes a second click, which
-// repeats what the choice applies to (the HEAD of an approval included) and
-// what it does not cover; the decision then goes to the agent as the owner's
-// message. Decided items fold into one line each ("3 号 · 已选 A，等 Mika 处理"),
-// marked when the agent recorded the choice from the owner's words. On an
-// archived chat the cards are shown but offer no choice, as the server
+// card is open, each card with its options, at the size of the chat's text.
+// With one open card the card shows whole: why the owner decides it, the
+// recommendation, each option as a full-width button with its consequence
+// (the recommended one marked), and one small line for the issue, scope,
+// HEAD and what an approval does not cover. With more, each card is one row,
+// its title and its options, and pressing the title opens that card whole
+// (one at a time). Every option button is at least 44px tall.
+//
+// One press decides, approvals included: no confirmation. The card then
+// shows in place what was chosen and an undo button counting down the
+// seconds the server leaves to take it back (`undo_left_ms`); the choice
+// reaches the agent only once that window ends. A choice the agent recorded
+// from the owner's typed words has no undo: the agent's turn already read
+// the message. Decided items then fold into one line each ("3 号 · 已选 A，
+// 等 Mika 处理"), marked when the agent recorded the choice.
+//
+// In a chat on the book's rules (`book_rules`, owner_todo_all) each card
+// shows its own number, the one `multica todo list` shows and that is never
+// given to another card, so a "3B" the owner types names one card for both.
+// On an archived chat the cards are shown but offer no choice, as the server
 // refuses one. In a chat on the book's rules the bar shows even with nothing
 // open, folded to one line, since replies no longer end with a list of open
 // items; a pilot chat with owner_todo_all off keeps the pilot's bar: hidden
 // while empty, no numbers. Nothing for chats without the book, or while
 // `owner_todo_v1` is off.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
 import { useFeatureEnabled } from "@multica/core/config";
@@ -29,9 +36,12 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import {
   OWNER_TODO_FLAG,
+  ownerTodoUndoDeadline,
+  recommendedOptionKey,
   splitOwnerTodos,
   useDecideOwnerTodo,
   useOwnerTodoBook,
+  useUndoOwnerTodo,
   type OwnerTodo,
 } from "@multica/core/router";
 import { Button } from "@multica/ui/components/ui/button";
@@ -61,7 +71,7 @@ export function OwnerTodoBar({
 
 function TodoBook({ chatId, agentName }: { chatId: string; agentName: string | null }) {
   const wsId = useWorkspaceId();
-  const { data } = useOwnerTodoBook(wsId, chatId, { enabled: true });
+  const { data, dataUpdatedAt } = useOwnerTodoBook(wsId, chatId, { enabled: true });
   const parts = data?.enabled ? splitOwnerTodos(data.todos) : null;
   const rules = data?.book_rules === true;
   const visible = !!parts && (rules || parts.open.length + parts.decided.length > 0);
@@ -71,6 +81,7 @@ function TodoBook({ chatId, agentName }: { chatId: string; agentName: string | n
         <TodoPanel
           chatId={chatId}
           parts={parts}
+          receivedAt={dataUpdatedAt}
           chatActive={data?.chat_active !== false}
           numbered={rules}
           agentName={agentName}
@@ -83,49 +94,81 @@ function TodoBook({ chatId, agentName }: { chatId: string; agentName: string | n
 type Parts = ReturnType<typeof splitOwnerTodos>;
 
 /**
- * Open while any card is open, folded to one line otherwise. Folding or
- * opening it by hand holds until the set of open cards changes: a new card
- * opens the bar again.
+ * Open while any card is open or can still be undone, folded to one line
+ * otherwise. Folding or opening it by hand holds until that set of cards
+ * changes: a new card opens the bar again.
  */
-function useBarOpen(parts: Parts): [boolean, (open: boolean) => void] {
-  const openIds = parts.open.map((t) => t.id).join(",");
-  const [chosen, setChosen] = useState<{ openIds: string; open: boolean } | null>(null);
-  const open = chosen && chosen.openIds === openIds ? chosen.open : parts.open.length > 0;
-  return [open, (next) => setChosen({ openIds, open: next })];
+function useBarOpen(active: OwnerTodo[]): [boolean, (open: boolean) => void] {
+  const activeIds = active.map((t) => t.id).join(",");
+  const [chosen, setChosen] = useState<{ ids: string; open: boolean } | null>(null);
+  const open = chosen && chosen.ids === activeIds ? chosen.open : active.length > 0;
+  return [open, (next) => setChosen({ ids: activeIds, open: next })];
 }
+
+/**
+ * This client's clock, ticking while it is before until, so an undo
+ * countdown moves and ends. The first tick comes at once, as the clock read
+ * at mount may be old by the time a choice is made.
+ */
+function useClockUntil(until: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (until <= Date.now()) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const t = Date.now();
+      setNow(t);
+      if (t < until) timer = setTimeout(tick, 250);
+    };
+    timer = setTimeout(tick, 0);
+    return () => clearTimeout(timer);
+  }, [until]);
+  return now;
+}
+
+const byNumber = (a: OwnerTodo, b: OwnerTodo) => a.number - b.number || a.created_at.localeCompare(b.created_at);
 
 function TodoPanel({
   chatId,
   parts,
+  receivedAt,
   chatActive,
   numbered,
   agentName,
 }: {
   chatId: string;
   parts: Parts;
+  receivedAt: number;
   chatActive: boolean;
   numbered: boolean;
   agentName: string | null;
 }) {
   const { t } = useT("router");
-  const [open, setOpen] = useBarOpen(parts);
+  const deadlines = new Map(parts.decided.map((todo) => [todo.id, ownerTodoUndoDeadline(todo, receivedAt)]));
+  const now = useClockUntil(Math.max(0, ...deadlines.values()));
+  // A card can be undone until its deadline, shown no longer than the server
+  // left: a clock read before the answer arrived never stretches it.
+  const undoLeft = (todo: OwnerTodo) => Math.min(todo.undo_left_ms, (deadlines.get(todo.id) ?? 0) - now);
+  const settling = parts.decided.filter((todo) => undoLeft(todo) > 0);
+  const waiting = parts.decided.filter((todo) => undoLeft(todo) <= 0);
+  const active = [...parts.open, ...settling].sort(byNumber);
+  const [open, setOpen] = useBarOpen(active);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const single = parts.open.length === 1;
   const numberOf = (todo: OwnerTodo) => (numbered && todo.number > 0 ? todo.number : null);
   return (
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      className="rounded-lg border border-surface-border bg-surface text-caption text-muted-foreground"
+      className="rounded-lg border border-surface-border bg-surface text-body text-muted-foreground"
       data-owner-todo-open={parts.open.length}
     >
       <CollapsibleTrigger
         aria-label={t(($) => $.owner_todo.toggle)}
-        className="flex w-full min-w-0 items-center gap-1.5 rounded-lg py-1.5 pr-2 pl-2 text-left outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+        className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
       >
-        <ChevronRight
-          aria-hidden
-          className={cn("size-3.5 shrink-0 transition-transform duration-200", open && "rotate-90")}
-        />
-        <ListTodo aria-hidden className="size-3.5 shrink-0 text-brand" />
+        <ChevronRight aria-hidden className={cn("size-4 shrink-0 transition-transform duration-200", open && "rotate-90")} />
+        <ListTodo aria-hidden className="size-4 shrink-0 text-brand" />
         <span className="min-w-0 truncate">
           <span className="font-medium text-foreground">{t(($) => $.owner_todo.summary, { n: parts.open.length })}</span>
           {parts.decided.length > 0 ? (
@@ -137,23 +180,36 @@ function TodoPanel({
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="flex flex-col gap-1.5 border-t border-surface-border p-1.5">
-          {parts.open.length + parts.decided.length === 0 ? <p className="px-1">{t(($) => $.owner_todo.none)}</p> : null}
+        <div className="flex flex-col gap-2 border-t border-surface-border p-2">
+          {active.length + waiting.length === 0 ? <p className="px-1">{t(($) => $.owner_todo.none)}</p> : null}
           {!chatActive && parts.open.length > 0 ? (
             <p role="note" className="px-1">
               {t(($) => $.owner_todo.archived)}
             </p>
           ) : null}
-          {parts.open.map((todo) =>
-            chatActive ? (
-              <TodoCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} number={numberOf(todo)} />
-            ) : (
-              <ReadOnlyCard key={todo.id} todo={todo} number={numberOf(todo)} />
-            ),
-          )}
-          {parts.decided.length > 0 ? (
+          {active.map((todo) => {
+            const number = numberOf(todo);
+            if (todo.status === "decided") {
+              return <SettlingCard key={todo.id} chatId={chatId} todo={todo} number={number} leftMs={undoLeft(todo)} />;
+            }
+            if (single) {
+              return <WholeCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} number={number} readOnly={!chatActive} />;
+            }
+            return (
+              <RowCard
+                key={`${todo.id}:${todo.revision}`}
+                chatId={chatId}
+                todo={todo}
+                number={number}
+                readOnly={!chatActive}
+                open={expanded === todo.id}
+                onOpenChange={(next) => setExpanded(next ? todo.id : null)}
+              />
+            );
+          })}
+          {waiting.length > 0 ? (
             <ul className="flex flex-col gap-0.5">
-              {parts.decided.map((todo) => (
+              {waiting.map((todo) => (
                 <DecidedRow key={todo.id} todo={todo} number={numberOf(todo)} agentName={agentName} />
               ))}
             </ul>
@@ -193,101 +249,81 @@ function KindLabel({ todo }: { todo: OwnerTodo }) {
   const { t } = useT("router");
   if (todo.kind === "decision") return null;
   return (
-    <span className="shrink-0 rounded-sm border px-1 text-foreground" data-owner-todo-kind={todo.kind}>
+    <span className="shrink-0 rounded-sm border px-1 text-caption text-foreground" data-owner-todo-kind={todo.kind}>
       {todo.kind === "merge" ? t(($) => $.owner_todo.kind_merge) : t(($) => $.owner_todo.kind_deploy)}
     </span>
   );
 }
 
-/**
- * A card: its number, title and what goes below. The title opens the card's
- * details (why, the options' consequences, recommendation, what it does not
- * cover, scope, HEAD, issue), folded by default to keep the bar short. An
- * approval keeps its label beside the title, since a typed choice records it
- * as it stands.
- */
-function CardShell({
-  todo,
-  number,
-  children,
-}: {
-  todo: OwnerTodo;
-  number: number | null;
-  children: ReactNode;
-}) {
-  const { t } = useT("router");
-  const [details, setDetails] = useState(false);
+/** A card's number, approval label and title. */
+function CardHeading({ todo, number }: { todo: OwnerTodo; number: number | null }) {
   return (
-    <section
-      aria-label={todo.title}
-      className="flex flex-col gap-1 rounded-md border border-surface-border bg-background px-2 py-1.5"
-      data-owner-todo={todo.id}
-    >
-      <button
-        type="button"
-        aria-expanded={details}
-        aria-label={t(($) => $.owner_todo.details, { title: todo.title })}
-        onClick={() => setDetails((v) => !v)}
-        className="flex min-w-0 items-baseline gap-1.5 rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        <ChevronRight
-          aria-hidden
-          className={cn("size-3 shrink-0 self-center transition-transform duration-200", details && "rotate-90")}
-        />
-        {number !== null ? (
-          <span className="shrink-0 font-medium text-foreground tabular-nums" data-owner-todo-number={number}>
-            {number}.
-          </span>
-        ) : null}
-        <KindLabel todo={todo} />
-        <span className="min-w-0 break-words font-medium text-foreground">{todo.title}</span>
-      </button>
-      {details ? (
-        <div className="flex flex-col gap-1 pl-4.5" data-owner-todo-details>
-          {todo.issue_id && todo.issue_identifier ? (
-            <p>
-              <IssueLink todo={todo} />
-            </p>
-          ) : null}
-          <Detail label={t(($) => $.owner_todo.why)} text={todo.why} />
-          {todo.options.some((o) => o.consequence) ? (
-            <ul className="flex flex-col gap-0.5">
-              {todo.options.map((o) =>
-                o.consequence ? (
-                  <li key={o.key} className="whitespace-pre-wrap break-words">
-                    <span className="font-medium text-foreground">{o.key}</span>
-                    <span aria-hidden>: </span>
-                    {o.consequence}
-                  </li>
-                ) : null,
-              )}
-            </ul>
-          ) : null}
-          <Detail label={t(($) => $.owner_todo.recommendation)} text={todo.recommendation} />
-          <Detail label={t(($) => $.owner_todo.not_covered)} text={todo.not_covered} />
-          <Detail label={t(($) => $.owner_todo.scope)} text={todo.scope} />
-          <Detail label={t(($) => $.owner_todo.head)} text={todo.head ?? ""} />
-        </div>
+    <>
+      {number !== null ? (
+        <span className="shrink-0 font-medium text-foreground tabular-nums" data-owner-todo-number={number}>
+          {number}.
+        </span>
       ) : null}
-      {children}
-    </section>
+      <KindLabel todo={todo} />
+      <span className="min-w-0 break-words font-medium text-foreground">{todo.title}</span>
+    </>
   );
 }
 
-const OPTION_CLASS =
-  "min-w-0 max-w-full rounded-md border border-surface-border px-2 py-0.5 text-left break-words";
+/** The small line under a whole card: the issue, what it applies to, the HEAD, what it does not cover. */
+function CardFooter({ todo }: { todo: OwnerTodo }) {
+  const { t } = useT("router");
+  const items: ReactNode[] = [];
+  if (todo.issue_id && todo.issue_identifier) items.push(<IssueLink key="issue" todo={todo} />);
+  for (const [key, label, text] of [
+    ["scope", t(($) => $.owner_todo.scope), todo.scope],
+    ["head", t(($) => $.owner_todo.head), todo.head ?? ""],
+    ["not_covered", t(($) => $.owner_todo.not_covered), todo.not_covered],
+  ] as const) {
+    if (text) {
+      items.push(
+        <span key={key} className="break-words">
+          {label}
+          <span aria-hidden>: </span>
+          {text}
+        </span>,
+      );
+    }
+  }
+  if (items.length === 0) return null;
+  return (
+    <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-caption" data-owner-todo-footer>
+      {items.map((item, i) => (
+        <span key={i} className="flex min-w-0 items-baseline gap-x-2">
+          {i > 0 ? <span aria-hidden>·</span> : null}
+          {item}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+function RecommendedBadge() {
+  const { t } = useT("router");
+  return (
+    <span className="shrink-0 rounded-sm bg-brand/10 px-1.5 text-caption font-medium text-brand" data-owner-todo-recommended>
+      {t(($) => $.owner_todo.recommended_badge)}
+    </span>
+  );
+}
 
 /**
  * Decides a card at the revision it was shown with, and tells the owner how
- * it went. Resolves to whether the choice was saved; a refusal because the
- * card changed or was decided meanwhile says so, and the book is read again.
+ * it went. A choice that reaches the agent once the undo window ends says
+ * nothing: the card shows it in place. A refusal because the card changed or
+ * was decided meanwhile says so, and the book is read again.
  */
 function useDecideFeedback(chatId: string) {
   const { t } = useT("router");
   const wsId = useWorkspaceId();
   const decide = useDecideOwnerTodo(wsId, chatId);
-  const decideOn = (todo: OwnerTodo, optionKey: string): Promise<boolean> =>
-    decide.mutateAsync({ todoId: todo.id, optionKey, revision: todo.revision }).then(
+  const decideOn = (todo: OwnerTodo, optionKey: string) => {
+    void decide.mutateAsync({ todoId: todo.id, optionKey, revision: todo.revision }).then(
       (res) => {
         if (res.wake === "failed") {
           toast.info(t(($) => $.owner_todo.toast_wake_failed));
@@ -296,7 +332,6 @@ function useDecideFeedback(chatId: string) {
           // turn will come by itself to read the choice.
           toast.warning(t(($) => $.owner_todo.toast_wake_skipped));
         }
-        return true;
       },
       (e: unknown) => {
         if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
@@ -304,83 +339,234 @@ function useDecideFeedback(chatId: string) {
         } else {
           toast.error(t(($) => $.owner_todo.toast_failed, { error: e instanceof Error ? e.message : String(e) }));
         }
-        return false;
       },
     );
+  };
   return { decideOn, pending: decide.isPending };
 }
 
-/** An open card of an archived chat: what was asked, with nothing to press. */
-function ReadOnlyCard({ todo, number }: { todo: OwnerTodo; number: number | null }) {
+const OPTION_BUTTON =
+  "min-h-11 min-w-0 max-w-full rounded-md border border-surface-border bg-background px-3 py-2 text-left break-words text-foreground outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60";
+
+/**
+ * A card's options. whole: full-width buttons, each with its consequence;
+ * otherwise compact buttons that wrap beside the title. One press decides.
+ * readOnly (an archived chat) lists them with nothing to press.
+ */
+function Options({
+  chatId,
+  todo,
+  whole,
+  readOnly,
+}: {
+  chatId: string;
+  todo: OwnerTodo;
+  whole: boolean;
+  readOnly: boolean;
+}) {
+  const recommended = recommendedOptionKey(todo);
+  const { decideOn, pending } = useDecideFeedback(chatId);
+  const body = (o: OwnerTodo["options"][number]) => (
+    <>
+      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-medium">
+        <span className="min-w-0 break-words">
+          {o.key}: {o.label}
+        </span>
+        {o.key === recommended ? <RecommendedBadge /> : null}
+      </span>
+      {whole && o.consequence ? (
+        <span className="whitespace-pre-wrap break-words text-muted-foreground">{o.consequence}</span>
+      ) : null}
+    </>
+  );
   return (
-    <CardShell todo={todo} number={number}>
-      <ul className="flex flex-wrap gap-1">
-        {todo.options.map((o) => (
-          <li key={o.key} className={cn(OPTION_CLASS, "border-dashed")}>
-            <span className="font-medium text-foreground">
-              {o.key}: {o.label}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </CardShell>
+    <ul className={whole ? "flex flex-col gap-1.5" : "flex flex-wrap gap-1.5"}>
+      {todo.options.map((o) => (
+        <li key={o.key} className={whole ? "min-w-0" : "min-w-0 max-w-full"}>
+          {readOnly ? (
+            <div className={cn(OPTION_BUTTON, "flex flex-col gap-0.5 border-dashed hover:bg-background", whole && "w-full")}>
+              {body(o)}
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={pending}
+              aria-busy={pending || undefined}
+              data-owner-todo-option={o.key}
+              onClick={() => decideOn(todo, o.key)}
+              className={cn(
+                OPTION_BUTTON,
+                "flex flex-col gap-0.5",
+                whole && "w-full",
+                o.key === recommended && "border-brand/60",
+              )}
+            >
+              {body(o)}
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function TodoCard({ chatId, todo, number }: { chatId: string; todo: OwnerTodo; number: number | null }) {
+/**
+ * What a card shown whole adds below its title: why, the recommendation,
+ * every option with its consequence, then one small line for the issue,
+ * scope, HEAD and what it does not cover.
+ */
+function CardBody({ chatId, todo, readOnly }: { chatId: string; todo: OwnerTodo; readOnly: boolean }) {
   const { t } = useT("router");
-  const [picked, setPicked] = useState<string | null>(null);
-  const option = todo.options.find((o) => o.key === picked) ?? null;
-  const { decideOn, pending } = useDecideFeedback(chatId);
+  return (
+    <>
+      <Detail label={t(($) => $.owner_todo.why)} text={todo.why} />
+      <Detail label={t(($) => $.owner_todo.recommendation)} text={todo.recommendation} />
+      <Options chatId={chatId} todo={todo} whole readOnly={readOnly} />
+      <CardFooter todo={todo} />
+    </>
+  );
+}
 
-  const confirm = () => {
-    if (!option) return;
-    void decideOn(todo, option.key).then((ok) => {
-      if (!ok) setPicked(null);
+/** The only open card, shown whole. */
+function WholeCard({
+  chatId,
+  todo,
+  number,
+  readOnly,
+}: {
+  chatId: string;
+  todo: OwnerTodo;
+  number: number | null;
+  readOnly: boolean;
+}) {
+  return (
+    <section
+      aria-label={todo.title}
+      className="flex flex-col gap-2 rounded-md border border-surface-border bg-background p-3"
+      data-owner-todo={todo.id}
+      data-owner-todo-layout="whole"
+    >
+      <div className="flex min-w-0 items-baseline gap-1.5">
+        <CardHeading todo={todo} number={number} />
+      </div>
+      <CardBody chatId={chatId} todo={todo} readOnly={readOnly} />
+    </section>
+  );
+}
+
+/**
+ * One of several open cards: one row, its title and its options. Pressing
+ * the title (the whole row up to the options, at least 44px tall) opens the
+ * card whole in place, as WholeCard shows it; the panel owns which one.
+ */
+function RowCard({
+  chatId,
+  todo,
+  number,
+  readOnly,
+  open,
+  onOpenChange,
+}: {
+  chatId: string;
+  todo: OwnerTodo;
+  number: number | null;
+  readOnly: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { t } = useT("router");
+  return (
+    <section
+      aria-label={todo.title}
+      className="rounded-md border border-surface-border bg-background px-3 py-1.5"
+      data-owner-todo={todo.id}
+      data-owner-todo-layout={open ? "whole" : "row"}
+    >
+      <Collapsible open={open} onOpenChange={onOpenChange}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <CollapsibleTrigger
+            aria-label={t(($) => $.owner_todo.details, { title: todo.title })}
+            className="flex min-h-11 min-w-0 flex-1 basis-48 items-center gap-1.5 rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <ChevronRight
+              aria-hidden
+              className={cn("size-4 shrink-0 transition-transform duration-200", open && "rotate-90")}
+            />
+            <CardHeading todo={todo} number={number} />
+          </CollapsibleTrigger>
+          {open ? null : <Options chatId={chatId} todo={todo} whole={false} readOnly={readOnly} />}
+        </div>
+        <CollapsibleContent>
+          <div className="flex flex-col gap-2 pt-1 pb-1.5">
+            <CardBody chatId={chatId} todo={todo} readOnly={readOnly} />
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+    </section>
+  );
+}
+
+/**
+ * Takes back a choice on the card, and says so when it came too late: the
+ * choice already reached the agent.
+ */
+function useUndoFeedback(chatId: string) {
+  const { t } = useT("router");
+  const wsId = useWorkspaceId();
+  const undo = useUndoOwnerTodo(wsId, chatId);
+  const undoOn = (todo: OwnerTodo) => {
+    void undo.mutateAsync({ todoId: todo.id }).then(undefined, (e: unknown) => {
+      if (e instanceof ApiError && e.status === 409) {
+        toast.error(t(($) => $.owner_todo.toast_undo_closed));
+      } else if (e instanceof ApiError && e.status === 404) {
+        toast.error(t(($) => $.owner_todo.toast_stale));
+      } else {
+        toast.error(t(($) => $.owner_todo.toast_undo_failed, { error: e instanceof Error ? e.message : String(e) }));
+      }
     });
   };
+  return { undoOn, pending: undo.isPending };
+}
 
+/** A card just decided, in place: what was chosen, and an undo counting down its seconds. */
+function SettlingCard({
+  chatId,
+  todo,
+  number,
+  leftMs,
+}: {
+  chatId: string;
+  todo: OwnerTodo;
+  number: number | null;
+  leftMs: number;
+}) {
+  const { t } = useT("router");
+  const { undoOn, pending } = useUndoFeedback(chatId);
+  const label = todo.options.find((o) => o.key === todo.chosen_key)?.label ?? "";
   return (
-    <CardShell todo={todo} number={number}>
-      {option ? (
-        <div className="flex flex-col gap-1.5 rounded-md bg-muted/60 p-2" role="group" aria-live="polite">
-          <p className="font-medium text-foreground">
-            {t(($) => $.owner_todo.confirm_title, { key: option.key, label: option.label })}
-          </p>
-          {option.consequence ? <p className="whitespace-pre-wrap break-words">{option.consequence}</p> : null}
-          <Detail label={t(($) => $.owner_todo.scope)} text={todo.scope} />
-          <Detail label={t(($) => $.owner_todo.head)} text={todo.head ?? ""} />
-          <Detail label={t(($) => $.owner_todo.not_covered)} text={todo.not_covered} />
-          <div className="flex gap-1.5">
-            <Button type="button" size="xs" disabled={pending} aria-busy={pending} onClick={confirm}>
-              {pending ? t(($) => $.owner_todo.deciding) : t(($) => $.owner_todo.confirm)}
-            </Button>
-            <Button type="button" size="xs" variant="outline" disabled={pending} onClick={() => setPicked(null)}>
-              {t(($) => $.owner_todo.cancel)}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <ul className="flex flex-wrap gap-1">
-          {todo.options.map((o) => (
-            <li key={o.key} className="min-w-0 max-w-full">
-              <button
-                type="button"
-                onClick={() => setPicked(o.key)}
-                className={cn(
-                  OPTION_CLASS,
-                  "outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring",
-                )}
-              >
-                <span className="font-medium text-foreground">
-                  {o.key}: {o.label}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </CardShell>
+    <section
+      aria-label={todo.title}
+      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-brand/40 bg-background px-3 py-1.5"
+      data-owner-todo={todo.id}
+      data-owner-todo-settling
+    >
+      <div className="flex min-h-11 min-w-0 flex-1 basis-48 items-center gap-1.5">
+        <CardHeading todo={todo} number={number} />
+      </div>
+      <span role="status" className="min-w-0 break-words font-medium text-foreground">
+        {t(($) => $.owner_todo.undo_state, { key: todo.chosen_key ?? "", label })}
+      </span>
+      <Button
+        type="button"
+        variant="outline"
+        className="min-h-11 tabular-nums"
+        disabled={pending}
+        aria-busy={pending || undefined}
+        onClick={() => undoOn(todo)}
+      >
+        {t(($) => $.owner_todo.undo, { s: Math.max(1, Math.ceil(leftMs / 1000)) })}
+      </Button>
+    </section>
   );
 }
 
@@ -398,7 +584,7 @@ function DecidedRow({
   const agent = agentName || t(($) => $.owner_todo.the_agent);
   const state = t(($) => $.owner_todo.decided_state, { key: todo.chosen_key ?? "", agent });
   return (
-    <li className="flex min-w-0 items-center gap-1 px-1 py-0.5" data-owner-todo-status={todo.status}>
+    <li className="flex min-w-0 items-center gap-1 px-1 py-1" data-owner-todo-status={todo.status}>
       <span className="min-w-0 truncate" title={todo.title}>
         {number !== null ? (
           <span className="font-medium text-foreground">{t(($) => $.owner_todo.card_number, { n: number })}</span>
@@ -436,7 +622,7 @@ function ClosedRow({ todo }: { todo: OwnerTodo }) {
   const chosen = todo.options.find((o) => o.key === todo.chosen_key);
   const state = todo.status === "acked" ? t(($) => $.owner_todo.acked) : t(($) => $.owner_todo.withdrawn);
   return (
-    <li className="flex min-w-0 items-center gap-1 px-1 py-0.5" data-owner-todo-status={todo.status}>
+    <li className="flex min-w-0 items-center gap-1 px-1 py-1" data-owner-todo-status={todo.status}>
       <IssueLink todo={todo} />
       <span className="min-w-0 truncate">
         {todo.title}
@@ -454,11 +640,8 @@ function History({ todos }: { todos: OwnerTodo[] }) {
   const [open, setOpen] = useState(false);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="flex items-center gap-1 rounded-sm px-1 py-0.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring">
-        <ChevronRight
-          aria-hidden
-          className={cn("size-3 shrink-0 transition-transform duration-200", open && "rotate-90")}
-        />
+      <CollapsibleTrigger className="flex min-h-11 items-center gap-1.5 rounded-sm px-1 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring">
+        <ChevronRight aria-hidden className={cn("size-4 shrink-0 transition-transform duration-200", open && "rotate-90")} />
         {t(($) => $.owner_todo.history, { n: todos.length })}
       </CollapsibleTrigger>
       <CollapsibleContent>

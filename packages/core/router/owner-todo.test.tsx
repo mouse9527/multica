@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recorded choices (M-714); typed choices on every card, approvals included, with no second confirmation (M-732).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recorded choices (M-714); typed choices on every card, approvals included, with no second confirmation (M-732); undoing a choice (M-741).
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -13,9 +13,13 @@ import {
   isChatStatusChangeFor,
   isOwnerTodoFor,
   ownerTodoKey,
+  ownerTodoUndoDeadline,
+  recommendedOptionKey,
   splitOwnerTodos,
+  undoOwnerTodo,
   useDecideOwnerTodo,
   useOwnerTodoBook,
+  useUndoOwnerTodo,
   type OwnerTodo,
   type OwnerTodoBook,
 } from "./owner-todo";
@@ -94,6 +98,7 @@ function todo(over: Partial<OwnerTodo> = {}): OwnerTodo {
     withdrawn_reason: null,
     created_at: "",
     updated_at: "",
+    undo_left_ms: 0,
     ...over,
   };
 }
@@ -133,6 +138,8 @@ describe("owner to-do reads", () => {
     expect(got.todos[0]!.options).toEqual([{ key: "A", label: "", consequence: "" }]);
     // A server from before approval cards sends none of their fields.
     expect(got.todos[0]).toMatchObject({ kind: "decision", head: null, decided_via: null, owner_words: null, number: 0 });
+    // Nor does one from before undo.
+    expect(got.todos[0]!.undo_left_ms).toBe(0);
     expect(got.book_rules).toBe(false);
   });
 
@@ -204,6 +211,25 @@ describe("owner to-do reads", () => {
       /unexpected response/,
     );
   });
+
+  it("reads how long a choice can still be undone, and an unreadable value as none", async () => {
+    answer = () => ({
+      body: { todo: { ...todo({ status: "decided", chosen_key: "B", decided_via: "owner" }), undo_left_ms: 9400 }, wake: "scheduled" },
+    });
+    const res = await decideOwnerTodo("ws", "chat-1", { todoId: "t1", optionKey: "B", revision: 1 });
+    expect(res).toMatchObject({ wake: "scheduled", todo: { undo_left_ms: 9400 } });
+    answer = () => ({ body: { enabled: true, todos: [{ id: "t1", status: "decided", undo_left_ms: "soon" }] } });
+    expect((await getOwnerTodoBook("ws", "chat-1")).todos[0]!.undo_left_ms).toBe(0);
+  });
+
+  it("posts an undo and reads the card back, failing on a malformed answer", async () => {
+    answer = () => ({ body: { todo: todo() } });
+    const got = await undoOwnerTodo("ws", "chat-1", "t1");
+    expect(got.status).toBe("open");
+    expect(calls.at(-1)).toMatchObject({ method: "POST", url: "https://api.example.test/api/router/chats/chat-1/todos/t1/undo" });
+    answer = () => ({ body: { nope: true } });
+    await expect(undoOwnerTodo("ws", "chat-1", "t1")).rejects.toThrow(/unexpected response/);
+  });
 });
 
 describe("helpers", () => {
@@ -230,6 +256,35 @@ describe("helpers", () => {
     expect(parts.open.map((t) => t.id)).toEqual(["o"]);
     expect(parts.decided.map((t) => t.id)).toEqual(["d"]);
     expect(parts.closed.map((t) => t.id)).toEqual(["a", "w"]);
+  });
+
+  it("counts the undo window from when the answer arrived, only for a choice made on the card", () => {
+    const decided = todo({ status: "decided", chosen_key: "A", decided_via: "owner", undo_left_ms: 8000 });
+    expect(ownerTodoUndoDeadline(decided, 1_000)).toBe(9_000);
+    expect(ownerTodoUndoDeadline({ ...decided, undo_left_ms: 0 }, 1_000)).toBe(0);
+    expect(ownerTodoUndoDeadline({ ...decided, decided_via: "agent" }, 1_000)).toBe(0);
+    expect(ownerTodoUndoDeadline({ ...decided, status: "acked" }, 1_000)).toBe(0);
+    expect(ownerTodoUndoDeadline(todo({ undo_left_ms: 8000 }), 1_000)).toBe(0);
+  });
+
+  it("finds the option a recommendation opens with", () => {
+    const options = [
+      { key: "A", label: "Merge", consequence: "" },
+      { key: "B", label: "Wait", consequence: "" },
+      { key: "B2", label: "Wait a week", consequence: "" },
+    ];
+    const rec = (recommendation: string) => recommendedOptionKey({ recommendation, options });
+    expect(rec("A: the checks are green")).toBe("A");
+    expect(rec("推荐 B：先等复审")).toBe("B");
+    expect(rec("推荐选 A")).toBe("A");
+    expect(rec("我们建议 B2，因为…")).toBe("B2");
+    expect(rec("Recommend B, the release can wait")).toBe("B");
+    expect(rec("A（推荐）")).toBe("A");
+    // Not an option key on its own, or no option at all.
+    expect(rec("Approve it")).toBeNull();
+    expect(rec("a reason to wait")).toBeNull();
+    expect(rec("Merge after the review")).toBeNull();
+    expect(rec("")).toBeNull();
   });
 });
 
@@ -309,6 +364,32 @@ describe("useDecideOwnerTodo", () => {
     await expect(
       act(() => result.current.mutateAsync({ todoId: "t1", optionKey: "A", revision: 1 })),
     ).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("useUndoOwnerTodo", () => {
+  it("puts the card, open again, into the cached book", async () => {
+    const { qc, wrapper } = setup();
+    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), {
+      enabled: true,
+      book_rules: true,
+      chat_active: true,
+      todos: [todo({ status: "decided", chosen_key: "A", decided_via: "owner", undo_left_ms: 5000 })],
+    });
+    answer = (method) => (method === "POST" ? { body: { todo: todo() } } : { body: { enabled: true, todos: [todo()] } });
+    const { result } = renderHook(() => useUndoOwnerTodo("ws", "chat-1"), { wrapper });
+    await act(() => result.current.mutateAsync({ todoId: "t1" }));
+    expect(qc.getQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"))?.todos[0]?.status).toBe("open");
+  });
+
+  it("rejects an undo that came too late", async () => {
+    const { wrapper } = setup();
+    answer = (method) =>
+      method === "POST"
+        ? { status: 409, body: { error: "the choice can no longer be undone: it was already handed to the agent" } }
+        : { body: { enabled: true, todos: [todo({ status: "decided", chosen_key: "A" })] } };
+    const { result } = renderHook(() => useUndoOwnerTodo("ws", "chat-1"), { wrapper });
+    await expect(act(() => result.current.mutateAsync({ todoId: "t1" }))).rejects.toMatchObject({ status: 409 });
   });
 });
 
