@@ -150,6 +150,15 @@ func TestOwnerTodoApprovalCardAPI(t *testing.T) {
 	if len(list.Todos) != 1 || list.Todos[0].Kind != agentrouter.TodoKindMerge || list.Todos[0].Head == nil || *list.Todos[0].Head != "4b5c6d7" {
 		t.Fatalf("owner's list = %+v", list.Todos)
 	}
+	// The agent never records a typed approval: the owner confirms it.
+	var refused struct {
+		Error string `json:"error"`
+	}
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/record", map[string]any{"option_key": "A", "revision": 2}), f.agentA, run)).
+		Want(http.StatusConflict).JSON(&refused)
+	if !strings.Contains(refused.Error, "decided only by the owner") {
+		t.Fatalf("typed approval refusal = %q", refused.Error)
+	}
 }
 
 // cleanupOwnerTodoViews removes the to-do views of the chats' messages.

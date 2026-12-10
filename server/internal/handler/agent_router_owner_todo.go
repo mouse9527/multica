@@ -57,7 +57,8 @@ func (h *Handler) ownerTodoFail(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, agentrouter.ErrTodoStale), errors.Is(err, agentrouter.ErrTodoNotOpen),
 		errors.Is(err, agentrouter.ErrTodoNotDecided), errors.Is(err, agentrouter.ErrTodoChatInactive),
-		errors.Is(err, agentrouter.ErrTodoNoOwnerAnswer), errors.Is(err, agentrouter.ErrTodoChoiceUnclear):
+		errors.Is(err, agentrouter.ErrTodoNoOwnerAnswer), errors.Is(err, agentrouter.ErrTodoChoiceUnclear),
+		errors.Is(err, agentrouter.ErrTodoNeedsOwnerConfirm):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, agentrouter.ErrTodoInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -540,8 +541,8 @@ func (h *Handler) RecordOwnerTodoChoice(w http.ResponseWriter, r *http.Request) 
 // RecordOwnerTodoViewRequest is the to-do bar the owner's client showed while
 // they wrote a chat message, the text it is about to send and the
 // submission_id it will send it with: the cards with their revision, option
-// keys and whether each is confirmed (the owner had looked at that revision
-// before they began writing, and it did not change until the send).
+// keys and whether each is confirmed (on the bar, unchanged, from when they
+// began writing until the send).
 type RecordOwnerTodoViewRequest struct {
 	SubmissionID string                          `json:"submission_id"`
 	Content      string                          `json:"content"`
@@ -550,8 +551,8 @@ type RecordOwnerTodoViewRequest struct {
 
 // RecordOwnerTodoView records, right before the owner's client sends a chat
 // message under submission_id, what its to-do bar showed while they wrote
-// it, so a choice typed in that message is recorded only on a card they
-// looked at, at its revision. It commits before the send, so the report is
+// it, so a choice typed in that message is recorded only on a card that
+// stayed unchanged while they wrote, at its revision. It commits before the send, so the report is
 // there before the message's turn can start, and it belongs to that one
 // send. Only the chat's owner, and only in a chat on the book's rules.
 func (h *Handler) RecordOwnerTodoView(w http.ResponseWriter, r *http.Request) {

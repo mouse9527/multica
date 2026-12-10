@@ -20,14 +20,15 @@
 -- router_owner_todo_view: what the owner's to-do bar showed while they wrote
 -- a chat message, reported by their client before it sends the message:
 -- the text it is about to send and the open cards with the revision and
--- option keys on screen, each marked confirmed when the owner had looked at
--- that revision on the bar before they began writing and it did not change
--- until the send. It is keyed by the send's submission_id, which the send
--- stores in its chat_submission_receipt in the same transaction as the
--- message, so a report belongs to exactly one sent message and is in place
--- before that message's turn can start. A typed choice is only recorded on a
--- confirmed card at the revision reported. Rows older than a week are purged
--- as new ones are written.
+-- option keys on screen, each marked confirmed when it was on the bar,
+-- unchanged, from when they began writing until the send. It is keyed by
+-- the send's submission_id, which the send stores in its
+-- chat_submission_receipt in the same transaction as the message, so a
+-- report belongs to exactly one sent message and is in place before that
+-- message's turn can start. A typed choice is only recorded on a confirmed
+-- ordinary card at the revision reported; merge and deploy approvals are
+-- confirmed by the owner themselves. Rows older than a week are purged as
+-- new ones are written.
 --
 -- todo_id is router_owner_todo.id. No foreign keys (repo rule). As in 9031,
 -- the DDL runs through EXECUTE inside a DO block so sqlc does not see the

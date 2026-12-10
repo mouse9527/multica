@@ -52,9 +52,9 @@ func (e *env) ownerSends(chat, content, submission string) string {
 	return id
 }
 
-// barOf is cards as the owner's to-do bar shows them; confirmed says the
-// owner had looked at each before beginning to write, and it did not change
-// until the send.
+// barOf is cards as the owner's to-do bar shows them; confirmed says each
+// was on the bar, unchanged, from when the owner began writing until the
+// send.
 func barOf(confirmed bool, cards ...OwnerTodo) []OwnerTodoViewCard {
 	out := make([]OwnerTodoViewCard, 0, len(cards))
 	for _, c := range cards {
@@ -188,6 +188,13 @@ func TestOwnerTodoApprovalCards(t *testing.T) {
 		t.Fatalf("a refused patch changed the card: %+v (%v)", got, err)
 	}
 
+	// A typed "1A" on an approval is never recorded, even as a plain choice
+	// on a card that stayed unchanged: the owner confirms it themselves.
+	e.ownerSaysSeeing(chat, "1A", moved)
+	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, card.ID, "A", 2, ""); !errors.Is(err, ErrTodoNeedsOwnerConfirm) {
+		t.Fatalf("recording a typed merge approval: %v, want ErrTodoNeedsOwnerConfirm", err)
+	}
+
 	decided, err := e.store.DecideOwnerTodo(e.ctx, chat, card.ID, "A", 2)
 	if err != nil {
 		t.Fatal(err)
@@ -210,6 +217,10 @@ func TestOwnerTodoApprovalCards(t *testing.T) {
 	}
 	if _, err := e.store.UpdateOwnerTodo(e.ctx, chat, depCard.ID, 1, OwnerTodoInput{Head: &empty}); !errors.Is(err, ErrTodoInvalid) {
 		t.Fatalf("dropping the HEAD of a deploy approval: %v, want ErrTodoInvalid", err)
+	}
+	e.ownerSaysSeeing(chat, "2B", depCard)
+	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, depCard.ID, "B", 1, ""); !errors.Is(err, ErrTodoNeedsOwnerConfirm) {
+		t.Fatalf("recording a typed deploy approval: %v, want ErrTodoNeedsOwnerConfirm", err)
 	}
 	if plain := e.addTodo(chat, "Plain"); plain.Kind != TodoKindDecision || plain.Head != nil || plain.DecidedVia != nil {
 		t.Fatalf("plain card = kind %q head %v via %v", plain.Kind, plain.Head, plain.DecidedVia)

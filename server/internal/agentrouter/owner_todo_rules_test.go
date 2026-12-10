@@ -26,6 +26,9 @@ var bookRules = []string{
 	"or \"选 B\" while it is the only open card",
 	"refuses a message that says more than a plain choice",
 	"record nothing and ask them to choose on the card",
+	// A typed approval is confirmed by the owner, never recorded by the agent.
+	"Never record a merge or deploy approval from their words",
+	"their confirmation reaches you as a decision",
 	"「## 已定决定」",
 	"`multica todo ack <id>`",
 	// No 需要你处理 list; quiet is judged by cards and decisions.

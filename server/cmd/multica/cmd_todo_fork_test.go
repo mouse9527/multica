@@ -151,12 +151,13 @@ func TestRouterGuideExplainsTheBookForEverySuperAgentChat(t *testing.T) {
 		"--kind merge --issue M-12 --head", "--kind deploy --issue M-12 --head",
 		"multica todo record <id> --option B --revision",
 		"「## 已定决定」", "代记", "先问", "一直不变", "只是选择、没有别的话", "以最后一条为准", "别执行 3A", "随消息一起记下", "**试点 chat**",
+		"合并、部署审批卡不代记", "Owner 点「确认」才算定",
 	} {
 		if !strings.Contains(book, want) {
 			t.Errorf("owner to-do section lacks %q", want)
 		}
 	}
-	if strings.Contains(book, "试点期间「需要你处理」照旧写") || strings.Contains(book, "未结卡中的位置") {
+	if strings.Contains(book, "试点期间「需要你处理」照旧写") || strings.Contains(book, "未结卡中的位置") || strings.Contains(book, "看过这张卡") {
 		t.Error("the book section still carries the pilot-era rules for every chat")
 	}
 }

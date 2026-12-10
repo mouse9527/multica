@@ -81,6 +81,10 @@ var (
 	// the to-do bar they saw.
 	ErrTodoChoiceUnclear = errors.New("the owner's latest message does not choose exactly this option on this card; " +
 		"record nothing and ask the owner to choose on the card")
+	// ErrTodoNeedsOwnerConfirm: a merge or deploy approval is never recorded
+	// from the owner's typed words; the owner confirms it themselves.
+	ErrTodoNeedsOwnerConfirm = errors.New("a merge or deploy approval is decided only by the owner: when they type its choice, " +
+		"the chat shows the card's version, HEAD and option above the input for them to confirm; record nothing and ask them to confirm there")
 	// ErrTodoInvalid wraps a to-do that fails validation.
 	ErrTodoInvalid = errors.New("invalid to-do")
 )
@@ -518,12 +522,15 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 //   - The card's number and revision are read from the to-do bar the owner's
 //     client showed while they wrote it, reported before that very send
 //     (RecordOwnerTodoView, bound to the message by its submission). The
-//     owner must have looked at that revision of the card on the bar before
-//     they began writing, and it must not have changed until the send
-//     (confirmed), and the card must be at that revision now: an answer from
-//     memory of a card that changed while the bar was folded, written while
-//     the card changed, or against a card that has changed since, is not
-//     recorded.
+//     card must have been on the bar, unchanged, from when they began
+//     writing until the send (confirmed), and be at that revision now: an
+//     answer written while the card changed, or against a card that has
+//     changed since, is not recorded.
+//   - Only an ordinary decision card. A merge or deploy approval is never
+//     recorded from typed words (ErrTodoNeedsOwnerConfirm): when the owner
+//     types its choice, their client shows the card's version, HEAD and
+//     option above the input, and their confirmation decides it as their own
+//     choice on the card (DecideOwnerTodo), at the version shown.
 //   - The owner's latest message since the card was written that is not a
 //     plain choice for other cards is that answer, so a later message that
 //     takes it back, or says anything else, leaves the card open.
@@ -568,6 +575,8 @@ func (s *Store) RecordOwnerTodoChoice(ctx context.Context, chat OwnerTodoChat, i
 	switch {
 	case card.Status != TodoOpen:
 		return OwnerTodo{}, ErrTodoNotOpen
+	case card.Kind != TodoKindDecision:
+		return OwnerTodo{}, ErrTodoNeedsOwnerConfirm
 	case card.Revision != revision:
 		return OwnerTodo{}, fmt.Errorf("%w: the card is at revision %d, you read revision %d", ErrTodoStale, card.Revision, revision)
 	case !card.hasOption(key):
@@ -579,8 +588,8 @@ func (s *Store) RecordOwnerTodoChoice(ctx context.Context, chat OwnerTodoChat, i
 	}
 	switch {
 	case !answer.confirmed:
-		return OwnerTodo{}, fmt.Errorf("%w: they had not looked at this revision of the card on their to-do bar before writing, "+
-			"or it changed while they wrote; ask them to choose on the current card", ErrTodoChoiceUnclear)
+		return OwnerTodo{}, fmt.Errorf("%w: the card changed or appeared on their to-do bar while they were writing; "+
+			"ask them to choose on the current card", ErrTodoChoiceUnclear)
 	case answer.revision != card.Revision:
 		return OwnerTodo{}, fmt.Errorf("%w: the owner answered revision %d of the card as their to-do bar showed it, and it is at revision %d now; "+
 			"ask them to choose on the current card", ErrTodoStale, answer.revision, card.Revision)
@@ -728,9 +737,8 @@ func ownerViewFor(ctx context.Context, tx pgx.Tx, messageID string) ([]OwnerTodo
 
 // OwnerTodoViewCard is a card as the owner's to-do bar showed it while they
 // wrote a chat message: its revision and option keys, and whether it is
-// confirmed: the owner had looked at this revision on the bar before they
-// began writing, and it did not change until they sent it. Number is the
-// card's own number, filled in by the server.
+// confirmed: on the bar, unchanged, from when they began writing until they
+// sent it. Number is the card's own number, filled in by the server.
 type OwnerTodoViewCard struct {
 	ID        string   `json:"id"`
 	Number    int      `json:"number"`
