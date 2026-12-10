@@ -35,9 +35,11 @@ export interface LaunchCookies {
  *   page, the same route the logged-in site root uses. Without a session, or
  *   with no known workspace yet, `/login` resolves the right destination
  *   itself (pending invitations, no workspace yet) and replaces to it.
- * - The bare legacy launch path, for a signed-in session whose default page is
- *   Chat: the chat route. Anything else there (no preference, a query, a
- *   deeper path) returns null and keeps the legacy `/inbox` redirect.
+ * - The bare legacy launch path, for a signed-in session with a known
+ *   workspace: the same default-page route, so an old icon opens Issues or
+ *   Chat like a new one. A query or a deeper path is not a launch and returns
+ *   null, keeping the legacy `/inbox` redirect; so does a request without a
+ *   session or workspace, which that redirect already sends to `/login`.
  */
 export function launchRedirectPath(
   pathname: string,
@@ -49,14 +51,8 @@ export function launchRedirectPath(
     if (!cookies.hasSession || !cookies.lastSlug) return "/login";
     return `/${cookies.lastSlug}/${page}`;
   }
-  if (
-    pathname === LEGACY_LAUNCH_PATH &&
-    search === "" &&
-    page === "chat" &&
-    cookies.hasSession &&
-    cookies.lastSlug
-  ) {
-    return `/${cookies.lastSlug}/chat`;
+  if (pathname === LEGACY_LAUNCH_PATH && search === "" && cookies.hasSession && cookies.lastSlug) {
+    return `/${cookies.lastSlug}/${page}`;
   }
   return null;
 }

@@ -57,18 +57,23 @@ describe("launchRedirectPath: icons installed with the old start URL", () => {
     );
   });
 
-  it.each([undefined, "issues", "inbox", ""])(
-    "keeps the legacy inbox redirect for cookie %j",
+  it.each([undefined, "issues", "inbox", "", "CHAT"])(
+    "opens the issues route for cookie %j",
     (value) => {
-      expect(launchRedirectPath(LEGACY_LAUNCH_PATH, "", { ...signedIn, landingPage: value })).toBeNull();
+      expect(launchRedirectPath(LEGACY_LAUNCH_PATH, "", { ...signedIn, landingPage: value })).toBe(
+        "/acme/issues",
+      );
     },
   );
 
-  it("keeps the legacy redirect for a query, such as the Inbox shortcut", () => {
-    expect(
-      launchRedirectPath(LEGACY_LAUNCH_PATH, "?view=inbox", { ...signedIn, landingPage: "chat" }),
-    ).toBeNull();
-  });
+  it.each([undefined, "chat"])(
+    "keeps the legacy redirect for a query, such as the Inbox shortcut (cookie %j)",
+    (value) => {
+      expect(
+        launchRedirectPath(LEGACY_LAUNCH_PATH, "?view=inbox", { ...signedIn, landingPage: value }),
+      ).toBeNull();
+    },
+  );
 
   it("keeps the legacy redirect without a session or a known workspace", () => {
     expect(

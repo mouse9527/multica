@@ -323,16 +323,21 @@ describe("proxy root and locale handling", () => {
     expect(redirectLocation("/dashboard")).toBe("https://app.multica.test/login");
   });
 
-  it("opens chat from an icon installed with the old /inbox start URL", () => {
+  it("opens the default page from an icon installed with the old /inbox start URL", () => {
     const session = { multica_logged_in: "1", last_workspace_slug: "acme" };
     expect(
       redirectLocation("/inbox", { ...session, multica_landing_page: "chat" }),
     ).toBe("https://app.multica.test/acme/chat");
-    // Without the chat preference the legacy redirect is unchanged.
     expect(redirectLocation("/inbox", session)).toBe(
-      "https://app.multica.test/acme/inbox",
+      "https://app.multica.test/acme/issues",
     );
+    expect(
+      redirectLocation("/inbox", { ...session, multica_landing_page: "issues" }),
+    ).toBe("https://app.multica.test/acme/issues");
     // A query (the Inbox shortcut) or a deeper path still opens the inbox.
+    expect(redirectLocation("/inbox?view=inbox", session)).toBe(
+      "https://app.multica.test/acme/inbox?view=inbox",
+    );
     expect(
       redirectLocation("/inbox?view=inbox", {
         ...session,
