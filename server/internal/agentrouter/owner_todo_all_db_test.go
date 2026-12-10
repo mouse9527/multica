@@ -303,27 +303,33 @@ func TestRecordOwnerTodoChoice(t *testing.T) {
 	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, other, card.ID, "B", 2, ""); !errors.Is(err, ErrTodoNotFound) {
 		t.Fatalf("another agent's chat: %v, want ErrTodoNotFound", err)
 	}
-	got, err := record("B", 2)
+	// Card 2 changed after it was written: the owner may have read revision
+	// 1 (the bar folded while it changed), so even a confirmed answer to
+	// revision 2 is theirs to confirm on the card, not the agent's to record.
+	refused("a card changed since it was written", ErrTodoRevisedNeedsConfirm, "B", 2)
+	// Card 1 never changed: the same message records it.
+	got, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, first.ID, "A", 1, task)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != TodoDecided || got.ChosenKey == nil || *got.ChosenKey != "B" || got.ChosenRevision == nil || *got.ChosenRevision != 2 ||
+	if got.Status != TodoDecided || got.ChosenKey == nil || *got.ChosenKey != "A" || got.ChosenRevision == nil || *got.ChosenRevision != 1 ||
 		got.DecidedBy == nil || *got.DecidedBy != e.user || got.DecidedVia == nil || *got.DecidedVia != TodoDecidedByAgent ||
-		got.OwnerWords == nil || *got.OwnerWords != "1A 2B" || got.Number != 2 {
+		got.OwnerWords == nil || *got.OwnerWords != "1A 2B" || got.Number != 1 {
 		t.Fatalf("recorded = %+v", got)
 	}
 	var recordedBy string
-	if err := pool.QueryRow(e.ctx, `SELECT recorded_by_task::text FROM router_owner_todo_detail WHERE todo_id = $1`, card.ID).Scan(&recordedBy); err != nil || recordedBy != task {
+	if err := pool.QueryRow(e.ctx, `SELECT recorded_by_task::text FROM router_owner_todo_detail WHERE todo_id = $1`, first.ID).Scan(&recordedBy); err != nil || recordedBy != task {
 		t.Fatalf("recorded by task %q (%v), want %s", recordedBy, err, task)
 	}
-	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, first.ID, "A", 1, task); err != nil {
-		t.Fatalf("the same message's choice for card 1: %v", err)
-	}
-	if _, err := record("A", 2); !errors.Is(err, ErrTodoNotOpen) {
+	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, first.ID, "A", 1, task); !errors.Is(err, ErrTodoNotOpen) {
 		t.Fatalf("recording again: %v, want ErrTodoNotOpen", err)
 	}
-	if acked, err := e.store.AckOwnerTodo(e.ctx, chat, card.ID); err != nil || acked.Status != TodoAcked || acked.DecidedVia == nil || *acked.DecidedVia != TodoDecidedByAgent {
+	if acked, err := e.store.AckOwnerTodo(e.ctx, chat, first.ID); err != nil || acked.Status != TodoAcked || acked.DecidedVia == nil || *acked.DecidedVia != TodoDecidedByAgent {
 		t.Fatalf("ack of a recorded choice = %+v (%v)", acked, err)
+	}
+	// The owner confirms card 2 on its current version, as on the bar.
+	if _, err := e.store.DecideOwnerTodo(e.ctx, chat, card.ID, "B", 2); err != nil {
+		t.Fatalf("the owner's confirmation of the changed card: %v", err)
 	}
 
 	// "选 B" names the card when it was the only open one on the bar; the

@@ -58,7 +58,7 @@ func (h *Handler) ownerTodoFail(w http.ResponseWriter, r *http.Request, err erro
 	case errors.Is(err, agentrouter.ErrTodoStale), errors.Is(err, agentrouter.ErrTodoNotOpen),
 		errors.Is(err, agentrouter.ErrTodoNotDecided), errors.Is(err, agentrouter.ErrTodoChatInactive),
 		errors.Is(err, agentrouter.ErrTodoNoOwnerAnswer), errors.Is(err, agentrouter.ErrTodoChoiceUnclear),
-		errors.Is(err, agentrouter.ErrTodoNeedsOwnerConfirm):
+		errors.Is(err, agentrouter.ErrTodoNeedsOwnerConfirm), errors.Is(err, agentrouter.ErrTodoRevisedNeedsConfirm):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, agentrouter.ErrTodoInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())

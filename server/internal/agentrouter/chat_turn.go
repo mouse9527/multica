@@ -149,7 +149,8 @@ const (
 		"or \"选 B\" while it is the only open card), record it on that card for them: `multica todo record <id> --option <key> --revision <revision you read>`. " +
 		"The server reads their message and the to-do bar they saw while they wrote it, and refuses a message that says more than a plain choice " +
 		"(\"别执行 3A\", \"部署那张选 B\"), or answers a card that changed while they wrote or since: then record nothing and ask them to choose on the card. " +
-		"Never record a merge or deploy approval from their words: when they type its choice, the chat shows them the card's version, HEAD and option to confirm themselves, " +
+		"Never record a merge or deploy approval from their words, nor a card you changed after writing it (they may have read the older version): " +
+		"when they type its choice, the chat shows them the card's current version, HEAD and option to confirm themselves, " +
 		"and their confirmation reaches you as a decision. " +
 		"Act on each decision, write it into the issue's 「## 已定决定」 when the card names an issue, then `multica todo ack <id>`.\n"
 

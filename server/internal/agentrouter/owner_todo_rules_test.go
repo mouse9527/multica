@@ -28,6 +28,7 @@ var bookRules = []string{
 	"record nothing and ask them to choose on the card",
 	// A typed approval is confirmed by the owner, never recorded by the agent.
 	"Never record a merge or deploy approval from their words",
+	"nor a card you changed after writing it",
 	"their confirmation reaches you as a decision",
 	"「## 已定决定」",
 	"`multica todo ack <id>`",

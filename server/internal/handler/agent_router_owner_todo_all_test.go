@@ -200,7 +200,7 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	}
 	// The owner's client reports the bar under a submission id, then sends
 	// the message with it (the send stores the id in its receipt).
-	ownerSeeing := func(content string) {
+	ownerSeeingBar := func(content string, bar []map[string]any) {
 		sub := uuid.NewString()
 		routerCall(t, newRequest("POST", viewPath, map[string]any{"submission_id": sub, "content": content, "cards": bar})).Want(http.StatusNoContent)
 		msg := owner(content)
@@ -209,6 +209,7 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 			VALUES ($1, $2, $3, 'member', $3, $4, convert_to('test', 'UTF8'), jsonb_build_object('message_id', $5::text))`,
 			chat, testWorkspaceID, testUserID, sub, msg)
 	}
+	ownerSeeing := func(content string) { ownerSeeingBar(content, bar) }
 
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
 	owner("选 B")
@@ -233,6 +234,25 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 		t.Fatalf("owner's list = %+v", list.Todos)
 	}
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/ack", nil), f.agentA, run)).Want(http.StatusOK)
+
+	// A card the agent changed after writing it: the owner may have read the
+	// older version, so their typed choice is theirs to confirm on the card.
+	var changed agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Rename the flag?")), f.agentA, run)).Want(http.StatusCreated).JSON(&changed)
+	routerCall(t, asAgent(newRequest("PATCH", "/api/router/todos/"+changed.ID, map[string]any{"scope": "only the web flag", "revision": 1}), f.agentA, run)).
+		Want(http.StatusOK).JSON(&changed)
+	if changed.Revision != 2 {
+		t.Fatalf("changed card revision = %d, want 2", changed.Revision)
+	}
+	ownerSeeingBar("2A", []map[string]any{{"id": changed.ID, "revision": 2, "keys": []string{"A", "B"}, "confirmed": true}})
+	var refused struct {
+		Error string `json:"error"`
+	}
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+changed.ID+"/record", map[string]any{"option_key": "A", "revision": 2}), f.agentA, run)).
+		Want(http.StatusConflict).JSON(&refused)
+	if !strings.Contains(refused.Error, "changed after it was written") {
+		t.Fatalf("changed card refusal = %q", refused.Error)
+	}
 }
 
 // Through the real send path: the owner's client reports the bar under a

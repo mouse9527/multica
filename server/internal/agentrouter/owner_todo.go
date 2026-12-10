@@ -85,6 +85,12 @@ var (
 	// from the owner's typed words; the owner confirms it themselves.
 	ErrTodoNeedsOwnerConfirm = errors.New("a merge or deploy approval is decided only by the owner: when they type its choice, " +
 		"the chat shows the card's version, HEAD and option above the input for them to confirm; record nothing and ask them to confirm there")
+	// ErrTodoRevisedNeedsConfirm: an ordinary card changed after it was
+	// written, so a typed choice may answer a version the owner never read;
+	// the owner confirms it on the version shown.
+	ErrTodoRevisedNeedsConfirm = errors.New("this card changed after it was written, so the owner may have read another version of it: " +
+		"when they type its choice, the chat shows its current version and option above the input for them to confirm; " +
+		"record nothing and ask them to confirm there")
 	// ErrTodoInvalid wraps a to-do that fails validation.
 	ErrTodoInvalid = errors.New("invalid to-do")
 )
@@ -526,7 +532,12 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 //     writing until the send (confirmed), and be at that revision now: an
 //     answer written while the card changed, or against a card that has
 //     changed since, is not recorded.
-//   - Only an ordinary decision card. A merge or deploy approval is never
+//   - Only an ordinary decision card the agent never changed (revision 1),
+//     so whatever version of it the owner read is the one they answer. A
+//     card changed since it was written may have been read at an older
+//     version, even with the bar folded while it changed
+//     (ErrTodoRevisedNeedsConfirm): like an approval, its typed choice is
+//     confirmed by the owner on the version their client shows. A merge or deploy approval is never
 //     recorded from typed words (ErrTodoNeedsOwnerConfirm): when the owner
 //     types its choice, their client shows the card's version, HEAD and
 //     option above the input, and their confirmation decides it as their own
@@ -595,6 +606,8 @@ func (s *Store) RecordOwnerTodoChoice(ctx context.Context, chat OwnerTodoChat, i
 			"ask them to choose on the current card", ErrTodoStale, answer.revision, card.Revision)
 	case answer.key != key:
 		return OwnerTodo{}, fmt.Errorf("%w: they chose %s", ErrTodoChoiceUnclear, answer.key)
+	case card.Revision > 1:
+		return OwnerTodo{}, ErrTodoRevisedNeedsConfirm
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE router_owner_todo SET status = 'decided', chosen_key = $2, chosen_revision = revision,
