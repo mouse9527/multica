@@ -13,7 +13,7 @@ import { AppLink } from "../../navigation";
 import { chatActivity } from "./chat-bar-sessions";
 import { useFormatTimeAgo } from "./use-format-time-ago";
 // Modified by the mouse9527/multica fork (M-733): open owner to-do cards keep the badge.
-import { chatShowsBadge } from "@multica/core/chat/owner-todo-badge";
+import { OwnerTodoCount } from "../../router/owner-todo-count";
 
 /** Recent chats only: the Chat page is the full history. */
 const MAX_HISTORY = 30;
@@ -117,13 +117,15 @@ export function ChatBarHistory({
                     <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
                       {running ? (
                         <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
-                      ) : chatShowsBadge(session) ? ( // mouse9527/multica fork (M-733)
+                      ) : session.has_unread ? (
                         <span className="size-1.5 rounded-full bg-brand" />
                       ) : null}
                     </span>
                     <span className={cn("min-w-0 flex-1 truncate", session.has_unread && "font-medium")}>
                       {session.title || t(($) => $.window.untitled)}
                     </span>
+                    {/* mouse9527/multica fork (M-733): open to-do cards, running or not. */}
+                    <OwnerTodoCount session={session} />
                     <span className="shrink-0 text-caption text-muted-foreground">
                       {formatTimeAgo(chatActivity(session))}
                     </span>

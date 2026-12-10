@@ -5,7 +5,7 @@ import { chatOpenOwnerTodos } from "@multica/core/chat/owner-todo-badge";
 import type { ChatSession } from "@multica/core/types";
 import { useT } from "../i18n";
 
-type LabelledSession = Pick<ChatSession, "status" | "owner_todo_open">;
+export type LabelledSession = Pick<ChatSession, "status" | "owner_todo_open">;
 
 /**
  * The accessible name of a chat's badge while it counts open to-do cards

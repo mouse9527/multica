@@ -2178,6 +2178,10 @@ export function useRealtimeSync(
       const id = getCurrentWsId();
       if (!id) return;
       applyChatSessionUpdatedToCache(qc, id, payload);
+      // Modified by the mouse9527/multica fork (M-733): the list sends an
+      // archived chat no open to-do count, so a chat restored from another
+      // tab or device reads the list again to get its count back.
+      if (payload.status === "active") invalidateSessionLists();
     });
 
     // chat:session_deleted fires after a hard delete. The originating tab has

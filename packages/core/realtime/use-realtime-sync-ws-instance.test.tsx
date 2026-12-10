@@ -383,6 +383,40 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(calls).toContainEqual(chatKeys.sessions("ws-1"));
   });
 
+  // Added by the mouse9527/multica fork (M-733): this tab loaded the list
+  // while the chat was archived, so its row has no open to-do count; another
+  // tab restores it. The row comes back active with its count from the
+  // server, not only with its status patched.
+  it("reads a chat restored in another tab back with its open to-do count", async () => {
+    const ws = createMockWs();
+    const key = chatKeys.sessions("ws-1");
+    const row = {
+      id: "chat-1", workspace_id: "ws-1", agent_id: "agent-1", creator_id: "user-1", title: "Chat",
+      has_unread: false, unread_count: 0, created_at: "2026-12-10T00:00:00Z", updated_at: "2026-12-10T00:00:00Z",
+    };
+    qc.setQueryData(key, [{ ...row, status: "archived" }]);
+    const loadSessions = vi.fn(async () => [{ ...row, status: "active", owner_todo_open: 2 }]);
+    const observer = new QueryObserver(qc, { queryKey: key, queryFn: loadSessions, staleTime: Infinity });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const handler = vi.mocked(ws.on).mock.calls.find(([event]) => event === "chat:session_updated")?.[1];
+      expect(handler).toBeDefined();
+      // A rename leaves the list to the inline patch.
+      await act(async () => { handler!({ chat_session_id: "chat-1", title: "Renamed" }); });
+      expect(loadSessions).not.toHaveBeenCalled();
+      await act(async () => {
+        handler!({ chat_session_id: "chat-1", status: "active", updated_at: "2026-12-10T01:00:00Z" });
+      });
+      await waitFor(() =>
+        expect(observer.getCurrentResult().data).toEqual([{ ...row, status: "active", owner_todo_open: 2 }]),
+      );
+      expect(loadSessions).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("invalidates per-chat-session caches (no wsId in key) on ws instance change", () => {
     // These keys are not under the ["chat", wsId] prefix, so they need their
     // own recovery invalidation when reconnecting after missed chat/task events.

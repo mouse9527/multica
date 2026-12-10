@@ -107,6 +107,20 @@ describe("ChatBar", () => {
     expect(screen.queryByRole("button", { name: /Read and done/ })).not.toBeInTheDocument();
   });
 
+  // Added by the mouse9527/multica fork (M-733): open owner to-do cards.
+  it("keeps a chat's open to-do count on its chip while its agent runs", () => {
+    renderBar([session("Release", 1, { owner_todo_open: 2 })], ["Release"]);
+
+    const chip = screen.getByRole("button", { name: "Release, Running · To-dos: 2" });
+    expect(within(chip).getByText("2")).toBeInTheDocument();
+  });
+
+  it("shows a chip for a chat whose only news is an open to-do card", () => {
+    renderBar([session("Release", 1, { owner_todo_open: 1 })]);
+
+    expect(screen.getByRole("button", { name: "Release, To-dos: 1" })).toBeInTheDocument();
+  });
+
   it("opens the chat window on the chip's chat, with that chat's agent", () => {
     renderBar(SESSIONS, [SESSIONS[1]!.id]);
 

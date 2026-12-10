@@ -24,6 +24,9 @@ import { useT } from "../../i18n";
 import { BOTTOM_BAR_ITEM_CLASS } from "../../layout/bottom-bar-styles";
 import { ChatBarHistory } from "./chat-bar-history";
 import { chatActivity, selectChatBarSessions, type ChatBarSession } from "./chat-bar-sessions";
+// Modified by the mouse9527/multica fork (M-733): open to-do cards on the chip, running or not.
+import { OwnerTodoCount } from "../../router/owner-todo-count";
+import { useOwnerTodoBadgeLabel } from "../../router/owner-todo-badge";
 
 const EMPTY_SESSIONS: ChatSession[] = [];
 const STAR = starPath(STAR_STROKE);
@@ -139,6 +142,7 @@ function ChatBarChip({
           className={cn(BOTTOM_BAR_ITEM_CLASS, "gap-1 pl-1.5")}
         >
           <SessionMark item={item} />
+          <OwnerTodoCount session={item.session} decorative />
           {/* The close button sits over the end of the title rather than
               beside it, so showing it never changes the chip's width. */}
           <span className="max-w-32 truncate group-focus-within/chip:[mask-image:linear-gradient(to_right,black_calc(100%-26px),transparent_calc(100%-14px))] group-hover/chip:[mask-image:linear-gradient(to_right,black_calc(100%-26px),transparent_calc(100%-14px))]">
@@ -232,8 +236,14 @@ export function ChatBar() {
   };
 
   const titleOf = (session: ChatSession) => session.title || t(($) => $.window.untitled);
+  const ownerTodoLabel = useOwnerTodoBadgeLabel(); // mouse9527/multica fork (M-733)
   const stateOf = (item: ChatBarSession) =>
-    item.running ? t(($) => $.window.running) : item.unread ? t(($) => $.window.unread) : null;
+    [
+      item.running ? t(($) => $.window.running) : item.unread ? t(($) => $.window.unread) : null,
+      ownerTodoLabel(item.session), // mouse9527/multica fork (M-733)
+    ]
+      .filter(Boolean)
+      .join(" · ") || null;
 
   const askLabel = t(($) => $.fab.default);
 
@@ -275,6 +285,7 @@ export function ChatBar() {
                   <SessionMark item={item} />
                 </span>
                 <span className="min-w-0 truncate">{titleOf(item.session)}</span>
+                <OwnerTodoCount session={item.session} />
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>

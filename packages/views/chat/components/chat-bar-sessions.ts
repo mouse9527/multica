@@ -1,6 +1,6 @@
 import type { ChatSession } from "@multica/core/types";
 // Modified by the mouse9527/multica fork (M-733): open owner to-do cards keep the badge.
-import { chatShowsBadge } from "@multica/core/chat/owner-todo-badge";
+import { chatOpenOwnerTodos } from "@multica/core/chat/owner-todo-badge";
 
 export interface ChatBarSession {
   session: ChatSession;
@@ -54,13 +54,16 @@ export function selectChatBarSessions({
     .map((session) => ({
       session,
       running: runningSessionIds.has(session.id),
-      unread: chatShowsBadge(session), // mouse9527/multica fork (M-733)
+      unread: session.has_unread,
       open: session.id === openSessionId,
     }))
     .filter(
       (item) =>
         item.open ||
-        ((item.running || item.unread || kept.includes(item.session.id)) &&
+        ((item.running ||
+          item.unread ||
+          chatOpenOwnerTodos(item.session) > 0 || // mouse9527/multica fork (M-733)
+          kept.includes(item.session.id)) &&
           dismissed[item.session.id] !== chatActivity(item.session)),
     )
     .sort(

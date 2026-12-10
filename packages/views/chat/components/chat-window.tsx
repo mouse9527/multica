@@ -53,8 +53,8 @@ import { useChatOpenReveal } from "./use-chat-open-reveal";
 import { ChatWindowMessages } from "./chat-window-messages";
 import { ChatInput } from "./chat-input";
 // Modified by the mouse9527/multica fork (M-733): open owner to-do cards keep the badge.
-import { chatShowsBadge } from "@multica/core/chat/owner-todo-badge";
-import { useOwnerTodoBadgeLabel } from "../../router/owner-todo-badge";
+import { chatOpenOwnerTodos, chatShowsBadge } from "@multica/core/chat/owner-todo-badge";
+import { OwnerTodoCount } from "../../router/owner-todo-count";
 import { useChatAnnotations } from "./use-chat-annotations";
 import { ChatQueue } from "./chat-queue";
 import { ChatWakeupStrip, useChatWakeups } from "./chat-wakeups";
@@ -663,7 +663,6 @@ function SessionDropdown({
   onArchiveSession: (session: ChatSession) => void;
 }) {
   const { t } = useT("chat");
-  const ownerTodoBadgeLabel = useOwnerTodoBadgeLabel(); // mouse9527/multica fork (M-733)
   const wsId = useWorkspaceId();
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const activeSession = sessions.find((s) => s.id === activeSessionId);
@@ -828,8 +827,9 @@ function SessionDropdown({
     const isRunning = !!pendingTask;
     const showCompleted = completedFlashIds.has(session.id) && !isCurrent;
     const showUnread = session.has_unread && !isCurrent;
-    // mouse9527/multica fork (M-733): the dot also stays for open to-do cards.
-    const showBadge = chatShowsBadge(session, isCurrent);
+    // mouse9527/multica fork (M-733): open to-do cards show their count, beside
+    // the running spinner too, in place of the unread dot.
+    const hasOwnerTodos = chatOpenOwnerTodos(session) > 0;
     const isRenaming = renamingId === session.id;
     const isConfirmingStop = confirmingStopId === session.id && !!pendingTask;
     const isConfirmingAction = isConfirmingStop;
@@ -965,12 +965,13 @@ function SessionDropdown({
           ) : (
             <div className="flex shrink-0 items-center">
               <div className="flex h-7 items-center justify-end gap-1.5 text-caption text-muted-foreground [@media(hover:hover)]:group-hover/history-row:hidden [@media(hover:hover)]:group-focus-within/history-row:hidden">
+                <OwnerTodoCount session={session} />
                 {isRunning && <Loader2 className="size-3 animate-spin" />}
                 {showCompleted && !isRunning && <Check className="size-3 text-emerald-500" />}
-                {showBadge && !isRunning && !showCompleted && (
+                {showUnread && !isRunning && !showCompleted && !hasOwnerTodos && (
                   <span
-                    aria-label={ownerTodoBadgeLabel(session) ?? t(($) => $.window.unread)}
-                    title={ownerTodoBadgeLabel(session) ?? t(($) => $.window.unread)}
+                    aria-label={t(($) => $.window.unread)}
+                    title={t(($) => $.window.unread)}
                     className="size-1.5 rounded-full bg-brand"
                   />
                 )}
