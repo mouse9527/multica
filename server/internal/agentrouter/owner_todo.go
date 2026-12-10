@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), undoing a choice on the card within a few seconds (M-741).
 
 package agentrouter
 
@@ -22,6 +22,14 @@ import (
 // choice (DecideOwnerTodo) and acknowledged by the agent once it acted on the
 // choice (AckOwnerTodo). When the owner answers a card by typing in the chat
 // instead, the agent records that choice for them (RecordOwnerTodoChoice).
+//
+// A choice made on the card settles OwnerTodoUndoWindow after it was made.
+// Until then the owner can take it back (UndoOwnerTodoDecision), the agent's
+// reads show the card as settling without the choice (OwnerTodo.ForAgent),
+// and the turn note does not count it as a decision; the server writes the
+// decision into the chat only once it settled. A choice the agent recorded
+// from the owner's words settles at once: the turn that recorded it already
+// read the owner's message.
 // Each chat has its own book; a chat iteration moves the book to the new chat
 // (MoveOwnerTodos).
 //
@@ -35,6 +43,17 @@ const (
 	TodoDecided   = "decided"
 	TodoAcked     = "acked"
 	TodoWithdrawn = "withdrawn"
+	// TodoSettling is never stored: the agent's reads show a decided item
+	// the owner can still undo with this status and without the choice.
+	TodoSettling = "settling"
+)
+
+// OwnerTodoUndoWindow is how long after a choice on the card the owner can
+// undo it, and how long the agent waits for it. ownerTodoUndoInterval is the
+// same span in SQL.
+const (
+	OwnerTodoUndoWindow   = 10 * time.Second
+	ownerTodoUndoInterval = "interval '10 seconds'"
 )
 
 // Kinds of to-do. A merge or deploy approval names its issue and the HEAD it
@@ -70,6 +89,10 @@ var (
 	ErrTodoNotOpen = errors.New("the to-do is no longer open")
 	// ErrTodoNotDecided: only a decided item can be acknowledged.
 	ErrTodoNotDecided = errors.New("the to-do has not been decided")
+	// ErrTodoUndoClosed: the choice can no longer be undone: it settled, the
+	// agent acknowledged it, the agent recorded it from the owner's words, or
+	// the item is not decided.
+	ErrTodoUndoClosed = errors.New("the choice can no longer be undone: it was already handed to the agent")
 	// ErrTodoChatInactive: the chat is archived (or iterated into a new chat).
 	ErrTodoChatInactive = errors.New("the chat is archived; to-dos live in the chat it continues in")
 	// ErrTodoNoOwnerAnswer: no message of the owner's in this chat answers
@@ -131,6 +154,26 @@ type OwnerTodo struct {
 	WithdrawnAt     *time.Time `json:"withdrawn_at"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
+	// UndoLeftMs is how many milliseconds were left, when the item was read,
+	// for the owner to undo the choice they made on the card; 0 once it
+	// settled, and for every item not decided on the card.
+	UndoLeftMs int64 `json:"undo_left_ms"`
+}
+
+// Settling reports whether the owner can still undo the choice.
+func (t OwnerTodo) Settling() bool { return t.Status == TodoDecided && t.UndoLeftMs > 0 }
+
+// ForAgent is the item as the agent reads it: a choice the owner can still
+// undo shows as settling, without the option chosen, so no run acts on a
+// choice that may be taken back. The server writes the decision into the
+// chat once it settles.
+func (t OwnerTodo) ForAgent() OwnerTodo {
+	if !t.Settling() {
+		return t
+	}
+	t.Status = TodoSettling
+	t.ChosenKey, t.ChosenRevision, t.DecidedBy, t.DecidedAt, t.DecidedVia = nil, nil, nil, nil, nil
+	return t
 }
 
 // Chosen returns the option the owner picked, if any.
@@ -182,7 +225,19 @@ const ownerTodoColumns = `
 	COALESCE((SELECT d.kind FROM router_owner_todo_detail d WHERE d.todo_id = t.id), 'decision'),
 	(SELECT d.head_sha FROM router_owner_todo_detail d WHERE d.todo_id = t.id),
 	(SELECT d.owner_words FROM router_owner_todo_detail d WHERE d.todo_id = t.id),
-	COALESCE((SELECT d.number FROM router_owner_todo_detail d WHERE d.todo_id = t.id), 0)`
+	COALESCE((SELECT d.number FROM router_owner_todo_detail d WHERE d.todo_id = t.id), 0),
+	CASE WHEN ` + ownerTodoUndoable + `
+		THEN GREATEST(0, ceil(extract(epoch FROM t.decided_at + ` + ownerTodoUndoInterval + ` - clock_timestamp()) * 1000))::bigint
+		ELSE 0 END`
+
+// ownerTodoUndoable holds for an item of alias t the owner chose on the card
+// less than OwnerTodoUndoWindow ago: decided, not acknowledged, and not
+// recorded by the agent from the owner's words. It reads the database's
+// clock as it runs (clock_timestamp, not the transaction's start), so an
+// undo that waited on a lock is judged when it runs, after the hand-over
+// that settled the choice (SettleOwnerTodoDecision).
+const ownerTodoUndoable = `(t.status = 'decided' AND t.decided_at > clock_timestamp() - ` + ownerTodoUndoInterval + `
+	AND NOT EXISTS (SELECT 1 FROM router_owner_todo_detail d WHERE d.todo_id = t.id AND d.owner_words IS NOT NULL))`
 
 func scanOwnerTodo(row pgx.Row) (OwnerTodo, error) {
 	var t OwnerTodo
@@ -192,7 +247,7 @@ func scanOwnerTodo(row pgx.Row) (OwnerTodo, error) {
 		&t.IssueID, &t.IssueIdentifier,
 		&t.Revision, &t.Status, &t.ChosenKey, &t.ChosenRevision, &t.DecidedBy,
 		&t.DecidedAt, &t.AckedAt, &t.WithdrawnReason, &t.WithdrawnAt, &t.CreatedAt, &t.UpdatedAt,
-		&t.Kind, &t.Head, &t.OwnerWords, &t.Number)
+		&t.Kind, &t.Head, &t.OwnerWords, &t.Number, &t.UndoLeftMs)
 	if err != nil {
 		return OwnerTodo{}, err
 	}
@@ -255,15 +310,18 @@ func (s *Store) GetOwnerTodo(ctx context.Context, workspaceID, chatSessionID, id
 	return t, err
 }
 
-// OwnerTodoCounts returns how many items of the chat's book are open and how
-// many were decided but not acknowledged yet.
-func (s *Store) OwnerTodoCounts(ctx context.Context, workspaceID, chatSessionID string) (open, decided int, err error) {
+// OwnerTodoCounts returns how many items of the chat's book are open, how
+// many were decided but not acknowledged yet, and how many of the owner's
+// choices can still be undone (settling, not counted as decided).
+func (s *Store) OwnerTodoCounts(ctx context.Context, workspaceID, chatSessionID string) (open, decided, settling int, err error) {
 	err = s.DB.QueryRow(ctx, `
-		SELECT count(*) FILTER (WHERE status = 'open'), count(*) FILTER (WHERE status = 'decided')
-		FROM router_owner_todo
-		WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND status IN ('open', 'decided')`,
-		workspaceID, chatSessionID).Scan(&open, &decided)
-	return open, decided, err
+		SELECT count(*) FILTER (WHERE t.status = 'open'),
+		       count(*) FILTER (WHERE t.status = 'decided' AND NOT `+ownerTodoUndoable+`),
+		       count(*) FILTER (WHERE `+ownerTodoUndoable+`)
+		FROM router_owner_todo t
+		WHERE t.workspace_id = $1::uuid AND t.chat_session_id = $2::uuid AND t.status IN ('open', 'decided')`,
+		workspaceID, chatSessionID).Scan(&open, &decided, &settling)
+	return open, decided, settling, err
 }
 
 // AddOwnerTodo writes a new open item into the chat's book. The chat row is
@@ -504,6 +562,117 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 		return OwnerTodo{}, ErrTodoStale
 	}
 	return OwnerTodo{}, fmt.Errorf("%w: option %q is not one of this to-do's options", ErrTodoInvalid, key)
+}
+
+// UndoOwnerTodoDecision takes back the owner's choice on the card while it
+// settles: the item is open again at the same revision, with no choice. It
+// is one conditional update on the database clock, the one that decides
+// when the choice settled, so an undo and the decision message the server
+// writes once the choice settles never both happen. A choice that settled,
+// that the agent acknowledged or that the agent recorded from the owner's
+// words is refused with ErrTodoUndoClosed. Like a choice, it needs the chat
+// to be active and holds it FOR SHARE until it commits.
+func (s *Store) UndoOwnerTodoDecision(ctx context.Context, chat OwnerTodoChat, id string) (OwnerTodo, error) {
+	tx, err := s.Tx.Begin(ctx)
+	if err != nil {
+		return OwnerTodo{}, err
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var status string
+	err = tx.QueryRow(ctx, `
+		SELECT status FROM chat_session
+		WHERE id = $2::uuid AND workspace_id = $1::uuid AND creator_id = $3::uuid
+		FOR SHARE`, chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OwnerTodo{}, ErrTodoNotFound
+	}
+	if err != nil {
+		return OwnerTodo{}, err
+	}
+	if status != "active" {
+		return OwnerTodo{}, ErrTodoChatInactive
+	}
+	// The conditions sit in the UPDATE itself, so after a concurrent ack or
+	// hand-over (SettleOwnerTodoDecision) changed the row it checks them
+	// again on the row as it then stands, on the clock as it then reads.
+	var undone string
+	err = tx.QueryRow(ctx, `
+		UPDATE router_owner_todo t SET status = 'open', chosen_key = NULL, chosen_revision = NULL,
+			decided_by = NULL, decided_at = NULL, updated_at = now()
+		WHERE t.workspace_id = $1::uuid AND t.chat_session_id = $2::uuid AND t.owner_user_id = $3::uuid AND t.id = $4::uuid
+		  AND `+ownerTodoUndoable+`
+		RETURNING t.id::text`,
+		chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID, id).Scan(&undone)
+	if err == nil {
+		t, err := readOwnerTodo(ctx, tx, undone)
+		if err != nil {
+			return OwnerTodo{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return OwnerTodo{}, err
+		}
+		return t, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return OwnerTodo{}, err
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		return OwnerTodo{}, err
+	}
+	current, getErr := s.GetOwnerTodo(ctx, chat.WorkspaceID, chat.ChatSessionID, id)
+	switch {
+	case getErr != nil:
+		return OwnerTodo{}, getErr
+	case current.OwnerUserID != chat.OwnerUserID:
+		return OwnerTodo{}, ErrTodoNotFound
+	}
+	return OwnerTodo{}, ErrTodoUndoClosed
+}
+
+// SettleOwnerTodoDecision takes, for the message that hands it to the
+// agent, the choice the owner made on the card at decidedAt, once the owner
+// can no longer undo it. It is one conditional update that changes nothing
+// (status = status) but writes a new row version: an undo running at the
+// same time either commits first, and the item is no longer this decision,
+// or waits on the row and then checks its conditions again on the database
+// clock, past the window, and is refused. It returns:
+//
+//   - the item, once the choice settled and is still the one made at
+//     decidedAt;
+//   - how long to wait, while the owner can still undo it;
+//   - ErrTodoUndoClosed when there is nothing to hand over: the choice was
+//     undone (and maybe made again, which hands itself over), acknowledged,
+//     or the item left the chat.
+func (s *Store) SettleOwnerTodoDecision(ctx context.Context, chat OwnerTodoChat, id string, decidedAt time.Time) (OwnerTodo, time.Duration, error) {
+	t, err := scanOwnerTodo(s.DB.QueryRow(ctx, `
+		WITH t AS (
+			UPDATE router_owner_todo t SET status = t.status
+			WHERE t.workspace_id = $1::uuid AND t.chat_session_id = $2::uuid AND t.id = $3::uuid
+			  AND t.status = 'decided' AND t.decided_at = $4
+			  AND t.decided_at <= clock_timestamp() - `+ownerTodoUndoInterval+`
+			  AND NOT EXISTS (SELECT 1 FROM router_owner_todo_detail d WHERE d.todo_id = t.id AND d.owner_words IS NOT NULL)
+			RETURNING *
+		)
+		SELECT `+ownerTodoColumns+` FROM t`,
+		chat.WorkspaceID, chat.ChatSessionID, id, decidedAt))
+	if err == nil {
+		return t, 0, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return OwnerTodo{}, 0, err
+	}
+	current, err := s.GetOwnerTodo(ctx, chat.WorkspaceID, chat.ChatSessionID, id)
+	switch {
+	case errors.Is(err, ErrTodoNotFound):
+		return OwnerTodo{}, 0, ErrTodoUndoClosed
+	case err != nil:
+		return OwnerTodo{}, 0, err
+	case current.Status != TodoDecided || current.DecidedAt == nil || !current.DecidedAt.Equal(decidedAt) || current.OwnerWords != nil:
+		return OwnerTodo{}, 0, ErrTodoUndoClosed
+	}
+	// Still this choice, still settling; the window may also have closed
+	// between the two statements, so wait at least a moment and try again.
+	return OwnerTodo{}, max(time.Duration(current.UndoLeftMs)*time.Millisecond, 100*time.Millisecond), nil
 }
 
 // RecordOwnerTodoChoice records a choice the owner typed in the chat on the
@@ -1084,10 +1253,11 @@ func MoveOwnerTodos(ctx context.Context, tx pgx.Tx, workspaceID, fromChatID, toC
 
 // OwnerTodoTurnNote is the line every turn of a chat with the book gets, so
 // a decision is read even when the message that announced it never started a
-// turn. record says the chat runs on the book's rules (OwnerTodoScope.All),
-// where the agent records the choices the owner types; a pilot chat without
-// them gets the line it had before.
-func OwnerTodoTurnNote(open, decided int, record bool) string {
+// turn. settling counts the owner's choices that can still be undone, which
+// are not decisions yet. record says the chat runs on the book's rules
+// (OwnerTodoScope.All), where the agent records the choices the owner types;
+// a pilot chat without them gets the line it had before.
+func OwnerTodoTurnNote(open, decided, settling int, record bool) string {
 	var b strings.Builder
 	b.WriteString("## Owner to-dos\n\n")
 	fmt.Fprintf(&b, "This chat's to-do book has %d open item(s) and %d new decision(s) from the owner.", open, decided)
@@ -1095,6 +1265,10 @@ func OwnerTodoTurnNote(open, decided int, record bool) string {
 		b.WriteString(" Read them with `multica todo list`, act on each decision, then `multica todo ack <id>`.")
 	} else {
 		b.WriteString(" Read them with `multica todo list`.")
+	}
+	if settling > 0 {
+		fmt.Fprintf(&b, " %d more choice(s) the owner just made can still be undone for a few seconds (status `settling`): "+
+			"do not act on them; each comes into the chat as the owner's message once it settles.", settling)
 	}
 	if record {
 		b.WriteString(" A plain choice the owner types in the chat instead (\"3B\": the card's number and option) goes on its card with `multica todo record`.")

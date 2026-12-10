@@ -60,7 +60,7 @@ func TestOwnerTodoLifecycle(t *testing.T) {
 		t.Fatalf("added to-do = %+v", todo)
 	}
 
-	open, decided, err := e.store.OwnerTodoCounts(e.ctx, e.ws, chat.ChatSessionID)
+	open, decided, _, err := e.store.OwnerTodoCounts(e.ctx, e.ws, chat.ChatSessionID)
 	if err != nil || open != 1 || decided != 0 {
 		t.Fatalf("counts = %d open, %d decided (%v)", open, decided, err)
 	}
@@ -79,8 +79,13 @@ func TestOwnerTodoLifecycle(t *testing.T) {
 	if option, ok := got.Chosen(); !ok || option.Label != "Wait" {
 		t.Fatalf("chosen option = %+v", option)
 	}
-	if open, decided, _ := e.store.OwnerTodoCounts(e.ctx, e.ws, chat.ChatSessionID); open != 0 || decided != 1 {
-		t.Fatalf("after the decision: %d open, %d decided", open, decided)
+	// A choice on the card settles after the undo window (M-741).
+	if open, decided, settling, _ := e.store.OwnerTodoCounts(e.ctx, e.ws, chat.ChatSessionID); open != 0 || decided != 0 || settling != 1 {
+		t.Fatalf("after the decision: %d open, %d decided, %d settling", open, decided, settling)
+	}
+	e.settle(todo.ID)
+	if open, decided, settling, _ := e.store.OwnerTodoCounts(e.ctx, e.ws, chat.ChatSessionID); open != 0 || decided != 1 || settling != 0 {
+		t.Fatalf("once settled: %d open, %d decided, %d settling", open, decided, settling)
 	}
 
 	acked, err := e.store.AckOwnerTodo(e.ctx, chat, todo.ID)
@@ -234,8 +239,8 @@ func TestMoveOwnerTodosCarriesTheBook(t *testing.T) {
 	if left, _ := e.store.ListOwnerTodos(e.ctx, e.ws, from.ChatSessionID, true); len(left) != 0 {
 		t.Fatalf("the old chat keeps %d items", len(left))
 	}
-	if nOpen, nDecided, _ := e.store.OwnerTodoCounts(e.ctx, e.ws, to.ChatSessionID); nOpen != 1 || nDecided != 1 {
-		t.Fatalf("new chat counts = %d open, %d decided; want 1 and 1", nOpen, nDecided)
+	if nOpen, nDecided, nSettling, _ := e.store.OwnerTodoCounts(e.ctx, e.ws, to.ChatSessionID); nOpen != 1 || nDecided+nSettling != 1 {
+		t.Fatalf("new chat counts = %d open, %d decided, %d settling; want 1 open and 1 decided or settling", nOpen, nDecided, nSettling)
 	}
 	if _, err := e.store.DecideOwnerTodo(e.ctx, from, open.ID, "A", 1); !errors.Is(err, ErrTodoNotFound) {
 		t.Fatalf("choice on the old chat's card: %v, want ErrTodoNotFound", err)

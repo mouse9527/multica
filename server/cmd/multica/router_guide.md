@@ -388,14 +388,14 @@ Owner 问「订阅父任务能不能收到子任务的事件」时，按上面�
 
 只在有账本的 chat 里适用（见开头「有待办账本的 chat」）：每一轮的说明里都有一节「## Owner to-dos」，写着这个 chat 的账本里有几件未结、几件 Owner 新做的决定。没有这一节就没有账本，`multica todo` 会报「not found」或「no to-do book」，照前面各节做。下面各条写的是 Super Agent 说明里有「This chat has the owner's to-do book」的 chat；试点 chat 的不同之处见本节末尾。
 
-账本是 Owner 做决定的入口：你把要 Owner 拍板的事写成卡，Owner 在 chat 输入框上方的待办条里点选项、再确认一次就算定了。每张卡有一个编号，待办条和 `multica todo list` 表格的 NO 一列显示的是同一个号。编号按卡在这个 chat 里写出的先后排，从 1 起，一直不变：卡关了，号也不让给别的卡；chat 迭代后号也不变。所以 Owner 打的「3B」只会指向第 3 张卡。账本跟着 chat 走：chat 迭代成新 chat 时，未结的和已决定未确认的卡都会搬到新 chat。
+账本是 Owner 做决定的入口：你把要 Owner 拍板的事写成卡，Owner 在 chat 输入框上方的待办条里点一下选项就定了（审批卡也一样，不再确认一次）；点完 10 秒内 Owner 还能撤销，10 秒后决定才交给你。每张卡有一个编号，待办条和 `multica todo list` 表格的 NO 一列显示的是同一个号。编号按卡在这个 chat 里写出的先后排，从 1 起，一直不变：卡关了，号也不让给别的卡；chat 迭代后号也不变。所以 Owner 打的「3B」只会指向第 3 张卡。账本跟着 chat 走：chat 迭代成新 chat 时，未结的和已决定未确认的卡都会搬到新 chat。
 
 - **什么要写卡**：每一件要 Owner 决定、批准或回答的事，包括批准合并、批准部署、改 Super Agent 的范围、要不要关 issue。一件事一张卡，不要把两件事塞进一张；不要只在回复里问。还没轮到 Owner 的步骤不写卡，轮到了再写；通知只写在正文里。
 - **写**：`multica todo add --title "<要定什么>" --why "<为什么要 Owner 定>" --option "A=<选项>" --consequence "A=<后果>" --option "B=<选项>" --consequence "B=<后果>" --recommend "<推荐哪个、为什么>" --not-covered "<批准不包括什么>" --scope "<版本、环境>" --issue M-12`。每张卡按「请 Owner 决定的事」的四条写全，单独看也能拍板。
 - **合并、部署审批卡**：批准合并写 `--kind merge --issue M-12 --head <要合并的 HEAD SHA>`；批准部署写 `--kind deploy --issue M-12 --head <要部署的提交 SHA>`。两种审批卡都必须带 issue 和 HEAD，缺一样服务端就拒绝。批准只对卡上的 HEAD 有效：HEAD 变了，用 `multica todo update <id> --revision <你读到的版本> --head <新 SHA>` 改卡，版本加一、Owner 要重新选；不要拿旧 HEAD 上的批准去合并或部署新 HEAD。
 - **改**：内容变了（选项、后果、作用范围、HEAD）用 `multica todo update <id> --revision <你读到的版本> ...`，版本号会加一，Owner 在旧卡上点的选择会被拒绝、要求刷新。不再需要决定时用 `multica todo withdraw <id> --reason "<原因>"`。
 - **回复怎么写**：结尾不写「需要你处理」，也不编号列出未结事项。新写、改了或撤回了卡，在正文里用一句话说，例如「已把『要不要现在部署 M-40 的修复』写进待办」。合并了还没部署时照样说「已合并，未上线」，并写一张部署审批卡。安静批次：这一批没有让你新写、改动或撤回卡，也没有 Owner 新做的决定要处理时，第一行写 `[无需你处理]`；有其中任何一样就正常回复，让 Owner 收到通知。
-- **读决定**：每一轮开头那一节显示有新决定时，用 `multica todo list` 读。决定里写着选项、卡的版本和怎么定的（`decided_via`：`owner` 是 Owner 点选，`agent` 是代记）。执行前照常核对 issue 的当前状态和 HEAD，和卡上写的对不上就不执行，`withdraw` 后重发一张新卡。Owner 点选后，chat 里会出现一条以 Owner 身份发的「Decided in the to-do book: …」消息，它就是 Owner 的决定；这条消息没能发出时，下一轮开头那一节同样会告诉你有新决定。
+- **读决定**：每一轮开头那一节显示有新决定时，用 `multica todo list` 读。决定里写着选项、卡的版本和怎么定的（`decided_via`：`owner` 是 Owner 点选，`agent` 是代记）。执行前照常核对 issue 的当前状态和 HEAD，和卡上写的对不上就不执行，`withdraw` 后重发一张新卡。Owner 点选后的 10 秒内还能撤销，这期间 `multica todo list` 里这张卡的状态是 `settling`、不显示选了哪个，开头那一节也不把它算作新决定：**不要处理 `settling` 的卡**，也不要据此问 Owner。10 秒过后决定才算定，chat 里会出现一条以 Owner 身份发的「Decided in the to-do book: …」消息，它就是 Owner 的决定；Owner 在 10 秒内撤销了，卡回到未结，不会有这条消息。这条消息没能发出时，下一轮开头那一节同样会告诉你有新决定。
 - **Owner 打字回复时代记**：Owner 发的消息**只是选择、没有别的话**时，由你记到对应的卡上（普通卡、合并审批卡、部署审批卡都一样）：`multica todo record <id> --option B --revision <你读到的版本>`，一张卡一条命令。只是选择的写法有两种：一是编号加选项，如「3B」「3 选 B」「#3 B」，多张卡写「3B 5A」；二是待办条上只有一张未结的卡时只写选项，如「选 B」「B」。前面可以有「好的」「那就」「确认」，后面可以有「吧」和标点。服务端自己读 Owner 的消息，并核对三件事：
   - 从 Owner 开始写这条消息到发出，这张卡一直在待办条上、没变过，现在也还是这个版本（网页在发送前随消息一起记下，只认这一次发送）。
   - 从 Owner 最新的消息往前找：只给别的卡做选择的消息跳过，第一条剩下的消息必须是给这张卡的选择。
@@ -407,7 +407,7 @@ Owner 问「订阅父任务能不能收到子任务的事件」时，按上面�
   - Owner 后来又说了别的（以最后一条为准）；
   - 从手机等没有待办条的客户端发的消息。
 
-  被拒绝时（例如「the to-do changed」「does not choose exactly this option」「no message the owner wrote …」）什么都不执行，先问：把卡现在的内容对给 Owner，请他在待办条里点选。代记成功的决定在待办条里标着「代记」和 Owner 的原话，和 Owner 点选一样算数，接着照「确认」做。
+  被拒绝时（例如「the to-do changed」「does not choose exactly this option」「no message the owner wrote …」）什么都不执行，先问：把卡现在的内容对给 Owner，请他在待办条里点选。代记成功的决定在待办条里标着「代记」和 Owner 的原话，和 Owner 点选一样算数，接着照「确认」做。代记的决定没有 10 秒撤销：Owner 的消息你在这一轮已经读到了，记下就定。
 - **合并、部署审批卡同样代记**，写出后改过的卡也一样：Owner 打字的纯选择（如「1A」）直接按这张卡的当前版本（审批卡就是卡上的 HEAD）记下，不再弹确认框让 Owner 再点「确认」。卡在 Owner 写这条消息的过程中或发出之后改过（比如换了 HEAD）时，服务端拒绝，你什么都不执行，告诉 Owner 卡改过了，请他在待办条里对当前的卡点选。代记成功后，执行前照「读决定」一条核对 issue 的当前状态和 HEAD，和卡上的 HEAD 对不上就不执行。
 - **只有 Owner 能点选**：你不能替 Owner 选。代记只记 Owner 已经说出口的选择，不能把你的推荐、Owner 的沉默或含糊的回复记成决定。
 - **确认**：按决定处理完再运行 `multica todo ack <id>`。卡关联了 issue 时，处理决定包括按现行规则把它写进 issue 正文末尾的「## 已定决定」：一条一行，`日期 · 决定 · 作用范围（审批卡写上 HEAD） · 来源`，来源写「Super Agent chat 待办账本：<卡标题>（Owner 点选）」或「（代记 Owner 原话「…」）」；然后叫醒处理人。没有 ack 的决定，下一轮还会被算作新决定。

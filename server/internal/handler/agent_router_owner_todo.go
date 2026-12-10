@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), in every Super Agent chat, with approval cards and choices the agent records for the owner (M-714).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), in every Super Agent chat, with approval cards and choices the agent records for the owner (M-714), a choice the owner can undo before it reaches the agent (M-741).
 
 package handler
 
@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -27,12 +28,24 @@ import (
 // payload carries ids only; the client reads the book back through the API.
 const ownerTodoChangedEvent = "chat:owner_todo"
 
-// Wake outcomes of a decision, in the decide response.
+// Wake outcomes of a decision, in the decide response. A choice on the card
+// is handed to the agent once the owner can no longer undo it, so the
+// response says scheduled; sent, skipped and failed are what the hand-over
+// itself comes to.
 const (
-	ownerTodoWakeSent    = "sent"
-	ownerTodoWakeSkipped = "skipped"
-	ownerTodoWakeFailed  = "failed"
+	ownerTodoWakeScheduled = "scheduled"
+	ownerTodoWakeSent      = "sent"
+	ownerTodoWakeSkipped   = "skipped"
+	ownerTodoWakeFailed    = "failed"
 )
+
+// ownerTodoAfter runs f after d, off the request: the decision message waits
+// for the owner's undo window. Tests replace it to run the hand-over when
+// they choose.
+var ownerTodoAfter = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+
+// ownerTodoHandOverTimeout bounds the hand-over of one decision.
+const ownerTodoHandOverTimeout = 30 * time.Second
 
 // mountOwnerTodos registers the book. The owner reads and decides through
 // the chat (/chats/{chatId}/todos); an agent writes and reads the book of the
@@ -41,6 +54,7 @@ const (
 func (h *Handler) mountOwnerTodos(r chi.Router) {
 	r.Get("/chats/{chatId}/todos", h.ListChatOwnerTodos)
 	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/{todoId}/decide", h.DecideOwnerTodo)
+	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/{todoId}/undo", h.UndoOwnerTodoDecision)
 	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/view", h.RecordOwnerTodoView)
 	r.Get("/todos", h.ListAgentOwnerTodos)
 	r.Post("/todos", h.AddOwnerTodo)
@@ -57,7 +71,8 @@ func (h *Handler) ownerTodoFail(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, agentrouter.ErrTodoStale), errors.Is(err, agentrouter.ErrTodoNotOpen),
 		errors.Is(err, agentrouter.ErrTodoNotDecided), errors.Is(err, agentrouter.ErrTodoChatInactive),
-		errors.Is(err, agentrouter.ErrTodoNoOwnerAnswer), errors.Is(err, agentrouter.ErrTodoChoiceUnclear):
+		errors.Is(err, agentrouter.ErrTodoNoOwnerAnswer), errors.Is(err, agentrouter.ErrTodoChoiceUnclear),
+		errors.Is(err, agentrouter.ErrTodoUndoClosed):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, agentrouter.ErrTodoInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -233,11 +248,12 @@ type DecideOwnerTodoRequest struct {
 	Revision int `json:"revision"`
 }
 
-// DecideOwnerTodo records the owner's choice, then writes it into the chat as
-// the owner's message so the agent starts a turn on it. The choice is
-// committed before the message is sent: when the message cannot be sent the
-// decision stays, and the agent reads it on its next turn (the turn note
-// counts new decisions).
+// DecideOwnerTodo records the owner's choice and, once the owner can no
+// longer undo it (agentrouter.OwnerTodoUndoWindow), writes it into the chat
+// as the owner's message so the agent starts a turn on it. The choice is
+// committed first: when the message cannot be sent, or the server stops
+// before the window ends, the decision stays and the agent reads it on its
+// next turn (the turn note counts settled decisions).
 func (h *Handler) DecideOwnerTodo(w http.ResponseWriter, r *http.Request) {
 	chat, todoChat, ok := h.ownerTodoChat(w, r)
 	if !ok {
@@ -265,8 +281,83 @@ func (h *Handler) DecideOwnerTodo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.publishOwnerTodoChanged(todoChat, todo.ID, "decided", "member", todoChat.OwnerUserID)
-	wake := h.wakeOnOwnerTodoDecision(r, chat, todo)
+	wake := h.scheduleOwnerTodoHandOver(r.Context(), chat, todo)
 	writeJSON(w, http.StatusOK, map[string]any{"todo": todo, "wake": wake})
+}
+
+// UndoOwnerTodoDecision takes back the owner's choice on a card while it
+// settles: the card is open again, and the decision message the choice
+// scheduled finds nothing to hand over. Once the choice settled, was
+// acknowledged, or was recorded by the agent from the owner's words, it
+// answers 409.
+func (h *Handler) UndoOwnerTodoDecision(w http.ResponseWriter, r *http.Request) {
+	_, todoChat, ok := h.ownerTodoChat(w, r)
+	if !ok {
+		return
+	}
+	if in, err := h.ownerTodoEnabledForChat(r.Context(), todoChat); err != nil {
+		h.ownerTodoFail(w, r, err)
+		return
+	} else if !in {
+		writeError(w, http.StatusNotFound, "this chat has no to-do book")
+		return
+	}
+	todoID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "todoId"), "to-do id")
+	if !ok {
+		return
+	}
+	todo, err := h.routerStore().UndoOwnerTodoDecision(r.Context(), todoChat, uuidToString(todoID))
+	if err != nil {
+		h.ownerTodoFail(w, r, err)
+		return
+	}
+	h.publishOwnerTodoChanged(todoChat, todo.ID, "undone", "member", todoChat.OwnerUserID)
+	writeJSON(w, http.StatusOK, map[string]any{"todo": todo})
+}
+
+// scheduleOwnerTodoHandOver hands the owner's choice to the agent once it
+// settles. What would skip the hand-over now (an archived agent, one the
+// owner may no longer invoke) answers at once, so the owner hears it; the
+// hand-over checks it again when it runs.
+func (h *Handler) scheduleOwnerTodoHandOver(ctx context.Context, chat db.ChatSession, todo agentrouter.OwnerTodo) string {
+	if wake := h.ownerTodoWakeBlocked(ctx, chat, todo); wake != "" {
+		return wake
+	}
+	if todo.DecidedAt == nil || !todo.Settling() {
+		return h.sendOwnerTodoDecision(ctx, chat, todo)
+	}
+	h.afterOwnerTodoSettles(chat, todo.ID, *todo.DecidedAt, time.Duration(todo.UndoLeftMs)*time.Millisecond)
+	return ownerTodoWakeScheduled
+}
+
+// afterOwnerTodoSettles hands the choice made at decidedAt over after wait,
+// unless it was undone meanwhile. When the database still has it settling
+// (its clock runs behind this server's), it waits the rest.
+func (h *Handler) afterOwnerTodoSettles(chat db.ChatSession, todoID string, decidedAt time.Time, wait time.Duration) {
+	ownerTodoAfter(wait, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), ownerTodoHandOverTimeout)
+		defer cancel()
+		todo, rest, err := h.routerStore().SettleOwnerTodoDecision(ctx, todoChatOf(chat), todoID, decidedAt)
+		switch {
+		case errors.Is(err, agentrouter.ErrTodoUndoClosed):
+			return
+		case err != nil:
+			slog.Warn("owner to-do: reading the settled decision failed; the agent reads it on its next turn", "todo_id", todoID, "error", err)
+			return
+		case rest > 0:
+			h.afterOwnerTodoSettles(chat, todoID, decidedAt, rest)
+			return
+		}
+		// The chat may have been archived while the choice settled.
+		current, err := h.Queries.GetChatSessionInWorkspace(ctx, db.GetChatSessionInWorkspaceParams{ID: chat.ID, WorkspaceID: chat.WorkspaceID})
+		if err != nil {
+			slog.Warn("owner to-do: loading the chat for the decision message failed; the agent reads it on its next turn", "todo_id", todoID, "error", err)
+			return
+		}
+		if wake := h.ownerTodoWakeBlocked(ctx, current, todo); wake == "" {
+			h.sendOwnerTodoDecision(ctx, current, todo)
+		}
+	})
 }
 
 // ownerTodoDecisionMessage is the owner's message a decision writes into the
@@ -305,31 +396,43 @@ func ownerTodoQuote(s string) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// wakeOnOwnerTodoDecision sends the decision into the chat through the same
-// path as the owner typing it, with the same checks: an archived agent or
-// one the owner may no longer invoke is skipped, and the decision waits for
-// the agent's next turn.
-func (h *Handler) wakeOnOwnerTodoDecision(r *http.Request, chat db.ChatSession, todo agentrouter.OwnerTodo) string {
-	ctx := r.Context()
-	userID := uuidToString(chat.CreatorID)
-	workspaceID := uuidToString(chat.WorkspaceID)
+// ownerTodoWakeBlocked says why the decision message cannot be sent: the
+// agent is archived, the chat is no longer active, or the owner may no longer
+// invoke the agent (skipped), or the agent cannot be read (failed). "" when
+// nothing stands in the way. The decision then waits for the agent's next
+// turn. Only the chat's owner, as a member, decides on its cards, so the
+// message is theirs.
+func (h *Handler) ownerTodoWakeBlocked(ctx context.Context, chat db.ChatSession, todo agentrouter.OwnerTodo) string {
 	agent, err := h.Queries.GetAgent(ctx, chat.AgentID)
 	if err != nil {
-		slog.Warn("owner to-do: load chat agent for the decision message failed", append(logger.RequestAttrs(r), "todo_id", todo.ID, "error", err)...)
+		slog.Warn("owner to-do: load chat agent for the decision message failed", "todo_id", todo.ID, "error", err)
 		return ownerTodoWakeFailed
 	}
 	if agent.ArchivedAt.Valid || chat.Status != "active" {
 		return ownerTodoWakeSkipped
 	}
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	if !h.canInvokeAgent(ctx, agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
+	owner := uuidToString(chat.CreatorID)
+	if !h.canInvokeAgent(ctx, agent, "member", owner, owner, uuidToString(chat.WorkspaceID)) {
 		return ownerTodoWakeSkipped
 	}
-	content := ownerTodoDecisionMessage(todo)
-	sent, err := h.TaskService.SendDirectChatMessage(ctx, chat, agent, chat.CreatorID, content, nil, actorType, parseUUID(actorID))
+	return ""
+}
+
+// sendOwnerTodoDecision sends the decision into the chat as the owner's
+// message, through the same path as the owner typing it. Callers check
+// ownerTodoWakeBlocked first.
+func (h *Handler) sendOwnerTodoDecision(ctx context.Context, chat db.ChatSession, todo agentrouter.OwnerTodo) string {
+	userID := uuidToString(chat.CreatorID)
+	workspaceID := uuidToString(chat.WorkspaceID)
+	agent, err := h.Queries.GetAgent(ctx, chat.AgentID)
 	if err != nil {
-		slog.Warn("owner to-do: decision message failed; the agent reads the decision on its next turn",
-			append(logger.RequestAttrs(r), "todo_id", todo.ID, "error", err)...)
+		slog.Warn("owner to-do: load chat agent for the decision message failed", "todo_id", todo.ID, "error", err)
+		return ownerTodoWakeFailed
+	}
+	content := ownerTodoDecisionMessage(todo)
+	sent, err := h.TaskService.SendDirectChatMessage(ctx, chat, agent, chat.CreatorID, content, nil, "member", chat.CreatorID)
+	if err != nil {
+		slog.Warn("owner to-do: decision message failed; the agent reads the decision on its next turn", "todo_id", todo.ID, "error", err)
 		return ownerTodoWakeFailed
 	}
 	if sent.Steered {
@@ -348,7 +451,8 @@ func (h *Handler) wakeOnOwnerTodoDecision(r *http.Request, chat db.ChatSession, 
 }
 
 // ListAgentOwnerTodos is the book of the calling run's chat. With all=true it
-// includes the latest acked and withdrawn items.
+// includes the latest acked and withdrawn items. A choice the owner can
+// still undo shows as settling, without the option (OwnerTodo.ForAgent).
 func (h *Handler) ListAgentOwnerTodos(w http.ResponseWriter, r *http.Request) {
 	chat, _, ok := h.agentTodoChat(w, r)
 	if !ok {
@@ -358,6 +462,9 @@ func (h *Handler) ListAgentOwnerTodos(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.ownerTodoFail(w, r, err)
 		return
+	}
+	for i := range todos {
+		todos[i] = todos[i].ForAgent()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"chat_session_id": chat.ChatSessionID, "todos": todos})
 }
@@ -376,7 +483,7 @@ func (h *Handler) GetAgentOwnerTodo(w http.ResponseWriter, r *http.Request) {
 		h.ownerTodoFail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, todo)
+	writeJSON(w, http.StatusOK, todo.ForAgent())
 }
 
 // OwnerTodoRequest is what an agent writes. Issue is an issue id or
@@ -637,11 +744,11 @@ func (h *Handler) ownerTodoTurnNote(ctx context.Context, task *db.AgentTaskQueue
 		return ""
 	}
 	chat := agentrouter.OwnerTodoChat{WorkspaceID: uuidToString(agent.WorkspaceID), ChatSessionID: uuidToString(task.ChatSessionID)}
-	open, decided, err := h.routerStore().OwnerTodoCounts(ctx, chat.WorkspaceID, chat.ChatSessionID)
+	open, decided, settling, err := h.routerStore().OwnerTodoCounts(ctx, chat.WorkspaceID, chat.ChatSessionID)
 	if err != nil {
 		slog.Warn("owner to-do: turn note read failed; claiming without it",
 			"task_id", uuidToString(task.ID), "chat_session_id", uuidToString(task.ChatSessionID), "error", err)
 		return ""
 	}
-	return agentrouter.OwnerTodoTurnNote(open, decided, book.rules)
+	return agentrouter.OwnerTodoTurnNote(open, decided, settling, book.rules)
 }
