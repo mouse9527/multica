@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's choice on a to-do card shown as one line in their chat (M-732).
+// Added by the mouse9527/multica fork: the owner's choice on a to-do shown as one line in their chat (M-732, M-746).
 import { describe, expect, it } from "vitest";
 import { screen } from "@testing-library/react";
 import type { ChatMessage } from "@multica/core/types";
@@ -18,10 +18,10 @@ function bubble(content: string, locale: "en" | "zh-Hans" = "zh-Hans") {
   return renderWithI18n(<OwnerTodoDecisionBubble decision={decision} />, { locale });
 }
 
-describe("the owner's choice on a card in their chat", () => {
-  it("shows one line naming the card's number and the option, without the agent's instructions", () => {
-    const { container } = bubble(`Decided in the to-do book: card 3 "测试卡 Y" → option "A": "测试：批准" (to-do ${ID}, revision 2). ${ACK}`);
-    expect(container).toHaveTextContent(/^在 3 号卡选了 A：测试：批准$/);
+describe("the owner's choice on a to-do in their chat", () => {
+  it("shows one line naming the to-do by its title and the option, without the agent's instructions", () => {
+    const { container } = bubble(`Decided in the to-do book: to-do "prod 换镜像" → option "A": "测试：批准" (to-do ${ID}, revision 2). ${ACK}`);
+    expect(container).toHaveTextContent(/^prod 换镜像：选了 A（测试：批准）$/);
     expect(screen.queryByText(/multica todo ack/)).not.toBeInTheDocument();
     expect(screen.queryByText(new RegExp(ID))).not.toBeInTheDocument();
   });
@@ -29,14 +29,22 @@ describe("the owner's choice on a card in their chat", () => {
   // Review R1: an arrow in the option's label stays in the label.
   it("keeps an option label with an arrow whole", () => {
     const { container } = bubble(
-      `Decided in the to-do book: card 3 "发布 → 生产" → option "A": "从预发 → 生产" (to-do ${ID}, revision 1). ${ACK}`,
+      `Decided in the to-do book: to-do "发布 → 生产" → option "A": "从预发 → 生产" (to-do ${ID}, revision 1). ${ACK}`,
     );
-    expect(container).toHaveTextContent(/^在 3 号卡选了 A：从预发 → 生产$/);
+    expect(container).toHaveTextContent(/^发布 → 生产：选了 A（从预发 → 生产）$/);
   });
 
-  it("names the card by its title when it has no number", () => {
-    const { container } = bubble(`Decided in the to-do book: card "Merge?" → option "B": "Wait" (to-do ${ID}, revision 1). ${ACK}`, "en");
-    expect(container).toHaveTextContent(/^Chose B: Wait on “Merge\?”$/);
+  it("shows only the key for an option without a label, in English too", () => {
+    const { container } = bubble(`Decided in the to-do book: to-do "Merge?" → option "B" (to-do ${ID}, revision 1). ${ACK}`, "en");
+    expect(container).toHaveTextContent(/^Merge\?: chose B$/);
+  });
+
+  // M-746: a message written before carries the card's number on the bar;
+  // the line names the to-do by its title instead.
+  it("names an earlier message's numbered card by its title, never by the number", () => {
+    const { container } = bubble(`Decided in the to-do book: card 13 "prod 换镜像" → option "A": "批准" (to-do ${ID}, revision 1). ${ACK}`);
+    expect(container).toHaveTextContent(/^prod 换镜像：选了 A（批准）$/);
+    expect(container).not.toHaveTextContent(/13|号卡/);
   });
 
   it("shows an older message's card and option as one text, without the agent's instructions", () => {

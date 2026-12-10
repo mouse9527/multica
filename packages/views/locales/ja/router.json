@@ -214,9 +214,8 @@
     "the_agent": "エージェント",
     "card_number": "{{n}} 番",
     "decided_state": "{{key}} を選択、{{agent}} の対応待ち",
-    "message_numbered": "{{n}} 番のカードで {{choice}} を選択",
-    "message_titled": "「{{title}}」で {{choice}} を選択",
-    "message_choice": "{{key}}：{{label}}",
+    "message": "{{title}}：{{key}} を選択",
+    "message_labelled": "{{title}}：{{key}}（{{label}}）を選択",
     "message_text": "To-do で選択：{{text}}"
   }
 }

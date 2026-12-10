@@ -214,9 +214,8 @@
     "the_agent": "o agente",
     "card_number": "Nº {{n}}",
     "decided_state": "escolheu {{key}}, aguardando {{agent}}",
-    "message_numbered": "Escolheu {{choice}} no cartão {{n}}",
-    "message_titled": "Escolheu {{choice}} em “{{title}}”",
-    "message_choice": "{{key}}: {{label}}",
+    "message": "{{title}}: escolheu {{key}}",
+    "message_labelled": "{{title}}: escolheu {{key}} ({{label}})",
     "message_text": "Escolheu nas pendências: {{text}}"
   }
 }
