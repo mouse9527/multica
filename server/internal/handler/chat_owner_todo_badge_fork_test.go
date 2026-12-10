@@ -60,6 +60,10 @@ func TestChatListCountsOpenOwnerTodos(t *testing.T) {
 	withOwnerTodoAll(t, true)
 	chat, _ := superAgentChat(t, f.agentA)
 	plain := dbfx.ChatSession(t, f.agentA)
+	// The chat list shows a chat once it was created explicitly or has a
+	// message; the fixtures insert neither, so mark them as a chat the owner
+	// opened, as every Super Agent chat in the list is.
+	dbfx.Exec(t, `UPDATE chat_session SET explicitly_created_at = now() WHERE id = ANY($1::uuid[])`, []string{chat, plain})
 	cleanupOwnerTodos(t, chat, plain)
 	cleanupOwnerTodoDetails(t, chat, plain)
 	run := chatRun(t, f, chat, testUserID)
