@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place, the bar gone with nothing to decide (M-741).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place, the bar gone with nothing to decide (M-741), open cards numbered by their place (M-746).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { ApiError } from "@multica/core/api";
@@ -46,6 +46,8 @@ vi.mock("@multica/core/router", async (importOriginal) => {
   return {
     OWNER_TODO_FLAG: "owner_todo_v1",
     splitOwnerTodos: actual.splitOwnerTodos,
+    ownerTodoNumbers: actual.ownerTodoNumbers,
+    compareOwnerTodosByWriting: actual.compareOwnerTodosByWriting,
     ownerTodoUndoDeadline: actual.ownerTodoUndoDeadline,
     recommendedOptionKey: actual.recommendedOptionKey,
     useOwnerTodoBook: (_ws: string, chatId: string) => {
@@ -121,6 +123,7 @@ beforeEach(() => {
   state.book = {
     enabled: true,
     book_rules: true,
+    place_numbers: true,
     chat_active: true,
     todos: [
       todo(),
@@ -161,6 +164,7 @@ function card(title: string) {
 const twoOpen = (): OwnerTodoBook => ({
   enabled: true,
   book_rules: true,
+  place_numbers: true,
   chat_active: true,
   todos: [todo(), todo({ id: "t4", number: 2, title: "Deploy M-700?", recommendation: "推荐 B：先等复审" })],
 });
@@ -186,6 +190,7 @@ describe("owner to-do bar", () => {
     state.book = {
       enabled: true,
       book_rules: true,
+      place_numbers: true,
       chat_active: true,
       todos: [todo({ id: "t2", status: "decided", chosen_key: "B" }), todo({ id: "t3", status: "acked", chosen_key: "A" })],
     };
@@ -199,7 +204,7 @@ describe("owner to-do bar", () => {
 
   it("goes away once the last choice's undo window ends", () => {
     vi.useFakeTimers();
-    state.book = { enabled: true, book_rules: true, chat_active: true, todos: [justDecided(2_000)] };
+    state.book = { enabled: true, book_rules: true, place_numbers: true, chat_active: true, todos: [justDecided(2_000)] };
     const { container } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     expect(screen.getByRole("button", { name: undoLabel(2) })).toBeInTheDocument();
     act(() => {
@@ -212,22 +217,84 @@ describe("owner to-do bar", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  // The number is the card's own, as `multica todo list` shows it, not its
-  // place in the bar: cards closed before it keep theirs.
-  it("numbers each open card with its own number", () => {
+  // M-746: an open card's number is its place among the open cards, as the
+  // server sends it and `multica todo list` shows it; cards show in the order
+  // they were written, and a decided card has no number.
+  it("numbers each open card by its place, in the order the cards were written", () => {
+    state.book = {
+      enabled: true,
+      book_rules: true,
+      place_numbers: true,
+      chat_active: true,
+      todos: [
+        todo({ id: "t4", title: "Deploy M-700?", number: 2, created_at: "2026-12-10T08:00:02.123Z" }),
+        todo({ number: 1, created_at: "2026-12-10T08:00:02.12Z" }),
+        todo({ id: "t2", title: "Rename the flag?", status: "decided", chosen_key: "B", number: 3, created_at: "2026-12-10T08:00:01Z" }),
+      ],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(card("Merge the release PR?")).getByText("1.")).toBeInTheDocument();
+    expect(within(card("Deploy M-700?")).getByText("2.")).toBeInTheDocument();
+    expect(card("Merge the release PR?").compareDocumentPosition(card("Deploy M-700?")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("3.")).not.toBeInTheDocument();
+    expect(decidedRow()).not.toHaveTextContent("3");
+  });
+
+  // M-746 review R2: a choice or an undo replaces one cached card, so the
+  // others keep the server's numbers from before until the book is read
+  // again. The bar counts the places from the cache itself: no repeated
+  // number after an undo, no gap after a choice.
+  it("numbers the open cards from the cache, not from stale server numbers", () => {
+    const at = (s: number) => `2026-12-10T08:00:0${s}Z`;
+    state.book = {
+      enabled: true,
+      book_rules: true,
+      place_numbers: true,
+      chat_active: true,
+      // Undone just now: the undone card and the other both came back as 1.
+      todos: [
+        todo({ id: "t4", title: "Deploy M-700?", number: 1, created_at: at(2) }),
+        todo({ number: 1, created_at: at(1) }),
+      ],
+    };
+    const { unmount } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(card("Merge the release PR?")).getByText("1.")).toBeInTheDocument();
+    expect(within(card("Deploy M-700?")).getByText("2.")).toBeInTheDocument();
+    unmount();
+    // Decided just now: the other card still says 2 until the book is read.
+    state.book = {
+      ...state.book,
+      todos: [
+        todo({ status: "decided", chosen_key: "A", number: 0, created_at: at(1) }),
+        todo({ id: "t4", title: "Deploy M-700?", number: 2, created_at: at(2) }),
+        todo({ id: "t5", title: "Rename the flag?", number: 3, created_at: at(3) }),
+      ],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(card("Deploy M-700?")).getByText("1.")).toBeInTheDocument();
+    expect(within(card("Rename the flag?")).getByText("2.")).toBeInTheDocument();
+    expect(screen.queryByText("3.")).not.toBeInTheDocument();
+  });
+
+  // M-746 review R3: a server from before ordinal numbers (not deployed yet,
+  // or rolled back) reads "2B" against each card's stored number and does not
+  // say `place_numbers`. The bar then keeps the stored numbers, gaps and all,
+  // so what the owner types names the card that server finds.
+  it("keeps each card's stored number when the server does not number cards by place", () => {
     state.book = {
       enabled: true,
       book_rules: true,
       chat_active: true,
+      // Card 1 closed earlier: the old server still numbers the others 2 and 3.
       todos: [
-        todo({ number: 4 }),
-        todo({ id: "t4", title: "Deploy M-700?", number: 7 }),
-        todo({ id: "t2", status: "decided", chosen_key: "B", number: 2 }),
+        todo({ status: "acked", chosen_key: "A", number: 1, created_at: "2026-12-10T08:00:01Z" }),
+        todo({ id: "t4", title: "Deploy M-700?", number: 2, created_at: "2026-12-10T08:00:02Z" }),
+        todo({ id: "t5", title: "Rename the flag?", number: 3, created_at: "2026-12-10T08:00:03Z" }),
       ],
     };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
-    expect(within(card("Merge the release PR?")).getByText("4.")).toBeInTheDocument();
-    expect(within(card("Deploy M-700?")).getByText("7.")).toBeInTheDocument();
+    expect(within(card("Deploy M-700?")).getByText("2.")).toBeInTheDocument();
+    expect(within(card("Rename the flag?")).getByText("3.")).toBeInTheDocument();
     expect(screen.queryByText("1.")).not.toBeInTheDocument();
   });
 
@@ -263,7 +330,7 @@ describe("owner to-do bar", () => {
   });
 
   it("labels an approval card and shows its HEAD on the small line", () => {
-    state.book = { enabled: true, book_rules: true, chat_active: true, todos: [todo({ kind: "merge", head: "0123456789abcdef" })] };
+    state.book = { enabled: true, book_rules: true, place_numbers: true, chat_active: true, todos: [todo({ kind: "merge", head: "0123456789abcdef" })] };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     const approval = card("Merge the release PR?");
     expect(within(approval).getByText(en.owner_todo.kind_merge)).toBeInTheDocument();
@@ -383,6 +450,7 @@ describe("owner to-do bar", () => {
     state.book = {
       enabled: true,
       book_rules: true,
+      place_numbers: true,
       chat_active: true,
       todos: [
         todo({ id: "t0", number: 1, title: "First" }),
@@ -401,14 +469,14 @@ describe("owner to-do bar", () => {
     );
   });
 
-  it("folds a decided card into one line: its number, the option chosen and whom it waits on", () => {
+  it("folds a decided card into one line: its title, the option chosen and whom it waits on, no number", () => {
     state.book = {
       ...state.book!,
       todos: [todo(), todo({ id: "t2", number: 3, title: "Rename the flag?", status: "decided", chosen_key: "B" })],
     };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" agentName="Mika" />);
     expect(decidedRow()).toHaveTextContent(
-      `No. 3 · ${en.owner_todo.decided_state.replace("{{key}}", "B").replace("{{agent}}", "Mika")} · Rename the flag?`,
+      `Rename the flag? · ${en.owner_todo.decided_state.replace("{{key}}", "B").replace("{{agent}}", "Mika")}`,
     );
     expect(screen.queryByRole("region", { name: "Rename the flag?" })).not.toBeInTheDocument();
   });

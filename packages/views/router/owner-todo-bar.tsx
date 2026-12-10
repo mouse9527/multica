@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741), open cards numbered by their place (M-746).
 //
 // Above the chat's input, in the same column as it (RouterChatDock): how many
 // decisions the chat's agent is waiting on and, open by default while any
@@ -15,18 +15,25 @@
 // seconds the server leaves to take it back (`undo_left_ms`); the choice
 // reaches the agent only once that window ends. A choice the agent recorded
 // from the owner's typed words has no undo: the agent's turn already read
-// the message. Decided items then fold into one line each ("3 号 · 已选 A，
-// 等 Mika 处理"), marked when the agent recorded the choice.
+// the message. Decided items then fold into one line each ("已选 A，等 Mika
+// 处理 · <title>"), marked when the agent recorded the choice.
 //
 // The bar shows only while a card is open or a choice can still be undone:
 // with nothing left to decide it is gone, decided cards and all, and it comes
 // back when a card arrives. Each card's undo counts down from when that card
 // arrived (`undo_until`), so patching one card never stretches another's.
 //
-// In a chat on the book's rules (`book_rules`, owner_todo_all) each card
-// shows its own number, the one `multica todo list` shows and that is never
-// given to another card, so a "3B" the owner types names one card for both;
-// a pilot chat with owner_todo_all off shows no numbers. On an archived chat
+// In a chat on the book's rules (`book_rules`, owner_todo_all) each open
+// card shows its place among the open cards, 1, 2, 3 (M-746), the number
+// `multica todo list` shows too, so the owner can type "2B". It is counted
+// from the cached book (ownerTodoPlaces), the same way the report a send
+// makes counts it; it moves as cards close or arrive, and the server reads a
+// typed choice against the numbers the owner saw. Only a server that says so
+// (`place_numbers`) reads them that way: with an earlier one (before the
+// deploy, or after a rollback) the bar keeps each card's stored number, the
+// one that server reads a typed choice against (ownerTodoNumbers). Cards
+// show in the order they were written; decided ones have no number. A pilot
+// chat with owner_todo_all off shows no numbers. On an archived chat
 // the cards are shown but offer no choice, as the server refuses one.
 // Nothing for chats without the book, or while `owner_todo_v1` is off.
 
@@ -37,7 +44,9 @@ import { useFeatureEnabled } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import {
+  compareOwnerTodosByWriting,
   OWNER_TODO_FLAG,
+  ownerTodoNumbers,
   ownerTodoUndoDeadline,
   recommendedOptionKey,
   splitOwnerTodos,
@@ -93,6 +102,7 @@ function TodoBook({ chatId, agentName }: { chatId: string; agentName: string | n
           undoLeft={undoLeft}
           chatActive={data?.chat_active !== false}
           numbered={data?.book_rules === true}
+          placeNumbers={data?.place_numbers === true}
           agentName={agentName}
         />
       ) : null}
@@ -135,7 +145,6 @@ function useClockUntil(until: number): number {
   return now;
 }
 
-const byNumber = (a: OwnerTodo, b: OwnerTodo) => a.number - b.number || a.created_at.localeCompare(b.created_at);
 
 function TodoPanel({
   chatId,
@@ -144,6 +153,7 @@ function TodoPanel({
   undoLeft,
   chatActive,
   numbered,
+  placeNumbers,
   agentName,
 }: {
   chatId: string;
@@ -152,15 +162,21 @@ function TodoPanel({
   undoLeft: (todo: OwnerTodo) => number;
   chatActive: boolean;
   numbered: boolean;
+  placeNumbers: boolean;
   agentName: string | null;
 }) {
   const { t } = useT("router");
   const waiting = parts.decided.filter((todo) => !settling.includes(todo));
-  const active = [...parts.open, ...settling].sort(byNumber);
+  // In the order the cards were written, a card being decided keeping its
+  // spot while it can be undone.
+  const active = [...parts.open, ...settling].sort(compareOwnerTodosByWriting);
   const [open, setOpen] = useBarOpen(active);
   const [expanded, setExpanded] = useState<string | null>(null);
   const single = parts.open.length === 1;
-  const numberOf = (todo: OwnerTodo) => (numbered && todo.number > 0 ? todo.number : null);
+  // Numbered from the cache as it is now, like the report a send makes: a
+  // choice or an undo patches one cached card before the book is read again.
+  const places = ownerTodoNumbers({ place_numbers: placeNumbers, todos: parts.open });
+  const numberOf = (todo: OwnerTodo) => (numbered ? (places.get(todo.id) ?? null) : null);
   return (
     <Collapsible
       open={open}
@@ -214,7 +230,7 @@ function TodoPanel({
           {waiting.length > 0 ? (
             <ul className="flex flex-col gap-0.5">
               {waiting.map((todo) => (
-                <DecidedRow key={todo.id} todo={todo} number={numberOf(todo)} agentName={agentName} />
+                <DecidedRow key={todo.id} todo={todo} agentName={agentName} />
               ))}
             </ul>
           ) : null}
@@ -574,35 +590,20 @@ function SettlingCard({
   );
 }
 
-/** A decided card, waiting for the agent: one line, "3 号 · 已选 A，等 Mika 处理". */
-function DecidedRow({
-  todo,
-  number,
-  agentName,
-}: {
-  todo: OwnerTodo;
-  number: number | null;
-  agentName: string | null;
-}) {
+/**
+ * A decided card, waiting for the agent: one line, "<title> · 已选 A，等 Mika
+ * 处理". It has no number: only open cards are numbered (M-746).
+ */
+function DecidedRow({ todo, agentName }: { todo: OwnerTodo; agentName: string | null }) {
   const { t } = useT("router");
   const agent = agentName || t(($) => $.owner_todo.the_agent);
   const state = t(($) => $.owner_todo.decided_state, { key: todo.chosen_key ?? "", agent });
   return (
     <li className="flex min-w-0 items-center gap-1 px-1 py-1" data-owner-todo-status={todo.status}>
       <span className="min-w-0 truncate" title={todo.title}>
-        {number !== null ? (
-          <span className="font-medium text-foreground">{t(($) => $.owner_todo.card_number, { n: number })}</span>
-        ) : (
-          <span className="font-medium text-foreground">{todo.title}</span>
-        )}
+        <span className="font-medium text-foreground">{todo.title}</span>
         <span aria-hidden> · </span>
         {state}
-        {number !== null ? (
-          <>
-            <span aria-hidden> · </span>
-            {todo.title}
-          </>
-        ) : null}
         <RecordedMark todo={todo} />
       </span>
     </li>

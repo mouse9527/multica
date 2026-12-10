@@ -212,7 +212,6 @@
     "recorded": "あなたのメッセージから代理で記録：「{{words}}」",
     "details": "「{{title}}」の詳細",
     "the_agent": "エージェント",
-    "card_number": "{{n}} 番",
     "decided_state": "{{key}} を選択、{{agent}} の対応待ち",
     "message": "{{title}}：{{key}} を選択",
     "message_labelled": "{{title}}：{{key}}（{{label}}）を選択",

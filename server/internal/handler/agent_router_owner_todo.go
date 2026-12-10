@@ -74,6 +74,11 @@ func (h *Handler) mountOwnerTodos(r chi.Router) {
 	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/{todoId}/decide", h.DecideOwnerTodo)
 	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/{todoId}/undo", h.UndoOwnerTodoDecision)
 	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/view", h.RecordOwnerTodoView)
+	// The same report with numbers counted by place (M-746). A server from
+	// before place numbers has no such route and refuses it, so a client
+	// whose cache still says place_numbers after a rollback gets no report
+	// in, instead of one that server would read against its stored numbers.
+	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/view/places", h.RecordOwnerTodoView)
 	r.Get("/todos", h.ListAgentOwnerTodos)
 	r.Post("/todos", h.AddOwnerTodo)
 	r.Get("/todos/{todoId}", h.GetAgentOwnerTodo)
@@ -231,7 +236,11 @@ func (h *Handler) publishOwnerTodoChanged(chat agentrouter.OwnerTodoChat, todoID
 // for a chat on the book's rules, where the bar shows even while empty and
 // numbers the cards; a pilot chat with owner_todo_all off gets false and the
 // bar it had in the pilot. chat_active is false for an archived chat, where
-// the bar offers no choice.
+// the bar offers no choice. place_numbers says a card's number is its place
+// among the open cards and a report keeps the numbers the owner's bar showed
+// (M-746): a client numbers its bar by places only when the server says so,
+// and otherwise keeps the stored numbers an earlier server reads reports
+// against.
 func (h *Handler) ListChatOwnerTodos(w http.ResponseWriter, r *http.Request) {
 	chat, todoChat, ok := h.ownerTodoChat(w, r)
 	if !ok {
@@ -244,7 +253,7 @@ func (h *Handler) ListChatOwnerTodos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !in {
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "book_rules": false, "chat_active": active, "todos": []agentrouter.OwnerTodo{}})
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "book_rules": false, "chat_active": active, "place_numbers": true, "todos": []agentrouter.OwnerTodo{}})
 		return
 	}
 	rules, err := h.ownerTodoRulesForChat(r.Context(), todoChat)
@@ -257,7 +266,7 @@ func (h *Handler) ListChatOwnerTodos(w http.ResponseWriter, r *http.Request) {
 		h.ownerTodoFail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "book_rules": rules, "chat_active": active, "todos": todos})
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "book_rules": rules, "chat_active": active, "place_numbers": true, "todos": todos})
 }
 
 type DecideOwnerTodoRequest struct {

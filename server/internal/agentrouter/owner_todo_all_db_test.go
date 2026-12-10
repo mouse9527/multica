@@ -62,7 +62,7 @@ func barOf(confirmed bool, cards ...OwnerTodo) []OwnerTodoViewCard {
 		for _, o := range c.Options {
 			keys = append(keys, o.Key)
 		}
-		out = append(out, OwnerTodoViewCard{ID: c.ID, Revision: c.Revision, Keys: keys, Confirmed: confirmed})
+		out = append(out, OwnerTodoViewCard{ID: c.ID, Number: c.Number, Revision: c.Revision, Keys: keys, Confirmed: confirmed})
 	}
 	return out
 }
@@ -217,13 +217,19 @@ func TestOwnerTodoApprovalCards(t *testing.T) {
 	if _, err := e.store.UpdateOwnerTodo(e.ctx, chat, depCard.ID, 1, OwnerTodoInput{Head: &empty}); !errors.Is(err, ErrTodoInvalid) {
 		t.Fatalf("dropping the HEAD of a deploy approval: %v, want ErrTodoInvalid", err)
 	}
+	// The merge approval is decided, so the deploy approval is the only open
+	// card: number 1 on the bar (M-746).
+	if depCard.Number != 1 {
+		t.Fatalf("deploy approval number = %d, want 1", depCard.Number)
+	}
 	// A deploy approval whose HEAD changed while the owner wrote is not
-	// recorded: they answered the HEAD they began with.
-	e.ownerSendsSeeing(chat, "2B", barOf(false, depCard))
+	// recorded: they answered the HEAD they began with. The number matches
+	// the card, so only the change keeps it from being recorded.
+	e.ownerSendsSeeing(chat, "1B", barOf(false, depCard))
 	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, depCard.ID, "B", 1, ""); !errors.Is(err, ErrTodoChoiceUnclear) {
 		t.Fatalf("recording a deploy approval that changed while the owner wrote: %v, want ErrTodoChoiceUnclear", err)
 	}
-	e.ownerSaysSeeing(chat, "2B", depCard)
+	e.ownerSaysSeeing(chat, "1B", depCard)
 	if got, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, depCard.ID, "B", 1, ""); err != nil || got.ChosenKey == nil || *got.ChosenKey != "B" {
 		t.Fatalf("recording a typed deploy approval = %+v (%v)", got, err)
 	}
@@ -324,7 +330,7 @@ func TestRecordOwnerTodoChoice(t *testing.T) {
 	}
 	if got.Status != TodoDecided || got.ChosenKey == nil || *got.ChosenKey != "A" || got.ChosenRevision == nil || *got.ChosenRevision != 1 ||
 		got.DecidedBy == nil || *got.DecidedBy != e.user || got.DecidedVia == nil || *got.DecidedVia != TodoDecidedByAgent ||
-		got.OwnerWords == nil || *got.OwnerWords != "1A 2B" || got.Number != 1 {
+		got.OwnerWords == nil || *got.OwnerWords != "1A 2B" || got.Number != 0 {
 		t.Fatalf("recorded = %+v", got)
 	}
 	var recordedBy string
@@ -345,10 +351,11 @@ func TestRecordOwnerTodoChoice(t *testing.T) {
 	}
 
 	// "选 B" names the card when it was the only open one on the bar; the
-	// message a choice on a card writes is not an answer.
+	// message a choice on a card writes is not an answer. With the first two
+	// decided, it is the first open card (M-746).
 	only := e.addTodo(chat, "Close M-30?")
-	if only.Number != 3 {
-		t.Fatalf("next card number = %d, want 3", only.Number)
+	if only.Number != 1 {
+		t.Fatalf("the only open card's number = %d, want 1", only.Number)
 	}
 	e.ownerSaysSeeing(chat, "选 B", only)
 	e.ownerSays(chat.ChatSessionID, OwnerTodoDecisionMessagePrefix+"Something else → A")
@@ -358,15 +365,15 @@ func TestRecordOwnerTodoChoice(t *testing.T) {
 
 	// An archived chat takes no recorded choice either.
 	later := e.addTodo(chat, "Rename the flag?")
-	e.ownerSaysSeeing(chat, "4A", later)
+	e.ownerSaysSeeing(chat, "1A", later)
 	e.fx.Exec(t, `UPDATE chat_session SET status = 'archived' WHERE id = $1`, chat.ChatSessionID)
 	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, later.ID, "A", 1, task); !errors.Is(err, ErrTodoChatInactive) {
 		t.Fatalf("archived chat: %v, want ErrTodoChatInactive", err)
 	}
 }
 
-// A report of the owner's to-do bar keeps the server's numbers and drops
-// cards of other chats; a text too long to be a plain choice is not kept;
+// A report of the owner's to-do bar keeps the numbers the bar showed (M-746)
+// and drops cards of other chats; a text too long to be a plain choice is not kept;
 // the first report for a submission stands. A report belongs to the one
 // message sent under its submission id, with its text, after it:
 //   - a send that failed leaves a report no later message takes, even with
@@ -402,9 +409,9 @@ func TestOwnerTodoReportBelongsToItsSend(t *testing.T) {
 		}
 	}
 
-	// Sent under its report's id: read, with the server's numbers and
+	// Sent under its report's id: read, with the number the bar showed and
 	// without the other chat's card; a second report for the id is ignored.
-	sub := e.reportBar(chat, "1A", []OwnerTodoViewCard{{ID: card.ID, Number: 99, Revision: 1, Keys: keys, Confirmed: true}, {ID: elsewhere.ID, Revision: 1, Keys: keys, Confirmed: true}})
+	sub := e.reportBar(chat, "1A", []OwnerTodoViewCard{{ID: card.ID, Number: 1, Revision: 1, Keys: keys, Confirmed: true}, {ID: elsewhere.ID, Number: 2, Revision: 1, Keys: keys, Confirmed: true}})
 	if err := e.store.RecordOwnerTodoView(e.ctx, chat, sub, "1A", barOf(false, card)); err != nil {
 		t.Fatal(err)
 	}
@@ -455,6 +462,14 @@ func TestOwnerTodoReportBelongsToItsSend(t *testing.T) {
 		},
 		"no text":          func() error { return e.store.RecordOwnerTodoView(e.ctx, chat, uuid.NewString(), " ", nil) },
 		"no submission id": func() error { return e.store.RecordOwnerTodoView(e.ctx, chat, "", "1A", nil) },
+		"a negative number": func() error {
+			return e.store.RecordOwnerTodoView(e.ctx, chat, uuid.NewString(), "1A", []OwnerTodoViewCard{{ID: card.ID, Number: -1, Revision: 1, Keys: keys}})
+		},
+		"two cards at one place": func() error {
+			return e.store.RecordOwnerTodoView(e.ctx, chat, uuid.NewString(), "1A", []OwnerTodoViewCard{
+				{ID: card.ID, Number: 1, Revision: 1, Keys: keys}, {ID: uuid.NewString(), Number: 1, Revision: 1, Keys: keys},
+			})
+		},
 	} {
 		if err := call(); !errors.Is(err, ErrTodoInvalid) {
 			t.Errorf("%s: %v, want ErrTodoInvalid", name, err)
@@ -471,20 +486,73 @@ func (e *env) countViews(submission string) int {
 	return n
 }
 
-// A card's number is assigned when it is written and kept: closing a card
-// renumbers none, a chat iteration moves the numbers with the book, and
-// cards written at the same time get distinct numbers.
-func TestOwnerTodoNumbersStay(t *testing.T) {
+// A card's number is its place among the chat's open cards, oldest first,
+// from 1 (M-746): closing a card moves the later ones up, a decided card has
+// none and an undone one gets its place back, a new card comes last, and a
+// chat iteration keeps the places. Cards written at the same time read as
+// 1..n with no gaps.
+func TestOwnerTodoNumbersArePlacesAmongOpenCards(t *testing.T) {
 	e := newEnv(t)
 	chat := e.todoChat(e.agentA)
+	places := func(what string, c OwnerTodoChat, want ...OwnerTodo) {
+		t.Helper()
+		list, err := e.store.ListOwnerTodos(e.ctx, e.ws, c.ChatSessionID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var open []OwnerTodo
+		for _, l := range list {
+			if l.Status == TodoOpen {
+				open = append(open, l)
+			} else if l.Number != 0 {
+				t.Errorf("%s: %s card %q has number %d, want 0", what, l.Status, l.Title, l.Number)
+			}
+		}
+		if len(open) != len(want) {
+			t.Fatalf("%s: %d open cards, want %d", what, len(open), len(want))
+		}
+		for i, w := range want {
+			if open[i].ID != w.ID || open[i].Number != i+1 {
+				t.Fatalf("%s: open card %d = %q number %d, want %q number %d", what, i, open[i].Title, open[i].Number, w.Title, i+1)
+			}
+			got, err := e.store.GetOwnerTodo(e.ctx, e.ws, c.ChatSessionID, w.ID)
+			if err != nil || got.Number != i+1 {
+				t.Fatalf("%s: %q read alone has number %d (%v), want %d", what, w.Title, got.Number, err, i+1)
+			}
+		}
+	}
 	one := e.addTodo(chat, "One")
 	two := e.addTodo(chat, "Two")
+	three := e.addTodo(chat, "Three")
+	if one.Number != 1 || two.Number != 2 || three.Number != 3 {
+		t.Fatalf("numbers as written = %d, %d, %d, want 1, 2, 3", one.Number, two.Number, three.Number)
+	}
+	places("three open", chat, one, two, three)
+
 	if _, err := e.store.WithdrawOwnerTodo(e.ctx, chat, one.ID, "no longer needed"); err != nil {
 		t.Fatal(err)
 	}
-	list, err := e.store.ListOwnerTodos(e.ctx, e.ws, chat.ChatSessionID, false)
-	if err != nil || len(list) != 1 || list[0].ID != two.ID || list[0].Number != 2 {
-		t.Fatalf("open cards after closing card 1 = %+v (%v)", list, err)
+	places("after closing the first", chat, two, three)
+
+	decided, err := e.store.DecideOwnerTodo(e.ctx, chat, two.ID, "A", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decided.Number != 0 {
+		t.Fatalf("a decided card's number = %d, want 0", decided.Number)
+	}
+	places("after deciding the first open one", chat, three)
+	undone, err := e.store.UndoOwnerTodoDecision(e.ctx, chat, two.ID, *decided.DecidedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if undone.Number != 1 {
+		t.Fatalf("an undone card's number = %d, want its place back, 1", undone.Number)
+	}
+	places("after the undo", chat, two, three)
+	four := e.addTodo(chat, "Four")
+	if four.Number != 3 {
+		t.Fatalf("a new card's number = %d, want 3", four.Number)
 	}
 
 	next := e.todoChat(e.agentA)
@@ -499,47 +567,35 @@ func TestOwnerTodoNumbersStay(t *testing.T) {
 	if err := tx.Commit(e.ctx); err != nil {
 		t.Fatal(err)
 	}
-	moved, err := e.store.GetOwnerTodo(e.ctx, e.ws, next.ChatSessionID, two.ID)
-	if err != nil || moved.Number != 2 {
-		t.Fatalf("card 2 after the iteration = %+v (%v)", moved, err)
-	}
+	places("after the iteration", next, two, three, four)
 
 	const n = 8
-	numbers := make(chan int, n)
 	errs := make(chan error, n)
 	var wg sync.WaitGroup
 	for i := 0; i < n; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c, err := e.store.AddOwnerTodo(e.ctx, next, "", sampleTodo("At once"))
-			if err != nil {
+			if _, err := e.store.AddOwnerTodo(e.ctx, next, "", sampleTodo("At once")); err != nil {
 				errs <- err
-				return
 			}
-			numbers <- c.Number
 		}()
 	}
 	wg.Wait()
-	close(numbers)
 	close(errs)
 	for err := range errs {
 		t.Fatal(err)
 	}
-	seen := map[int]bool{}
-	for num := range numbers {
-		if num < 3 || num > 2+n || seen[num] {
-			t.Fatalf("concurrent cards got number %d (seen %v)", num, seen)
-		}
-		seen[num] = true
-	}
-	list, err = e.store.ListOwnerTodos(e.ctx, e.ws, next.ChatSessionID, false)
+	list, err := e.store.ListOwnerTodos(e.ctx, e.ws, next.ChatSessionID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range list {
-		if c.ID != two.ID && !seen[c.Number] {
-			t.Fatalf("card %s reads number %d, not the one it was written with", c.ID, c.Number)
+	if len(list) != 3+n {
+		t.Fatalf("%d cards, want %d", len(list), 3+n)
+	}
+	for i, c := range list {
+		if c.Number != i+1 {
+			t.Fatalf("card %d of the list has number %d, want %d", i, c.Number, i+1)
 		}
 	}
 }

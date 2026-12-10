@@ -102,14 +102,17 @@ export {
 } from "./owner-todo";
 export type { OwnerTodo, OwnerTodoBook, OwnerTodoDecision, OwnerTodoOption } from "./owner-todo";
 export {
+  compareOwnerTodosByWriting,
   OwnerTodoDraftTracker,
+  ownerTodoNumbers,
+  ownerTodoPlaces,
   ownerTodoReportOf,
   ownerTodoViewOf,
   postOwnerTodoView,
   reportOwnerTodoView,
   useOwnerTodoSend,
 } from "./owner-todo-view";
-export type { OwnerTodoReportCard, OwnerTodoSend, OwnerTodoViewCard } from "./owner-todo-view";
+export type { OwnerTodoReport, OwnerTodoReportCard, OwnerTodoSend, OwnerTodoViewCard } from "./owner-todo-view";
 export { OWNER_TODO_DECISION_PREFIX, parseOwnerTodoDecisionMessage } from "./owner-todo-message";
 export type { OwnerTodoDecisionMessage } from "./owner-todo-message";
 export type { RouterWorkingAction, RouterWorkingContext, RouterWorkingEvent } from "./working";

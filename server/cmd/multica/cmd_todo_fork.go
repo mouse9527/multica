@@ -61,11 +61,13 @@ var todoWithdrawCmd = &cobra.Command{
 
 var todoRecordCmd = &cobra.Command{
 	Use:   "record <id>",
-	Short: "Record on its card a plain choice the owner typed in the chat (\"3B\")",
+	Short: "Record on its card a plain choice the owner typed in the chat (\"2B\")",
 	Long: "Record on its card a choice the owner typed in this chat instead of choosing in the to-do bar.\n\n" +
 		"Pass the option and the revision of the card you read; the server reads the owner's messages itself. " +
-		"It records only a plain choice: a message that is nothing but the card's number and option (\"3B\", \"3 选 B\", \"3B 5A\"), " +
-		"or the option alone (\"选 B\") when the card was the only open one on the owner's bar. The card must still be at the revision " +
+		"It records only a plain choice: a message that is nothing but the card's number and option (\"2B\", \"2 选 B\", \"1A 2B\"), " +
+		"or the option alone (\"选 B\") when the card was the only open one on the owner's bar. " +
+		"The number is the card's place among the open cards on the owner's bar while they wrote; NO in `multica todo list` is its place now, " +
+		"which moves as cards close or arrive, and the server refuses when the owner's number names another card. The card must still be at the revision " +
 		"the owner's bar showed when they sent it, and their latest message since must not say anything else about it. " +
 		"This holds for every card, merge and deploy approvals included: the choice is recorded at the card's current revision. " +
 		"When it refuses, record nothing and do not act: ask the owner to choose on the card. " +
@@ -118,9 +120,10 @@ func init() {
 
 var todoHeaders = []string{"NO", "ID", "STATUS", "REV", "KIND", "TITLE", "OPTIONS", "CHOSEN", "ISSUE", "HEAD"}
 
-// todoRows renders to-dos as a table. NO is the card's number in its chat,
-// as the owner's to-do bar shows it: it never changes and is never reused,
-// so a "3B" the owner types names one card.
+// todoRows renders to-dos as a table. NO is an open card's place among the
+// chat's open cards, as the owner's to-do bar shows it now; it moves as cards
+// close or arrive, so a "2B" the owner typed is checked by the server against
+// the bar they saw (M-746). Cards that are not open have none.
 func todoRows(todos []map[string]any) [][]string {
 	rows := make([][]string, 0, len(todos))
 	for _, t := range todos {

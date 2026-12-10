@@ -212,7 +212,6 @@
     "recorded": "按你的訊息代記：「{{words}}」",
     "details": "\"{{title}}\"的詳情",
     "the_agent": "智慧體",
-    "card_number": "{{n}} 號",
     "decided_state": "已選 {{key}}，等 {{agent}} 處理",
     "message": "{{title}}：選了 {{key}}",
     "message_labelled": "{{title}}：選了 {{key}}（{{label}}）",

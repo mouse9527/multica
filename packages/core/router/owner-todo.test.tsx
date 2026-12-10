@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recorded choices (M-714); typed choices on every card, approvals included, with no second confirmation (M-732); undoing a choice (M-741).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recorded choices (M-714); typed choices on every card, approvals included, with no second confirmation (M-732); undoing a choice (M-741); open cards numbered by their place, read against every bar seen while writing (M-746).
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -26,6 +26,8 @@ import {
 } from "./owner-todo";
 import {
   OwnerTodoDraftTracker,
+  ownerTodoNumbers,
+  ownerTodoPlaces,
   ownerTodoReportOf,
   ownerTodoViewOf,
   reportOwnerTodoView,
@@ -106,7 +108,7 @@ function todo(over: Partial<OwnerTodo> = {}): OwnerTodo {
 }
 
 let calls: { method: string; url: string; body?: string }[] = [];
-let answer: (method: string) => { status?: number; body: unknown } = () => ({ body: { enabled: true, todos: [todo()] } });
+let answer: (method: string, url: string) => { status?: number; body: unknown } = () => ({ body: { enabled: true, todos: [todo()] } });
 
 beforeEach(() => {
   setApiInstance(new ApiClient("https://api.example.test"));
@@ -119,7 +121,7 @@ beforeEach(() => {
     vi.fn(async (url: string, init: RequestInit = {}) => {
       const method = init.method ?? "GET";
       calls.push({ method, url, body: typeof init.body === "string" ? init.body : undefined });
-      const { status = 200, body } = answer(method);
+      const { status = 200, body } = answer(method, url);
       return Response.json(body, { status });
     }),
   );
@@ -144,6 +146,17 @@ describe("owner to-do reads", () => {
     // Nor does one from before undo.
     expect(got.todos[0]!.undo_left_ms).toBe(0);
     expect(got.book_rules).toBe(false);
+    // Nor does one from before ordinal numbers (M-746).
+    expect(got.place_numbers).toBeUndefined();
+  });
+
+  it("reads whether the server numbers open cards by their place, anything but true as no", async () => {
+    answer = () => ({ body: { enabled: true, book_rules: true, place_numbers: true, todos: [] } });
+    expect((await getOwnerTodoBook("ws", "chat-1")).place_numbers).toBe(true);
+    answer = () => ({ body: { enabled: true, book_rules: true, place_numbers: "yes", todos: [] } });
+    const got = await getOwnerTodoBook("ws", "chat-1");
+    expect(got.enabled).toBe(true);
+    expect(got.place_numbers).toBeUndefined();
   });
 
   it("reads the card numbers and whether the chat runs on the book's rules", async () => {
@@ -449,6 +462,7 @@ describe("owner to-do view", () => {
   const book = (over: Partial<OwnerTodoBook> = {}): OwnerTodoBook => ({
     enabled: true,
     book_rules: true,
+    place_numbers: true,
     chat_active: true,
     todos: [todo({ revision: 2 }), todo({ id: "t2", status: "decided", chosen_key: "A" })],
     ...over,
@@ -459,19 +473,71 @@ describe("owner to-do view", () => {
   });
 
   it("reads the open cards the bar shows, and nothing off the book's rules", () => {
-    expect(ownerTodoViewOf(book())).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"] }]);
+    expect(ownerTodoViewOf(book())).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"] }]);
     expect(ownerTodoViewOf(book({ book_rules: false }))).toBeNull();
     expect(ownerTodoViewOf(book({ chat_active: false }))).toBeNull();
     expect(ownerTodoViewOf(book({ enabled: false }))).toBeNull();
     expect(ownerTodoViewOf(undefined)).toBeNull();
   });
 
-  const card = (id: string, revision: number, keys = ["A", "B"]) => ({ id, revision, keys });
+  // M-746 review R2: the bar and the report number the open cards from the
+  // cache as it is, never from the server's numbers, which a choice or an
+  // undo leaves stale on the other cached cards until the book is read again.
+  it("numbers open cards by the order they were written, to the microsecond, ignoring the server's numbers", () => {
+    const todos = [
+      todo({ id: "late", number: 1, created_at: "2026-12-10T08:00:02.12305Z" }),
+      todo({ id: "early", number: 1, created_at: "2026-12-10T08:00:02.123Z" }),
+      todo({ id: "first", number: 7, created_at: "2026-12-10T08:00:01.9Z" }),
+      todo({ id: "done", status: "decided", chosen_key: "A", number: 0, created_at: "2026-12-10T08:00:00Z" }),
+    ];
+    expect([...ownerTodoPlaces(todos)]).toEqual([
+      ["first", 1],
+      ["early", 2],
+      ["late", 3],
+    ]);
+    // A decided card the cache patched in, its server number stale on the
+    // others: still one number each, no gap.
+    expect(ownerTodoViewOf(book({ todos }))).toEqual([
+      { id: "first", number: 1, revision: 1, keys: ["A", "B"] },
+      { id: "early", number: 2, revision: 1, keys: ["A", "B"] },
+      { id: "late", number: 3, revision: 1, keys: ["A", "B"] },
+    ]);
+  });
 
-  it("confirms only cards on the bar, unchanged, from the draft's start to the send", () => {
+  // M-746 review R3: a server from before ordinal numbers (not deployed yet,
+  // or rolled back) does not say place_numbers and reads "2B" against each
+  // card's stored number, so the bar shows and reports those numbers.
+  it("keeps each open card's stored number when the server does not number cards by place", () => {
+    const todos = [
+      todo({ id: "gone", status: "acked", chosen_key: "A", number: 1, created_at: "2026-12-10T08:00:01Z" }),
+      todo({ id: "b", number: 2, created_at: "2026-12-10T08:00:02Z" }),
+      todo({ id: "c", number: 3, created_at: "2026-12-10T08:00:03Z" }),
+      todo({ id: "unnumbered", number: 0, created_at: "2026-12-10T08:00:04Z" }),
+    ];
+    const old = book({ place_numbers: undefined, todos });
+    expect([...ownerTodoNumbers(old)]).toEqual([
+      ["b", 2],
+      ["c", 3],
+    ]);
+    expect(ownerTodoViewOf(old)?.map((c) => [c.id, c.number])).toEqual([
+      ["b", 2],
+      ["c", 3],
+      ["unnumbered", 0],
+    ]);
+    // The same book from a server that says it numbers by place.
+    expect(ownerTodoViewOf(book({ todos }))?.map((c) => [c.id, c.number])).toEqual([
+      ["b", 1],
+      ["c", 2],
+      ["unnumbered", 3],
+    ]);
+  });
+
+  const card = (id: string, revision: number, keys = ["A", "B"], number = 1) => ({ id, number, revision, keys });
+
+  it("confirms only cards on the bar, unchanged and at the same place, from the draft's start to the send", () => {
     const report = ownerTodoReportOf(
-      [card("same", 1), card("moved", 1), card("gone", 1), card("rekeyed", 1)],
-      [card("same", 1), card("moved", 2), card("rekeyed", 1, ["A", "C"]), card("new", 1)],
+      [card("same", 1), card("moved", 1), card("gone", 1), card("rekeyed", 1), card("shifted", 1, ["A", "B"], 3)],
+      [card("same", 1), card("moved", 2), card("rekeyed", 1, ["A", "C"]), card("shifted", 1, ["A", "B"], 2), card("new", 1, ["A", "B"], 3)],
     );
     expect(report).toEqual([
       { ...card("same", 1), confirmed: true },
@@ -479,7 +545,11 @@ describe("owner to-do view", () => {
       { ...card("moved", 1), confirmed: false },
       { ...card("gone", 1), confirmed: false },
       { ...card("rekeyed", 1), confirmed: false },
-      { ...card("new", 1), confirmed: false },
+      // M-746: a card that moved up on the bar while the owner wrote (one
+      // before it closed) keeps the number they began with, unconfirmed.
+      { ...card("shifted", 1, ["A", "B"], 3), confirmed: false },
+      // A card that turned up while the owner wrote carries no number.
+      { ...card("new", 1, ["A", "B"], 0), confirmed: false },
     ]);
     expect(ownerTodoReportOf(null, [card("same", 1)])).toBeNull();
     expect(ownerTodoReportOf([card("same", 1)], null)).toBeNull();
@@ -500,7 +570,7 @@ describe("owner to-do view", () => {
       tracker.onDraft("1");
       tracker.onTyped("1A");
       tracker.onDraft("1A");
-      expect(tracker.reportAtSend(book())).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: true }]);
+      expect(tracker.reportAtSend(book())).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"], confirmed: true }]);
     });
 
     it("does not confirm a card that changed while the owner wrote", () => {
@@ -510,12 +580,12 @@ describe("owner to-do view", () => {
       tracker.onDraft("1");
       current = book({ todos: [todo({ revision: 3 })] });
       tracker.onDraft("1A");
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"], confirmed: false }]);
       // A new draft begun on the new revision.
       tracker.onDraft("");
       type(tracker, current, "1A");
       tracker.onDraft("1A");
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 3, keys: ["A", "B"], confirmed: true }]);
     });
 
     // Review R1: the composer writes the store only after a debounce that each
@@ -529,7 +599,73 @@ describe("owner to-do view", () => {
       current = book({ todos: [todo({ revision: 3 })] });
       tracker.onTyped("3A");
       tracker.onDraft("3A");
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"], confirmed: false }]);
+    });
+
+    // M-746 review R2: A, B and C are 1, 2, 3 when the owner begins; A is
+    // chosen, C shows as 2 and the owner types "2B" for C; A is undone and B
+    // is 2 again by the send. B looks unchanged at both ends, but the owner's
+    // "2" may have meant C: no card that moved in between is confirmed.
+    it("does not confirm a card that changed place while the owner wrote, even if it moved back", () => {
+      const abc = (decided = false) =>
+        book({
+          todos: [
+            todo({ id: "a", status: decided ? "decided" : "open", created_at: "2026-12-10T08:00:01Z" }),
+            todo({ id: "b", created_at: "2026-12-10T08:00:02Z" }),
+            todo({ id: "c", created_at: "2026-12-10T08:00:03Z" }),
+          ],
+        });
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      type(tracker, abc(), "2");
+      tracker.onDraft("2");
+      tracker.onBar(abc(true));
+      tracker.onTyped("2B");
+      tracker.onDraft("2B");
+      tracker.onBar(abc());
+      expect(tracker.reportAtSend(abc())).toEqual([
+        { id: "a", number: 1, revision: 1, keys: ["A", "B"], confirmed: false },
+        { id: "b", number: 2, revision: 1, keys: ["A", "B"], confirmed: false },
+        { id: "c", number: 3, revision: 1, keys: ["A", "B"], confirmed: false },
+      ]);
+      // The same change between the first keystroke and the draft reaching
+      // the store counts too; a new draft begun afterwards starts clean.
+      tracker.onDraft("");
+      type(tracker, abc(), "2");
+      tracker.onBar(abc(true));
+      tracker.onBar(abc());
+      tracker.onDraft("2");
+      expect(tracker.reportAtSend(abc())?.every((c) => !c.confirmed)).toBe(true);
+      tracker.onDraft("");
+      type(tracker, abc(), "2B");
+      tracker.onDraft("2B");
+      expect(tracker.reportAtSend(abc())?.every((c) => c.confirmed)).toBe(true);
+    });
+
+    // M-746 review R4: a report whose numbers may be places goes where only a
+    // server that reads places takes it. Any bar numbered by place from the
+    // owner's first insertion to the send counts, the one at the send too.
+    it("says the report is by place when any bar since the draft's start was numbered by place", () => {
+      const old = book({ place_numbers: undefined });
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      type(tracker, old, "1A");
+      tracker.onDraft("1A");
+      expect(tracker.byPlaceAtSend(old)).toBe(false);
+      expect(tracker.byPlaceAtSend(book())).toBe(true);
+      tracker.onBar(book());
+      tracker.onBar(old);
+      expect(tracker.byPlaceAtSend(old)).toBe(true);
+      // A new draft starts over; a place bar between the insertion and the
+      // draft reaching the store counts for it.
+      tracker.onDraft("");
+      type(tracker, old, "1A");
+      tracker.onBar(book());
+      tracker.onBar(old);
+      tracker.onDraft("1A");
+      expect(tracker.byPlaceAtSend(old)).toBe(true);
+      tracker.onDraft("");
+      type(tracker, old, "1A");
+      tracker.onDraft("1A");
+      expect(tracker.byPlaceAtSend(old)).toBe(false);
     });
 
     it("keeps a new start made while the store still holds the emptied draft", () => {
@@ -543,7 +679,7 @@ describe("owner to-do view", () => {
       type(tracker, current, "1A");
       tracker.onDraft("");
       tracker.onDraft("1A");
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 3, keys: ["A", "B"], confirmed: true }]);
     });
 
     // Review R2: the start belongs to the text the owner's edit produced. A
@@ -571,7 +707,7 @@ describe("owner to-do view", () => {
       tracker.onDraft("");
       type(tracker, current, "1A 2B");
       tracker.onDraft("1A\n\n2B ");
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 3, keys: ["A", "B"], confirmed: true }]);
     });
 
     it("reports nothing for a draft begun without an edit, before it was followed, or before the bar loaded", () => {
@@ -596,7 +732,7 @@ describe("owner to-do view", () => {
       tracker.onDraft("1A");
       // The send fails: the draft stays, and the card changes before the retry.
       current = book({ todos: [todo({ revision: 3 })] });
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"], confirmed: false }]);
       // The draft clears once a send goes through; the same text put back
       // later has no start of its own.
       tracker.onDraft("");
@@ -621,19 +757,110 @@ describe("owner to-do view", () => {
       result.current.markTyped("1A");
     });
     act(() => useChatStore.getState().setInputDraft("chat-1", "1A"));
-    expect(result.current.report("chat-1")).toEqual([
-      { id: "m", revision: 2, keys: ["A", "B"], confirmed: true },
-      { id: "p", revision: 1, keys: ["A", "B"], confirmed: true },
-    ]);
+    expect(result.current.report("chat-1")).toEqual({
+      cards: [
+        { id: "m", number: 1, revision: 2, keys: ["A", "B"], confirmed: true },
+        { id: "p", number: 2, revision: 1, keys: ["A", "B"], confirmed: true },
+      ],
+      byPlace: true,
+    });
     expect(result.current.report("chat-2")).toBeNull();
     act(() => useChatStore.getState().clearInputDraft("chat-1"));
     expect(result.current.report("chat-1")).toBeNull();
   });
 
+  // M-746 review R2, through the cache the bar reads: a choice and its undo
+  // patch the cached book while the owner writes, and the send's report
+  // confirms none of the cards that moved meanwhile.
+  it("follows every state of the cached book while the owner writes", () => {
+    registerChatStore(createChatStore({ storage: defaultStorage }));
+    const { qc, wrapper } = setup();
+    const abc = (decided = false) =>
+      book({
+        todos: [
+          todo({ id: "a", status: decided ? "decided" : "open", created_at: "2026-12-10T08:00:01Z" }),
+          todo({ id: "b", created_at: "2026-12-10T08:00:02Z" }),
+          todo({ id: "c", created_at: "2026-12-10T08:00:03Z" }),
+        ],
+      });
+    qc.setQueryData(ownerTodoKey("ws", "chat-1"), abc());
+    const { result } = renderHook(() => useOwnerTodoSend("ws", "chat-1"), { wrapper });
+    act(() => {
+      result.current.markEdit();
+      result.current.markTyped("2B");
+    });
+    act(() => useChatStore.getState().setInputDraft("chat-1", "2B"));
+    act(() => {
+      qc.setQueryData(ownerTodoKey("ws", "chat-1"), abc(true));
+      qc.setQueryData(ownerTodoKey("ws", "chat-1"), abc());
+    });
+    expect(result.current.report("chat-1")?.cards.map((c) => [c.id, c.number, c.confirmed])).toEqual([
+      ["a", 1, false],
+      ["b", 2, false],
+      ["c", 3, false],
+    ]);
+    // Another chat's book changing does not touch this draft.
+    act(() => useChatStore.getState().clearInputDraft("chat-1"));
+    act(() => {
+      result.current.markEdit();
+      result.current.markTyped("2B");
+    });
+    act(() => useChatStore.getState().setInputDraft("chat-1", "2B"));
+    act(() => {
+      qc.setQueryData(ownerTodoKey("ws", "chat-2"), abc(true));
+    });
+    expect(result.current.report("chat-1")?.cards.every((c) => c.confirmed)).toBe(true);
+    act(() => useChatStore.getState().clearInputDraft("chat-1"));
+  });
+
+  // M-746 review R3: the server is rolled back (or deployed) while the owner
+  // writes. The reconnect reads the book again under the other numbering, so
+  // the numbers the owner was reading may no longer be the ones the server
+  // reads "2B" against: the send confirms none of the renumbered cards.
+  it("confirms no card renumbered by a server rollback while the owner writes", () => {
+    registerChatStore(createChatStore({ storage: defaultStorage }));
+    const { qc, wrapper } = setup();
+    const todos = [
+      todo({ id: "gone", status: "acked", chosen_key: "A", number: 1, created_at: "2026-12-10T08:00:01Z" }),
+      todo({ id: "b", number: 2, created_at: "2026-12-10T08:00:02Z" }),
+      todo({ id: "c", number: 3, created_at: "2026-12-10T08:00:03Z" }),
+    ];
+    qc.setQueryData(ownerTodoKey("ws", "chat-1"), book({ todos }));
+    const { result } = renderHook(() => useOwnerTodoSend("ws", "chat-1"), { wrapper });
+    act(() => {
+      result.current.markEdit();
+      result.current.markTyped("2B");
+    });
+    act(() => useChatStore.getState().setInputDraft("chat-1", "2B"));
+    act(() => {
+      qc.setQueryData(ownerTodoKey("ws", "chat-1"), book({ place_numbers: undefined, todos }));
+    });
+    expect(result.current.report("chat-1")?.cards.map((c) => [c.id, c.number, c.confirmed])).toEqual([
+      ["b", 1, false],
+      ["c", 2, false],
+    ]);
+    // Its numbers were places: only a server that reads places takes it.
+    expect(result.current.report("chat-1")?.byPlace).toBe(true);
+    // A draft begun on the rolled-back server is read with its numbers.
+    act(() => useChatStore.getState().clearInputDraft("chat-1"));
+    act(() => {
+      result.current.markEdit();
+      result.current.markTyped("2B");
+    });
+    act(() => useChatStore.getState().setInputDraft("chat-1", "2B"));
+    expect(result.current.report("chat-1")?.cards.map((c) => [c.id, c.number, c.confirmed])).toEqual([
+      ["b", 2, true],
+      ["c", 3, true],
+    ]);
+    expect(result.current.report("chat-1")?.byPlace).toBe(false);
+    act(() => useChatStore.getState().clearInputDraft("chat-1"));
+  });
+
   it("reports before the send under a fresh submission id, and never fails it", async () => {
     const cards = [{ ...card("t1", 2), confirmed: true }];
-    const first = await reportOwnerTodoView("ws", "chat-1", "1A", cards);
-    const second = await reportOwnerTodoView("ws", "chat-1", "1A", cards);
+    const report = { cards, byPlace: false };
+    const first = await reportOwnerTodoView("ws", "chat-1", "1A", report);
+    const second = await reportOwnerTodoView("ws", "chat-1", "1A", report);
     expect(first).toMatch(/^[0-9a-f-]{36}$/);
     expect(second).not.toBe(first);
     const posts = calls.filter((c) => c.method === "POST");
@@ -641,13 +868,34 @@ describe("owner to-do view", () => {
     expect(JSON.parse(posts[0]!.body!)).toEqual({ submission_id: first, content: "1A", cards });
 
     expect(await reportOwnerTodoView("ws", "chat-1", "1A", null)).toBeNull();
-    expect(await reportOwnerTodoView("ws", "chat-1", "1A", [])).toBeNull();
-    expect(await reportOwnerTodoView("ws", "chat-1", "x".repeat(OWNER_TODO_REPORT_MAX_CONTENT + 1), cards)).toBeNull();
+    expect(await reportOwnerTodoView("ws", "chat-1", "1A", { cards: [], byPlace: false })).toBeNull();
+    expect(await reportOwnerTodoView("ws", "chat-1", "x".repeat(OWNER_TODO_REPORT_MAX_CONTENT + 1), report)).toBeNull();
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(2);
 
     // A failed report: the message goes without a submission id.
     answer = () => ({ status: 500, body: { error: "boom" } });
-    expect(await reportOwnerTodoView("ws", "chat-1", "1B", cards)).toBeNull();
+    expect(await reportOwnerTodoView("ws", "chat-1", "1B", report)).toBeNull();
+  });
+
+  // M-746 review R4: the server was rolled back, but the cache still says
+  // place_numbers when the owner sends. The places report goes to a route the
+  // earlier server does not have; it refuses it, so no report reaches it to
+  // be read against its stored numbers, and the message goes without one.
+  it("posts a report by place where only a server that reads places takes it", async () => {
+    const cards = [{ ...card("b", 1), confirmed: true }];
+    const sub = await reportOwnerTodoView("ws", "chat-1", "1B", { cards, byPlace: true });
+    expect(sub).toMatch(/^[0-9a-f-]{36}$/);
+    const posts = calls.filter((c) => c.method === "POST");
+    expect(posts[0]!.url).toBe("https://api.example.test/api/router/chats/chat-1/todos/view/places");
+    expect(JSON.parse(posts[0]!.body!)).toEqual({ submission_id: sub, content: "1B", cards });
+
+    // The rolled-back server has no such route.
+    answer = (_method, url) => (url.endsWith("/places") ? { status: 404, body: { error: "not found" } } : { body: {} });
+    expect(await reportOwnerTodoView("ws", "chat-1", "1B", { cards, byPlace: true })).toBeNull();
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.url.replace("https://api.example.test", ""))).toEqual([
+      "/api/router/chats/chat-1/todos/view/places",
+      "/api/router/chats/chat-1/todos/view/places",
+    ]);
   });
 
   it("sends a chat message under the submission id", async () => {

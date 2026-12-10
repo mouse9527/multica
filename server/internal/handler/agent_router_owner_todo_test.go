@@ -88,11 +88,14 @@ func todoBody(title string) map[string]any {
 	}
 }
 
+// todoList is the owner's list; PlaceNumbers says cards are numbered by
+// their place (M-746).
 type todoList struct {
-	Enabled    bool                    `json:"enabled"`
-	BookRules  bool                    `json:"book_rules"`
-	ChatActive bool                    `json:"chat_active"`
-	Todos      []agentrouter.OwnerTodo `json:"todos"`
+	Enabled      bool                    `json:"enabled"`
+	BookRules    bool                    `json:"book_rules"`
+	ChatActive   bool                    `json:"chat_active"`
+	PlaceNumbers bool                    `json:"place_numbers"`
+	Todos        []agentrouter.OwnerTodo `json:"todos"`
 }
 
 func TestOwnerTodoAPIIsNotFoundWithFlagOff(t *testing.T) {
