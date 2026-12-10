@@ -21,7 +21,8 @@
 // If the card changes meanwhile the panel shows the new version as a new
 // control and says so, so a click begun on the old version never confirms the
 // new one; a confirmation the server refuses as stale leaves the current card
-// shown. A draft the owner edited after confirming is kept.
+// shown. A draft the owner edited after confirming, or one with an attachment,
+// is kept.
 
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -256,7 +257,8 @@ function useDecideFeedback(chatId: string) {
  * The merge and deploy approvals the chat's draft chooses, for the owner to
  * confirm: typing one records nothing and the draft is not sent. Once the
  * last of them is confirmed, the draft is cleared, but only when it chooses
- * nothing else and the owner has not edited it since confirming.
+ * nothing else, the owner has not edited it since confirming, and it holds
+ * no attachment.
  */
 function TypedApprovals({ chatId }: { chatId: string }) {
   const { t } = useT("router");
@@ -278,6 +280,10 @@ function TypedApprovals({ chatId }: { chatId: string }) {
   const onDecided = (draftAtConfirm: string) => {
     if (!clearable) return;
     const store = useChatStore.getState();
+    // clearInputDraft drops the chat's attachments too: never clear while
+    // any are there, such as a file picked while the confirmation was on its
+    // way, whose upload registers before the text changes.
+    if ((store.inputDraftAttachments[chatId]?.length ?? 0) > 0) return;
     if ((store.inputDrafts[chatId] ?? "") === draftAtConfirm) store.clearInputDraft(chatId);
   };
   return (

@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   warning: vi.fn(),
   error: vi.fn(),
   drafts: {} as Record<string, string>,
+  attachments: {} as Record<string, unknown[]>,
   clearDraft: vi.fn(),
 }));
 
@@ -44,7 +45,11 @@ vi.mock("../chat/components/collapsible-slot", () => ({
 vi.mock("sonner", () => ({ toast: { info: state.info, warning: state.warning, error: state.error, success: vi.fn() } }));
 vi.mock("@multica/core/chat", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/chat")>();
-  const store = () => ({ inputDrafts: state.drafts, clearInputDraft: state.clearDraft });
+  const store = () => ({
+    inputDrafts: state.drafts,
+    inputDraftAttachments: state.attachments,
+    clearInputDraft: state.clearDraft,
+  });
   const useChatStore = Object.assign((select: (s: ReturnType<typeof store>) => unknown) => select(store()), {
     getState: store,
   });
@@ -117,6 +122,7 @@ beforeEach(() => {
   state.warning.mockReset();
   state.error.mockReset();
   state.drafts = {};
+  state.attachments = {};
   state.clearDraft.mockReset();
 });
 
@@ -440,6 +446,22 @@ describe("typed approvals", () => {
     await act(async () => {
       settle({ todo: merge({ status: "decided", chosen_key: "A" }), wake: "sent" });
     });
+    expect(state.clearDraft).not.toHaveBeenCalled();
+  });
+
+  // R7: a file picked while the confirmation was on its way registers its
+  // upload before the text changes; clearing the draft would drop it.
+  it("keeps the draft when an upload was added while the confirmation was on its way", async () => {
+    let settle: (d: OwnerTodoDecision) => void = () => {};
+    state.decide.mockImplementation(() => new Promise<OwnerTodoDecision>((resolve) => (settle = resolve)));
+    state.drafts = { "chat-1": "1A" };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    fireEvent.click(within(panel()).getByRole("button", { name: en.owner_todo.confirm }));
+    state.attachments = { "chat-1": [{ id: "upload-1", status: "uploading" }] };
+    await act(async () => {
+      settle({ todo: merge({ status: "decided", chosen_key: "A" }), wake: "sent" });
+    });
+    expect(state.drafts["chat-1"]).toBe("1A");
     expect(state.clearDraft).not.toHaveBeenCalled();
   });
 
