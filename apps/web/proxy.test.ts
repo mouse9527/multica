@@ -303,6 +303,26 @@ describe("proxy root and locale handling", () => {
     },
   );
 
+  // mouse9527/multica fork (M-754): the installed app's launch path.
+  it("launches the installed app onto the default page's route", () => {
+    const session = { multica_logged_in: "1", last_workspace_slug: "acme" };
+    expect(redirectLocation("/dashboard", session)).toBe(
+      "https://app.multica.test/acme/issues",
+    );
+    expect(
+      redirectLocation("/dashboard", { ...session, multica_landing_page: "chat" }),
+    ).toBe("https://app.multica.test/acme/chat");
+    // The official marketing host keeps "/" public, but not the launch path.
+    expect(
+      redirectLocation(
+        "/dashboard",
+        { ...session, multica_landing_page: "chat" },
+        "www.multica.ai",
+      ),
+    ).toBe("https://www.multica.ai/acme/chat");
+    expect(redirectLocation("/dashboard")).toBe("https://app.multica.test/login");
+  });
+
   it("forwards locale on login requests", () => {
     const res = proxy(makeRequest("/login", { "multica-locale": "zh-Hans" }));
 

@@ -17,6 +17,8 @@ import { runtimeRewriteDestination } from "./config/runtime-urls";
 import { isOfficialMarketingHost } from "./lib/public-host";
 // Modified by the mouse9527/multica fork (M-752): root redirect honours the personal landing page.
 import { LANDING_PAGE_COOKIE, parseLandingPage } from "@multica/core/paths/landing-page";
+// Modified by the mouse9527/multica fork (M-754): the installed app launches onto the landing page.
+import { launchRedirectPath } from "./lib/launch-route";
 
 // Old workspace-scoped route segments that existed before the URL refactor
 // (pre-#1131). Any URL with these as the FIRST segment is a legacy URL that
@@ -140,6 +142,18 @@ function routeRequest(req: NextRequest): NextResponse {
   const { pathname } = req.nextUrl;
   const hasSession = req.cookies.has("multica_logged_in");
   const lastSlug = req.cookies.get("last_workspace_slug")?.value;
+
+  const launchTarget = launchRedirectPath(pathname, {
+    hasSession,
+    lastSlug,
+    landingPage: req.cookies.get(LANDING_PAGE_COOKIE)?.value,
+  });
+  if (launchTarget) {
+    const url = req.nextUrl.clone();
+    url.pathname = launchTarget;
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
 
   // --- Legacy URL redirect: /issues/... → /{slug}/issues/... ---
   // Old bookmarks and clients that hit us before the slug migration would

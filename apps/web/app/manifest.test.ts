@@ -27,7 +27,30 @@ describe("web app manifest", () => {
   it("launches into the last workspace for a signed-in session", () => {
     expect(
       launch({ multica_logged_in: "1", last_workspace_slug: "acme" }),
-    ).toContain("/acme/inbox");
+    ).toBe("https://www.multica.ai/acme/issues");
+  });
+
+  // mouse9527/multica fork (M-754): the installed app follows the default page.
+  it("launches onto chat by route when the device's default page is chat", () => {
+    expect(
+      launch({
+        multica_logged_in: "1",
+        last_workspace_slug: "acme",
+        multica_landing_page: "chat",
+      }),
+    ).toBe("https://www.multica.ai/acme/chat");
+  });
+
+  it("never launches onto the inbox from the default page", () => {
+    for (const page of ["chat", "issues", "inbox", ""]) {
+      expect(
+        launch({
+          multica_logged_in: "1",
+          last_workspace_slug: "acme",
+          multica_landing_page: page,
+        }),
+      ).not.toContain("/acme/inbox");
+    }
   });
 
   it("launches into login when there is no session", () => {
