@@ -353,11 +353,19 @@ describe("owner to-do view", () => {
   });
 
   describe("the draft tracker", () => {
+    // The owner inserts text into the empty composer (onEdit, before it lands)
+    // and the composer then shows it (onTyped).
+    const type = (tracker: OwnerTodoDraftTracker, bar: OwnerTodoBook | undefined, text: string) => {
+      tracker.onEdit(bar);
+      tracker.onTyped(text);
+    };
+
     it("confirms a card on the bar, unchanged, since the owner began writing", () => {
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
       expect(tracker.reportAtSend(book())).toBeNull();
-      tracker.onEdit(book());
+      type(tracker, book(), "1");
       tracker.onDraft("1");
+      tracker.onTyped("1A");
       tracker.onDraft("1A");
       expect(tracker.reportAtSend(book())).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: true }]);
     });
@@ -365,14 +373,14 @@ describe("owner to-do view", () => {
     it("does not confirm a card that changed while the owner wrote", () => {
       let current = book();
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
-      tracker.onEdit(current);
+      type(tracker, current, "1");
       tracker.onDraft("1");
       current = book({ todos: [todo({ revision: 3 })] });
       tracker.onDraft("1A");
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
       // A new draft begun on the new revision.
       tracker.onDraft("");
-      tracker.onEdit(current);
+      type(tracker, current, "1A");
       tracker.onDraft("1A");
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
     });
@@ -384,8 +392,9 @@ describe("owner to-do view", () => {
     it("starts at the owner's first edit, not when the debounced draft reaches the store", () => {
       let current = book();
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
-      tracker.onEdit(current);
+      type(tracker, current, "3");
       current = book({ todos: [todo({ revision: 3 })] });
+      tracker.onTyped("3A");
       tracker.onDraft("3A");
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
     });
@@ -393,27 +402,56 @@ describe("owner to-do view", () => {
     it("keeps a new start made while the store still holds the emptied draft", () => {
       let current = book();
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
-      tracker.onEdit(current);
+      type(tracker, current, "2B");
       tracker.onDraft("2B");
       current = book({ todos: [todo({ revision: 3 })] });
       // The owner clears the composer and types again before the store
       // catches up with the empty draft.
-      tracker.onEdit(current);
+      type(tracker, current, "1A");
       tracker.onDraft("");
       tracker.onDraft("1A");
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
     });
 
+    // Review R2: the start belongs to the text the owner's edit produced. A
+    // draft that reaches the store with other text (a queued message put back
+    // for editing, voice, an inserted prompt) did not begin at that edit.
+    it("reports nothing for a draft that is not the text the owner's edit produced", () => {
+      let current = book();
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      // A focus key or a click in the empty composer is no edit; then a
+      // queued "3A" written under the old card is put back and sent as is.
+      current = book({ todos: [todo({ revision: 3 })] });
+      tracker.onTyped("");
+      tracker.onDraft("3A");
+      expect(tracker.reportAtSend(current)).toBeNull();
+
+      // An insertion that left other text in the composer than the draft.
+      tracker.onDraft("");
+      type(tracker, current, "x");
+      tracker.onTyped("");
+      tracker.onDraft("3A");
+      expect(tracker.reportAtSend(current)).toBeNull();
+
+      // Whitespace and line breaks the composer and the stored draft write
+      // differently still match.
+      tracker.onDraft("");
+      type(tracker, current, "1A 2B");
+      tracker.onDraft("1A\n\n2B ");
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
+    });
+
     it("reports nothing for a draft begun without an edit, before it was followed, or before the bar loaded", () => {
       const inserted = new OwnerTodoDraftTracker("chat-1", "");
+      inserted.onTyped("1A");
       inserted.onDraft("1A");
       expect(inserted.reportAtSend(book())).toBeNull();
       const restored = new OwnerTodoDraftTracker("chat-1", "1A");
-      restored.onEdit(book());
+      type(restored, book(), "1A ");
       restored.onDraft("1A ");
       expect(restored.reportAtSend(book())).toBeNull();
       const early = new OwnerTodoDraftTracker("chat-1", "");
-      early.onEdit(undefined);
+      type(early, undefined, "1");
       early.onDraft("1");
       expect(early.reportAtSend(book())).toBeNull();
     });
@@ -421,13 +459,16 @@ describe("owner to-do view", () => {
     it("keeps the draft's start across a failed send, and starts over after a sent one", () => {
       let current = book();
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
-      tracker.onEdit(current);
+      type(tracker, current, "1A");
       tracker.onDraft("1A");
       // The send fails: the draft stays, and the card changes before the retry.
       current = book({ todos: [todo({ revision: 3 })] });
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
-      // The draft clears once a send goes through.
+      // The draft clears once a send goes through; the same text put back
+      // later has no start of its own.
       tracker.onDraft("");
+      expect(tracker.reportAtSend(current)).toBeNull();
+      tracker.onDraft("1A");
       expect(tracker.reportAtSend(current)).toBeNull();
     });
   });
@@ -442,7 +483,10 @@ describe("owner to-do view", () => {
       book({ todos: [todo({ id: "m", kind: "merge", head: "abc1234", revision: 2 }), todo({ id: "p", number: 3 })] }),
     );
     const { result } = renderHook(() => useOwnerTodoSend("ws", "chat-1"), { wrapper });
-    act(() => result.current.markEdit());
+    act(() => {
+      result.current.markEdit();
+      result.current.markTyped("1A");
+    });
     act(() => useChatStore.getState().setInputDraft("chat-1", "1A"));
     expect(result.current.report("chat-1")).toEqual([
       { id: "m", revision: 2, keys: ["A", "B"], confirmed: true },
