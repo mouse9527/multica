@@ -197,7 +197,6 @@
     "confirm": "Confirm",
     "cancel": "Cancel",
     "deciding": "Saving...",
-    "waiting": "Waiting for the agent",
     "acked": "Done",
     "withdrawn": "Withdrawn",
     "history": "Earlier: {{n}}",
@@ -211,10 +210,13 @@
     "kind_deploy": "Deploy approval",
     "head": "HEAD",
     "recorded": "recorded from your message “{{words}}”",
-    "revision": "Version",
-    "typed_title": "Confirm the choice you typed",
-    "typed_changed": "This card changed. Check it again before confirming.",
-    "typed_not_sent": "A typed choice on this card is not sent. Confirm it above the input.",
-    "typed_revised": "This card changed after it was written. Check this version before confirming."
+    "details": "Details of “{{title}}”",
+    "the_agent": "the agent",
+    "card_number": "No. {{n}}",
+    "decided_state": "chose {{key}}, waiting for {{agent}}",
+    "message_numbered": "Chose {{choice}} on card {{n}}",
+    "message_titled": "Chose {{choice}} on “{{title}}”",
+    "message_choice": "{{key}}: {{label}}",
+    "message_text": "Chose on the to-do bar: {{text}}"
   }
 }

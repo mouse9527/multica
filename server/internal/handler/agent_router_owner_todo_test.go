@@ -182,7 +182,7 @@ func TestOwnerTodoAgentWritesOwnerDecides(t *testing.T) {
 		SELECT content, role, task_id IS NOT NULL FROM chat_message WHERE chat_session_id = $1 ORDER BY created_at DESC LIMIT 1`, chat).Scan(&content, &role, &hasTask); err != nil {
 		t.Fatal(err)
 	}
-	if role != "user" || !hasTask || !strings.Contains(content, "Decided in the to-do book: Merge the release PR now? → B: Wait") ||
+	if role != "user" || !hasTask || !strings.Contains(content, `"Merge the release PR now?" → option "B": "Wait"`) ||
 		!strings.Contains(content, "multica todo ack "+todo.ID) {
 		t.Fatalf("decision message = %q (%s, task %v)", content, role, hasTask)
 	}
@@ -453,9 +453,25 @@ func TestOwnerTodoDecisionMessage(t *testing.T) {
 		ID: "0190f0aa-0000-7000-8000-000000000001", Title: " Merge? ", Revision: 3, ChosenKey: &key,
 		Options: []agentrouter.OwnerTodoOption{{Key: "A", Label: "Yes"}, {Key: "B", Label: "No, wait"}},
 	}
-	want := "Decided in the to-do book: Merge? → B: No, wait (to-do 0190f0aa-0000-7000-8000-000000000001, revision 3). " +
-		"Act on it, then run `multica todo ack 0190f0aa-0000-7000-8000-000000000001`."
-	if got := ownerTodoDecisionMessage(todo); got != want {
-		t.Fatalf("message = %q\nwant      %q", got, want)
+	ack := " (to-do 0190f0aa-0000-7000-8000-000000000001, revision 3). Act on it, then run `multica todo ack 0190f0aa-0000-7000-8000-000000000001`."
+	for _, c := range []struct {
+		name   string
+		number int
+		title  string
+		label  string
+		want   string
+	}{
+		{"a card without a number", 0, " Merge? ", "No, wait", `Decided in the to-do book: card "Merge?" → option "B": "No, wait"` + ack},
+		{"a numbered card", 3, " Merge? ", "No, wait", `Decided in the to-do book: card 3 "Merge?" → option "B": "No, wait"` + ack},
+		{"an option without a label", 3, "Merge?", "", `Decided in the to-do book: card 3 "Merge?" → option "B"` + ack},
+		// Arrows, quotes and markup in the title or label stay inside their
+		// JSON strings, so the owner's chat reads each field whole (M-732).
+		{"arrows and quotes", 3, `从预发 → 生产 "now" <b>`, "从预发 → 生产", `Decided in the to-do book: card 3 "从预发 → 生产 \"now\" <b>" → option "B": "从预发 → 生产"` + ack},
+	} {
+		todo.Number, todo.Title = c.number, c.title
+		todo.Options[1].Label = c.label
+		if got := ownerTodoDecisionMessage(todo); got != c.want {
+			t.Errorf("%s: message = %q\nwant      %q", c.name, got, c.want)
+		}
 	}
 }

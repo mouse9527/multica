@@ -188,19 +188,18 @@ func TestOwnerTodoApprovalCards(t *testing.T) {
 		t.Fatalf("a refused patch changed the card: %+v (%v)", got, err)
 	}
 
-	// A typed "1A" on an approval is never recorded, even as a plain choice
-	// on a card that stayed unchanged: the owner confirms it themselves.
+	// A typed "1A" on an approval that stayed unchanged on the bar while the
+	// owner wrote is recorded at the card's current revision (M-732): no
+	// second confirmation, and the HEAD is the one the bar showed.
 	e.ownerSaysSeeing(chat, "1A", moved)
-	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, card.ID, "A", 2, ""); !errors.Is(err, ErrTodoNeedsOwnerConfirm) {
-		t.Fatalf("recording a typed merge approval: %v, want ErrTodoNeedsOwnerConfirm", err)
-	}
-
-	decided, err := e.store.DecideOwnerTodo(e.ctx, chat, card.ID, "A", 2)
+	decided, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, card.ID, "A", 2, "")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("recording a typed merge approval: %v", err)
 	}
-	if decided.DecidedVia == nil || *decided.DecidedVia != TodoDecidedByOwner || decided.OwnerWords != nil {
-		t.Fatalf("the owner's own choice reads as decided via %v, words %v", decided.DecidedVia, decided.OwnerWords)
+	if decided.Status != TodoDecided || decided.ChosenRevision == nil || *decided.ChosenRevision != 2 ||
+		decided.Head == nil || *decided.Head != newHead ||
+		decided.DecidedVia == nil || *decided.DecidedVia != TodoDecidedByAgent || decided.OwnerWords == nil || *decided.OwnerWords != "1A" {
+		t.Fatalf("the recorded merge approval = %+v", decided)
 	}
 
 	// A deploy approval names its issue and HEAD too, and keeps them; a
@@ -218,12 +217,27 @@ func TestOwnerTodoApprovalCards(t *testing.T) {
 	if _, err := e.store.UpdateOwnerTodo(e.ctx, chat, depCard.ID, 1, OwnerTodoInput{Head: &empty}); !errors.Is(err, ErrTodoInvalid) {
 		t.Fatalf("dropping the HEAD of a deploy approval: %v, want ErrTodoInvalid", err)
 	}
-	e.ownerSaysSeeing(chat, "2B", depCard)
-	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, depCard.ID, "B", 1, ""); !errors.Is(err, ErrTodoNeedsOwnerConfirm) {
-		t.Fatalf("recording a typed deploy approval: %v, want ErrTodoNeedsOwnerConfirm", err)
+	// A deploy approval whose HEAD changed while the owner wrote is not
+	// recorded: they answered the HEAD they began with.
+	e.ownerSendsSeeing(chat, "2B", barOf(false, depCard))
+	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, depCard.ID, "B", 1, ""); !errors.Is(err, ErrTodoChoiceUnclear) {
+		t.Fatalf("recording a deploy approval that changed while the owner wrote: %v, want ErrTodoChoiceUnclear", err)
 	}
-	if plain := e.addTodo(chat, "Plain"); plain.Kind != TodoKindDecision || plain.Head != nil || plain.DecidedVia != nil {
+	e.ownerSaysSeeing(chat, "2B", depCard)
+	if got, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, depCard.ID, "B", 1, ""); err != nil || got.ChosenKey == nil || *got.ChosenKey != "B" {
+		t.Fatalf("recording a typed deploy approval = %+v (%v)", got, err)
+	}
+	plain := e.addTodo(chat, "Plain")
+	if plain.Kind != TodoKindDecision || plain.Head != nil || plain.DecidedVia != nil {
 		t.Fatalf("plain card = kind %q head %v via %v", plain.Kind, plain.Head, plain.DecidedVia)
+	}
+	// A choice the owner makes on the bar reads as theirs, with no words.
+	chosen, err := e.store.DecideOwnerTodo(e.ctx, chat, plain.ID, "A", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chosen.DecidedVia == nil || *chosen.DecidedVia != TodoDecidedByOwner || chosen.OwnerWords != nil {
+		t.Fatalf("the owner's own choice reads as decided via %v, words %v", chosen.DecidedVia, chosen.OwnerWords)
 	}
 }
 
@@ -303,11 +317,7 @@ func TestRecordOwnerTodoChoice(t *testing.T) {
 	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, other, card.ID, "B", 2, ""); !errors.Is(err, ErrTodoNotFound) {
 		t.Fatalf("another agent's chat: %v, want ErrTodoNotFound", err)
 	}
-	// Card 2 changed after it was written: the owner may have read revision
-	// 1 (the bar folded while it changed), so even a confirmed answer to
-	// revision 2 is theirs to confirm on the card, not the agent's to record.
-	refused("a card changed since it was written", ErrTodoRevisedNeedsConfirm, "B", 2)
-	// Card 1 never changed: the same message records it.
+	// Card 1 never changed: the message records it.
 	got, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, first.ID, "A", 1, task)
 	if err != nil {
 		t.Fatal(err)
@@ -327,9 +337,11 @@ func TestRecordOwnerTodoChoice(t *testing.T) {
 	if acked, err := e.store.AckOwnerTodo(e.ctx, chat, first.ID); err != nil || acked.Status != TodoAcked || acked.DecidedVia == nil || *acked.DecidedVia != TodoDecidedByAgent {
 		t.Fatalf("ack of a recorded choice = %+v (%v)", acked, err)
 	}
-	// The owner confirms card 2 on its current version, as on the bar.
-	if _, err := e.store.DecideOwnerTodo(e.ctx, chat, card.ID, "B", 2); err != nil {
-		t.Fatalf("the owner's confirmation of the changed card: %v", err)
+	// Card 2 changed before the owner began writing, and stayed at revision
+	// 2 on their bar until the send: the same message records it at its
+	// current revision, with no second confirmation (M-732).
+	if got, err := record("B", 2); err != nil || got.ChosenRevision == nil || *got.ChosenRevision != 2 || got.ChosenKey == nil || *got.ChosenKey != "B" {
+		t.Fatalf("recording a card changed before the owner wrote = %+v (%v)", got, err)
 	}
 
 	// "选 B" names the card when it was the only open one on the bar; the

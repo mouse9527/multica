@@ -49,8 +49,8 @@ import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
 // Modified for the mouse9527/multica fork (M-473): the "continued in a new chat" banner.
 import { chatIteratedBanner } from "../chat-iterate/chat-iterated-banner";
-// Modified for the mouse9527/multica fork (M-659): a Super Agent chat's pending events.
-import { RouterChatPendingBar } from "../router/router-chat-pending";
+// Modified for the mouse9527/multica fork (M-659, M-732): a Super Agent chat's bars, in one region in the input's column.
+import { RouterChatDock } from "../router/router-chat-dock";
 import { IssuePeekHost } from "../issues/components/issue-peek";
 import { ChatPeekScope } from "./components/chat-peek-scope";
 
@@ -480,22 +480,29 @@ export function ChatPage() {
         <ChatAppRequests sessionId={c.activeSessionId} />
       </div>
 
-      <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
-        <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={wakeups} />
-      </CollapsibleSlot>
-
-      <ChatQueue
-        tasks={queuedTasks}
-        wakeups={wakeups}
-        headStatus={c.pendingTask?.status}
-        onSendNow={c.handleSendQueuedTaskNow}
-        sendNowDisabled={c.isAgentAccessRevoked}
-        onEdit={c.handleEditQueuedTask}
-        onRemove={c.handleRemoveQueuedTask}
-        onClear={c.handleClearQueuedTasks}
+      {/* mouse9527/multica fork (M-659, M-732): RouterChatDock renders the
+       *  strip and the queue as upstream, or in one region with the fork's bars. */}
+      <RouterChatDock
+        sessionId={c.activeSessionId}
+        agentName={c.activeAgent?.name}
+        wakeup={
+          <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
+            <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={wakeups} />
+          </CollapsibleSlot>
+        }
+        queue={
+          <ChatQueue
+            tasks={queuedTasks}
+            wakeups={wakeups}
+            headStatus={c.pendingTask?.status}
+            onSendNow={c.handleSendQueuedTaskNow}
+            sendNowDisabled={c.isAgentAccessRevoked}
+            onEdit={c.handleEditQueuedTask}
+            onRemove={c.handleRemoveQueuedTask}
+            onClear={c.handleClearQueuedTasks}
+          />
+        }
       />
-
-      <RouterChatPendingBar sessionId={c.activeSessionId} />{/* mouse9527/multica fork (M-659) */}
 
       <ChatInput
         onSend={c.handleSend}

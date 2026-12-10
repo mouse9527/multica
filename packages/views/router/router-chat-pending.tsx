@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: a Super Agent chat's pending events (M-659), and the owner's to-do bar above them (M-700).
+// Added by the mouse9527/multica fork: a Super Agent chat's pending events (M-659), the owner's to-do bar above them (M-700), in the input's column (M-732).
 //
 // Above a Super Agent chat's input: how many events are waiting to be sent to
 // the Super Agent and when they go out, a list of them on demand, and a button
@@ -32,14 +32,21 @@ import { useRouterChatSummary } from "./router-chat-marker";
 /**
  * The bars for the open chat: the owner's to-do bar (OwnerTodoBar, behind
  * `owner_todo_v1`), then the pending events, which show only in the member's
- * Super Agent chats. While the flags are off they touch no query or workspace
+ * Super Agent chats. They sit in RouterChatDock, which gives them the
+ * input's column. While the flags are off they touch no query or workspace
  * context, so the chat page behaves as upstream.
  */
-export function RouterChatPendingBar({ sessionId }: { sessionId: string | null | undefined }) {
+export function RouterChatPendingBar({
+  sessionId,
+  agentName,
+}: {
+  sessionId: string | null | undefined;
+  agentName?: string | null;
+}) {
   const enabled = useFeatureEnabled(ROUTER_CHAT_FLAG, false);
   return (
     <>
-      <OwnerTodoBar sessionId={sessionId} />
+      <OwnerTodoBar sessionId={sessionId} agentName={agentName} />
       {enabled && sessionId ? <SuperAgentChatOnly key={sessionId} chatId={sessionId} /> : null}
     </>
   );
@@ -113,11 +120,11 @@ function PendingPanel({ chatId, pending }: { chatId: string; pending: RouterChat
   };
 
   return (
-    <div className="px-4 pb-2" data-router-pending={pending.count}>
+    <div data-router-pending={pending.count}>
       <Collapsible
         open={open}
         onOpenChange={setOpen}
-        className="rounded-lg border bg-muted/40 text-caption text-muted-foreground"
+        className="rounded-lg border border-surface-border bg-surface text-caption text-muted-foreground"
       >
         <div className="flex min-w-0 items-center gap-2 py-1 pr-1 pl-2">
           <CollapsibleTrigger

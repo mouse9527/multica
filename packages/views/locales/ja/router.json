@@ -197,7 +197,6 @@
     "confirm": "確定",
     "cancel": "キャンセル",
     "deciding": "保存中...",
-    "waiting": "エージェントの対応待ち",
     "acked": "対応済み",
     "withdrawn": "取り下げ",
     "history": "以前の {{n}} 件",
@@ -211,10 +210,13 @@
     "kind_deploy": "デプロイ承認",
     "head": "HEAD",
     "recorded": "あなたのメッセージから代理で記録：「{{words}}」",
-    "revision": "バージョン",
-    "typed_title": "入力した選択を確認",
-    "typed_changed": "このカードは変更されました。確認してから承認してください。",
-    "typed_not_sent": "このカードの選択は入力だけでは送信されません。入力欄の上で確認してください。",
-    "typed_revised": "このカードは作成後に変更されました。このバージョンを確認してから承認してください。"
+    "details": "「{{title}}」の詳細",
+    "the_agent": "エージェント",
+    "card_number": "{{n}} 番",
+    "decided_state": "{{key}} を選択、{{agent}} の対応待ち",
+    "message_numbered": "{{n}} 番のカードで {{choice}} を選択",
+    "message_titled": "「{{title}}」で {{choice}} を選択",
+    "message_choice": "{{key}}：{{label}}",
+    "message_text": "To-do で選択：{{text}}"
   }
 }

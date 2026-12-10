@@ -81,6 +81,8 @@ import { isChatIterationMessage } from "@multica/core/chat-iterate";
 import { useStableFirstItemIndex } from "./stable-first-item-index";
 // mouse9527/multica fork (M-360): a small estimate for rows not measured yet.
 import { CHAT_ROW_ESTIMATED_HEIGHT_PX } from "./row-height-estimate";
+// mouse9527/multica fork (M-732): the owner's choice on a to-do card as one line.
+import { OwnerTodoDecisionBubble, ownerTodoDecisionOf } from "../../router/owner-todo-message";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -606,6 +608,10 @@ const MessageBubble = memo(function MessageBubble({
   if (item.kind === "message" && (isRouterBatch(item.message) || isChatIterationMessage(item.message))) {
     return <RouterBatchMessage message={item.message} />;
   }
+  // mouse9527/multica fork (M-732): the agent reads the whole message; the
+  // owner sees one line saying which option they chose on which card.
+  const ownerTodoDecision = item.kind === "message" ? ownerTodoDecisionOf(item.message) : null;
+  if (ownerTodoDecision) return <OwnerTodoDecisionBubble decision={ownerTodoDecision} />;
 
   // The live row and the persisted assistant row both land here under one key,
   // and both render <AssistantMessage> — same component type, same position —
