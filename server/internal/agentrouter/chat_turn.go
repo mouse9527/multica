@@ -137,7 +137,8 @@ const (
 // owner decides: the to-do bar above the chat input lists every open card,
 // so a reply no longer ends with the numbered 「需要你处理」 list, a "3B" names
 // card 3 instead of an item of such a list, and a batch is quiet when it
-// brings no new card and no new decision. These replace turnOwnerDecisions
+// brings no new card and no new decision. A reply names a to-do by what it
+// decides, not by its number on the bar, which tells the owner nothing (M-746). These replace turnOwnerDecisions
 // and turnReplyFormat there; off the book's rules the chat gets those again.
 const (
 	turnOwnerDecisionsBook = "This chat has the owner's to-do book: every decision or approval you ask of the owner, merging and deploying included, " +
@@ -155,6 +156,8 @@ const (
 
 	turnReplyFormatBook = "Reply in the owner's language. Do not end a reply with a 「需要你处理」 (\"Needs you\") section or any numbered list of open items: " +
 		"the to-do bar shows every open card; say in one line of the body when you add, change or withdraw one. " +
+		"To the owner these are 「待办」 (to-dos), never 「卡」 (cards): name each by its title or the matter it decides (「prod 换镜像这条待办」), " +
+		"never by its number on the to-do bar; when you write a decision into an issue's 「## 已定决定」, say which issue, never which entry. " +
 		"Steps that are not the owner's turn yet get no card until they are; notices belong in the body. " +
 		"A batch that leads to no new or changed card and brings no new decision of the owner's must not alert them (the batch says how, e.g. a first line `" + QuietReplyMarker + "`). " +
 		"Write times in the owner's time zone. Merged is not fixed: until it is deployed, say so and ask for deploying with a card. " +
