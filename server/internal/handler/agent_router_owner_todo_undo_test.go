@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
+	"github.com/multica-ai/multica/server/internal/chatiterate"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -114,7 +116,9 @@ func undoBody(todo agentrouter.OwnerTodo) map[string]any {
 func sweepOwnerTodo(t *testing.T, todoID string) bool {
 	t.Helper()
 	ctx := context.Background()
-	due, err := testHandler.routerStore().ListOwnerTodoHandOvers(ctx, ownerTodoSweepWithin, 10000)
+	due, err := testHandler.routerStore().ListOwnerTodoHandOvers(ctx, agentrouter.OwnerTodoHandOverQuery{
+		Within: ownerTodoSweepWithin, Limit: 10000, WorkspaceID: testWorkspaceID,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,6 +304,75 @@ func TestOwnerTodoHandOverSweep(t *testing.T) {
 	}
 	if n := ownerTodoDecisionMessages(t, chat); n != 1 {
 		t.Fatalf("%d decision message(s) after a second pass, want 1", n)
+	}
+
+	// The chat is iterated before the agent acknowledged the choice: the card
+	// moves to the new chat, the message it was handed over in stays in the
+	// old one, and the choice is not handed over again.
+	ctx := context.Background()
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE chat_session_id = $1`, chat)
+	res, err := testHandler.chatIterate().Iterate(ctx, chatiterate.Input{
+		WorkspaceID: util.MustParseUUID(testWorkspaceID), ChatSessionID: util.MustParseUUID(chat),
+		Trigger: chatiterate.TriggerManual, ActorUserID: testUserID,
+	})
+	if err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	next := util.UUIDToString(res.New.ID)
+	cleanupOwnerTodos(t, next)
+	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM chat_session WHERE id = $1`, next) })
+	if got, err := testHandler.routerStore().GetOwnerTodo(ctx, testWorkspaceID, next, kept.ID); err != nil || got.Status != agentrouter.TodoDecided {
+		t.Fatalf("the decided card in the new chat = %+v (%v)", got, err)
+	}
+	testHandler.sweepOwnerTodoHandOvers(ctx, testWorkspaceID)
+	if n := ownerTodoDecisionMessages(t, next); n != 0 {
+		t.Fatalf("%d decision message(s) in the new chat, want 0: the choice was handed over before the iteration", n)
+	}
+}
+
+// A sweep pass reads every choice due, page by page: choices that cannot be
+// handed over (here, in a chat that lost the book) do not keep a later one
+// from its turn however many there are.
+func TestOwnerTodoHandOverSweepPassesBlockedChoices(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newRouterFixture(t)
+	withOwnerTodoFlags(t, true)
+	held := holdOwnerTodoHandOvers(t)
+	orig := ownerTodoSweepBatch
+	ownerTodoSweepBatch = 1
+	t.Cleanup(func() { ownerTodoSweepBatch = orig })
+	blocked, _ := superAgentChat(t, f.agentA)
+	open, _ := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, blocked, open)
+	cleanupOwnerTodos(t, blocked)
+	cleanupOwnerTodos(t, open)
+	decideIn := func(chat, title string) agentrouter.OwnerTodo {
+		t.Helper()
+		var todo agentrouter.OwnerTodo
+		routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody(title)), f.agentA, chatRun(t, f, chat, testUserID))).
+			Want(http.StatusCreated).JSON(&todo)
+		routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/decide",
+			map[string]any{"option_key": "A", "revision": todo.Revision})).Want(http.StatusOK)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE chat_session_id = $1`, chat)
+		return todo
+	}
+	// Two choices in the chat that loses the book come first.
+	first, second := decideIn(blocked, "Blocked one"), decideIn(blocked, "Blocked two")
+	last := decideIn(open, "Deliverable")
+	held.funcs, held.waits = nil, nil
+	settleOwnerTodo(t, first.ID)
+	settleOwnerTodo(t, second.ID)
+	settleOwnerTodo(t, last.ID)
+	pilotOwnerTodos(t, open)
+
+	testHandler.sweepOwnerTodoHandOvers(context.Background(), testWorkspaceID)
+	if n := ownerTodoDecisionMessages(t, open); n != 1 {
+		t.Fatalf("%d decision message(s) for the choice behind two blocked ones, want 1", n)
+	}
+	if n := ownerTodoDecisionMessages(t, blocked); n != 0 {
+		t.Fatalf("%d decision message(s) in the chat without the book, want 0", n)
 	}
 }
 

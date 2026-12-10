@@ -49,13 +49,16 @@ const ownerTodoHandOverTimeout = 30 * time.Second
 
 // The hand-over sweep (RunOwnerTodoHandOvers) picks up the choices whose
 // hand-over did not run, because the server that scheduled it stopped inside
-// the undo window: every ownerTodoSweepEvery, those made within the last
-// ownerTodoSweepWithin, up to ownerTodoSweepBatch a pass.
+// the undo window: every ownerTodoSweepEvery, all of those made within the
+// last ownerTodoSweepWithin, read ownerTodoSweepBatch at a time.
 const (
 	ownerTodoSweepEvery  = 15 * time.Second
 	ownerTodoSweepWithin = time.Hour
-	ownerTodoSweepBatch  = 50
 )
+
+// ownerTodoSweepBatch is how many choices the sweep reads at a time. Tests
+// make it small to page.
+var ownerTodoSweepBatch = 50
 
 // mountOwnerTodos registers the book. The owner reads and decides through
 // the chat (/chats/{chatId}/todos); an agent writes and reads the book of the
@@ -417,25 +420,36 @@ func (h *Handler) RunOwnerTodoHandOvers(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if featureflags.OwnerTodoV1Enabled(ctx, h.FeatureFlags) {
-				h.sweepOwnerTodoHandOvers(ctx)
+				h.sweepOwnerTodoHandOvers(ctx, "")
 			}
 		}
 	}
 }
 
-// sweepOwnerTodoHandOvers runs one pass of RunOwnerTodoHandOvers.
-func (h *Handler) sweepOwnerTodoHandOvers(ctx context.Context) {
-	due, err := h.routerStore().ListOwnerTodoHandOvers(ctx, ownerTodoSweepWithin, ownerTodoSweepBatch)
-	if err != nil {
-		slog.Warn("owner to-do: listing decisions to hand over failed", "error", err)
-		return
-	}
-	for _, d := range due {
-		one, cancel := context.WithTimeout(ctx, ownerTodoHandOverTimeout)
-		if err := h.handOverOwnerTodoDue(one, d); err != nil {
-			slog.Warn("owner to-do: handing over a decision failed; the agent reads it on its next turn", "todo_id", d.TodoID, "error", err)
+// sweepOwnerTodoHandOvers runs one pass of RunOwnerTodoHandOvers over every
+// choice due, page by page, so choices that cannot be handed over (an agent
+// the owner may no longer invoke, a chat without the book) never keep the
+// ones after them from their turn. workspaceID keeps the pass to one
+// workspace; "" covers all.
+func (h *Handler) sweepOwnerTodoHandOvers(ctx context.Context, workspaceID string) {
+	q := agentrouter.OwnerTodoHandOverQuery{Within: ownerTodoSweepWithin, Limit: ownerTodoSweepBatch, WorkspaceID: workspaceID}
+	for ctx.Err() == nil {
+		due, err := h.routerStore().ListOwnerTodoHandOvers(ctx, q)
+		if err != nil {
+			slog.Warn("owner to-do: listing decisions to hand over failed", "error", err)
+			return
 		}
-		cancel()
+		for _, d := range due {
+			one, cancel := context.WithTimeout(ctx, ownerTodoHandOverTimeout)
+			if err := h.handOverOwnerTodoDue(one, d); err != nil {
+				slog.Warn("owner to-do: handing over a decision failed; the agent reads it on its next turn", "todo_id", d.TodoID, "error", err)
+			}
+			cancel()
+		}
+		if len(due) < q.Limit {
+			return
+		}
+		q.After = due[len(due)-1]
 	}
 }
 

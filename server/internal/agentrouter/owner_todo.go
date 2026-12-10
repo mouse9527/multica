@@ -695,25 +695,50 @@ type OwnerTodoHandOver struct {
 	DecidedAt     time.Time
 }
 
-// ListOwnerTodoHandOvers returns, across workspaces, up to limit choices the
-// owner made on a card within the last `within` that settled, are not
-// acknowledged, and have no decision message for the card in its chat since
-// they were made: the hand-overs a server that stopped inside the undo window
-// never ran. Oldest first.
-func (s *Store) ListOwnerTodoHandOvers(ctx context.Context, within time.Duration, limit int) ([]OwnerTodoHandOver, error) {
+// OwnerTodoHandOverQuery pages through the choices ListOwnerTodoHandOvers
+// returns: up to Limit of those made within the last Within, after After
+// (the last one of the previous page; the zero value starts at the oldest).
+// WorkspaceID, when set, keeps to one workspace.
+type OwnerTodoHandOverQuery struct {
+	Within      time.Duration
+	Limit       int
+	After       OwnerTodoHandOver
+	WorkspaceID string
+}
+
+// ListOwnerTodoHandOvers returns, across workspaces, the choices the owner
+// made on a card that settled, are not acknowledged, sit in an active chat
+// whose agent is not archived, and have no decision message yet: the
+// hand-overs a server that stopped inside the undo window never ran. Oldest
+// first, in pages (OwnerTodoHandOverQuery).
+//
+// The decision message is looked for in every chat of the card's agent and
+// owner, not only the card's chat: a chat iteration moves the card to the new
+// chat and leaves the message it already handed over in the old one.
+func (s *Store) ListOwnerTodoHandOvers(ctx context.Context, q OwnerTodoHandOverQuery) ([]OwnerTodoHandOver, error) {
+	afterID := q.After.TodoID
+	if afterID == "" {
+		afterID = "00000000-0000-0000-0000-000000000000"
+	}
 	rows, err := s.DB.Query(ctx, `
 		SELECT t.workspace_id::text, t.chat_session_id::text, t.id::text, t.decided_at
 		FROM router_owner_todo t
+		JOIN chat_session cs ON cs.id = t.chat_session_id AND cs.workspace_id = t.workspace_id AND cs.status = 'active'
+		JOIN agent a ON a.id = cs.agent_id AND a.archived_at IS NULL
 		WHERE t.status = 'decided'
+		  AND ($6::text = '' OR t.workspace_id = NULLIF($6::text, '')::uuid)
 		  AND t.decided_at <= clock_timestamp() - `+ownerTodoUndoInterval+`
 		  AND t.decided_at > clock_timestamp() - make_interval(secs => $1::float8)
+		  AND (t.decided_at, t.id) > ($4::timestamptz, $5::uuid)
 		  AND NOT EXISTS (SELECT 1 FROM router_owner_todo_detail d WHERE d.todo_id = t.id AND d.owner_words IS NOT NULL)
 		  AND NOT EXISTS (
-			SELECT 1 FROM chat_message m
-			WHERE m.chat_session_id = t.chat_session_id AND m.role = 'user' AND m.created_at >= t.decided_at
+			SELECT 1 FROM chat_session prior
+			JOIN chat_message m ON m.chat_session_id = prior.id
+			WHERE prior.creator_id = t.owner_user_id AND prior.workspace_id = t.workspace_id AND prior.agent_id = t.agent_id
+			  AND m.role = 'user' AND m.created_at >= t.decided_at
 			  AND left(m.content, length($2::text)) = $2::text AND strpos(m.content, '(to-do ' || t.id::text || ', revision ') > 0)
 		ORDER BY t.decided_at, t.id
-		LIMIT $3::int`, within.Seconds(), OwnerTodoDecisionMessagePrefix, limit)
+		LIMIT $3::int`, q.Within.Seconds(), OwnerTodoDecisionMessagePrefix, q.Limit, q.After.DecidedAt, afterID, q.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}

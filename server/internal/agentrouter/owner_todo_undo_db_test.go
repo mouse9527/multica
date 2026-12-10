@@ -143,26 +143,44 @@ func TestOwnerTodoUndoWindow(t *testing.T) {
 }
 
 // The sweep lists a choice once it settled and until its decision message is
-// in the chat: not while the owner can undo it, not once acknowledged, not
-// one older than the span asked for.
+// in one of the chats of the card's agent and owner: not while the owner can
+// undo it, not once acknowledged, not in an archived chat, not one older than
+// the span asked for, and not after a chat iteration moved a card whose
+// message is in the old chat.
 func TestOwnerTodoHandOverSweepList(t *testing.T) {
 	e := newEnv(t)
 	chat := e.todoChat(e.agentA)
-	listed := func(id string) bool {
+	due := func(q OwnerTodoHandOverQuery) []OwnerTodoHandOver {
 		t.Helper()
-		due, err := e.store.ListOwnerTodoHandOvers(e.ctx, time.Hour, 10000)
+		q.Within, q.WorkspaceID = time.Hour, e.ws
+		if q.Limit == 0 {
+			q.Limit = 10000
+		}
+		got, err := e.store.ListOwnerTodoHandOvers(e.ctx, q)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, d := range due {
+		return got
+	}
+	listedIn := func(id string) string {
+		t.Helper()
+		for _, d := range due(OwnerTodoHandOverQuery{}) {
 			if d.TodoID == id {
-				if d.ChatSessionID != chat.ChatSessionID || d.WorkspaceID != chat.WorkspaceID {
-					t.Fatalf("listed %+v, want it in chat %s", d, chat.ChatSessionID)
+				if d.WorkspaceID != e.ws {
+					t.Fatalf("listed %+v, want it in workspace %s", d, e.ws)
 				}
-				return true
+				return d.ChatSessionID
 			}
 		}
-		return false
+		return ""
+	}
+	listed := func(id string) bool {
+		t.Helper()
+		in := listedIn(id)
+		if in != "" && in != chat.ChatSessionID {
+			t.Fatalf("listed in chat %s, want %s", in, chat.ChatSessionID)
+		}
+		return in != ""
 	}
 
 	todo := e.addTodo(chat, "Merge the release PR?")
@@ -210,6 +228,57 @@ func TestOwnerTodoHandOverSweepList(t *testing.T) {
 	e.fx.Exec(t, `UPDATE router_owner_todo SET decided_at = decided_at - interval '2 hours' WHERE id = $1`, old.ID)
 	if listed(old.ID) {
 		t.Fatal("a choice older than the span is listed")
+	}
+
+	// Pages: oldest first, each after the last one of the one before.
+	first := e.addTodo(chat, "First of a page")
+	second := e.addTodo(chat, "Second of a page")
+	for _, card := range []OwnerTodo{first, second} {
+		if _, err := e.store.DecideOwnerTodo(e.ctx, chat, card.ID, "A", 1); err != nil {
+			t.Fatal(err)
+		}
+		e.settle(card.ID)
+	}
+	var paged []string
+	var after OwnerTodoHandOver
+	for {
+		page := due(OwnerTodoHandOverQuery{Limit: 1, After: after})
+		if len(page) == 0 {
+			break
+		}
+		paged = append(paged, page[0].TodoID)
+		after = page[0]
+	}
+	if len(paged) != 2 || paged[0] != first.ID || paged[1] != second.ID {
+		t.Fatalf("paged %v, want [%s %s]", paged, first.ID, second.ID)
+	}
+
+	// Handed over in the old chat, then moved by a chat iteration before the
+	// agent acknowledged it: the message in the old chat still counts.
+	e.fx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, 'user', $2)`, chat.ChatSessionID,
+		OwnerTodoDecisionMessagePrefix+`card 4 "First of a page" → option "A" (to-do `+first.ID+`, revision 1). Act on it.`)
+	next := e.todoChat(e.agentA)
+	tx, err := pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MoveOwnerTodos(e.ctx, tx, e.ws, chat.ChatSessionID, next.ChatSessionID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if in := listedIn(first.ID); in != "" {
+		t.Fatalf("a choice handed over before the chat iteration is listed again, in chat %s", in)
+	}
+	// One not handed over yet moves along and is listed in the new chat.
+	if in := listedIn(second.ID); in != next.ChatSessionID {
+		t.Fatalf("a choice not handed over yet is listed in chat %q after the iteration, want %s", in, next.ChatSessionID)
+	}
+	// An archived chat has no turn to wake.
+	e.fx.Exec(t, `UPDATE chat_session SET status = 'archived' WHERE id = $1`, next.ChatSessionID)
+	if in := listedIn(second.ID); in != "" {
+		t.Fatalf("a choice in an archived chat is listed, in chat %s", in)
 	}
 
 	if OwnerTodoHandOverSubmission(todo.ID, at) != OwnerTodoHandOverSubmission(todo.ID, at) ||
