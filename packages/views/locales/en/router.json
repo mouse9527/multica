@@ -214,9 +214,8 @@
     "the_agent": "the agent",
     "card_number": "No. {{n}}",
     "decided_state": "chose {{key}}, waiting for {{agent}}",
-    "message_numbered": "Chose {{choice}} on card {{n}}",
-    "message_titled": "Chose {{choice}} on “{{title}}”",
-    "message_choice": "{{key}}: {{label}}",
+    "message": "{{title}}: chose {{key}}",
+    "message_labelled": "{{title}}: chose {{key}} ({{label}})",
     "message_text": "Chose on the to-do bar: {{text}}"
   }
 }

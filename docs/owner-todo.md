@@ -1,4 +1,4 @@
-# Owner 待办账本（M-700、M-714、M-732、M-733）
+# Owner 待办账本（M-700、M-714、M-732、M-733、M-746）
 
 一个 chat 一本账本：智能体把要 Owner 拍板的事写成结构化的卡（要定什么、为什么、选项和后果、推荐、批准不包括什么、作用范围、关联 issue），Owner 在 chat 输入框上方的待办条里点一下选项就定了，10 秒内可以撤销（M-741）。10 秒后决定以 Owner 的身份写进 chat，叫醒智能体；智能体处理完调 `multica todo ack`。
 
@@ -31,6 +31,8 @@ Super Agent chat 和有账本的 chat 里，chat wakeup 的「等待中」提醒
 - 已决定、等智能体处理的卡缩成一行：「3 号 · 已选 A，等 Mika 处理 · <标题>」（试点 chat 没有编号时以标题开头），代记的另外标出 Owner 的原话。代记的决定没有撤销按钮。
 
 Owner 点选后写进 chat 的「Decided in the to-do book: …」消息改成字段都加引号的格式：`card 3 "<标题>" → option "<键>": "<选项文案>" (to-do <id>, revision <r>). …`，标题、键和文案都是 JSON 字符串，里面有「→」、冒号或引号也不会把字段切错（M-732 审查 R1）；没有编号的卡省掉编号，没有文案的选项省掉 `: "…"`。智能体收到的仍是完整的英文消息（卡、选项、to-do id、版本、`multica todo ack` 命令）；网页和桌面端在对话里把它显示成 Owner 一侧的一行：「在 3 号卡选了 A：批准」，不显示英文指令、to-do id 和命令（`packages/core/router/owner-todo-message.ts` 按服务端 `ownerTodoDecisionMessage` 的格式逐字解析，只认这个格式）。没有编号的卡显示成「在 "<标题>" 上选了 A：批准」。上线前写下的旧格式消息（`<标题> → <键>: <文案>`）标题和文案里都可能有「→」，没法可靠拆开，整段显示成「在待办里选了：<原文>」，不猜键和文案。
+
+M-746：点选消息不再带待办条上的编号，改成 `to-do "<标题>" → option "<键>": "<选项文案>" (to-do <id>, revision <r>). …`。对话里 Owner 一侧显示成「<标题>：选了 A（批准）」，选项没有文案时是「<标题>：选了 A」，不再出现「在 3 号卡选了 A」。网页仍认 M-746 之前写下的 `card 3 "<标题>"` 和 `card "<标题>"` 两种消息，一样按标题显示，不显示编号。智能体读的规则（`multica router guide` 的「有待办账本的 chat」「Owner 待办账本」两节，以及回合说明 `turnReplyFormatBook`）改了用词：对 Owner 统一称「待办」，不称「卡」；提到待办用标题或事项，不用编号；写进「## 已定决定」的决定只说写进了哪个任务，不报第几条。待办条上的编号本身（改成当前待办里的顺序号）等待办条改版合并后另做，本次不动。
 
 ### 卡的编号
 
@@ -148,6 +150,8 @@ M-714：先跑迁移 9033，再换新的服务端（读卡的查询会读 `route
 
 M-741：没有迁移。服务端和网页、桌面端一起换。只换了服务端、旧网页还在时：旧网页仍弹确认框，确认后的决定照样在 10 秒后才交给智能体，旧网页没有撤销按钮；`wake` 是 `scheduled`，旧网页不提示。只换了网页、旧服务端还在时：选项点一下就提交，旧服务端立即叫醒智能体，响应里没有 `undo_left_ms`，网页不显示撤销按钮。补发扫描只认点选之后没有决定消息的卡；上线前点选、当时已经立即发过消息的卡，扫描不会再发。CLI 不用跟着发：`multica router guide` 的新说明随下一次 CLI 发布生效，在那之前回合说明里那一句已经提醒智能体不要处理 `settling` 的卡。回滚：回滚服务端和网页即可，窗口内的卡回滚后就是普通的已决定卡。
 
+M-746：没有迁移。服务端和网页、桌面端一起换：只换服务端时，旧网页按上线前的旧格式读新消息，整段显示成「在待办里选了：to-do "<标题>" → option "A": "<文案>"」，不显示编号和英文指令；只换网页时，旧服务端写的 `card 3 "…"` 消息照样按标题显示。CLI 随后发布（guide 的用词）。回滚：回滚服务端和网页即可，已写下的新格式消息在旧网页上照上面整段显示，不影响智能体读决定。
+
 M-732：没有迁移。服务端和网页、桌面端一起换（服务端开始代记审批卡；新网页不再拦下打字选审批卡的草稿）；CLI 随后发布（`multica router guide` 和 `todo record` 的说明改成新规则）。只换了服务端、旧网页还在时，旧网页仍会弹确认框，Owner 点确认照样生效。回滚：回滚服务端和网页即可。
 
 M-700：先跑迁移 9031、9032，再换新的服务端。chat 迭代不看开关，每次都会搬账本和试点归属（多两条通常不命中任何行的 SQL）；如果新服务端先于迁移上线，或者迁移回滚了但服务端没回滚，所有 chat 的迭代都会因为表不存在而失败，开关关着也一样。
@@ -171,6 +175,8 @@ M-741 审查 R2 补的：`server/internal/agentrouter/owner_todo_undo_db_test.go
 M-741 审查 R1 补的：`server/internal/agentrouter/owner_todo_undo_db_test.go`（窗口内 `ack` 被拒、过了窗口 `ack` 成功；撤销另一次选择被拒；撤销后重新点选，迟到的「撤销第一次」不动第二次；补发扫描只列已过窗口、没 `ack`、不是代记、1 小时内、chat 里还没有这张卡决定消息的选择，别的卡的消息不算；选择的 `submission_id` 随卡和 `decided_at` 而定）、`server/internal/handler/agent_router_owner_todo_undo_test.go`（撤销不带 `decided_at` 400；窗口内智能体 `ack` 409；迟到的撤销 409 且第二次选择仍在窗口内；同一次选择再交一次不多发消息、扫描不再列出；服务端在窗口内停掉（定时器不跑）后，扫描在窗口内不交、过窗口交出一条、撤销的那张不交、再扫一遍不多发）、`packages/core/router/owner-todo.test.tsx`（每个响应给卡记下截止时间；撤销请求带 `decided_at`；撤销一张卡后另一张卡的截止时间不变，重新读列表失败时也是）、`packages/views/router/owner-todo-bar.test.tsx`（每张卡按自己的截止时间倒数；没有未结和可撤销的卡时整条隐藏，只剩等智能体处理的卡也隐藏；来新卡再出现；最后一张卡的撤销窗口结束后隐藏）。
 
 M-741：`server/internal/agentrouter/owner_todo_undo_db_test.go`（窗口内 `undo_left_ms` 在 0 到 10000 之间、智能体视图是 `settling` 且不带选择、计数算作 settling；别人和别的 chat 撤销 404；撤销后卡回到未结、版本不变；再撤销 409；撤销后和重新点选后，旧的那次叫醒都不发；过了窗口撤销 409、计数算作已决定、叫醒拿到这次决定；窗口内已 ack 的撤销 409、不叫醒；归档的 chat 撤销 409）、`server/internal/agentrouter/owner_todo_test.go`（回合说明里 settling 的那一句、`ForAgent`、Go 和 SQL 里的窗口一致）、`server/internal/handler/agent_router_owner_todo_undo_test.go`（点选返回 `scheduled` 且窗口内不发消息；智能体列表和单张都是 `settling`；提前触发的叫醒再等剩下的时间；智能体运行撤销 403；撤销后叫醒不发消息；重新点选、过了窗口后撤销 409，叫醒只发一条消息；窗口内已 ack 的撤销 409）、`server/internal/handler/agent_router_owner_todo_test.go`、`server/internal/handler/agent_router_owner_todo_all_test.go`（代记的决定 `undo_left_ms` 为 0、撤销 409、智能体立即看到 `decided`）、`server/cmd/multica/cmd_todo_fork_test.go`（guide 写着 10 秒撤销、不要处理 settling、代记不能撤销）、`packages/core/router/owner-todo.test.tsx`（`undo_left_ms` 的读取和缺省、撤销接口和缓存、撤销截止按收到响应的时间算、推荐选项的识别）、`packages/views/router/owner-todo-bar.test.tsx`（一张卡整块展开：理由、推荐、各选项后果、推荐标记、底部小字；多张卡一行一张、点哪张展开哪张、同时只展开一张；点一下就定、审批卡也一样、不弹确认；原地显示「已选 B」和撤销倒计时、点撤销调接口；只有一张刚点完的卡时待办条保持展开；窗口过后缩成一行；撤销被拒的提示；代记的决定没有撤销；归档 chat 只读）。字号、44px 触摸区、窄屏换行和展开动画是 CSS，单测里不算，要上线后在真实页面上（电脑和手机宽度）核对。
+
+M-746：`server/internal/handler/agent_router_owner_todo_test.go`（点选消息以 `to-do "<标题>"` 开头，有没有编号都不带号）、`packages/core/router/owner-todo-message.test.ts`（新格式和 M-746 之前的 `card 3 "…"`、`card "…"` 都按标题读出，不带编号）、`packages/views/router/owner-todo-message.test.tsx`（对话里显示「prod 换镜像：选了 A（测试：批准）」，旧消息里的编号不显示，英文「Merge?: chose B」）、`server/internal/agentrouter/owner_todo_rules_test.go`（回合说明写着对 Owner 称「待办」、不用编号、已定决定不报条目号）、`server/cmd/multica/cmd_todo_fork_test.go`（guide 两节写着同样的规则，例子里不再有「第 3 张」「号卡」）。
 
 M-733：`server/internal/handler/chat_owner_todo_badge_fork_test.go`（三张卡时列表带 3；选定一张、撤回一张各减一，已决定未确认的不算；归档的对话仍带卡数；`owner_todo_all` 关闭、没有未结卡时不带字段）、`packages/core/chat/owner-todo-badge.test.ts`（红标数字和圆点、正在看的对话、归档、总数，没有未结卡时和 `countUnreadChatMessages` 一致；字段格式不对时丢掉字段不丢行）、`packages/views/chat/components/chat-thread-list.test.tsx`（正在看的对话仍显示卡数、别的对话显示卡数而不是未读数、没有卡时照旧清掉）、`packages/views/chat/components/chat-bar.test.tsx`（智能体在跑时标签上仍有卡数；只有未结卡的对话也有标签）、`packages/core/realtime/use-realtime-sync-ws-instance.test.tsx`（`chat:owner_todo` 让对话列表重新读取；别的标签页恢复归档后，这一行直接带着卡数显示，不重新读列表）。
 

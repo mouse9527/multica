@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), recording the owner's typed choices and approval cards (M-714).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), recording the owner's typed choices and approval cards (M-714). Naming to-dos by what they decide (M-746).
 
 package main
 
@@ -151,8 +151,8 @@ func TestRouterGuideExplainsTheBookForEverySuperAgentChat(t *testing.T) {
 		"--kind merge --issue M-12 --head", "--kind deploy --issue M-12 --head",
 		"multica todo record <id> --option B --revision",
 		"「## 已定决定」", "代记", "先问", "一直不变", "只是选择、没有别的话", "以最后一条为准", "别执行 3A", "随消息一起记下", "**试点 chat**",
-		"合并、部署审批卡同样代记", "不再弹确认框",
-		"10 秒内 Owner 还能撤销", "**不要处理 `settling` 的卡**", "`multica todo ack` 这时会被拒绝", "代记的决定没有 10 秒撤销",
+		"合并、部署审批待办同样代记", "不再弹确认框",
+		"10 秒内 Owner 还能撤销", "**不要处理 `settling` 的待办**", "`multica todo ack` 这时会被拒绝", "代记的决定没有 10 秒撤销",
 	} {
 		if !strings.Contains(book, want) {
 			t.Errorf("owner to-do section lacks %q", want)
@@ -161,5 +161,41 @@ func TestRouterGuideExplainsTheBookForEverySuperAgentChat(t *testing.T) {
 	if strings.Contains(book, "试点期间「需要你处理」照旧写") || strings.Contains(book, "未结卡中的位置") || strings.Contains(book, "看过这张卡") ||
 		strings.Contains(book, "审批卡不代记") || strings.Contains(book, "Owner 点「确认」才算定") {
 		t.Error("the book section still carries the pilot-era rules for every chat")
+	}
+}
+
+// The owner reads to-dos by what they decide: a reply calls them 「待办」, names
+// one by its title or matter, never by its number on the bar, and says which
+// issue's 「## 已定决定」 a decision went into, never which entry (M-746).
+func TestRouterGuideNamesToDosByWhatTheyDecide(t *testing.T) {
+	guide := runRouterGuide(t)
+	start := strings.Index(guide, "## 有待办账本的 chat")
+	if start < 0 {
+		t.Fatal("`multica router guide` lacks the section on chats with the book")
+	}
+	intro := guide[start:]
+	if end := strings.Index(intro[1:], "\n## "); end >= 0 {
+		intro = intro[:end+1]
+	}
+	book := guide[strings.Index(guide, "## Owner 待办账本"):]
+	for name, section := range map[string]string{"intro": intro, "book": book} {
+		for _, want := range []string{"统一", "「待办」", "不用待办条", "不报第几条"} {
+			if !strings.Contains(section, want) {
+				t.Errorf("%s lacks %q", name, want)
+			}
+		}
+	}
+	for _, want := range []string{"**对 Owner 说「待办」，用事项指代**", "prod 换镜像这条待办", "**已定决定不报条目号**", "已写进 M-40 的已定决定", "反例（用编号指代待办）"} {
+		if !strings.Contains(book, want) {
+			t.Errorf("owner to-do section lacks %q", want)
+		}
+	}
+	// Outside the counter-example, the book's examples never name a to-do
+	// by its number or as a card.
+	examples := book[strings.Index(book, "正例（批次里"):strings.Index(book, "反例（用编号指代待办）")]
+	for _, banned := range []string{"第 3 张", "号卡", "第 3 条"} {
+		if strings.Contains(examples, banned) {
+			t.Errorf("the book's examples still say %q", banned)
+		}
 	}
 }

@@ -472,12 +472,13 @@ func TestOwnerTodoDecisionMessage(t *testing.T) {
 		label  string
 		want   string
 	}{
-		{"a card without a number", 0, " Merge? ", "No, wait", `Decided in the to-do book: card "Merge?" → option "B": "No, wait"` + ack},
-		{"a numbered card", 3, " Merge? ", "No, wait", `Decided in the to-do book: card 3 "Merge?" → option "B": "No, wait"` + ack},
-		{"an option without a label", 3, "Merge?", "", `Decided in the to-do book: card 3 "Merge?" → option "B"` + ack},
+		{"a to-do without a number", 0, " Merge? ", "No, wait", `Decided in the to-do book: to-do "Merge?" → option "B": "No, wait"` + ack},
+		// The number on the to-do bar stays out of the message (M-746).
+		{"a numbered to-do", 3, " Merge? ", "No, wait", `Decided in the to-do book: to-do "Merge?" → option "B": "No, wait"` + ack},
+		{"an option without a label", 3, "Merge?", "", `Decided in the to-do book: to-do "Merge?" → option "B"` + ack},
 		// Arrows, quotes and markup in the title or label stay inside their
 		// JSON strings, so the owner's chat reads each field whole (M-732).
-		{"arrows and quotes", 3, `从预发 → 生产 "now" <b>`, "从预发 → 生产", `Decided in the to-do book: card 3 "从预发 → 生产 \"now\" <b>" → option "B": "从预发 → 生产"` + ack},
+		{"arrows and quotes", 3, `从预发 → 生产 "now" <b>`, "从预发 → 生产", `Decided in the to-do book: to-do "从预发 → 生产 \"now\" <b>" → option "B": "从预发 → 生产"` + ack},
 	} {
 		todo.Number, todo.Title = c.number, c.title
 		todo.Options[1].Label = c.label

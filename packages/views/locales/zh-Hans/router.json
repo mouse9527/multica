@@ -214,9 +214,8 @@
     "the_agent": "智能体",
     "card_number": "{{n}} 号",
     "decided_state": "已选 {{key}}，等 {{agent}} 处理",
-    "message_numbered": "在 {{n}} 号卡选了 {{choice}}",
-    "message_titled": "在 \"{{title}}\" 上选了 {{choice}}",
-    "message_choice": "{{key}}：{{label}}",
+    "message": "{{title}}：选了 {{key}}",
+    "message_labelled": "{{title}}：选了 {{key}}（{{label}}）",
     "message_text": "在待办里选了：{{text}}"
   }
 }

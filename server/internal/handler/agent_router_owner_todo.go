@@ -470,29 +470,26 @@ func (h *Handler) handOverOwnerTodoDue(ctx context.Context, d agentrouter.OwnerT
 }
 
 // ownerTodoDecisionMessage is the owner's message a decision writes into the
-// chat. It names the card (its number on the bar, when it has one, and its
-// title), the option (its key and label), the to-do and its revision, so the
-// agent can tell it from any other card:
+// chat. It names the to-do by its title, the option (its key and label), the
+// to-do's id and its revision, so the agent can tell it from any other:
 //
-//	Decided in the to-do book: card 3 "Merge?" → option "B": "No, wait" (to-do <id>, revision 3). Act on it, then run `multica todo ack <id>`.
+//	Decided in the to-do book: to-do "Merge?" → option "B": "No, wait" (to-do <id>, revision 3). Act on it, then run `multica todo ack <id>`.
 //
+// It carries no number from the to-do bar: the owner reads to-dos by what
+// they decide, and an agent echoing a number back tells them nothing (M-746).
 // The title, key and label are JSON strings, so a " → " or a quote inside
 // them never blurs where one ends (M-732). The owner's chat shows the message
 // as one line instead, read from this exact form by
 // packages/core/router/owner-todo-message.ts: keep the two in step.
 func ownerTodoDecisionMessage(todo agentrouter.OwnerTodo) string {
 	option, _ := todo.Chosen()
-	card := "card "
-	if todo.Number > 0 {
-		card = fmt.Sprintf("card %d ", todo.Number)
-	}
 	choice := "option " + ownerTodoQuote(option.Key)
 	if option.Label != "" {
 		choice += ": " + ownerTodoQuote(option.Label)
 	}
-	return fmt.Sprintf(agentrouter.OwnerTodoDecisionMessagePrefix+"%s%s → %s (to-do %s, revision %d). "+
+	return fmt.Sprintf(agentrouter.OwnerTodoDecisionMessagePrefix+"to-do %s → %s (to-do %s, revision %d). "+
 		"Act on it, then run `multica todo ack %s`.",
-		card, ownerTodoQuote(strings.TrimSpace(todo.Title)), choice, todo.ID, todo.Revision, todo.ID)
+		ownerTodoQuote(strings.TrimSpace(todo.Title)), choice, todo.ID, todo.Revision, todo.ID)
 }
 
 // ownerTodoQuote writes s as a JSON string, keeping non-ASCII text and
