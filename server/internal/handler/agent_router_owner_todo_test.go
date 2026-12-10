@@ -458,4 +458,11 @@ func TestOwnerTodoDecisionMessage(t *testing.T) {
 	if got := ownerTodoDecisionMessage(todo); got != want {
 		t.Fatalf("message = %q\nwant      %q", got, want)
 	}
+	// A numbered card names its number too, which the owner's chat shows.
+	todo.Number = 3
+	want = "Decided in the to-do book: Merge? → B: No, wait (card 3, to-do 0190f0aa-0000-7000-8000-000000000001, revision 3). " +
+		"Act on it, then run `multica todo ack 0190f0aa-0000-7000-8000-000000000001`."
+	if got := ownerTodoDecisionMessage(todo); got != want {
+		t.Fatalf("numbered message = %q\nwant      %q", got, want)
+	}
 }

@@ -57,8 +57,7 @@ func (h *Handler) ownerTodoFail(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, agentrouter.ErrTodoStale), errors.Is(err, agentrouter.ErrTodoNotOpen),
 		errors.Is(err, agentrouter.ErrTodoNotDecided), errors.Is(err, agentrouter.ErrTodoChatInactive),
-		errors.Is(err, agentrouter.ErrTodoNoOwnerAnswer), errors.Is(err, agentrouter.ErrTodoChoiceUnclear),
-		errors.Is(err, agentrouter.ErrTodoNeedsOwnerConfirm), errors.Is(err, agentrouter.ErrTodoRevisedNeedsConfirm):
+		errors.Is(err, agentrouter.ErrTodoNoOwnerAnswer), errors.Is(err, agentrouter.ErrTodoChoiceUnclear):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, agentrouter.ErrTodoInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -271,17 +270,23 @@ func (h *Handler) DecideOwnerTodo(w http.ResponseWriter, r *http.Request) {
 }
 
 // ownerTodoDecisionMessage is the owner's message a decision writes into the
-// chat. It names the item, the revision and the option, so the agent can
-// tell it from any other card.
+// chat. It names the item, its number on the bar, the revision and the
+// option, so the agent can tell it from any other card. The owner's chat
+// shows it as one line instead (M-732), read from this exact form:
+// packages/core/router/owner-todo-message.ts parses it, keep the two in step.
 func ownerTodoDecisionMessage(todo agentrouter.OwnerTodo) string {
 	option, _ := todo.Chosen()
 	choice := option.Key
 	if option.Label != "" {
 		choice += ": " + option.Label
 	}
-	return fmt.Sprintf(agentrouter.OwnerTodoDecisionMessagePrefix+"%s → %s (to-do %s, revision %d). "+
+	card := ""
+	if todo.Number > 0 {
+		card = fmt.Sprintf("card %d, ", todo.Number)
+	}
+	return fmt.Sprintf(agentrouter.OwnerTodoDecisionMessagePrefix+"%s → %s (%sto-do %s, revision %d). "+
 		"Act on it, then run `multica todo ack %s`.",
-		strings.TrimSpace(todo.Title), choice, todo.ID, todo.Revision, todo.ID)
+		strings.TrimSpace(todo.Title), choice, card, todo.ID, todo.Revision, todo.ID)
 }
 
 // wakeOnOwnerTodoDecision sends the decision into the chat through the same

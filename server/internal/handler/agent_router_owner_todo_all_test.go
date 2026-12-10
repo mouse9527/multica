@@ -150,14 +150,15 @@ func TestOwnerTodoApprovalCardAPI(t *testing.T) {
 	if len(list.Todos) != 1 || list.Todos[0].Kind != agentrouter.TodoKindMerge || list.Todos[0].Head == nil || *list.Todos[0].Head != "4b5c6d7" {
 		t.Fatalf("owner's list = %+v", list.Todos)
 	}
-	// The agent never records a typed approval: the owner confirms it.
+	// A typed approval is recorded like any card (M-732), and only from the
+	// owner's answer: with none, nothing is.
 	var refused struct {
 		Error string `json:"error"`
 	}
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/record", map[string]any{"option_key": "A", "revision": 2}), f.agentA, run)).
 		Want(http.StatusConflict).JSON(&refused)
-	if !strings.Contains(refused.Error, "decided only by the owner") {
-		t.Fatalf("typed approval refusal = %q", refused.Error)
+	if !strings.Contains(refused.Error, "no message the owner wrote") {
+		t.Fatalf("typed approval without an answer = %q", refused.Error)
 	}
 }
 
@@ -235,8 +236,9 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	}
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/ack", nil), f.agentA, run)).Want(http.StatusOK)
 
-	// A card the agent changed after writing it: the owner may have read the
-	// older version, so their typed choice is theirs to confirm on the card.
+	// A card the agent changed before the owner began writing, unchanged on
+	// their bar until the send: recorded at its current revision, with no
+	// second confirmation (M-732).
 	var changed agentrouter.OwnerTodo
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody("Rename the flag?")), f.agentA, run)).Want(http.StatusCreated).JSON(&changed)
 	routerCall(t, asAgent(newRequest("PATCH", "/api/router/todos/"+changed.ID, map[string]any{"scope": "only the web flag", "revision": 1}), f.agentA, run)).
@@ -245,13 +247,29 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 		t.Fatalf("changed card revision = %d, want 2", changed.Revision)
 	}
 	ownerSeeingBar("2A", []map[string]any{{"id": changed.ID, "revision": 2, "keys": []string{"A", "B"}, "confirmed": true}})
-	var refused struct {
-		Error string `json:"error"`
-	}
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+changed.ID+"/record", map[string]any{"option_key": "A", "revision": 2}), f.agentA, run)).
-		Want(http.StatusConflict).JSON(&refused)
-	if !strings.Contains(refused.Error, "changed after it was written") {
-		t.Fatalf("changed card refusal = %q", refused.Error)
+		Want(http.StatusOK).JSON(&got)
+	if got.Status != agentrouter.TodoDecided || got.ChosenRevision == nil || *got.ChosenRevision != 2 || got.DecidedVia == nil || *got.DecidedVia != agentrouter.TodoDecidedByAgent {
+		t.Fatalf("recorded changed card = %+v", got)
+	}
+
+	// A merge approval typed as a plain choice is recorded too, at the HEAD
+	// the bar showed; one whose HEAD changed while the owner wrote is not.
+	merge := todoBody("Merge M-12?")
+	merge["kind"], merge["issue"], merge["head"] = "merge", f.root, "3f2a9c1"
+	var approval agentrouter.OwnerTodo
+	routerCall(t, asAgent(newRequest("POST", "/api/router/todos", merge), f.agentA, run)).Want(http.StatusCreated).JSON(&approval)
+	approvalPath := "/api/router/todos/" + approval.ID + "/record"
+	ownerSeeingBar("3A", []map[string]any{{"id": approval.ID, "revision": 1, "keys": []string{"A", "B"}, "confirmed": false}})
+	routerCall(t, asAgent(newRequest("POST", approvalPath, map[string]any{"option_key": "A", "revision": 1}), f.agentA, run)).Want(http.StatusConflict)
+	ownerSeeingBar("别执行 3A", []map[string]any{{"id": approval.ID, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}})
+	routerCall(t, asAgent(newRequest("POST", approvalPath, map[string]any{"option_key": "A", "revision": 1}), f.agentA, run)).Want(http.StatusConflict)
+	ownerSeeingBar("3A", []map[string]any{{"id": approval.ID, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}})
+	routerCall(t, asAgent(newRequest("POST", approvalPath, map[string]any{"option_key": "A", "revision": 1}), f.agentA, run)).
+		Want(http.StatusOK).JSON(&got)
+	if got.Status != agentrouter.TodoDecided || got.Kind != agentrouter.TodoKindMerge || got.Head == nil || *got.Head != "3f2a9c1" ||
+		got.DecidedVia == nil || *got.DecidedVia != agentrouter.TodoDecidedByAgent || got.OwnerWords == nil || *got.OwnerWords != "3A" {
+		t.Fatalf("recorded merge approval = %+v", got)
 	}
 }
 
