@@ -217,13 +217,19 @@ func TestOwnerTodoApprovalCards(t *testing.T) {
 	if _, err := e.store.UpdateOwnerTodo(e.ctx, chat, depCard.ID, 1, OwnerTodoInput{Head: &empty}); !errors.Is(err, ErrTodoInvalid) {
 		t.Fatalf("dropping the HEAD of a deploy approval: %v, want ErrTodoInvalid", err)
 	}
+	// The merge approval is decided, so the deploy approval is the only open
+	// card: number 1 on the bar (M-746).
+	if depCard.Number != 1 {
+		t.Fatalf("deploy approval number = %d, want 1", depCard.Number)
+	}
 	// A deploy approval whose HEAD changed while the owner wrote is not
-	// recorded: they answered the HEAD they began with.
-	e.ownerSendsSeeing(chat, "2B", barOf(false, depCard))
+	// recorded: they answered the HEAD they began with. The number matches
+	// the card, so only the change keeps it from being recorded.
+	e.ownerSendsSeeing(chat, "1B", barOf(false, depCard))
 	if _, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, depCard.ID, "B", 1, ""); !errors.Is(err, ErrTodoChoiceUnclear) {
 		t.Fatalf("recording a deploy approval that changed while the owner wrote: %v, want ErrTodoChoiceUnclear", err)
 	}
-	e.ownerSaysSeeing(chat, "2B", depCard)
+	e.ownerSaysSeeing(chat, "1B", depCard)
 	if got, err := e.store.RecordOwnerTodoChoice(e.ctx, chat, depCard.ID, "B", 1, ""); err != nil || got.ChosenKey == nil || *got.ChosenKey != "B" {
 		t.Fatalf("recording a typed deploy approval = %+v (%v)", got, err)
 	}
