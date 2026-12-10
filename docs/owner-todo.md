@@ -1,4 +1,4 @@
-# Owner 待办账本（M-700、M-714、M-732）
+# Owner 待办账本（M-700、M-714、M-732、M-733）
 
 一个 chat 一本账本：智能体把要 Owner 拍板的事写成结构化的卡（要定什么、为什么、选项和后果、推荐、批准不包括什么、作用范围、关联 issue），Owner 在 chat 输入框上方的待办条里点选项、再确认一次就算定了。决定以 Owner 的身份写进 chat，叫醒智能体；智能体处理完调 `multica todo ack`。
 
@@ -77,6 +77,15 @@ Owner 在 chat 里打字回复一张卡的选择时，智能体用 `multica todo
 
 M-714 里合并审批、部署审批和写出后改过的卡（版本大于 1）不能代记：Owner 打字选这类卡时草稿不发出，输入框上方弹出确认框，Owner 点「确认」才算定。M-732 按 Owner 的决定去掉了这一步：这类卡和其他卡一样由智能体代记，服务端不再对它们返回 409，草稿照常发出，输入框上方不再有确认框。仍然拒绝的是写这条消息的过程中或发出之后卡改过的情况（见上），这时智能体请 Owner 在待办条里对当前的卡点选，而不是弹确认框。
 
+## 对话红标（M-733）
+
+账本规则下（`owner_todo_all` 打开），对话的红标跟着未结的卡走：
+
+- 对话列表接口（`GET /api/chat/sessions`）给每个有未结卡的对话多带一个 `owner_todo_open`，值是 `status='open'` 的卡数。已决定、等智能体 `todo ack` 的卡不算，确认过的、撤回的也不算。没有未结卡的对话不带这个字段。已归档的对话也带，前端在对话归档期间不算它（归档的对话不能做决定）；`owner_todo_all` 关闭时所有对话都不带，响应和上游一样。这个数由列表接口的薄钩子 `hydrateChatSessionOwnerTodos`（`server/internal/handler/chat_owner_todo_badge_fork.go`）一次查出（`agentrouter.OpenOwnerTodoCounts`），查询失败时不带字段，记一条日志，红标退回未读规则，不让整个列表失败。
+- 网页和桌面端（`packages/core/chat/owner-todo-badge.ts`）：`owner_todo_open` 大于 0 时，红标的数字就是未结卡数，正在看的对话也照样显示；打开对话、读完消息照常标已读，但红标不消失。为 0 或没有这个字段时，恢复原来的未读规则（正在看的对话不显示，其他对话显示未读回复数）。用到的地方：Chat 页左侧对话列表的红色数字、侧边栏 Chat 图标和桌面端 Dock 的总数（`countChatBadges`）、悬浮按钮的提示、悬浮窗标题旁的「其他对话有新消息」。悬浮窗的会话下拉、底部对话条的标签和「更多」菜单、对话条的历史列表这些紧凑的地方，另外显示一个红色卡数（`OwnerTodoCount`），和转圈、完成、未读圆点并列：智能体正在跑这一轮时卡数也不消失；悬浮窗会话下拉里卡数放在行操作之外，鼠标移上去或键盘选中这一行、换成行操作按钮时也不消失；有卡数时会话下拉不再显示未读圆点。有未结卡的对话也会出现在底部对话条上。读屏文字是「待办 N 件」。
+- 实时更新：服务端每次写卡、改卡、选定、撤回、确认都发 `chat:owner_todo`，前端收到后重新读对话列表，所以选定或撤回后数字马上减一，不用刷新。在待办条上点选成功后也会重新读一次（WebSocket 断开时兜底）。在别的标签页或设备上恢复归档时，`chat:session_updated` 只把缓存里这一行改回 active，卡数本来就在这一行上，马上显示；不重新读列表，所以还没回放恢复操作的只读副本不会把这一行改回归档。
+- 手机端不变：它的列表和总数仍按未读消息算，等手机端有待办条时再跟进。
+
 ## 数据
 
 新表 `router_owner_todo` 和 `router_owner_todo_pilot`（迁移 9031，索引 9032；down 时 DROP，不改现有表）。M-714 在迁移 9033 里加两张新表（down 时都 DROP），不改 9031 的表：`router_owner_todo_detail` 一行对应一张卡（`todo_id`），存编号 `number`、审批卡的 `kind`（`merge`、`deploy`，其余是 `decision`）和 `head_sha`，以及代记的决定的 `owner_words`、`owner_message_id` 和 `recorded_by_task`；`router_owner_todo_view` 一行是发送前的一份报告，以这次发送的 `submission_id` 为主键，存这个 chat、要发的原文（`content`）和 Owner 写这条消息时待办条上的卡（`cards`，JSONB，每张卡带 `confirmed`）。迁移里给已有的卡补编号，往新表插行，不动旧表。API 里的卡多了 `number`（见「卡的编号」）、`kind`、`head`、`decided_via`（`owner` / `agent`，未决定时为空）和 `owner_words`，Owner 的列表多了 `book_rules`。每行属于写它的那个 chat（`chat_session_id`），`agent_id`、`owner_user_id` 是写入时 chat 的智能体和创建人。
@@ -124,7 +133,7 @@ M-700：先跑迁移 9031、9032，再换新的服务端。chat 迭代不看开�
 
 ## 不做
 
-通知改造、每日摘要、角标、手机端、服务端写 issue 评论或「已定决定」、改 Super Agent 以外的智能体说明。M-700 第一步列的「智能体代 Owner 点选」「PR 和部署批准进账本」「改『需要你处理』等旧规则」已在 M-714 做了（代记只记 Owner 说出口的选择，见上）；`QuietReplyMarker` 本身不变，只改了有账本时什么算安静。决定的唯一记录仍是 issue 正文的「## 已定决定」，由智能体按现有规则写。删除 chat 时不清理它的账本行（没人能再读到它们）。
+通知改造、每日摘要、手机端的角标和待办条、服务端写 issue 评论或「已定决定」、改 Super Agent 以外的智能体说明。M-700 第一步列的「智能体代 Owner 点选」「PR 和部署批准进账本」「改『需要你处理』等旧规则」已在 M-714 做了（代记只记 Owner 说出口的选择，见上）；`QuietReplyMarker` 本身不变，只改了有账本时什么算安静。决定的唯一记录仍是 issue 正文的「## 已定决定」，由智能体按现有规则写。删除 chat 时不清理它的账本行（没人能再读到它们）。
 
 ## 验证
 
@@ -133,5 +142,7 @@ CI 里的测试：`server/internal/agentrouter/owner_todo_db_test.go`（生命�
 M-714：`server/internal/agentrouter/owner_todo_all_db_test.go`（全部 Super Agent chat 有账本、普通 chat 没有、解绑后有未结卡仍保留、账本规则只在 `owner_todo_all` 下、审批卡（合并和部署都要 HEAD）的校验和改 HEAD 加版本、编号写卡时分配、并发写卡不重号、不复用并随迭代搬走、待办条报告的校验和只属于自己那次发送（别的 chat 的卡丢掉、编号用服务端的、长消息不存、同一个 id 以第一份为准；发送失败留下的报告不被同样原文的消息借用，重试和别的标签页各用各的报告，消息之后才到的报告、原文不同的报告、别的 chat 的报告都不算）、代记的各种拒绝（没有回答、没有报告、不只是选择、点了别的卡、改口、报告里没确认过（写的时候卡变了或新出现了卡）、对着旧版本回答、智能体读的旧版本）和成功（「1A 2B」「选 B」，跳过点选消息）、批次按账本规则换规则且试点 chat 在开关关闭时照旧）、`server/internal/agentrouter/owner_todo_rules_test.go`（回合说明和批次的规则文本、没有账本时逐字不变、只是选择的解析）、`server/internal/handler/agent_router_owner_todo_all_test.go`（开关、关掉后试点 chat 回到 M-700（`book_rules` 为 false、不能代记、回合说明照旧）、审批卡、报告和代记接口、走真实发送路径：另一个标签页不带报告发同样的原文不能代记、发送失败后重试的那条在回合领取时报告已就位并代记成功、回合说明）、`server/internal/chatiterate/owner_todo_all_test.go`（交接）、`server/internal/featureflags/owner_todo_fork_test.go`、`server/cmd/multica/cmd_todo_fork_test.go`（`todo record`、编号、guide）、迁移往返测试、`packages/core/router/owner-todo.test.tsx`（确认：写的过程中变了的、新出现的、关掉的、改了选项的卡都不算；恢复的草稿和待办条未读到时不报告；发送失败后草稿的起点保留、发出后重来；每次发送一个新 id、报告带 id 和原文、报告失败就不带 id；发送接口带上 `submission_id`）。
 
 M-732：`server/internal/agentrouter/owner_todo_all_db_test.go`（打字选合并审批卡按当前版本和 HEAD 代记；写的过程中 HEAD 改过的部署审批卡拒绝、没改过的代记；写出后改过、Owner 开始写之前就改好的普通卡按当前版本代记）、`server/internal/handler/agent_router_owner_todo_all_test.go`（接口上改过的卡和合并审批卡代记成功，「别执行 3A」和写的过程中改过的审批卡 409）、`server/internal/handler/agent_router_owner_todo_test.go`（点选消息带编号，标题、键、文案加引号，含「→」和引号时字段不错位）、`server/internal/agentrouter/owner_todo_rules_test.go`（规则文本不再有「Never record a merge or deploy approval」和确认框）、`server/cmd/multica/cmd_todo_fork_test.go`（guide 写着审批卡同样代记、不再弹确认框）、`packages/core/router/owner-todo-message.test.ts`（点选消息的解析，和服务端格式一致，标题和文案里有「→」、冒号、引号时字段不错位，旧格式整段读成一段文字，别的消息不认）、`packages/core/router/owner-todo.test.tsx`（审批卡和改过的卡照常报告、发送；起点取第一次插入：第一次按键后、写进 store 前换版的卡不算确认过；没有编辑就出现的草稿、和编辑出来的文字不同的草稿（按 Tab 后放回排队的旧消息）不报告）、`packages/views/router/owner-todo-composer.test.tsx`（只在空输入框里的插入标记起点，Tab 和删除不算，输入框有字或在输入框外不算，卸载后不再标记；每次编辑后读输入框文字，粘贴等由编辑器自己插入的内容在事件处理完后再读）、`packages/views/router/owner-todo-bar.test.tsx`（有未结的卡默认展开、手动收起后保持、来新卡再展开；没有未结的卡收成一行；卡只显示编号、标题和选项，点标题看详情；已决定的卡一行「No. 3 · chose B, waiting for Mika」；归档 chat 只读）、`packages/views/router/owner-todo-message.test.tsx`（对话里显示一行「在 3 号卡选了 A：测试：批准」，不显示 to-do id 和命令；文案里的「→」留在文案里；旧格式整段显示）、`packages/views/router/router-chat-dock.test.tsx`（开关关闭或普通 chat 照上游排列；Super Agent chat 和有账本的 chat 放进同一个区域，顺序和高度上限）。区域的宽度、对齐和滚动是 CSS，单测里不算，要上线后在真实页面上核对。
+
+M-733：`server/internal/handler/chat_owner_todo_badge_fork_test.go`（三张卡时列表带 3；选定一张、撤回一张各减一，已决定未确认的不算；归档的对话仍带卡数；`owner_todo_all` 关闭、没有未结卡时不带字段）、`packages/core/chat/owner-todo-badge.test.ts`（红标数字和圆点、正在看的对话、归档、总数，没有未结卡时和 `countUnreadChatMessages` 一致；字段格式不对时丢掉字段不丢行）、`packages/views/chat/components/chat-thread-list.test.tsx`（正在看的对话仍显示卡数、别的对话显示卡数而不是未读数、没有卡时照旧清掉）、`packages/views/chat/components/chat-bar.test.tsx`（智能体在跑时标签上仍有卡数；只有未结卡的对话也有标签）、`packages/core/realtime/use-realtime-sync-ws-instance.test.tsx`（`chat:owner_todo` 让对话列表重新读取；别的标签页恢复归档后，这一行直接带着卡数显示，不重新读列表）。
 
 端到端（真实 chat 里点选、叫醒、迭代后在新 chat 看到待办条、打字回复后代记）要部署并打开开关后观察。

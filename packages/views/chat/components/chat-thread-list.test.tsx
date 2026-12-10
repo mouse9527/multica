@@ -6,6 +6,8 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent, ChatSession } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 import enIssues from "../../locales/en/issues.json";
+// Modified by the mouse9527/multica fork (M-733): the to-do badge's label.
+import enRouter from "../../locales/en/router.json";
 
 // --- Mocks ------------------------------------------------------------------
 // The list no longer owns the archive-advance behavior — the parent (ChatPage)
@@ -63,7 +65,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 import { ChatThreadList } from "./chat-thread-list";
 import { SESSION_LIST_VIRTUALIZE_AFTER } from "./session-history-list";
 
-const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues } };
+const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues, router: enRouter } };
 
 function makeSession(overrides: Partial<ChatSession> & Pick<ChatSession, "id">): ChatSession {
   return {
@@ -186,6 +188,35 @@ describe("ChatThreadList archive delegation", () => {
     // Advance + mutation are the parent/controller's job now; the list stays out.
     expect(setActiveSession).not.toHaveBeenCalled();
     expect(archiveMutate).not.toHaveBeenCalled();
+  });
+});
+
+// Added by the mouse9527/multica fork (M-733): open owner to-do cards keep a chat's badge.
+describe("ChatThreadList open owner to-do cards", () => {
+  it("keeps the open chat's badge at its open card count", () => {
+    renderList("s1", {
+      renderedSessions: [
+        makeSession({ id: "s1", owner_todo_open: 2, has_unread: true, unread_count: 5 }),
+        makeSession({ id: "s2", has_unread: true, unread_count: 3 }),
+      ],
+    });
+    expect(screen.getByLabelText("To-dos: 2")).toHaveTextContent(/^2$/);
+    expect(screen.getByLabelText(enChat.session_history.row_subtitle.new_reply)).toHaveTextContent(/^3$/);
+  });
+
+  it("counts open cards instead of unread replies on another chat", () => {
+    renderList(null, {
+      renderedSessions: [makeSession({ id: "s1", owner_todo_open: 1, has_unread: true, unread_count: 4 })],
+    });
+    expect(screen.getByLabelText("To-dos: 1")).toHaveTextContent(/^1$/);
+  });
+
+  it("clears the open chat's badge without open cards, as before", () => {
+    renderList("s1", {
+      renderedSessions: [makeSession({ id: "s1", has_unread: true, unread_count: 5 })],
+    });
+    expect(screen.queryByLabelText(enChat.session_history.row_subtitle.new_reply)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/To-dos/)).not.toBeInTheDocument();
   });
 });
 

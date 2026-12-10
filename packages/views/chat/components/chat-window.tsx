@@ -52,6 +52,9 @@ import { useChatInputFocus } from "./use-chat-input-focus";
 import { useChatOpenReveal } from "./use-chat-open-reveal";
 import { ChatWindowMessages } from "./chat-window-messages";
 import { ChatInput } from "./chat-input";
+// Modified by the mouse9527/multica fork (M-733): open owner to-do cards keep the badge.
+import { chatOpenOwnerTodos, chatShowsBadge } from "@multica/core/chat/owner-todo-badge";
+import { OwnerTodoCount } from "../../router/owner-todo-count";
 import { useChatAnnotations } from "./use-chat-annotations";
 import { ChatQueue } from "./chat-queue";
 import { ChatWakeupStrip, useChatWakeups } from "./chat-wakeups";
@@ -751,7 +754,7 @@ function SessionDropdown({
     (s) => s.id !== activeSessionId && inFlightSessionIds.has(s.id),
   ).length;
   const otherUnreadCount = sessions.filter(
-    (s) => s.id !== activeSessionId && s.has_unread,
+    (s) => s.id !== activeSessionId && chatShowsBadge(s), // mouse9527/multica fork (M-733)
   ).length;
 
   // Archive (not hard-delete) is the reversible, one-click default here — the
@@ -824,6 +827,9 @@ function SessionDropdown({
     const isRunning = !!pendingTask;
     const showCompleted = completedFlashIds.has(session.id) && !isCurrent;
     const showUnread = session.has_unread && !isCurrent;
+    // mouse9527/multica fork (M-733): open to-do cards show their count, beside
+    // the running spinner too, in place of the unread dot.
+    const hasOwnerTodos = chatOpenOwnerTodos(session) > 0;
     const isRenaming = renamingId === session.id;
     const isConfirmingStop = confirmingStopId === session.id && !!pendingTask;
     const isConfirmingAction = isConfirmingStop;
@@ -918,6 +924,9 @@ function SessionDropdown({
             </div>
           )}
         </div>
+        {/* mouse9527/multica fork (M-733): outside the status that row actions
+            replace on hover or focus, so the count stays in every row state. */}
+        <OwnerTodoCount session={session} />
         {!isRenaming && (
           isConfirmingStop && pendingTask ? (
             <div className="flex shrink-0 items-center gap-1">
@@ -961,7 +970,7 @@ function SessionDropdown({
               <div className="flex h-7 items-center justify-end gap-1.5 text-caption text-muted-foreground [@media(hover:hover)]:group-hover/history-row:hidden [@media(hover:hover)]:group-focus-within/history-row:hidden">
                 {isRunning && <Loader2 className="size-3 animate-spin" />}
                 {showCompleted && !isRunning && <Check className="size-3 text-emerald-500" />}
-                {showUnread && !isRunning && !showCompleted && (
+                {showUnread && !isRunning && !showCompleted && !hasOwnerTodos && (
                   <span
                     aria-label={t(($) => $.window.unread)}
                     title={t(($) => $.window.unread)}

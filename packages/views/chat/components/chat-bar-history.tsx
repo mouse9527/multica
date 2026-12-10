@@ -12,6 +12,8 @@ import { BOTTOM_BAR_ICON_ITEM_CLASS } from "../../layout/bottom-bar-styles";
 import { AppLink } from "../../navigation";
 import { chatActivity } from "./chat-bar-sessions";
 import { useFormatTimeAgo } from "./use-format-time-ago";
+// Modified by the mouse9527/multica fork (M-733): open owner to-do cards keep the badge.
+import { OwnerTodoCount } from "../../router/owner-todo-count";
 
 /** Recent chats only: the Chat page is the full history. */
 const MAX_HISTORY = 30;
@@ -122,6 +124,8 @@ export function ChatBarHistory({
                     <span className={cn("min-w-0 flex-1 truncate", session.has_unread && "font-medium")}>
                       {session.title || t(($) => $.window.untitled)}
                     </span>
+                    {/* mouse9527/multica fork (M-733): open to-do cards, running or not. */}
+                    <OwnerTodoCount session={session} />
                     <span className="shrink-0 text-caption text-muted-foreground">
                       {formatTimeAgo(chatActivity(session))}
                     </span>

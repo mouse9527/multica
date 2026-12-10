@@ -21,7 +21,8 @@ import { toast } from "sonner";
 import { useChatStore } from "@multica/core/chat";
 import { useMarkAllChatSessionsRead } from "@multica/core/chat/mutations";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
-import { countUnreadChatMessages } from "@multica/core/chat/unread";
+// Modified by the mouse9527/multica fork (M-733): open owner to-do cards count on the chat badge.
+import { countChatBadges } from "@multica/core/chat/owner-todo-badge";
 import {
   deduplicateInboxItems,
   inboxListOptions,
@@ -103,7 +104,7 @@ function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> 
       ? activeChatSessionId
       : null;
   const chatUnread = useMemo(
-    () => countUnreadChatMessages(chatSessions, viewedChatSessionId),
+    () => countChatBadges(chatSessions, viewedChatSessionId),
     [chatSessions, viewedChatSessionId],
   );
 

@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), open cards on the chat's badge (M-733).
 //
 // The decisions the chat's agent asks of the owner. The book is read once and
 // then follows the WebSocket: the server announces chat:owner_todo to the
@@ -12,6 +12,7 @@ import { z } from "zod";
 import { api, parseWithFallback } from "../api";
 import { useWS } from "../realtime/provider";
 import { ownerTodoKey } from "./owner-todo-view";
+import { chatKeys } from "../chat/queries";
 
 /** Frontend flag: the owner's to-do bar; on only while router_chat is. */
 export const OWNER_TODO_FLAG = "owner_todo_v1";
@@ -228,6 +229,9 @@ export function useDecideOwnerTodo(wsId: string, chatId: string) {
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ownerTodoKey(wsId, chatId) });
+      // The chat's badge counts its open cards (M-733); chat:owner_todo
+      // refreshes it too, this covers a socket that is down.
+      void qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
     },
   });
 }
