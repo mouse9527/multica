@@ -54,7 +54,9 @@ export default function manifest(): MetadataRoute.Manifest {
     // segments, so they resolve to the last workspace the same way start_url
     // does instead of needing a slug the manifest cannot know.
     shortcuts: [
-      { name: "Inbox", url: "/inbox" },
+      // Fork (M-754): the query keeps it on the Inbox; a bare `/inbox` is an
+      // old start URL and follows the default page (lib/launch-route.ts).
+      { name: "Inbox", url: "/inbox?view=inbox" },
       { name: "My Issues", url: "/my-issues" },
     ],
   };

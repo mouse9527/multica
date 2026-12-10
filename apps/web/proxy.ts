@@ -143,7 +143,7 @@ function routeRequest(req: NextRequest): NextResponse {
   const hasSession = req.cookies.has("multica_logged_in");
   const lastSlug = req.cookies.get("last_workspace_slug")?.value;
 
-  const launchTarget = launchRedirectPath(pathname, {
+  const launchTarget = launchRedirectPath(pathname, req.nextUrl.search, {
     hasSession,
     lastSlug,
     landingPage: req.cookies.get(LANDING_PAGE_COOKIE)?.value,
