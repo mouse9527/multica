@@ -400,6 +400,49 @@ describe("typed approvals", () => {
     expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "A", revision: 5 });
   });
 
+  // R6: a press begun on version 4 and released after version 5 arrived must
+  // not confirm version 5; version 5 takes its own confirmation.
+  it("drops a click begun on the old version when the card changes before it lands", async () => {
+    state.decide.mockResolvedValue({ todo: merge({ status: "decided", chosen_key: "A", revision: 5 }), wake: "sent" });
+    state.drafts = { "chat-1": "1A" };
+    const { rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const old = within(panel()).getByRole("button", { name: en.owner_todo.confirm });
+    fireEvent.pointerDown(old);
+    fireEvent.mouseDown(old);
+    state.book = { ...state.book!, todos: [merge({ revision: 5, head: "fedcba9876543210" }), ...state.book!.todos.slice(1)] };
+    rerender(<OwnerTodoBar sessionId="chat-1" />);
+    expect(old).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.mouseUp(old);
+      fireEvent.click(old);
+    });
+    expect(state.decide).not.toHaveBeenCalled();
+    const fresh = within(panel()).getByRole("button", { name: en.owner_todo.confirm });
+    expect(fresh).not.toBe(old);
+    expect(within(panel()).getByText("fedcba9876543210")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(fresh);
+    });
+    expect(state.decide).toHaveBeenCalledTimes(1);
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "A", revision: 5 });
+  });
+
+  // R6: the owner confirms "1A" and starts a new message before the request
+  // returns; the new draft stays.
+  it("keeps a draft written while the confirmation was on its way", async () => {
+    let settle: (d: OwnerTodoDecision) => void = () => {};
+    state.decide.mockImplementation(() => new Promise<OwnerTodoDecision>((resolve) => (settle = resolve)));
+    state.drafts = { "chat-1": "1A" };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    fireEvent.click(within(panel()).getByRole("button", { name: en.owner_todo.confirm }));
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "A", revision: 4 });
+    state.drafts = { "chat-1": "Also check the release notes" };
+    await act(async () => {
+      settle({ todo: merge({ status: "decided", chosen_key: "A" }), wake: "sent" });
+    });
+    expect(state.clearDraft).not.toHaveBeenCalled();
+  });
+
   it("says the card changed when the server refuses the confirmed version, and keeps the draft", async () => {
     state.decide.mockRejectedValue(new ApiError("the to-do changed since you read it; read it again", 409, "Conflict"));
     state.drafts = { "chat-1": "1A" };

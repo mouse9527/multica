@@ -18,10 +18,12 @@
 // draft in the chat's input is a plain choice naming one ("1A"), the bar shows
 // that card's version, HEAD and chosen option above itself, open or folded,
 // and only the owner's confirmation there decides it, at the version shown.
-// If the card changes meanwhile the panel shows the new version and says so;
-// a confirmation the server refuses as stale leaves the current card shown.
+// If the card changes meanwhile the panel shows the new version as a new
+// control and says so, so a click begun on the old version never confirms the
+// new one; a confirmation the server refuses as stale leaves the current card
+// shown. A draft the owner edited after confirming is kept.
 
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
 import { useChatStore } from "@multica/core/chat";
@@ -253,8 +255,8 @@ function useDecideFeedback(chatId: string) {
 /**
  * The merge and deploy approvals the chat's draft chooses, for the owner to
  * confirm: typing one records nothing and the draft is not sent. Once the
- * last of them is confirmed and the draft chooses nothing else, the draft is
- * cleared.
+ * last of them is confirmed, the draft is cleared, but only when it chooses
+ * nothing else and the owner has not edited it since confirming.
  */
 function TypedApprovals({ chatId }: { chatId: string }) {
   const { t } = useT("router");
@@ -262,9 +264,21 @@ function TypedApprovals({ chatId }: { chatId: string }) {
   const { data } = useOwnerTodoBook(wsId, chatId, { enabled: true });
   const draft = useChatStore((s) => s.inputDrafts[chatId] ?? "");
   const { approvals, others } = ownerTodoTypedApprovals(data, draft);
+  // The version of each card the panel first showed, so a newer one is
+  // pointed out; forgotten once the panel closes.
+  const [firstShown, setFirstShown] = useState<Record<string, number>>({});
+  const unseen = approvals.filter((a) => firstShown[a.todo.id] === undefined);
+  if (unseen.length > 0) {
+    setFirstShown((prev) => ({ ...prev, ...Object.fromEntries(unseen.map((a) => [a.todo.id, a.todo.revision])) }));
+  } else if (approvals.length === 0 && Object.keys(firstShown).length > 0) {
+    setFirstShown({});
+  }
   if (approvals.length === 0) return null;
-  const onDecided = (id: string) => {
-    if (!others && approvals.length === 1 && approvals[0]?.todo.id === id) useChatStore.getState().clearInputDraft(chatId);
+  const clearable = !others && approvals.length === 1;
+  const onDecided = (draftAtConfirm: string) => {
+    if (!clearable) return;
+    const store = useChatStore.getState();
+    if ((store.inputDrafts[chatId] ?? "") === draftAtConfirm) store.clearInputDraft(chatId);
   };
   return (
     <section
@@ -274,11 +288,15 @@ function TypedApprovals({ chatId }: { chatId: string }) {
     >
       <p className="font-medium text-foreground">{t(($) => $.owner_todo.approval_title)}</p>
       {approvals.map(({ todo, key }) => (
+        // Keyed by version: a new version is a new control, so an
+        // interaction begun on the old one (a press not yet released) never
+        // lands on it, and the new version takes its own confirmation.
         <TypedApproval
-          key={todo.id}
+          key={`${todo.id}:${todo.revision}`}
           chatId={chatId}
           todo={todo}
-          option={todo.options.find((o) => o.key === key)}
+          optionKey={key}
+          changed={firstShown[todo.id] !== undefined && firstShown[todo.id] !== todo.revision}
           onDecided={onDecided}
         />
       ))}
@@ -289,55 +307,59 @@ function TypedApprovals({ chatId }: { chatId: string }) {
 function TypedApproval({
   chatId,
   todo,
-  option,
+  optionKey,
+  changed,
   onDecided,
 }: {
   chatId: string;
   todo: OwnerTodo;
-  option: OwnerTodoOption | undefined;
-  onDecided: (id: string) => void;
+  optionKey: string;
+  changed: boolean;
+  onDecided: (draftAtConfirm: string) => void;
 }) {
   const { t } = useT("router");
   const { decideOn, pending } = useDecideFeedback(chatId);
-  // The version the panel first showed: a newer one is pointed out, so the
-  // owner checks the card again before confirming it.
-  const firstRevision = useRef(todo.revision);
+  // The card as this control shows it: what it shows is what it confirms.
+  const [shown] = useState(todo);
+  const option: OwnerTodoOption | undefined = shown.options.find((o) => o.key === optionKey);
   if (!option) return null;
   const confirm = () => {
-    void decideOn(todo, option.key).then((ok) => {
-      if (ok) onDecided(todo.id);
+    if (todo.revision !== shown.revision) return;
+    const draftAtConfirm = useChatStore.getState().inputDrafts[chatId] ?? "";
+    void decideOn(shown, option.key).then((ok) => {
+      if (ok) onDecided(draftAtConfirm);
     });
   };
   return (
     <div
       role="group"
-      aria-label={todo.title}
+      aria-label={shown.title}
       aria-live="polite"
       className="flex flex-col gap-1 rounded-md bg-muted/60 p-2"
-      data-owner-todo-typed={todo.id}
-      data-owner-todo-revision={todo.revision}
+      data-owner-todo-typed={shown.id}
+      data-owner-todo-revision={shown.revision}
     >
-      {todo.revision !== firstRevision.current ? (
+      {changed ? (
         <p role="note" className="font-medium text-foreground">
           {t(($) => $.owner_todo.approval_changed)}
         </p>
       ) : null}
       <div className="flex min-w-0 items-baseline gap-1.5">
-        {todo.number > 0 ? (
-          <span className="shrink-0 font-medium text-foreground tabular-nums">{todo.number}.</span>
+        {shown.number > 0 ? (
+          <span className="shrink-0 font-medium text-foreground tabular-nums">{shown.number}.</span>
         ) : null}
-        <KindLabel todo={todo} />
-        <IssueLink todo={todo} />
-        <span className="min-w-0 break-words font-medium text-foreground">{todo.title}</span>
+        <KindLabel todo={shown} />
+        <IssueLink todo={shown} />
+        <span className="min-w-0 break-words font-medium text-foreground">{shown.title}</span>
       </div>
-      <Detail label={t(($) => $.owner_todo.revision)} text={String(todo.revision)} />
-      <Detail label={t(($) => $.owner_todo.head)} text={todo.head ?? ""} />
-      <Detail label={t(($) => $.owner_todo.scope)} text={todo.scope} />
+      <Detail label={t(($) => $.owner_todo.revision)} text={String(shown.revision)} />
+      <Detail label={t(($) => $.owner_todo.head)} text={shown.head ?? ""} />
+      <Detail label={t(($) => $.owner_todo.scope)} text={shown.scope} />
       <p className="font-medium text-foreground">
         {t(($) => $.owner_todo.confirm_title, { key: option.key, label: option.label })}
       </p>
       {option.consequence ? <p className="whitespace-pre-wrap break-words">{option.consequence}</p> : null}
-      <Detail label={t(($) => $.owner_todo.not_covered)} text={todo.not_covered} />
+      <Detail label={t(($) => $.owner_todo.not_covered)} text={shown.not_covered} />
       <div className="flex gap-1.5">
         <Button type="button" size="xs" disabled={pending} aria-busy={pending} onClick={confirm}>
           {pending ? t(($) => $.owner_todo.deciding) : t(($) => $.owner_todo.confirm)}
