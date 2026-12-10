@@ -108,7 +108,7 @@ function todo(over: Partial<OwnerTodo> = {}): OwnerTodo {
 }
 
 let calls: { method: string; url: string; body?: string }[] = [];
-let answer: (method: string) => { status?: number; body: unknown } = () => ({ body: { enabled: true, todos: [todo()] } });
+let answer: (method: string, url: string) => { status?: number; body: unknown } = () => ({ body: { enabled: true, todos: [todo()] } });
 
 beforeEach(() => {
   setApiInstance(new ApiClient("https://api.example.test"));
@@ -121,7 +121,7 @@ beforeEach(() => {
     vi.fn(async (url: string, init: RequestInit = {}) => {
       const method = init.method ?? "GET";
       calls.push({ method, url, body: typeof init.body === "string" ? init.body : undefined });
-      const { status = 200, body } = answer(method);
+      const { status = 200, body } = answer(method, url);
       return Response.json(body, { status });
     }),
   );
@@ -641,6 +641,33 @@ describe("owner to-do view", () => {
       expect(tracker.reportAtSend(abc())?.every((c) => c.confirmed)).toBe(true);
     });
 
+    // M-746 review R4: a report whose numbers may be places goes where only a
+    // server that reads places takes it. Any bar numbered by place from the
+    // owner's first insertion to the send counts, the one at the send too.
+    it("says the report is by place when any bar since the draft's start was numbered by place", () => {
+      const old = book({ place_numbers: undefined });
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      type(tracker, old, "1A");
+      tracker.onDraft("1A");
+      expect(tracker.byPlaceAtSend(old)).toBe(false);
+      expect(tracker.byPlaceAtSend(book())).toBe(true);
+      tracker.onBar(book());
+      tracker.onBar(old);
+      expect(tracker.byPlaceAtSend(old)).toBe(true);
+      // A new draft starts over; a place bar between the insertion and the
+      // draft reaching the store counts for it.
+      tracker.onDraft("");
+      type(tracker, old, "1A");
+      tracker.onBar(book());
+      tracker.onBar(old);
+      tracker.onDraft("1A");
+      expect(tracker.byPlaceAtSend(old)).toBe(true);
+      tracker.onDraft("");
+      type(tracker, old, "1A");
+      tracker.onDraft("1A");
+      expect(tracker.byPlaceAtSend(old)).toBe(false);
+    });
+
     it("keeps a new start made while the store still holds the emptied draft", () => {
       let current = book();
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
@@ -730,10 +757,13 @@ describe("owner to-do view", () => {
       result.current.markTyped("1A");
     });
     act(() => useChatStore.getState().setInputDraft("chat-1", "1A"));
-    expect(result.current.report("chat-1")).toEqual([
-      { id: "m", number: 1, revision: 2, keys: ["A", "B"], confirmed: true },
-      { id: "p", number: 2, revision: 1, keys: ["A", "B"], confirmed: true },
-    ]);
+    expect(result.current.report("chat-1")).toEqual({
+      cards: [
+        { id: "m", number: 1, revision: 2, keys: ["A", "B"], confirmed: true },
+        { id: "p", number: 2, revision: 1, keys: ["A", "B"], confirmed: true },
+      ],
+      byPlace: true,
+    });
     expect(result.current.report("chat-2")).toBeNull();
     act(() => useChatStore.getState().clearInputDraft("chat-1"));
     expect(result.current.report("chat-1")).toBeNull();
@@ -764,7 +794,7 @@ describe("owner to-do view", () => {
       qc.setQueryData(ownerTodoKey("ws", "chat-1"), abc(true));
       qc.setQueryData(ownerTodoKey("ws", "chat-1"), abc());
     });
-    expect(result.current.report("chat-1")?.map((c) => [c.id, c.number, c.confirmed])).toEqual([
+    expect(result.current.report("chat-1")?.cards.map((c) => [c.id, c.number, c.confirmed])).toEqual([
       ["a", 1, false],
       ["b", 2, false],
       ["c", 3, false],
@@ -779,7 +809,7 @@ describe("owner to-do view", () => {
     act(() => {
       qc.setQueryData(ownerTodoKey("ws", "chat-2"), abc(true));
     });
-    expect(result.current.report("chat-1")?.every((c) => c.confirmed)).toBe(true);
+    expect(result.current.report("chat-1")?.cards.every((c) => c.confirmed)).toBe(true);
     act(() => useChatStore.getState().clearInputDraft("chat-1"));
   });
 
@@ -805,10 +835,12 @@ describe("owner to-do view", () => {
     act(() => {
       qc.setQueryData(ownerTodoKey("ws", "chat-1"), book({ place_numbers: undefined, todos }));
     });
-    expect(result.current.report("chat-1")?.map((c) => [c.id, c.number, c.confirmed])).toEqual([
+    expect(result.current.report("chat-1")?.cards.map((c) => [c.id, c.number, c.confirmed])).toEqual([
       ["b", 1, false],
       ["c", 2, false],
     ]);
+    // Its numbers were places: only a server that reads places takes it.
+    expect(result.current.report("chat-1")?.byPlace).toBe(true);
     // A draft begun on the rolled-back server is read with its numbers.
     act(() => useChatStore.getState().clearInputDraft("chat-1"));
     act(() => {
@@ -816,17 +848,19 @@ describe("owner to-do view", () => {
       result.current.markTyped("2B");
     });
     act(() => useChatStore.getState().setInputDraft("chat-1", "2B"));
-    expect(result.current.report("chat-1")?.map((c) => [c.id, c.number, c.confirmed])).toEqual([
+    expect(result.current.report("chat-1")?.cards.map((c) => [c.id, c.number, c.confirmed])).toEqual([
       ["b", 2, true],
       ["c", 3, true],
     ]);
+    expect(result.current.report("chat-1")?.byPlace).toBe(false);
     act(() => useChatStore.getState().clearInputDraft("chat-1"));
   });
 
   it("reports before the send under a fresh submission id, and never fails it", async () => {
     const cards = [{ ...card("t1", 2), confirmed: true }];
-    const first = await reportOwnerTodoView("ws", "chat-1", "1A", cards);
-    const second = await reportOwnerTodoView("ws", "chat-1", "1A", cards);
+    const report = { cards, byPlace: false };
+    const first = await reportOwnerTodoView("ws", "chat-1", "1A", report);
+    const second = await reportOwnerTodoView("ws", "chat-1", "1A", report);
     expect(first).toMatch(/^[0-9a-f-]{36}$/);
     expect(second).not.toBe(first);
     const posts = calls.filter((c) => c.method === "POST");
@@ -834,13 +868,34 @@ describe("owner to-do view", () => {
     expect(JSON.parse(posts[0]!.body!)).toEqual({ submission_id: first, content: "1A", cards });
 
     expect(await reportOwnerTodoView("ws", "chat-1", "1A", null)).toBeNull();
-    expect(await reportOwnerTodoView("ws", "chat-1", "1A", [])).toBeNull();
-    expect(await reportOwnerTodoView("ws", "chat-1", "x".repeat(OWNER_TODO_REPORT_MAX_CONTENT + 1), cards)).toBeNull();
+    expect(await reportOwnerTodoView("ws", "chat-1", "1A", { cards: [], byPlace: false })).toBeNull();
+    expect(await reportOwnerTodoView("ws", "chat-1", "x".repeat(OWNER_TODO_REPORT_MAX_CONTENT + 1), report)).toBeNull();
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(2);
 
     // A failed report: the message goes without a submission id.
     answer = () => ({ status: 500, body: { error: "boom" } });
-    expect(await reportOwnerTodoView("ws", "chat-1", "1B", cards)).toBeNull();
+    expect(await reportOwnerTodoView("ws", "chat-1", "1B", report)).toBeNull();
+  });
+
+  // M-746 review R4: the server was rolled back, but the cache still says
+  // place_numbers when the owner sends. The places report goes to a route the
+  // earlier server does not have; it refuses it, so no report reaches it to
+  // be read against its stored numbers, and the message goes without one.
+  it("posts a report by place where only a server that reads places takes it", async () => {
+    const cards = [{ ...card("b", 1), confirmed: true }];
+    const sub = await reportOwnerTodoView("ws", "chat-1", "1B", { cards, byPlace: true });
+    expect(sub).toMatch(/^[0-9a-f-]{36}$/);
+    const posts = calls.filter((c) => c.method === "POST");
+    expect(posts[0]!.url).toBe("https://api.example.test/api/router/chats/chat-1/todos/view/places");
+    expect(JSON.parse(posts[0]!.body!)).toEqual({ submission_id: sub, content: "1B", cards });
+
+    // The rolled-back server has no such route.
+    answer = (_method, url) => (url.endsWith("/places") ? { status: 404, body: { error: "not found" } } : { body: {} });
+    expect(await reportOwnerTodoView("ws", "chat-1", "1B", { cards, byPlace: true })).toBeNull();
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.url.replace("https://api.example.test", ""))).toEqual([
+      "/api/router/chats/chat-1/todos/view/places",
+      "/api/router/chats/chat-1/todos/view/places",
+    ]);
   });
 
   it("sends a chat message under the submission id", async () => {

@@ -108,6 +108,7 @@ func TestOwnerTodoAllOffKeepsThePilotAsItWas(t *testing.T) {
 	record := map[string]any{"option_key": "B", "revision": 1}
 	routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+card.ID+"/record", record), f.agentA, run)).Want(http.StatusNotFound)
 	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/view", view)).Want(http.StatusNotFound)
+	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/view/places", view)).Want(http.StatusNotFound)
 
 	withOwnerTodoAll(t, true)
 	pilotOwnerTodos(t, chat)
@@ -200,21 +201,25 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	record := map[string]any{"option_key": "B", "revision": 1}
 	path := "/api/router/todos/" + card.ID + "/record"
 	viewPath := "/api/router/chats/" + chat + "/todos/view"
+	// A client reporting place numbers posts here (M-746); the server reads
+	// both reports the same way, by the numbers the client reported.
+	placesPath := viewPath + "/places"
 	bar := []map[string]any{{"id": card.ID, "number": 1, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}}
 	owner := func(content string) string {
 		return dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": content, "message_kind": "message"})
 	}
 	// The owner's client reports the bar under a submission id, then sends
 	// the message with it (the send stores the id in its receipt).
-	ownerSeeingBar := func(content string, bar []map[string]any) {
+	ownerSeeingAt := func(at, content string, bar []map[string]any) {
 		sub := uuid.NewString()
-		routerCall(t, newRequest("POST", viewPath, map[string]any{"submission_id": sub, "content": content, "cards": bar})).Want(http.StatusNoContent)
+		routerCall(t, newRequest("POST", at, map[string]any{"submission_id": sub, "content": content, "cards": bar})).Want(http.StatusNoContent)
 		msg := owner(content)
 		dbfx.Exec(t, `
 			INSERT INTO chat_submission_receipt (chat_session_id, workspace_id, initiator_user_id, actor_type, actor_id, submission_id, request_fingerprint, response)
 			VALUES ($1, $2, $3, 'member', $3, $4, convert_to('test', 'UTF8'), jsonb_build_object('message_id', $5::text))`,
 			chat, testWorkspaceID, testUserID, sub, msg)
 	}
+	ownerSeeingBar := func(content string, bar []map[string]any) { ownerSeeingAt(viewPath, content, bar) }
 	ownerSeeing := func(content string) { ownerSeeingBar(content, bar) }
 
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
@@ -222,6 +227,7 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
 	// Only the owner reports what their bar showed.
 	routerCall(t, asAgent(newRequest("POST", viewPath, map[string]any{"submission_id": uuid.NewString(), "content": "选 B", "cards": bar}), f.agentA, run)).Want(http.StatusForbidden)
+	routerCall(t, asAgent(newRequest("POST", placesPath, map[string]any{"submission_id": uuid.NewString(), "content": "选 B", "cards": bar}), f.agentA, run)).Want(http.StatusForbidden)
 	ownerSeeing("别执行 1A")
 	routerCall(t, asAgent(newRequest("POST", path, record), f.agentA, run)).Want(http.StatusConflict)
 	ownerSeeing("选 B")
@@ -281,7 +287,7 @@ func TestOwnerTodoRecordChoiceAPI(t *testing.T) {
 	routerCall(t, asAgent(newRequest("POST", approvalPath, map[string]any{"option_key": "A", "revision": 1}), f.agentA, run)).Want(http.StatusConflict)
 	ownerSeeingBar("别执行 1A", []map[string]any{{"id": approval.ID, "number": 1, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}})
 	routerCall(t, asAgent(newRequest("POST", approvalPath, map[string]any{"option_key": "A", "revision": 1}), f.agentA, run)).Want(http.StatusConflict)
-	ownerSeeingBar("1A", []map[string]any{{"id": approval.ID, "number": 1, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}})
+	ownerSeeingAt(placesPath, "1A", []map[string]any{{"id": approval.ID, "number": 1, "revision": 1, "keys": []string{"A", "B"}, "confirmed": true}})
 	routerCall(t, asAgent(newRequest("POST", approvalPath, map[string]any{"option_key": "A", "revision": 1}), f.agentA, run)).
 		Want(http.StatusOK).JSON(&got)
 	if got.Status != agentrouter.TodoDecided || got.Kind != agentrouter.TodoKindMerge || got.Head == nil || *got.Head != "3f2a9c1" ||

@@ -74,6 +74,11 @@ func (h *Handler) mountOwnerTodos(r chi.Router) {
 	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/{todoId}/decide", h.DecideOwnerTodo)
 	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/{todoId}/undo", h.UndoOwnerTodoDecision)
 	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/view", h.RecordOwnerTodoView)
+	// The same report with numbers counted by place (M-746). A server from
+	// before place numbers has no such route and refuses it, so a client
+	// whose cache still says place_numbers after a rollback gets no report
+	// in, instead of one that server would read against its stored numbers.
+	r.With(RequireHumanActor).Post("/chats/{chatId}/todos/view/places", h.RecordOwnerTodoView)
 	r.Get("/todos", h.ListAgentOwnerTodos)
 	r.Post("/todos", h.AddOwnerTodo)
 	r.Get("/todos/{todoId}", h.GetAgentOwnerTodo)

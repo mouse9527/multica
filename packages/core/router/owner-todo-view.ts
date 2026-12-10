@@ -14,7 +14,11 @@
 // says so (`place_numbers`) reads a report's numbers as places; with an
 // earlier server, before the deploy or after a rollback, the bar and the
 // report keep each card's stored number, the one that server reads reports
-// against (ownerTodoNumbers).
+// against (ownerTodoNumbers). A report with place numbers goes to a route
+// only such a server has (postOwnerTodoView): after a rollback the cache can
+// still say place_numbers until the book is read again, and the earlier
+// server would read the places as its stored numbers. It refuses the report
+// instead, and the typed choice is not recorded.
 //
 // The chat input takes the bar when the owner begins a draft (their first
 // insertion into the empty composer, bound to the text it produced) and
@@ -50,6 +54,13 @@ export type OwnerTodoViewCard = { id: string; number: number; revision: number; 
  * takes a typed choice.
  */
 export type OwnerTodoReportCard = OwnerTodoViewCard & { confirmed: boolean };
+
+/**
+ * What a send reports. byPlace: some bar the owner saw while writing was
+ * numbered by place (place_numbers), so the numbers may be places; the report
+ * then goes where only a server that reads places takes it (postOwnerTodoView).
+ */
+export type OwnerTodoReport = { cards: OwnerTodoReportCard[]; byPlace: boolean };
 
 /** A message longer than this is never a plain choice: no report. */
 export const OWNER_TODO_REPORT_MAX_CONTENT = 200;
@@ -188,12 +199,16 @@ export class OwnerTodoDraftTracker {
   private atStart: OwnerTodoViewCard[] | null = null;
   // The cards of atStart that moved since: see onBar.
   private moved = new Set<string>();
+  // A bar since the start was numbered by place.
+  private byPlace = false;
   // The bar at the latest insertion into an empty composer, until a draft
   // takes it. undefined: no such insertion since; null: one, before the bar
   // loaded.
   private edited: OwnerTodoViewCard[] | null | undefined = undefined;
   // The cards of edited that moved since, handed to the draft that takes it.
   private editedMoved = new Set<string>();
+  // A bar since that insertion was numbered by place, handed on likewise.
+  private editedByPlace = false;
   // The composer's text after the owner's latest edit, until a draft takes it.
   private typed: string | undefined = undefined;
 
@@ -214,13 +229,20 @@ export class OwnerTodoDraftTracker {
   onEdit(book: OwnerTodoBook | undefined): void {
     this.edited = ownerTodoViewOf(book);
     this.editedMoved = new Set();
+    this.editedByPlace = numberedByPlace(book);
   }
 
   /** Called with every state of the chat's book in the cache, as the bar shows it. */
   onBar(book: OwnerTodoBook | undefined): void {
     const bar = ownerTodoViewOf(book);
-    if (this.atStart) markMoved(this.atStart, bar, this.moved);
-    if (this.edited) markMoved(this.edited, bar, this.editedMoved);
+    if (this.atStart) {
+      markMoved(this.atStart, bar, this.moved);
+      this.byPlace = this.byPlace || numberedByPlace(book);
+    }
+    if (this.edited) {
+      markMoved(this.edited, bar, this.editedMoved);
+      this.editedByPlace = this.editedByPlace || numberedByPlace(book);
+    }
   }
 
   /** Called with the composer's text after each edit the owner makes. */
@@ -234,6 +256,7 @@ export class OwnerTodoDraftTracker {
       this.started = false;
       this.atStart = null;
       this.moved = new Set();
+      this.byPlace = false;
       return;
     }
     if (this.started) return;
@@ -241,8 +264,10 @@ export class OwnerTodoDraftTracker {
     const typedHere = this.edited !== undefined && this.typed !== undefined && sameText(this.typed, draft);
     this.atStart = typedHere ? (this.edited ?? null) : null;
     this.moved = typedHere ? this.editedMoved : new Set();
+    this.byPlace = typedHere && this.editedByPlace;
     this.edited = undefined;
     this.editedMoved = new Set();
+    this.editedByPlace = false;
     this.typed = undefined;
   }
 
@@ -253,20 +278,38 @@ export class OwnerTodoDraftTracker {
     if (this.atStart) markMoved(this.atStart, atSend, this.moved);
     return ownerTodoReportOf(this.atStart, atSend, this.moved);
   }
+
+  /**
+   * Whether the report for a send now may carry place numbers: a bar from
+   * the draft's start to the send, book included, was numbered by place.
+   */
+  byPlaceAtSend(book: OwnerTodoBook | undefined): boolean {
+    return this.byPlace || numberedByPlace(book);
+  }
 }
 
-/** Tells the server what the bar showed while the owner wrote content. */
+function numberedByPlace(book: OwnerTodoBook | undefined): boolean {
+  return ownerTodoViewOf(book) !== null && book?.place_numbers === true;
+}
+
+/**
+ * Tells the server what the bar showed while the owner wrote content. A
+ * report by place goes to /todos/view/places, which a server from before
+ * place numbers does not have: it fails there rather than being read against
+ * that server's stored numbers.
+ */
 export async function postOwnerTodoView(
   wsId: string,
   chatId: string,
   submissionId: string,
   content: string,
-  cards: OwnerTodoReportCard[],
+  report: OwnerTodoReport,
 ): Promise<void> {
-  await api.request(`/api/router/chats/${encodeURIComponent(chatId)}/todos/view`, {
+  const path = report.byPlace ? "todos/view/places" : "todos/view";
+  await api.request(`/api/router/chats/${encodeURIComponent(chatId)}/${path}`, {
     method: "POST",
     headers: { "X-Workspace-Slug": "", "X-Workspace-ID": wsId },
-    body: JSON.stringify({ submission_id: submissionId, content, cards }),
+    body: JSON.stringify({ submission_id: submissionId, content, cards: report.cards }),
   });
 }
 
@@ -282,13 +325,13 @@ export async function reportOwnerTodoView(
   wsId: string,
   chatId: string,
   content: string,
-  cards: OwnerTodoReportCard[] | null,
+  report: OwnerTodoReport | null,
 ): Promise<string | null> {
-  if (!cards || cards.length === 0 || content.length > OWNER_TODO_REPORT_MAX_CONTENT) return null;
+  if (!report || report.cards.length === 0 || content.length > OWNER_TODO_REPORT_MAX_CONTENT) return null;
   const submissionId = createSafeId();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const reported = await Promise.race([
-    postOwnerTodoView(wsId, chatId, submissionId, content, cards).then(
+    postOwnerTodoView(wsId, chatId, submissionId, content, report).then(
       () => true,
       () => false,
     ),
@@ -307,7 +350,7 @@ function bookIn(qc: QueryClient, wsId: string, chatId: string): OwnerTodoBook | 
 /** What the chat input does with the owner's to-do bar around a send. */
 export type OwnerTodoSend = {
   /** What to report when sending to chatId: null for any other chat or an unknown start. */
-  report: (chatId: string) => OwnerTodoReportCard[] | null;
+  report: (chatId: string) => OwnerTodoReport | null;
   /** The owner is about to insert into an empty composer: the bar now is where their draft starts. */
   markEdit: () => void;
   /** The composer's text after an edit the owner made. */
@@ -341,7 +384,9 @@ export function useOwnerTodoSend(wsId: string, chatId: string | null): OwnerTodo
     (sentChatId: string) => {
       const t = tracker.current;
       if (!t || t.chatId !== sentChatId) return null;
-      return t.reportAtSend(bookIn(qc, wsId, sentChatId));
+      const book = bookIn(qc, wsId, sentChatId);
+      const cards = t.reportAtSend(book);
+      return cards ? { cards, byPlace: t.byPlaceAtSend(book) } : null;
     },
     [qc, wsId],
   );
