@@ -1,11 +1,13 @@
 import type { Workspace } from "../types";
 import { useAuthStore } from "../auth";
 import { paths } from "./paths";
+// Modified by the mouse9527/multica fork (M-752): land on the personal default page.
+import { landingPathFor } from "./landing-page-store";
 
 /**
  * Priority (onboarded-first):
  *   !hasOnboarded               → /onboarding
- *   hasOnboarded + workspace[0] → /<first.slug>/issues
+ *   hasOnboarded + workspace[0] → /<first.slug>/<landing page> (issues by default)
  *   hasOnboarded + no workspace → /workspaces/new
  *
  * V3 invariant: `onboarded_at != null` is the single source of truth for
@@ -36,7 +38,7 @@ export function resolvePostAuthDestination(
   }
   const first = workspaces[0];
   if (first) {
-    return paths.workspace(first.slug).issues();
+    return landingPathFor(first.slug);
   }
   return paths.newWorkspace();
 }

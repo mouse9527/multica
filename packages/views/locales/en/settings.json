@@ -186,6 +186,13 @@
       "title": "Action bar",
       "hint": "Show status, assignee, snooze and archive under an issue opened in the Inbox. When off, status and assignee move to the header, and shortcuts still work."
     },
+    "startup_title": "Startup",
+    "landing_page": {
+      "title": "Default page",
+      "issues": "Issues",
+      "chat": "Chat",
+      "hint": "Where signing in or opening a workspace takes you. The desktop app still reopens the tabs you left open."
+    },
     "region_title": "Language & region",
     "issue_fields_title": "Fields shown when creating issues",
     "issue_fields": {

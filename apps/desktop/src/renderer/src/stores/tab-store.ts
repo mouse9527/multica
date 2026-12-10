@@ -8,6 +8,8 @@ import {
 } from "./tab-store-storage";
 import { createSafeId } from "@multica/core/utils";
 import { workspaceSlugForPath } from "@multica/core/paths";
+// Modified by the mouse9527/multica fork (M-752): new workspace groups open on the personal landing page.
+import { landingPathFor } from "@multica/core/paths/landing-page-store";
 import { isIssueUuid } from "@multica/core/issues/canonical-id";
 
 // Tab sessions hold serializable URLs, identity, virtual history, and view
@@ -533,9 +535,9 @@ function pinnedBoundary(tabs: TabSession[]): number {
   return i;
 }
 
-/** Default entry point for a workspace — its issues list. */
+/** Default entry point for a workspace — the personal landing page (Issues by default). */
 function defaultPathFor(slug: string): string {
-  return `/${slug}/issues`;
+  return landingPathFor(slug);
 }
 
 function defaultTabFor(slug: string): TabSession {

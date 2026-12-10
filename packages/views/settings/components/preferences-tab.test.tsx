@@ -110,6 +110,7 @@ import {
   useIssueCreateSettingsStore,
 } from "@multica/core/issues/stores/issue-create-settings-store";
 import { useInboxBarStore } from "@multica/core/inbox/bar-store";
+import { useLandingPageStore } from "@multica/core/paths/landing-page-store";
 
 const TEST_RESOURCES = {
   en: { common: enCommon, auth: enAuth, settings: enSettings },
@@ -426,8 +427,8 @@ describe("PreferencesTab — Scope", () => {
   it("labels where each group of settings is stored", () => {
     render(<PreferencesTab />, { wrapper: I18nWrapper });
     expect(screen.getByText("Account · synced")).toBeInTheDocument();
-    // Opening issues, comments & chat, the Inbox.
-    expect(screen.getAllByText("This device only")).toHaveLength(3);
+    // Startup (mouse9527/multica fork, M-752), opening issues, comments & chat, the Inbox.
+    expect(screen.getAllByText("This device only")).toHaveLength(4);
   });
 
   it("hides the Inbox's action bar, on by default", async () => {
@@ -440,6 +441,25 @@ describe("PreferencesTab — Scope", () => {
     await user.click(toggle);
     expect(useInboxBarStore.getState().visible).toBe(false);
     expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  // mouse9527/multica fork (M-752): personal default landing page.
+  it("switches the default landing page between issues and chat, issues by default", async () => {
+    useLandingPageStore.getState().setPage("issues");
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    const group = screen.getByRole("group", { name: enSettings.preferences.landing_page.title });
+    const issues = within(group).getByRole("button", { name: enSettings.preferences.landing_page.issues });
+    const chat = within(group).getByRole("button", { name: enSettings.preferences.landing_page.chat });
+    expect(issues).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(chat);
+    expect(useLandingPageStore.getState().page).toBe("chat");
+    expect(chat).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(issues);
+    expect(useLandingPageStore.getState().page).toBe("issues");
+    expect(issues).toHaveAttribute("aria-pressed", "true");
   });
 
   it("switches what clicking a card or row opens, and says what Shift does", async () => {

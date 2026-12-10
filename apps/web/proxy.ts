@@ -15,6 +15,8 @@ import {
 } from "./lib/landing-locale-path";
 import { runtimeRewriteDestination } from "./config/runtime-urls";
 import { isOfficialMarketingHost } from "./lib/public-host";
+// Modified by the mouse9527/multica fork (M-752): root redirect honours the personal landing page.
+import { LANDING_PAGE_COOKIE, parseLandingPage } from "@multica/core/paths/landing-page";
 
 // Old workspace-scoped route segments that existed before the URL refactor
 // (pre-#1131). Any URL with these as the FIRST segment is a legacy URL that
@@ -183,7 +185,8 @@ function routeRequest(req: NextRequest): NextResponse {
     !isOfficialMarketingHost(req.nextUrl.hostname)
   ) {
     const url = req.nextUrl.clone();
-    url.pathname = `/${lastSlug}/issues`;
+    const landingPage = parseLandingPage(req.cookies.get(LANDING_PAGE_COOKIE)?.value);
+    url.pathname = `/${lastSlug}/${landingPage}`;
     return NextResponse.redirect(url);
   }
 

@@ -185,6 +185,13 @@
       "title": "快捷操作欄",
       "hint": "在收件箱打開的任務底部顯示狀態、負責人、延後和歸檔。關閉後，狀態和負責人回到頁頭，快捷鍵照常可用。"
     },
+    "startup_title": "啟動",
+    "landing_page": {
+      "title": "預設落地頁",
+      "issues": "任務",
+      "chat": "聊天",
+      "hint": "登入或開啟工作區時進入的頁面。桌面端仍會恢復上次開啟的分頁。"
+    },
     "region_title": "語言與地區",
     "issue_fields_title": "建立任務時顯示的欄位",
     "issue_fields": {

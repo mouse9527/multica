@@ -44,6 +44,9 @@ import {
   type QuickCreateField,
 } from "@multica/core/issues/stores/issue-create-settings-store";
 import { useInboxBarStore } from "@multica/core/inbox/bar-store";
+// Modified by the mouse9527/multica fork (M-752): personal default landing page.
+import type { LandingPage } from "@multica/core/paths/landing-page";
+import { useLandingPageStore } from "@multica/core/paths/landing-page-store";
 import { api } from "@multica/core/api";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useLanguageSwitch } from "../../common/use-language-switch";
@@ -59,8 +62,8 @@ import {
 
 /**
  * Preferences on one page. The settings here are stored in three different
- * places — the account (language, timezone), this device (composer, chat,
- * opening issues, the Inbox's bar) and this device for the current workspace (create-dialog
+ * places — the account (language, timezone), this device (landing page,
+ * composer, chat, opening issues, the Inbox's bar) and this device for the current workspace (create-dialog
  * fields) — so each section carries a scope badge instead of splitting them
  * into tabs. Theme, style and frame colour live on the Appearance page.
  * Changes apply immediately; only failures are announced.
@@ -77,6 +80,16 @@ export function PreferencesTab() {
         <SettingsCard>
           <LanguageRow />
           <TimezoneRow />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title={t(($) => $.preferences.startup_title)}
+        scope="device"
+        anchor="startup"
+      >
+        <SettingsCard>
+          <LandingPageRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -302,6 +315,37 @@ function IssueOpeningRow() {
           options={[
             ["page", t(($) => $.issue.opening.page)],
             ["peek", t(($) => $.issue.opening.peek)],
+          ]}
+        />
+      </div>
+    </SettingsRow>
+  );
+}
+
+/**
+ * Which page signing in, the site root and opening a workspace land on
+ * (mouse9527/multica fork, M-752). Stored on this device; the web proxy reads
+ * a cookie mirror of it.
+ */
+function LandingPageRow() {
+  const { t } = useT("settings");
+  const value = useLandingPageStore((s) => s.page);
+  const setValue = useLandingPageStore((s) => s.setPage);
+  const label = t(($) => $.preferences.landing_page.title);
+  return (
+    <SettingsRow
+      anchor="landing-page"
+      label={label}
+      description={t(($) => $.preferences.landing_page.hint)}
+    >
+      <div role="group" aria-label={label}>
+        <SegmentedToggle<LandingPage>
+          value={value}
+          onChange={setValue}
+          buttonClassName="px-3 py-1 text-label"
+          options={[
+            ["issues", t(($) => $.preferences.landing_page.issues)],
+            ["chat", t(($) => $.preferences.landing_page.chat)],
           ]}
         />
       </div>

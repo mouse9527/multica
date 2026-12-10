@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { Workspace } from "../types";
 import { paths } from "./paths";
 import { resolvePostAuthDestination } from "./resolve";
+import { useLandingPageStore } from "./landing-page-store";
 
 function makeWs(slug: string): Workspace {
   return {
@@ -36,6 +37,33 @@ describe("resolvePostAuthDestination", () => {
     expect(resolvePostAuthDestination(ws, true)).toBe(
       paths.workspace("acme").issues(),
     );
+  });
+
+  // mouse9527/multica fork (M-752): personal default landing page.
+  describe("with the landing page set to chat", () => {
+    afterEach(() => useLandingPageStore.getState().setPage("issues"));
+
+    it("onboarded + workspace[0] → /<first.slug>/chat", () => {
+      useLandingPageStore.getState().setPage("chat");
+      expect(resolvePostAuthDestination([makeWs("acme")], true)).toBe(
+        paths.workspace("acme").chat(),
+      );
+    });
+
+    it("still sends un-onboarded users to /onboarding", () => {
+      useLandingPageStore.getState().setPage("chat");
+      expect(resolvePostAuthDestination([makeWs("acme")], false)).toBe(
+        paths.onboarding(),
+      );
+    });
+
+    it("switching back to issues restores /<first.slug>/issues", () => {
+      useLandingPageStore.getState().setPage("chat");
+      useLandingPageStore.getState().setPage("issues");
+      expect(resolvePostAuthDestination([makeWs("acme")], true)).toBe(
+        paths.workspace("acme").issues(),
+      );
+    });
   });
 
   it("onboarded + no workspace → /workspaces/new", () => {

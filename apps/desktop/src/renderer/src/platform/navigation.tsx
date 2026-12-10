@@ -6,6 +6,8 @@ import {
 } from "@multica/views/navigation";
 import { useAuthStore } from "@multica/core/auth";
 import { workspaceSlugForPath, paths } from "@multica/core/paths";
+// Modified by the mouse9527/multica fork (M-752): the landing-page push resumes too.
+import { landingPathFor } from "@multica/core/paths/landing-page-store";
 import {
   useTabStore,
   getActiveTab,
@@ -82,17 +84,19 @@ function tryRouteToOverlay(path: string): boolean {
  * full workspace URL, and on desktop we translate "target slug differs
  * from active" into "switch the tab-group that's visible in the TabBar".
  *
- * The target's bare Issues root (what the workspace switchers send, and where
- * web lands) resumes the workspace's last active tab instead, or Issues if it
- * has none. Any deeper path opens exactly that path. When another window
- * already shows the target workspace, that window takes the navigation.
+ * The target's bare Issues root or personal landing page (what the workspace
+ * switchers send, and where web lands) resumes the workspace's last active
+ * tab instead, or the landing page if it has none. Any deeper path opens
+ * exactly that path. When another window already shows the target
+ * workspace, that window takes the navigation.
  */
 function tryRouteToOtherWorkspace(path: string): boolean {
   const targetSlug = workspaceSlugForPath(path);
   if (!targetSlug) return false;
   const { activeWorkspaceSlug, switchWorkspace } = useTabStore.getState();
   if (targetSlug === activeWorkspaceSlug) return false;
-  const resume = path === paths.workspace(targetSlug).issues();
+  const resume =
+    path === paths.workspace(targetSlug).issues() || path === landingPathFor(targetSlug);
   const openPath = resume ? undefined : path;
   if (handOffToWorkspaceWindow(targetSlug, openPath)) return true;
   switchWorkspace(targetSlug, openPath);

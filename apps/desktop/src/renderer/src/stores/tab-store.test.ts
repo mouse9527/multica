@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
 import {
   sanitizeTabPath,
@@ -13,6 +13,7 @@ import {
   getActiveTab,
   type WorkspaceTabGroup,
 } from "./tab-store";
+import { useLandingPageStore } from "@multica/core/paths/landing-page-store";
 
 beforeEach(() => {
   useTabStore.getState().reset();
@@ -164,6 +165,31 @@ describe("useTabStore actions", () => {
     expect(s.byWorkspace.acme.browsingHistory).toEqual(["/acme/issues"]);
     expect(s.byWorkspace.acme.browsingHistoryTitles).toEqual({
       "/acme/issues": "Issues",
+    });
+  });
+
+  // mouse9527/multica fork (M-752): personal default landing page.
+  describe("with the landing page set to chat", () => {
+    beforeEach(() => useLandingPageStore.getState().setPage("chat"));
+    afterEach(() => useLandingPageStore.getState().setPage("issues"));
+
+    it("switchWorkspace opens a new workspace on its chat", () => {
+      useTabStore.getState().switchWorkspace("acme");
+      const s = useTabStore.getState();
+      expect(s.byWorkspace.acme.tabs).toHaveLength(1);
+      expect(s.byWorkspace.acme.tabs[0].url).toBe("/acme/chat");
+      expect(s.byWorkspace.acme.browsingHistory).toEqual(["/acme/chat"]);
+    });
+
+    it("an explicit openPath still wins over the landing page", () => {
+      useTabStore.getState().switchWorkspace("acme", "/acme/projects");
+      expect(useTabStore.getState().byWorkspace.acme.tabs[0].url).toBe("/acme/projects");
+    });
+
+    it("switching back to issues opens new workspaces on issues again", () => {
+      useLandingPageStore.getState().setPage("issues");
+      useTabStore.getState().switchWorkspace("acme");
+      expect(useTabStore.getState().byWorkspace.acme.tabs[0].url).toBe("/acme/issues");
     });
   });
 
