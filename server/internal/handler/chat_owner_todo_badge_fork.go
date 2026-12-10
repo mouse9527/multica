@@ -13,9 +13,15 @@ import (
 // number of cards in the chat's to-do book still waiting for the owner's
 // choice. The clients show that number as the chat's badge while it is above
 // zero, whatever has been read, so an open decision does not disappear when
-// the chat is opened. Only active chats on the book's rules (owner_todo_all)
-// get it; with the flag off the field is omitted and the list is what
-// upstream returns.
+// the chat is opened. Only chats on the book's rules (owner_todo_all) get it;
+// with the flag off the field is omitted and the list is what upstream
+// returns.
+//
+// Archived chats get it too, and the clients ignore it while the chat is
+// archived. Restoring the chat elsewhere only patches its status in the
+// cached list (chat:session_updated), so the count must already be there: a
+// list read on restore could reach a replica that has not replayed the
+// restore yet and put the row back as archived.
 //
 // A failed read leaves the field out and is logged: the badge then falls back
 // to the unread count, which is better than failing the whole chat list.
@@ -28,9 +34,7 @@ func (h *Handler) hydrateChatSessionOwnerTodos(ctx context.Context, workspaceID 
 	}
 	ids := make([]string, 0, len(sessions))
 	for _, s := range sessions {
-		if s.Status == "active" {
-			ids = append(ids, s.ID)
-		}
+		ids = append(ids, s.ID)
 	}
 	counts, err := agentrouter.OpenOwnerTodoCounts(ctx, h.routerStore().DB, workspaceID, ids)
 	if err != nil {
@@ -38,8 +42,6 @@ func (h *Handler) hydrateChatSessionOwnerTodos(ctx context.Context, workspaceID 
 		return
 	}
 	for i := range sessions {
-		if sessions[i].Status == "active" {
-			sessions[i].OwnerTodoOpen = counts[sessions[i].ID]
-		}
+		sessions[i].OwnerTodoOpen = counts[sessions[i].ID]
 	}
 }

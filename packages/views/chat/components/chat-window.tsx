@@ -924,6 +924,9 @@ function SessionDropdown({
             </div>
           )}
         </div>
+        {/* mouse9527/multica fork (M-733): outside the status that row actions
+            replace on hover or focus, so the count stays in every row state. */}
+        <OwnerTodoCount session={session} />
         {!isRenaming && (
           isConfirmingStop && pendingTask ? (
             <div className="flex shrink-0 items-center gap-1">
@@ -965,7 +968,6 @@ function SessionDropdown({
           ) : (
             <div className="flex shrink-0 items-center">
               <div className="flex h-7 items-center justify-end gap-1.5 text-caption text-muted-foreground [@media(hover:hover)]:group-hover/history-row:hidden [@media(hover:hover)]:group-focus-within/history-row:hidden">
-                <OwnerTodoCount session={session} />
                 {isRunning && <Loader2 className="size-3 animate-spin" />}
                 {showCompleted && !isRunning && <Check className="size-3 text-emerald-500" />}
                 {showUnread && !isRunning && !showCompleted && !hasOwnerTodos && (

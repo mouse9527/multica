@@ -47,9 +47,11 @@ func listedOwnerTodoOpen(t *testing.T, chats ...string) (map[string]int, map[str
 
 // On the book's rules the chat list carries each chat's open cards: a
 // decision or a withdrawal takes one off at once, a decided card waiting for
-// the agent's ack does not count, and an archived chat or a chat without
-// open cards sends no field. With owner_todo_all off the field is never sent,
-// so the list is what upstream returns.
+// the agent's ack does not count, and a chat without open cards sends no
+// field. An archived chat keeps its count, so a restore elsewhere shows it
+// without reading the list again (the clients ignore it while archived).
+// With owner_todo_all off the field is never sent, so the list is what
+// upstream returns.
 func TestChatListCountsOpenOwnerTodos(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -94,10 +96,10 @@ func TestChatListCountsOpenOwnerTodos(t *testing.T) {
 	}
 	withOwnerTodoAll(t, true)
 
-	// An archived chat takes no decision, so its cards light no badge.
+	// An archived chat keeps its count in the list.
 	dbfx.Exec(t, `UPDATE chat_session SET status = 'archived' WHERE id = $1`, chat)
-	if _, present = listedOwnerTodoOpen(t, chat); present[chat] {
-		t.Fatal("an archived chat sends owner_todo_open")
+	if counts, _ = listedOwnerTodoOpen(t, chat); counts[chat] != 1 {
+		t.Fatalf("archived chat: owner_todo_open = %d, want 1", counts[chat])
 	}
 	dbfx.Exec(t, `UPDATE chat_session SET status = 'active' WHERE id = $1`, chat)
 

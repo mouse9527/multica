@@ -7,9 +7,11 @@
 // a withdrawal takes one off (the server announces chat:owner_todo and the
 // list is read again); with none open the badge is the unread count again.
 //
-// The server sends `owner_todo_open` only for active chats on the book's
-// rules, so every other chat, and every chat with the flag off, keeps the
-// upstream badge. Pure functions, so every surface counts the same way.
+// The server sends `owner_todo_open` only for chats on the book's rules, so
+// every other chat, and every chat with the flag off, keeps the upstream
+// badge. It sends it for archived chats too, so a chat restored elsewhere
+// shows its count from the cached row; it is ignored while the chat is
+// archived. Pure functions, so every surface counts the same way.
 
 import type { ChatSession } from "../types/chat";
 

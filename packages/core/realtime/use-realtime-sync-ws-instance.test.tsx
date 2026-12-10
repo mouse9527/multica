@@ -10,6 +10,7 @@ import { EMPTY_ISSUE_VIEW_PREFERENCE } from "../api/schemas";
 import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
 import { chatKeys } from "../chat/queries";
+import { countChatBadges } from "../chat/owner-todo-badge"; // mouse9527/multica fork (M-733)
 import { runtimeKeys } from "../runtimes/queries";
 import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
 import { myInvitationListOptions, workspaceKeys } from "../workspace/queries";
@@ -24,7 +25,7 @@ import {
 } from "../workspace/pending-delete";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
-import type { AgentTask, Invitation, IssueTableQuerySpec } from "../types";
+import type { AgentTask, ChatSession, Invitation, IssueTableQuerySpec } from "../types";
 import { getCurrentWsId } from "../platform/workspace-storage";
 import { forgetLocalSearchIndex } from "../search-index/instance";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
@@ -384,34 +385,36 @@ describe("useRealtimeSync — ws instance change", () => {
   });
 
   // Added by the mouse9527/multica fork (M-733): this tab loaded the list
-  // while the chat was archived, so its row has no open to-do count; another
-  // tab restores it. The row comes back active with its count from the
-  // server, not only with its status patched.
-  it("reads a chat restored in another tab back with its open to-do count", async () => {
+  // while the chat was archived; the server sends an archived chat's open
+  // to-do count too. Another tab restores it: the row's status is patched in
+  // place and its count shows at once. The list is not read again, so a
+  // replica that has not replayed the restore cannot put the row back.
+  it("shows a chat restored in another tab with its open to-do count, without reading the list", async () => {
     const ws = createMockWs();
     const key = chatKeys.sessions("ws-1");
     const row = {
       id: "chat-1", workspace_id: "ws-1", agent_id: "agent-1", creator_id: "user-1", title: "Chat",
-      has_unread: false, unread_count: 0, created_at: "2026-12-10T00:00:00Z", updated_at: "2026-12-10T00:00:00Z",
+      has_unread: false, unread_count: 0, owner_todo_open: 2,
+      created_at: "2026-12-10T00:00:00Z", updated_at: "2026-12-10T00:00:00Z",
     };
     qc.setQueryData(key, [{ ...row, status: "archived" }]);
-    const loadSessions = vi.fn(async () => [{ ...row, status: "active", owner_todo_open: 2 }]);
+    // What a lagging replica would answer.
+    const loadSessions = vi.fn(async () => [{ ...row, status: "archived" }]);
     const observer = new QueryObserver(qc, { queryKey: key, queryFn: loadSessions, staleTime: Infinity });
     const unsubscribe = observer.subscribe(() => {});
     try {
       renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
       const handler = vi.mocked(ws.on).mock.calls.find(([event]) => event === "chat:session_updated")?.[1];
       expect(handler).toBeDefined();
-      // A rename leaves the list to the inline patch.
-      await act(async () => { handler!({ chat_session_id: "chat-1", title: "Renamed" }); });
-      expect(loadSessions).not.toHaveBeenCalled();
+      const before = observer.getCurrentResult().data as ChatSession[];
+      expect(countChatBadges(before)).toBe(0);
       await act(async () => {
         handler!({ chat_session_id: "chat-1", status: "active", updated_at: "2026-12-10T01:00:00Z" });
       });
-      await waitFor(() =>
-        expect(observer.getCurrentResult().data).toEqual([{ ...row, status: "active", owner_todo_open: 2 }]),
-      );
-      expect(loadSessions).toHaveBeenCalledTimes(1);
+      const after = observer.getCurrentResult().data as ChatSession[];
+      expect(after[0]).toMatchObject({ status: "active", owner_todo_open: 2 });
+      expect(countChatBadges(after)).toBe(2);
+      expect(loadSessions).not.toHaveBeenCalled();
     } finally {
       unsubscribe();
     }

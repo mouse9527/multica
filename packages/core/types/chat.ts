@@ -105,8 +105,9 @@ export interface ChatSession {
    *  optional so older clients / non-list payloads stay valid. */
   unread_count?: number;
   /** Modified by the mouse9527/multica fork (M-733): open cards in the chat's
-   *  owner to-do book. List-only; sent only for active chats on the book's
-   *  rules, so absent everywhere else. See chat/owner-todo-badge.ts. */
+   *  owner to-do book. List-only; sent only for chats on the book's rules
+   *  (archived ones included), so absent everywhere else. See
+   *  chat/owner-todo-badge.ts. */
   owner_todo_open?: number;
   /** Latest message in the session, or null when empty. List-only. */
   last_message?: ChatLastMessage | null;
