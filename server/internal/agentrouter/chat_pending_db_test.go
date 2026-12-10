@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: pending events in a Super Agent chat (M-659).
+// Added by the mouse9527/multica fork: pending events in a Super Agent chat (M-659), and sending a batch the self-loop brake holds (M-735).
 
 package agentrouter
 
@@ -164,6 +164,45 @@ func TestSendChatNowWaitsForTheOpenTurn(t *testing.T) {
 	e.setTask(runs.calls[0].task, "completed")
 	if res := e.sendNow(d, chat); res.Dispatched != 1 || len(runs.calls) != 2 {
 		t.Fatalf("send after the turn = %+v, runs %+v", res, runs.calls)
+	}
+}
+
+// TestSendChatNowSendsABatchTheSelfLoopBrakeHolds: once the self-loop brake
+// holds a batch of only the agent's own events (the agent working issues the
+// Super Agent handed it), the scheduler keeps it pending, but the member's
+// request sends it at once (M-735).
+func TestSendChatNowSendsABatchTheSelfLoopBrakeHolds(t *testing.T) {
+	e, d, runs, sub, chat, root := newChatPendingEnv(t)
+	agentOnly := func() {
+		t.Helper()
+		e.publishAgentComment(e.agentComment(root, ""))
+		e.age(sub.ID)
+		e.tick(d)
+	}
+	for i := range selfLoopStreak {
+		agentOnly()
+		if len(runs.calls) != i+1 {
+			t.Fatalf("run %d: runs = %d, want %d before the brake", i+1, len(runs.calls), i+1)
+		}
+		e.setTask(runs.calls[i].task, "completed")
+	}
+
+	agentOnly()
+	if len(runs.calls) != selfLoopStreak {
+		t.Fatalf("runs = %d, want %d: the brake should hold the scheduler", len(runs.calls), selfLoopStreak)
+	}
+	if got := e.chatPending(chat); got.Count != 1 || got.Blocked {
+		t.Fatalf("pending under the brake = %+v, want one event, not blocked", got)
+	}
+
+	if res := e.sendNow(d, chat); res.Dispatched != 1 {
+		t.Fatalf("send now under the brake = %+v, want one batch", res)
+	}
+	if len(runs.calls) != selfLoopStreak+1 || runs.calls[selfLoopStreak].chat != chat {
+		t.Fatalf("runs = %+v, want the held batch in the chat", runs.calls)
+	}
+	if got := e.chatPending(chat); got.Count != 0 {
+		t.Fatalf("pending after send = %+v, want nothing", got)
 	}
 }
 

@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the self-loop brake (M-233).
+// Added by the mouse9527/multica fork: the self-loop brake (M-233), which a member's send-now request passes (M-735).
 
 package agentrouter
 
@@ -28,7 +28,7 @@ const (
 // started less than selfLoopCooldown ago. The events stay pending: they go
 // with the next batch, which an event from anyone else starts at once and
 // the cooldown starts otherwise. A batch with any event from someone else is
-// never held.
+// never held, nor is one the chat's member asks to send now (SendChatNow).
 //
 // The same agent working issues the Super Agent handed it also produces
 // agent-only batches; past the streak, its progress reaches the chat at most
