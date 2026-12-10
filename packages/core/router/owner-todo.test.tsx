@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recorded choices (M-714); typed choices on every card, approvals included, with no second confirmation (M-732); undoing a choice (M-741).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recorded choices (M-714); typed choices on every card, approvals included, with no second confirmation (M-732); undoing a choice (M-741); open cards numbered by their place, read against every bar seen while writing (M-746).
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -26,6 +26,7 @@ import {
 } from "./owner-todo";
 import {
   OwnerTodoDraftTracker,
+  ownerTodoPlaces,
   ownerTodoReportOf,
   ownerTodoViewOf,
   reportOwnerTodoView,
@@ -466,6 +467,30 @@ describe("owner to-do view", () => {
     expect(ownerTodoViewOf(undefined)).toBeNull();
   });
 
+  // M-746 review R2: the bar and the report number the open cards from the
+  // cache as it is, never from the server's numbers, which a choice or an
+  // undo leaves stale on the other cached cards until the book is read again.
+  it("numbers open cards by the order they were written, to the microsecond, ignoring the server's numbers", () => {
+    const todos = [
+      todo({ id: "late", number: 1, created_at: "2026-12-10T08:00:02.12305Z" }),
+      todo({ id: "early", number: 1, created_at: "2026-12-10T08:00:02.123Z" }),
+      todo({ id: "first", number: 7, created_at: "2026-12-10T08:00:01.9Z" }),
+      todo({ id: "done", status: "decided", chosen_key: "A", number: 0, created_at: "2026-12-10T08:00:00Z" }),
+    ];
+    expect([...ownerTodoPlaces(todos)]).toEqual([
+      ["first", 1],
+      ["early", 2],
+      ["late", 3],
+    ]);
+    // A decided card the cache patched in, its server number stale on the
+    // others: still one number each, no gap.
+    expect(ownerTodoViewOf(book({ todos }))).toEqual([
+      { id: "first", number: 1, revision: 1, keys: ["A", "B"] },
+      { id: "early", number: 2, revision: 1, keys: ["A", "B"] },
+      { id: "late", number: 3, revision: 1, keys: ["A", "B"] },
+    ]);
+  });
+
   const card = (id: string, revision: number, keys = ["A", "B"], number = 1) => ({ id, number, revision, keys });
 
   it("confirms only cards on the bar, unchanged and at the same place, from the draft's start to the send", () => {
@@ -534,6 +559,45 @@ describe("owner to-do view", () => {
       tracker.onTyped("3A");
       tracker.onDraft("3A");
       expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"], confirmed: false }]);
+    });
+
+    // M-746 review R2: A, B and C are 1, 2, 3 when the owner begins; A is
+    // chosen, C shows as 2 and the owner types "2B" for C; A is undone and B
+    // is 2 again by the send. B looks unchanged at both ends, but the owner's
+    // "2" may have meant C: no card that moved in between is confirmed.
+    it("does not confirm a card that changed place while the owner wrote, even if it moved back", () => {
+      const abc = (decided = false) =>
+        book({
+          todos: [
+            todo({ id: "a", status: decided ? "decided" : "open", created_at: "2026-12-10T08:00:01Z" }),
+            todo({ id: "b", created_at: "2026-12-10T08:00:02Z" }),
+            todo({ id: "c", created_at: "2026-12-10T08:00:03Z" }),
+          ],
+        });
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      type(tracker, abc(), "2");
+      tracker.onDraft("2");
+      tracker.onBar(abc(true));
+      tracker.onTyped("2B");
+      tracker.onDraft("2B");
+      tracker.onBar(abc());
+      expect(tracker.reportAtSend(abc())).toEqual([
+        { id: "a", number: 1, revision: 1, keys: ["A", "B"], confirmed: false },
+        { id: "b", number: 2, revision: 1, keys: ["A", "B"], confirmed: false },
+        { id: "c", number: 3, revision: 1, keys: ["A", "B"], confirmed: false },
+      ]);
+      // The same change between the first keystroke and the draft reaching
+      // the store counts too; a new draft begun afterwards starts clean.
+      tracker.onDraft("");
+      type(tracker, abc(), "2");
+      tracker.onBar(abc(true));
+      tracker.onBar(abc());
+      tracker.onDraft("2");
+      expect(tracker.reportAtSend(abc())?.every((c) => !c.confirmed)).toBe(true);
+      tracker.onDraft("");
+      type(tracker, abc(), "2B");
+      tracker.onDraft("2B");
+      expect(tracker.reportAtSend(abc())?.every((c) => c.confirmed)).toBe(true);
     });
 
     it("keeps a new start made while the store still holds the emptied draft", () => {
@@ -627,11 +691,55 @@ describe("owner to-do view", () => {
     act(() => useChatStore.getState().setInputDraft("chat-1", "1A"));
     expect(result.current.report("chat-1")).toEqual([
       { id: "m", number: 1, revision: 2, keys: ["A", "B"], confirmed: true },
-      { id: "p", number: 3, revision: 1, keys: ["A", "B"], confirmed: true },
+      { id: "p", number: 2, revision: 1, keys: ["A", "B"], confirmed: true },
     ]);
     expect(result.current.report("chat-2")).toBeNull();
     act(() => useChatStore.getState().clearInputDraft("chat-1"));
     expect(result.current.report("chat-1")).toBeNull();
+  });
+
+  // M-746 review R2, through the cache the bar reads: a choice and its undo
+  // patch the cached book while the owner writes, and the send's report
+  // confirms none of the cards that moved meanwhile.
+  it("follows every state of the cached book while the owner writes", () => {
+    registerChatStore(createChatStore({ storage: defaultStorage }));
+    const { qc, wrapper } = setup();
+    const abc = (decided = false) =>
+      book({
+        todos: [
+          todo({ id: "a", status: decided ? "decided" : "open", created_at: "2026-12-10T08:00:01Z" }),
+          todo({ id: "b", created_at: "2026-12-10T08:00:02Z" }),
+          todo({ id: "c", created_at: "2026-12-10T08:00:03Z" }),
+        ],
+      });
+    qc.setQueryData(ownerTodoKey("ws", "chat-1"), abc());
+    const { result } = renderHook(() => useOwnerTodoSend("ws", "chat-1"), { wrapper });
+    act(() => {
+      result.current.markEdit();
+      result.current.markTyped("2B");
+    });
+    act(() => useChatStore.getState().setInputDraft("chat-1", "2B"));
+    act(() => {
+      qc.setQueryData(ownerTodoKey("ws", "chat-1"), abc(true));
+      qc.setQueryData(ownerTodoKey("ws", "chat-1"), abc());
+    });
+    expect(result.current.report("chat-1")?.map((c) => [c.id, c.number, c.confirmed])).toEqual([
+      ["a", 1, false],
+      ["b", 2, false],
+      ["c", 3, false],
+    ]);
+    // Another chat's book changing does not touch this draft.
+    act(() => useChatStore.getState().clearInputDraft("chat-1"));
+    act(() => {
+      result.current.markEdit();
+      result.current.markTyped("2B");
+    });
+    act(() => useChatStore.getState().setInputDraft("chat-1", "2B"));
+    act(() => {
+      qc.setQueryData(ownerTodoKey("ws", "chat-2"), abc(true));
+    });
+    expect(result.current.report("chat-1")?.every((c) => c.confirmed)).toBe(true);
+    act(() => useChatStore.getState().clearInputDraft("chat-1"));
   });
 
   it("reports before the send under a fresh submission id, and never fails it", async () => {

@@ -46,6 +46,8 @@ vi.mock("@multica/core/router", async (importOriginal) => {
   return {
     OWNER_TODO_FLAG: "owner_todo_v1",
     splitOwnerTodos: actual.splitOwnerTodos,
+    ownerTodoPlaces: actual.ownerTodoPlaces,
+    compareOwnerTodosByWriting: actual.compareOwnerTodosByWriting,
     ownerTodoUndoDeadline: actual.ownerTodoUndoDeadline,
     recommendedOptionKey: actual.recommendedOptionKey,
     useOwnerTodoBook: (_ws: string, chatId: string) => {
@@ -232,6 +234,41 @@ describe("owner to-do bar", () => {
     expect(card("Merge the release PR?").compareDocumentPosition(card("Deploy M-700?")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText("3.")).not.toBeInTheDocument();
     expect(decidedRow()).not.toHaveTextContent("3");
+  });
+
+  // M-746 review R2: a choice or an undo replaces one cached card, so the
+  // others keep the server's numbers from before until the book is read
+  // again. The bar counts the places from the cache itself: no repeated
+  // number after an undo, no gap after a choice.
+  it("numbers the open cards from the cache, not from stale server numbers", () => {
+    const at = (s: number) => `2026-12-10T08:00:0${s}Z`;
+    state.book = {
+      enabled: true,
+      book_rules: true,
+      chat_active: true,
+      // Undone just now: the undone card and the other both came back as 1.
+      todos: [
+        todo({ id: "t4", title: "Deploy M-700?", number: 1, created_at: at(2) }),
+        todo({ number: 1, created_at: at(1) }),
+      ],
+    };
+    const { unmount } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(card("Merge the release PR?")).getByText("1.")).toBeInTheDocument();
+    expect(within(card("Deploy M-700?")).getByText("2.")).toBeInTheDocument();
+    unmount();
+    // Decided just now: the other card still says 2 until the book is read.
+    state.book = {
+      ...state.book,
+      todos: [
+        todo({ status: "decided", chosen_key: "A", number: 0, created_at: at(1) }),
+        todo({ id: "t4", title: "Deploy M-700?", number: 2, created_at: at(2) }),
+        todo({ id: "t5", title: "Rename the flag?", number: 3, created_at: at(3) }),
+      ],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(card("Deploy M-700?")).getByText("1.")).toBeInTheDocument();
+    expect(within(card("Rename the flag?")).getByText("2.")).toBeInTheDocument();
+    expect(screen.queryByText("3.")).not.toBeInTheDocument();
   });
 
   // A pilot chat with owner_todo_all off keeps the bar of the pilot.

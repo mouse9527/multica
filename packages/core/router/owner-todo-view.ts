@@ -4,7 +4,13 @@
 // its card only against what the owner's to-do bar showed while they
 // wrote it. A card's number on the bar is its place among the open cards,
 // which moves as cards close or arrive (M-746), so the report carries the
-// number the owner saw, and a card counts as unchanged only at the same place. The chat input takes the bar when the owner begins a draft (their
+// number the owner saw, and a card counts as unchanged only if it held the
+// same place in every bar the owner could have seen while writing.
+//
+// The bar and the report number the cards from the cached book here
+// (ownerTodoPlaces), not from the server's `number`: a choice or an undo
+// replaces one cached card, so the server numbers of the others would be
+// stale until the book is read again (duplicates, gaps). The chat input takes the bar when the owner begins a draft (their
 // first insertion into the empty composer, bound to the text it produced) and
 // again right before the send: a card
 // is confirmed only when it was on the bar, unchanged, the whole time. The
@@ -20,11 +26,11 @@
 // the bar's hooks (`@multica/core/router/owner-todo-view`).
 
 import { useCallback, useEffect, useRef } from "react";
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useChatStore } from "../chat";
 import { createSafeId } from "../utils";
-import type { OwnerTodoBook } from "./owner-todo";
+import type { OwnerTodo, OwnerTodoBook } from "./owner-todo";
 
 /** The cache key of a chat's to-do book: routerKeys.all(wsId) + "owner-todos". */
 export const ownerTodoKey = (wsId: string, chatId: string) => ["router", wsId, "owner-todos", chatId] as const;
@@ -45,15 +51,43 @@ export const OWNER_TODO_REPORT_MAX_CONTENT = 200;
 /** How long a send waits for its report before going ahead without it. */
 export const OWNER_TODO_REPORT_TIMEOUT_MS = 3000;
 
+// When a card was written, to the microsecond the server keeps: the server
+// orders by it, and trims trailing zeros of the fraction, so the strings
+// themselves do not sort.
+function writtenAt(todo: OwnerTodo): [number, number] {
+  const ms = Date.parse(todo.created_at) || 0;
+  const fraction = /\.(\d+)/.exec(todo.created_at)?.[1] ?? "";
+  return [ms, Number(`${fraction}000000`.slice(3, 6))];
+}
+
+/** The order cards were written in, the server's order of the open cards' numbers. */
+export function compareOwnerTodosByWriting(a: OwnerTodo, b: OwnerTodo): number {
+  const [am, au] = writtenAt(a);
+  const [bm, bu] = writtenAt(b);
+  return am - bm || au - bu || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/**
+ * Each open card's number on the bar: its place among the book's open cards
+ * in the order they were written, from 1 (M-746). The same rule as the
+ * server's `number`, read from the cache as it is now.
+ */
+export function ownerTodoPlaces(todos: readonly OwnerTodo[]): Map<string, number> {
+  const open = todos.filter((t) => t.status === "open").sort(compareOwnerTodosByWriting);
+  return new Map(open.map((t, i) => [t.id, i + 1]));
+}
+
 /**
  * The open cards a book shows on the bar, or null when the bar records no
  * typed choices: not loaded, not on the book's rules, or an archived chat.
  */
 export function ownerTodoViewOf(book: OwnerTodoBook | undefined): OwnerTodoViewCard[] | null {
   if (!book?.enabled || !book.book_rules || !book.chat_active) return null;
+  const places = ownerTodoPlaces(book.todos);
   return book.todos
     .filter((t) => t.status === "open")
-    .map((t) => ({ id: t.id, number: t.number, revision: t.revision, keys: t.options.map((o) => o.key) }));
+    .sort(compareOwnerTodosByWriting)
+    .map((t) => ({ id: t.id, number: places.get(t.id) ?? 0, revision: t.revision, keys: t.options.map((o) => o.key) }));
 }
 
 function sameCard(a: OwnerTodoViewCard, b: OwnerTodoViewCard): boolean {
@@ -65,20 +99,23 @@ function sameCard(a: OwnerTodoViewCard, b: OwnerTodoViewCard): boolean {
 /**
  * What to report for a message: every card on the bar when the owner began
  * writing or at the send, confirmed only when it was there both times,
- * unchanged and at the same place. A card that changed or moved keeps the
- * revision and number the owner began with.
+ * unchanged and at the same place, and not among the cards moved: those
+ * that left the bar, changed or changed place at any moment in between,
+ * even if they came back. A card that changed or moved keeps the revision
+ * and number the owner began with.
  * Null when either bar is unknown: then nothing is reported and no typed
  * choice in the message is recorded.
  */
 export function ownerTodoReportOf(
   atStart: OwnerTodoViewCard[] | null,
   atSend: OwnerTodoViewCard[] | null,
+  moved: ReadonlySet<string> = new Set(),
 ): OwnerTodoReportCard[] | null {
   if (!atStart || !atSend) return null;
   const now = new Map(atSend.map((c) => [c.id, c]));
   const out: OwnerTodoReportCard[] = atStart.map((c) => {
     const n = now.get(c.id);
-    return { ...c, confirmed: !!n && sameCard(c, n) };
+    return { ...c, confirmed: !!n && sameCard(c, n) && !moved.has(c.id) };
   });
   const started = new Set(atStart.map((c) => c.id));
   // A card that turned up while the owner wrote has no number they could
@@ -87,6 +124,15 @@ export function ownerTodoReportOf(
     if (!started.has(c.id)) out.push({ ...c, number: 0, confirmed: false });
   }
   return out;
+}
+
+/** Adds to moved every card of from that is not on bar, unchanged and at the same place. */
+function markMoved(from: OwnerTodoViewCard[], bar: OwnerTodoViewCard[] | null, moved: Set<string>): void {
+  const now = new Map((bar ?? []).map((c) => [c.id, c]));
+  for (const c of from) {
+    const n = now.get(c.id);
+    if (!n || !sameCard(c, n)) moved.add(c.id);
+  }
 }
 
 // The composer's text and the stored draft (Markdown) lay out spaces and
@@ -113,14 +159,24 @@ function sameText(shown: string, draft: string): boolean {
  * had text when the tracker started (restored after a reload, or left from
  * another session), reports nothing, and a typed choice in it is not
  * recorded.
+ *
+ * Between the start and the send the bar can change and change back: a card
+ * decided, then undone (M-746 review R2). Every bar the cache holds meanwhile
+ * goes through onBar, and a card that was not on it unchanged and at its
+ * place is moved for good: the owner may have read its number as another
+ * card's, so the report does not confirm it.
  */
 export class OwnerTodoDraftTracker {
   private started: boolean;
   private atStart: OwnerTodoViewCard[] | null = null;
+  // The cards of atStart that moved since: see onBar.
+  private moved = new Set<string>();
   // The bar at the latest insertion into an empty composer, until a draft
   // takes it. undefined: no such insertion since; null: one, before the bar
   // loaded.
   private edited: OwnerTodoViewCard[] | null | undefined = undefined;
+  // The cards of edited that moved since, handed to the draft that takes it.
+  private editedMoved = new Set<string>();
   // The composer's text after the owner's latest edit, until a draft takes it.
   private typed: string | undefined = undefined;
 
@@ -140,6 +196,14 @@ export class OwnerTodoDraftTracker {
    */
   onEdit(book: OwnerTodoBook | undefined): void {
     this.edited = ownerTodoViewOf(book);
+    this.editedMoved = new Set();
+  }
+
+  /** Called with every state of the chat's book in the cache, as the bar shows it. */
+  onBar(book: OwnerTodoBook | undefined): void {
+    const bar = ownerTodoViewOf(book);
+    if (this.atStart) markMoved(this.atStart, bar, this.moved);
+    if (this.edited) markMoved(this.edited, bar, this.editedMoved);
   }
 
   /** Called with the composer's text after each edit the owner makes. */
@@ -152,20 +216,25 @@ export class OwnerTodoDraftTracker {
     if (draft.trim() === "") {
       this.started = false;
       this.atStart = null;
+      this.moved = new Set();
       return;
     }
     if (this.started) return;
     this.started = true;
     const typedHere = this.edited !== undefined && this.typed !== undefined && sameText(this.typed, draft);
     this.atStart = typedHere ? (this.edited ?? null) : null;
+    this.moved = typedHere ? this.editedMoved : new Set();
     this.edited = undefined;
+    this.editedMoved = new Set();
     this.typed = undefined;
   }
 
   /** The report for sending the draft now, given the bar now. */
   reportAtSend(book: OwnerTodoBook | undefined): OwnerTodoReportCard[] | null {
     if (!this.started) return null;
-    return ownerTodoReportOf(this.atStart, ownerTodoViewOf(book));
+    const atSend = ownerTodoViewOf(book);
+    if (this.atStart) markMoved(this.atStart, atSend, this.moved);
+    return ownerTodoReportOf(this.atStart, atSend, this.moved);
   }
 }
 
@@ -239,7 +308,17 @@ export function useOwnerTodoSend(wsId: string, chatId: string | null): OwnerTodo
     const draftOf = (s: { inputDrafts?: Record<string, string> } | undefined) => s?.inputDrafts?.[chatId] ?? "";
     const t = new OwnerTodoDraftTracker(chatId, draftOf(useChatStore.getState()));
     tracker.current = t;
-    return useChatStore.subscribe((s) => t.onDraft(draftOf(s)));
+    const unsubscribeDraft = useChatStore.subscribe((s) => t.onDraft(draftOf(s)));
+    // Every state of the chat's book the cache takes (a read, a choice, an
+    // undo) is a bar the owner may have seen while writing.
+    const key = hashKey(ownerTodoKey(wsId, chatId));
+    const unsubscribeBar = qc.getQueryCache().subscribe((event) => {
+      if (event.query.queryHash === key) t.onBar(event.query.state.data as OwnerTodoBook | undefined);
+    });
+    return () => {
+      unsubscribeDraft();
+      unsubscribeBar();
+    };
   }, [qc, wsId, chatId]);
   const report = useCallback(
     (sentChatId: string) => {

@@ -102,7 +102,9 @@ export {
 } from "./owner-todo";
 export type { OwnerTodo, OwnerTodoBook, OwnerTodoDecision, OwnerTodoOption } from "./owner-todo";
 export {
+  compareOwnerTodosByWriting,
   OwnerTodoDraftTracker,
+  ownerTodoPlaces,
   ownerTodoReportOf,
   ownerTodoViewOf,
   postOwnerTodoView,

@@ -25,9 +25,10 @@
 //
 // In a chat on the book's rules (`book_rules`, owner_todo_all) each open
 // card shows its place among the open cards, 1, 2, 3 (M-746), the number
-// `multica todo list` shows too, so the owner can type "2B". It moves as
-// cards close or arrive; the chat input reports the numbers the owner saw
-// with each send, and the server reads a typed choice against them. Cards
+// `multica todo list` shows too, so the owner can type "2B". It is counted
+// from the cached book (ownerTodoPlaces), the same way the report a send
+// makes counts it; it moves as cards close or arrive, and the server reads a
+// typed choice against the numbers the owner saw. Cards
 // show in the order they were written; decided ones have no number. A pilot
 // chat with owner_todo_all off shows no numbers. On an archived chat
 // the cards are shown but offer no choice, as the server refuses one.
@@ -40,7 +41,9 @@ import { useFeatureEnabled } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import {
+  compareOwnerTodosByWriting,
   OWNER_TODO_FLAG,
+  ownerTodoPlaces,
   ownerTodoUndoDeadline,
   recommendedOptionKey,
   splitOwnerTodos,
@@ -138,13 +141,6 @@ function useClockUntil(until: number): number {
   return now;
 }
 
-// The order cards were written in, which is the order of the open cards'
-// numbers; a card being decided keeps its spot while it can be undone. The
-// times are compared as instants (the server trims trailing zeros of the
-// fraction, so the strings do not sort), then by number within a millisecond.
-const writtenAt = (todo: OwnerTodo) => Date.parse(todo.created_at) || 0;
-const byWriting = (a: OwnerTodo, b: OwnerTodo) =>
-  writtenAt(a) - writtenAt(b) || a.number - b.number || a.id.localeCompare(b.id);
 
 function TodoPanel({
   chatId,
@@ -165,11 +161,16 @@ function TodoPanel({
 }) {
   const { t } = useT("router");
   const waiting = parts.decided.filter((todo) => !settling.includes(todo));
-  const active = [...parts.open, ...settling].sort(byWriting);
+  // In the order the cards were written, a card being decided keeping its
+  // spot while it can be undone.
+  const active = [...parts.open, ...settling].sort(compareOwnerTodosByWriting);
   const [open, setOpen] = useBarOpen(active);
   const [expanded, setExpanded] = useState<string | null>(null);
   const single = parts.open.length === 1;
-  const numberOf = (todo: OwnerTodo) => (numbered && todo.status === "open" && todo.number > 0 ? todo.number : null);
+  // Numbered from the cache as it is now, like the report a send makes: a
+  // choice or an undo patches one cached card before the book is read again.
+  const places = ownerTodoPlaces(parts.open);
+  const numberOf = (todo: OwnerTodo) => (numbered ? (places.get(todo.id) ?? null) : null);
   return (
     <Collapsible
       open={open}
