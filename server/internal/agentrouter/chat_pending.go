@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: pending events in a Super Agent chat (M-659), sent when due (M-671).
+// Added by the mouse9527/multica fork: pending events in a Super Agent chat (M-659), sent when due (M-671), sent on request past the self-loop brake (M-735).
 
 package agentrouter
 
@@ -223,7 +223,8 @@ type SendNowResult struct {
 // sending one batch twice: each dispatch holds the subscription's and the
 // chat's advisory locks and consumes only events still unconsumed, and the
 // chat takes one batch turn at a time. Finished turns are settled first, so
-// a turn that has just ended does not hold the batch back.
+// a turn that has just ended does not hold the batch back. The self-loop
+// brake does not hold it either: a member asked for it.
 func (d *Dispatcher) SendChatNow(ctx context.Context, workspaceID, chatSessionID string) (SendNowResult, error) {
 	var res SendNowResult
 	if !d.Chat {

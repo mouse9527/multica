@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), sending a batch when it is due (M-671), lettered options (M-686), numbering 需要你处理 from 1 in every reply (M-696), and the owner's to-do book rules in chat batches (M-714).
+// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), sending a batch when it is due (M-671), lettered options (M-686), numbering 需要你处理 from 1 in every reply (M-696), the owner's to-do book rules in chat batches (M-714), and sending a held batch on request (M-735).
 
 package agentrouter
 
@@ -290,7 +290,9 @@ type dueSub struct {
 	WorkspaceID string
 	AgentID     string
 	// Chat, when set, is the chat the dispatch is for (a request to send a
-	// chat's batch now): the subscription must still be bound to it.
+	// chat's batch now): the subscription must still be bound to it. The
+	// self-loop brake does not hold such a batch: the member asked for it, so
+	// the agent is not waking itself.
 	Chat string
 	// WhenDue: send the batch only if it is due (a due timer, due_timer.go).
 	// A timer can fire after a later event moved the due time; the batch
@@ -446,11 +448,13 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 			return outcomeWaiting, "", err
 		}
 	}
-	if held, notice, err := d.selfLoopBrake(ctx, tx, sub, batch, agentName, agentOwner); err != nil || held {
-		if err != nil {
-			return outcomeWaiting, "", err
+	if due.Chat == "" {
+		if held, notice, err := d.selfLoopBrake(ctx, tx, sub, batch, agentName, agentOwner); err != nil || held {
+			if err != nil {
+				return outcomeWaiting, "", err
+			}
+			return outcomeWaiting, notice, tx.Commit(ctx)
 		}
-		return outcomeWaiting, notice, tx.Commit(ctx)
 	}
 	inflight, total, err := loadInFlight(ctx, tx, sub.WorkspaceID, sub.ID)
 	if err != nil {
