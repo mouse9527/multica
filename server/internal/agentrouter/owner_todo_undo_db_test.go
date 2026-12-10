@@ -281,6 +281,33 @@ func TestOwnerTodoHandOverSweepList(t *testing.T) {
 		t.Fatalf("a choice in an archived chat is listed, in chat %s", in)
 	}
 
+	// Marked handed over, a choice is not listed even with no message left
+	// in any chat (the chat it went to was deleted). Only the mark of this
+	// very choice counts.
+	marked := e.todoChat(e.agentA)
+	handed := e.addTodo(marked, "Handed over, chat deleted since")
+	if _, err := e.store.DecideOwnerTodo(e.ctx, marked, handed.ID, "A", 1); err != nil {
+		t.Fatal(err)
+	}
+	handedAt := e.settle(handed.ID)
+	const messageID = "11111111-1111-1111-1111-111111111111"
+	if err := e.store.MarkOwnerTodoHandedOver(e.ctx, e.ws, handed.ID, handedAt.Add(time.Microsecond), messageID); err != nil {
+		t.Fatal(err)
+	}
+	if in := listedIn(handed.ID); in != marked.ChatSessionID {
+		t.Fatalf("marked for another choice: listed in %q, want %s", in, marked.ChatSessionID)
+	}
+	if err := e.store.MarkOwnerTodoHandedOver(e.ctx, e.ws, handed.ID, handedAt, messageID); err != nil {
+		t.Fatal(err)
+	}
+	if in := listedIn(handed.ID); in != "" {
+		t.Fatalf("a choice marked handed over is listed, in chat %s", in)
+	}
+	if got, err := e.store.GetOwnerTodo(e.ctx, e.ws, marked.ChatSessionID, handed.ID); err != nil || got.DecidedVia == nil ||
+		*got.DecidedVia != TodoDecidedByOwner || got.OwnerWords != nil {
+		t.Fatalf("a marked choice reads as %+v (%v), want it still the owner's own", got, err)
+	}
+
 	if OwnerTodoHandOverSubmission(todo.ID, at) != OwnerTodoHandOverSubmission(todo.ID, at) ||
 		OwnerTodoHandOverSubmission(todo.ID, at) == OwnerTodoHandOverSubmission(todo.ID, at.Add(time.Microsecond)) ||
 		OwnerTodoHandOverSubmission(todo.ID, at) == OwnerTodoHandOverSubmission(acked.ID, at) {

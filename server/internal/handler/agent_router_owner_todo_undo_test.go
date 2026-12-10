@@ -5,6 +5,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -327,6 +328,25 @@ func TestOwnerTodoHandOverSweep(t *testing.T) {
 	testHandler.sweepOwnerTodoHandOvers(ctx, testWorkspaceID)
 	if n := ownerTodoDecisionMessages(t, next); n != 0 {
 		t.Fatalf("%d decision message(s) in the new chat, want 0: the choice was handed over before the iteration", n)
+	}
+
+	// The owner then deletes the old chat, its message and its submission
+	// receipts with it: the choice still is not handed over again.
+	w := httptest.NewRecorder()
+	testHandler.DeleteChatSession(w, withChatTestWorkspaceCtx(t,
+		withURLParams(newRequest(http.MethodDelete, "/api/chat/sessions/"+chat, nil), "sessionId", chat)))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("delete the old chat: %d %s", w.Code, w.Body.String())
+	}
+	if n := ownerTodoDecisionMessages(t, chat); n != 0 {
+		t.Fatalf("%d decision message(s) left in the deleted chat", n)
+	}
+	if sweepOwnerTodo(t, kept.ID) {
+		t.Fatal("the sweep lists a choice handed over in a chat deleted since")
+	}
+	testHandler.sweepOwnerTodoHandOvers(ctx, testWorkspaceID)
+	if n := ownerTodoDecisionMessages(t, next); n != 0 {
+		t.Fatalf("%d decision message(s) in the new chat after the old one was deleted, want 0", n)
 	}
 }
 

@@ -708,13 +708,15 @@ type OwnerTodoHandOverQuery struct {
 
 // ListOwnerTodoHandOvers returns, across workspaces, the choices the owner
 // made on a card that settled, are not acknowledged, sit in an active chat
-// whose agent is not archived, and have no decision message yet: the
-// hand-overs a server that stopped inside the undo window never ran. Oldest
-// first, in pages (OwnerTodoHandOverQuery).
+// whose agent is not archived, and were not handed over yet: the hand-overs a
+// server that stopped inside the undo window never ran. Oldest first, in
+// pages (OwnerTodoHandOverQuery).
 //
-// The decision message is looked for in every chat of the card's agent and
-// owner, not only the card's chat: a chat iteration moves the card to the new
-// chat and leaves the message it already handed over in the old one.
+// A choice handed over is marked on the card itself
+// (MarkOwnerTodoHandedOver), so the mark moves with the card on a chat
+// iteration and outlives the deletion of the chat the message went to. For a
+// hand-over that sent its message but stopped before marking it, the message
+// is also looked for in every chat of the card's agent and owner.
 func (s *Store) ListOwnerTodoHandOvers(ctx context.Context, q OwnerTodoHandOverQuery) ([]OwnerTodoHandOver, error) {
 	afterID := q.After.TodoID
 	if afterID == "" {
@@ -730,7 +732,8 @@ func (s *Store) ListOwnerTodoHandOvers(ctx context.Context, q OwnerTodoHandOverQ
 		  AND t.decided_at <= clock_timestamp() - `+ownerTodoUndoInterval+`
 		  AND t.decided_at > clock_timestamp() - make_interval(secs => $1::float8)
 		  AND (t.decided_at, t.id) > ($4::timestamptz, $5::uuid)
-		  AND NOT EXISTS (SELECT 1 FROM router_owner_todo_detail d WHERE d.todo_id = t.id AND d.owner_words IS NOT NULL)
+		  AND NOT EXISTS (SELECT 1 FROM router_owner_todo_detail d
+			WHERE d.todo_id = t.id AND (d.owner_words IS NOT NULL OR d.owner_message_id IS NOT NULL))
 		  AND NOT EXISTS (
 			SELECT 1 FROM chat_session prior
 			JOIN chat_message m ON m.chat_session_id = prior.id
@@ -752,6 +755,23 @@ func (s *Store) ListOwnerTodoHandOvers(ctx context.Context, q OwnerTodoHandOverQ
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// MarkOwnerTodoHandedOver records on the card the message that handed the
+// owner's choice made at decidedAt over to the agent: the detail row's
+// owner_message_id, which for a choice the agent recorded is the owner's
+// typed message (with owner_words) and for a choice on the card is the
+// decision message (without). A choice handed over can no longer be undone
+// or made again, so the mark stays the one of this choice. It writes nothing
+// once the card holds another choice, or for a recorded one.
+func (s *Store) MarkOwnerTodoHandedOver(ctx context.Context, workspaceID, id string, decidedAt time.Time, messageID string) error {
+	_, err := s.DB.Exec(ctx, `
+		INSERT INTO router_owner_todo_detail (todo_id, workspace_id, owner_message_id)
+		SELECT t.id, t.workspace_id, $4::uuid FROM router_owner_todo t
+		WHERE t.workspace_id = $1::uuid AND t.id = $2::uuid AND t.status IN ('decided', 'acked') AND t.decided_at = $3
+		ON CONFLICT (todo_id) DO UPDATE SET owner_message_id = EXCLUDED.owner_message_id, updated_at = now()
+		WHERE router_owner_todo_detail.owner_words IS NULL`, workspaceID, id, decidedAt, messageID)
+	return err
 }
 
 // ownerTodoHandOverNamespace names the submissions of decision messages.

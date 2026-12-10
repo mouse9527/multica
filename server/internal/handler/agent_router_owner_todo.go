@@ -550,8 +550,12 @@ func (h *Handler) sendOwnerTodoDecision(ctx context.Context, chat db.ChatSession
 		return ownerTodoWakeFailed
 	}
 	if sent.Replayed {
+		if sent.Acceptance != nil {
+			h.markOwnerTodoHandedOver(ctx, chat, todo, sent.Acceptance.MessageID)
+		}
 		return ownerTodoWakeSent
 	}
+	h.markOwnerTodoHandedOver(ctx, chat, todo, uuidToString(sent.Message.ID))
 	if sent.Steered {
 		h.notifyTaskSupplementAvailable(sent.Task)
 	}
@@ -565,6 +569,19 @@ func (h *Handler) sendOwnerTodoDecision(ctx context.Context, chat db.ChatSession
 		CreatedAt:     timestampToString(sent.Message.CreatedAt),
 	})
 	return ownerTodoWakeSent
+}
+
+// markOwnerTodoHandedOver marks the choice handed over in messageID, so the
+// sweep never sends it again, whatever becomes of the chat the message is in.
+// A failure is logged: the sweep then still finds the message while its chat
+// stands.
+func (h *Handler) markOwnerTodoHandedOver(ctx context.Context, chat db.ChatSession, todo agentrouter.OwnerTodo, messageID string) {
+	if todo.DecidedAt == nil || messageID == "" {
+		return
+	}
+	if err := h.routerStore().MarkOwnerTodoHandedOver(ctx, uuidToString(chat.WorkspaceID), todo.ID, *todo.DecidedAt, messageID); err != nil {
+		slog.Warn("owner to-do: marking the decision handed over failed", "todo_id", todo.ID, "error", err)
+	}
 }
 
 // ListAgentOwnerTodos is the book of the calling run's chat. With all=true it
