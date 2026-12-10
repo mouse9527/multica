@@ -1,16 +1,18 @@
 import type { MetadataRoute } from "next";
+// Modified by the mouse9527/multica fork (M-754): launch onto the device's default page.
+import { LAUNCH_PATH } from "../lib/launch-route";
 
 /**
- * Installable web manifest. Start at /inbox so session-aware proxy routing
- * opens the workspace or login; the marketing host's root would open the landing
- * page even for a signed-in user.
+ * Installable web manifest. Start at the launch path so session-aware proxy
+ * routing opens the workspace's default page (Issues or Chat) or login; the
+ * marketing host's root would open the landing page even for a signed-in user.
  *
  * Standard icons share desktop artwork. The maskable SVG supplies full-bleed
  * artwork for launcher cropping; regenerate raster sizes from those source assets.
  */
 
 /** Launch path. Exported so manifest.test.ts can run it through the proxy. */
-export const PWA_START_URL = "/inbox";
+export const PWA_START_URL = LAUNCH_PATH;
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
@@ -52,7 +54,9 @@ export default function manifest(): MetadataRoute.Manifest {
     // segments, so they resolve to the last workspace the same way start_url
     // does instead of needing a slug the manifest cannot know.
     shortcuts: [
-      { name: "Inbox", url: "/inbox" },
+      // Fork (M-754): the query keeps it on the Inbox; a bare `/inbox` is an
+      // old start URL and follows the default page (lib/launch-route.ts).
+      { name: "Inbox", url: "/inbox?view=inbox" },
       { name: "My Issues", url: "/my-issues" },
     ],
   };

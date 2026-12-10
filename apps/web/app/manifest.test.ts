@@ -27,7 +27,59 @@ describe("web app manifest", () => {
   it("launches into the last workspace for a signed-in session", () => {
     expect(
       launch({ multica_logged_in: "1", last_workspace_slug: "acme" }),
-    ).toContain("/acme/inbox");
+    ).toBe("https://www.multica.ai/acme/issues");
+  });
+
+  // mouse9527/multica fork (M-754): the installed app follows the default page.
+  it("launches onto chat by route when the device's default page is chat", () => {
+    expect(
+      launch({
+        multica_logged_in: "1",
+        last_workspace_slug: "acme",
+        multica_landing_page: "chat",
+      }),
+    ).toBe("https://www.multica.ai/acme/chat");
+  });
+
+  it("never launches onto the inbox from the default page", () => {
+    for (const page of ["chat", "issues", "inbox", ""]) {
+      expect(
+        launch({
+          multica_logged_in: "1",
+          last_workspace_slug: "acme",
+          multica_landing_page: page,
+        }),
+      ).not.toContain("/acme/inbox");
+    }
+  });
+
+  it("opens chat from an icon added with the old /inbox start URL", () => {
+    // Some platforms keep the start URL an icon was added with, so an icon
+    // from before this change still requests /inbox.
+    const location = proxy(
+      new NextRequest("https://www.multica.ai/inbox", {
+        headers: {
+          cookie:
+            "multica_logged_in=1; last_workspace_slug=acme; multica_landing_page=chat",
+        },
+      }),
+    ).headers.get("location");
+
+    expect(location).toBe("https://www.multica.ai/acme/chat");
+  });
+
+  it("keeps the Inbox shortcut on the inbox when the default page is chat", () => {
+    const inbox = (manifest().shortcuts ?? []).find((s) => s.name === "Inbox");
+    const location = proxy(
+      new NextRequest(`https://www.multica.ai${inbox?.url}`, {
+        headers: {
+          cookie:
+            "multica_logged_in=1; last_workspace_slug=acme; multica_landing_page=chat",
+        },
+      }),
+    ).headers.get("location");
+
+    expect(new URL(location ?? "").pathname).toBe("/acme/inbox");
   });
 
   it("launches into login when there is no session", () => {
