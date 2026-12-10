@@ -25,15 +25,13 @@
 
 ### 审批卡
 
-卡可以是合并审批或部署审批：`multica todo add --kind merge --issue M-12 --head <SHA>`，部署用 `--kind deploy --issue M-12 --head <SHA>`。两种审批卡都必须带 issue 和 HEAD，改卡时去掉任何一样也会被拒绝，所以每个批准都对应一个能对着卡核对的提交；HEAD 是 7–40 位十六进制，存成小写。改 HEAD 用 `multica todo update --head`，版本加一，Owner 在旧版本上的选择被拒绝。待办条在卡上标出「合并审批」「部署审批」，确认框里重复 HEAD。决定被处理时，智能体按现行规则把它写进 issue 正文的「## 已定决定」（写法见 guide），再 `multica todo ack`；服务端不写 issue。
+卡可以是合并审批或部署审批：`multica todo add --kind merge --issue M-12 --head <SHA>`，部署用 `--kind deploy --issue M-12 --head <SHA>`。两种审批卡都必须带 issue 和 HEAD，改卡时去掉任何一样也会被拒绝，所以每个批准都对应一个能对着卡核对的提交；HEAD 是 7–40 位十六进制，存成小写。改 HEAD 用 `multica todo update --head`，版本加一，Owner 在旧版本上的选择被拒绝。待办条在卡上标出「合并审批」「部署审批」，确认框里重复 HEAD。审批卡不能靠打字代记，Owner 打字选审批时要在输入框上方确认（见下文「打字选审批卡」）。决定被处理时，智能体按现行规则把它写进 issue 正文的「## 已定决定」（写法见 guide），再 `multica todo ack`；服务端不写 issue。
 
 ### 代记 Owner 打字的选择
 
-Owner 在 chat 里打字回复一个选择时，智能体用 `multica todo record <id> --option B --revision <它读到的版本>` 记到卡上（`POST /api/router/todos/{id}/record`，只能从这个 chat 的运行里调用，只在账本规则下可用）。智能体不再转述 Owner 的原话，服务端自己读 Owner 的消息。
+Owner 在 chat 里打字回复一个普通卡的选择时，智能体用 `multica todo record <id> --option B --revision <它读到的版本>` 记到卡上（`POST /api/router/todos/{id}/record`，只能从这个 chat 的运行里调用，只在账本规则下可用）。智能体不再转述 Owner 的原话，服务端自己读 Owner 的消息。合并审批和部署审批不走代记，见下文「打字选审批卡」。
 
-**Owner 看过哪个版本**：待办条记下 Owner 实际看过的每张卡的版本：卡在展开的待办条里、至少 90% 在可视区域内（比列表还高的卡占满列表的 90%）、页面可见，同一个版本这样连续显示满 2 秒，才算看过这个版本。待办条折叠着时卡换了版本，Owner 没看过新版本，记下的仍是旧版本；新版本在眼前不到 2 秒也不算。这份记录只在当前窗口里，别的标签页看过的不算。
-
-**Owner 写这条消息时看到的是什么**：网页和桌面端的 chat 输入框跟着这个 chat 的草稿走。草稿从空变成有字（Owner 开始写）时，从缓存取下待办条此刻的未结卡（id、版本、选项键），并记下每张卡的这个版本 Owner 是否看过；点发送时再取一次。开始写时看过、发送时还在、版本和选项都没变的卡记为「确认过」（`confirmed`）。没看过的、写的过程中改了版本、新出现或者关掉的卡也报上去，但不算确认过；改了版本的卡报的是开始写时的版本。
+**Owner 写这条消息时看到的是什么**：网页和桌面端的 chat 输入框跟着这个 chat 的草稿走。草稿从空变成有字（Owner 开始写）时，从缓存取下待办条此刻的未结卡（id、版本、选项键）；点发送时再取一次。两次都在、版本和选项都没变的卡记为「确认过」（`confirmed`）。写的过程中改了版本、新出现或者关掉的卡也报上去，但不算确认过；改了版本的卡报的是开始写时的版本。
 
 **报告只属于这一次发送**：发送前，客户端生成一个新的 `submission_id`，把报告、要发的原文和这个 id 一起交给 `POST /api/router/chats/{chatId}/todos/view`，存进新表 `router_owner_todo_view`；等服务端确认（最多等 3 秒）后，用同一个 id 发消息。上游的发送接口在写消息的同一个事务里，把这个 id 和消息 id 存进 `chat_submission_receipt`，服务端代记时就从消息的回执找到它的报告。所以消息的回合能被领取时报告已经提交，而且报告只属于用这个 id 发出的那一条消息：
 - 发送失败时报告留着，但没有消息用这个 id，谁也用不上；
@@ -58,14 +56,26 @@ Owner 在 chat 里打字回复一个选择时，智能体用 `multica todo recor
 - 只给别的卡做选择的消息跳过；
 - 第一条剩下的消息必须是有报告、只是选择、并且包含这张卡的消息，否则拒绝。所以 Owner 后来改口或者又说了别的，都以最后一条为准，不会代记。
 
-找到回答后还要满足四条：卡还开着，智能体给的版本、选项都对；**这张卡在报告里是确认过的**（Owner 开始写之前看过这个版本，写的过程中卡没变过）；**报告里这张卡的版本等于卡现在的版本**；回答选的正是智能体给的选项。Owner 看过旧 HEAD、收起待办条后卡换了 HEAD，再凭记忆打「3A」，这张卡不算确认过，会被拒绝；对着旧 HEAD 写「3A」、发送前卡换了 HEAD，同样拒绝；对着旧版本打完发出、之后卡才改的，报告里是旧版本，也会被拒绝。
+找到回答后还要满足五条：卡是普通卡（不是合并审批或部署审批）；卡还开着，智能体给的版本、选项都对；**这张卡在报告里是确认过的**（Owner 写这条消息的过程中卡一直在待办条上，没变过）；**报告里这张卡的版本等于卡现在的版本**；回答选的正是智能体给的选项。对着旧版本写「3A」、发送前卡改了版本，会被拒绝；对着旧版本打完发出、之后卡才改的，报告里是旧版本，也会被拒绝。
 
 不满足时返回 400（选项不存在）或 409：
+- 审批卡：「a merge or deploy approval is decided only by the owner …」；
 - 版本不对：「the to-do changed …」；
 - 找不到回答：「no message the owner wrote …」；
-- 最后一条不是只选这个选项、发消息时没有报告，或者这张卡在报告里没有确认过：「does not choose exactly this option」「they had not looked at this revision of the card …」等。
+- 最后一条不是只选这个选项、发消息时没有报告，或者这张卡在报告里没有确认过：「does not choose exactly this option」「the card changed or appeared on their to-do bar while they were writing …」等。
 
 这些情况下卡保持开着，等 Owner 在待办条里点选，智能体不执行。成功后 `decided_by` 是 Owner，`decided_via` 是 `agent`，Owner 那条消息的原文、消息 id 和记录它的运行存进 `router_owner_todo_detail`；待办条在这条决定后面标「按你的消息代记："…"」。代记不往 chat 里发消息（智能体已经在处理这句话的回合里）。
+
+### 打字选审批卡
+
+合并审批和部署审批只由 Owner 自己定，智能体不能代记（服务端对审批卡的 `todo record` 一律返回 409）。Owner 在输入框里打的草稿只是选择、并且点到了未结的审批卡（同样按上面的 `parseOwnerChoices` 读，比如「1A」「好的，1A 吧」）时：
+
+- 待办条上方弹出确认框，不管待办条展开还是折叠、卡有多长、HEAD 在不在可视区域里，都逐张列出这张卡的编号、类型、关联 issue、标题、**版本**、**HEAD**、作用范围、所选选项和它的后果、批准不包括什么；
+- 这条草稿不会作为消息发出去：点发送时提示「审批不能只靠打字发送，请在输入框上方确认」，草稿保留；
+- Owner 点「确认」才算定：走和待办条点选同一个接口，带上确认框里显示的版本。确认框显示期间卡改了版本，确认框换成新版本和新 HEAD，并提示「这张卡刚改过，请核对后再确认」；点确认时服务端的版本已经变了，就拒绝（409），提示这件待办已经改过，确认框重新展示当前的卡；
+- 确认成功后和点选一样，以 Owner 的身份写进「Decided in the to-do book: …」并叫醒智能体；草稿里没有别的选择时清空草稿，还选了普通卡时草稿留着，Owner 发出后普通卡照常代记。
+
+草稿里同时点了已经确认过的审批卡和还没确认的（「1A 2B」，1 已确认），确认框继续列出还开着的那张。
 
 ## 数据
 
@@ -96,7 +106,7 @@ Owner（chat 的创建人，不能是智能体运行）：
 智能体（只能在正在运行的 chat 回合里，作用于这个回合所在的 chat）：
 
 - `GET /todos`、`GET /todos/{id}`、`POST /todos`、`PATCH /todos/{id}`（可带 `revision` 校验）、`POST /todos/{id}/withdraw`、`POST /todos/{id}/ack`。对应 CLI `multica todo list|get|add|update|withdraw|ack`。别的 chat 的卡 404；智能体不能点选。
-- `POST /todos/{id}/record`，`{option_key, revision}`（M-714，只在账本规则下）：代记 Owner 打字的选择，对应 `multica todo record`。
+- `POST /todos/{id}/record`，`{option_key, revision}`（M-714，只在账本规则下）：代记 Owner 打字对普通卡的选择，对应 `multica todo record`；合并审批和部署审批一律 409，由 Owner 在输入框上方确认。
 
 每次写入都向 chat 创建人发 realtime 事件 `chat:owner_todo`（只带 id），前端收到后重新读账本。
 
@@ -106,7 +116,7 @@ Owner（chat 的创建人，不能是智能体运行）：
 
 ## 部署顺序
 
-M-714：先跑迁移 9033，再换新的服务端（读卡的查询会读 `router_owner_todo_detail`，表不在时所有账本接口都会失败，开关关着也一样）；网页和桌面端跟服务端一起换（发消息前报告待办条，没有报告的消息不能代记）；再发布带 `multica todo record`、`--kind`/`--head` 和新 guide 的 CLI，升级各台机器的 daemon；最后设 `FF_OWNER_TODO_ALL=true` 并重启服务端。回滚：先关 `FF_OWNER_TODO_ALL`；回滚服务端前不要回滚迁移 9033。
+M-714：先跑迁移 9033，再换新的服务端（读卡的查询会读 `router_owner_todo_detail`，表不在时所有账本接口都会失败，开关关着也一样）；网页和桌面端跟服务端一起换（发消息前报告待办条，没有报告的消息不能代记；打字选审批卡时弹出确认框）；再发布带 `multica todo record`、`--kind`/`--head` 和新 guide 的 CLI，升级各台机器的 daemon；最后设 `FF_OWNER_TODO_ALL=true` 并重启服务端。回滚：先关 `FF_OWNER_TODO_ALL`；回滚服务端前不要回滚迁移 9033。
 
 M-700：先跑迁移 9031、9032，再换新的服务端。chat 迭代不看开关，每次都会搬账本和试点归属（多两条通常不命中任何行的 SQL）；如果新服务端先于迁移上线，或者迁移回滚了但服务端没回滚，所有 chat 的迭代都会因为表不存在而失败，开关关着也一样。
 
@@ -118,6 +128,6 @@ M-700：先跑迁移 9031、9032，再换新的服务端。chat 迭代不看开�
 
 CI 里的测试：`server/internal/agentrouter/owner_todo_db_test.go`（生命周期、旧版本被拒、并发点选只落一次、跨 chat / 跨智能体 / 跨 Owner 被拒、搬迁、归档 chat 拒写和拒绝点选、点选与归档并发、单连接的连接池里拒绝照样返回、试点按 chat 判定且不受订阅改绑影响、试点只有一个持有者并沿迭代迁移（含名单读不到时的迭代、恢复的旧 chat 再迭代））、`server/internal/chatiterate/owner_todo_db_test.go`（迭代后未结和已决定未确认的都在新 chat、新 chat 能确认和点选、旧 chat 的卡被拒、连续迭代、迭代失败不动、订阅先改绑到别的 chat 后再迭代、开关关闭期间再迭代，账本和试点都在最新的 chat 里，能确认、能点选；恢复的旧 chat 不在试点里；同一智能体的其他 chat 及其迭代仍在试点外）、`server/internal/handler/agent_router_owner_todo_test.go`（开关、试点只有选中的 chat（订阅改绑后也是）、开关关闭期间迭代后重新打开账本仍在新 chat 且旧 chat 恢复后不能再写、归档 chat 只读并拒绝点选、接口权限、点选写入 Owner 消息、叫醒跳过时决定仍在并能确认（前端对 `wake=skipped` 给出警告）、回合说明）、`server/internal/featureflags/owner_todo_fork_test.go`、`server/cmd/multica/cmd_todo_fork_test.go`、`server/internal/migrations/router_tables_migration_test.go`（迁移往返）、`packages/core/router/owner-todo.test.tsx`、`packages/views/router/owner-todo-bar.test.tsx`。
 
-M-714：`server/internal/agentrouter/owner_todo_all_db_test.go`（全部 Super Agent chat 有账本、普通 chat 没有、解绑后有未结卡仍保留、账本规则只在 `owner_todo_all` 下、审批卡（合并和部署都要 HEAD）的校验和改 HEAD 加版本、编号写卡时分配、并发写卡不重号、不复用并随迭代搬走、待办条报告的校验和只属于自己那次发送（别的 chat 的卡丢掉、编号用服务端的、长消息不存、同一个 id 以第一份为准；发送失败留下的报告不被同样原文的消息借用，重试和别的标签页各用各的报告，消息之后才到的报告、原文不同的报告、别的 chat 的报告都不算）、代记的各种拒绝（没有回答、没有报告、不只是选择、点了别的卡、改口、报告里没确认过（没看过当前版本、写的时候卡变了或新出现了卡）、对着旧版本回答、智能体读的旧版本）和成功（「1A 2B」「选 B」，跳过点选消息）、批次按账本规则换规则且试点 chat 在开关关闭时照旧）、`server/internal/agentrouter/owner_todo_rules_test.go`（回合说明和批次的规则文本、没有账本时逐字不变、只是选择的解析）、`server/internal/handler/agent_router_owner_todo_all_test.go`（开关、关掉后试点 chat 回到 M-700（`book_rules` 为 false、不能代记、回合说明照旧）、审批卡、报告和代记接口、走真实发送路径：另一个标签页不带报告发同样的原文不能代记、发送失败后重试的那条在回合领取时报告已就位并代记成功、回合说明）、`server/internal/chatiterate/owner_todo_all_test.go`（交接）、`server/internal/featureflags/owner_todo_fork_test.go`、`server/cmd/multica/cmd_todo_fork_test.go`（`todo record`、编号、guide）、迁移往返测试、`packages/core/router/owner-todo.test.tsx`（看过的版本：在眼前满 2 秒才算、一瞥不算、折叠时来的新版本不算、卡和 chat 互不影响；确认：没看过的、写的过程中变了的、新出现的、关掉的、改了选项的卡都不算；恢复的草稿和待办条未读到时不报告；发送失败后草稿的起点保留、发出后重来；每次发送一个新 id、报告带 id 和原文、报告失败就不带 id；发送接口带上 `submission_id`）、`packages/views/router/owner-todo-bar.test.tsx`（展开且在可视区域内才记下看过的版本，只露出一半、页面不可见、待办条折叠都不记）。
+M-714：`server/internal/agentrouter/owner_todo_all_db_test.go`（全部 Super Agent chat 有账本、普通 chat 没有、解绑后有未结卡仍保留、账本规则只在 `owner_todo_all` 下、审批卡（合并和部署都要 HEAD）的校验和改 HEAD 加版本、编号写卡时分配、并发写卡不重号、不复用并随迭代搬走、待办条报告的校验和只属于自己那次发送（别的 chat 的卡丢掉、编号用服务端的、长消息不存、同一个 id 以第一份为准；发送失败留下的报告不被同样原文的消息借用，重试和别的标签页各用各的报告，消息之后才到的报告、原文不同的报告、别的 chat 的报告都不算）、代记的各种拒绝（没有回答、没有报告、不只是选择、点了别的卡、改口、报告里没确认过（写的时候卡变了或新出现了卡）、对着旧版本回答、智能体读的旧版本、审批卡（合并和部署，即使报告里确认过）一律拒绝）和成功（「1A 2B」「选 B」，跳过点选消息）、批次按账本规则换规则且试点 chat 在开关关闭时照旧）、`server/internal/agentrouter/owner_todo_rules_test.go`（回合说明和批次的规则文本、没有账本时逐字不变、只是选择的解析）、`server/internal/handler/agent_router_owner_todo_all_test.go`（开关、关掉后试点 chat 回到 M-700（`book_rules` 为 false、不能代记、回合说明照旧）、审批卡（对审批卡代记返回 409）、报告和代记接口、走真实发送路径：另一个标签页不带报告发同样的原文不能代记、发送失败后重试的那条在回合领取时报告已就位并代记成功、回合说明）、`server/internal/chatiterate/owner_todo_all_test.go`（交接）、`server/internal/featureflags/owner_todo_fork_test.go`、`server/cmd/multica/cmd_todo_fork_test.go`（`todo record`、编号、guide）、迁移往返测试、`packages/core/router/owner-todo.test.tsx`（确认：写的过程中变了的、新出现的、关掉的、改了选项的卡都不算；和服务端一致的「只是选择」解析表；打字选审批卡：按待办条顺序认出合并和部署审批、带别的话或不在账本规则下不算、只有一张卡时可以只写选项、草稿里另一张已确认后继续列出还开着的；发送时含审批选择的草稿不发出、普通卡照常报告；恢复的草稿和待办条未读到时不报告；发送失败后草稿的起点保留、发出后重来；每次发送一个新 id、报告带 id 和原文、报告失败就不带 id；发送接口带上 `submission_id`）、`packages/views/router/owner-todo-bar.test.tsx`（打字选审批卡：待办条折叠时也弹出确认框并列出版本、HEAD 和所选选项，不点确认什么都不记；待办条展开在一张长卡上、HEAD 不在可视区域里，打字后同样要确认；确认时带上显示的版本并清空草稿；确认框显示期间长卡改了版本，换成新版本和新 HEAD 并提示，确认用新版本；服务端以版本已变拒绝时提示并保留草稿；草稿还选了普通卡时不清空；普通卡、带别的话、归档 chat 不弹出）。
 
 端到端（真实 chat 里点选、叫醒、迭代后在新 chat 看到待办条、打字回复后代记）要部署并打开开关后观察。
