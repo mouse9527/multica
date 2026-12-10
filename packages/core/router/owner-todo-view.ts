@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do bar reported with each chat message, and typed approvals the owner confirms (M-714).
+// Added by the mouse9527/multica fork: the owner's to-do bar reported with each chat message, and typed choices the owner confirms (M-714).
 //
 // The agent records a choice the owner types in a Super Agent chat ("3B") on
 // an ordinary card only against what the owner's to-do bar showed while they
@@ -9,11 +9,13 @@
 // finds the report through the send's receipt, so it belongs to that one
 // message and is in place before its turn can start.
 //
-// A merge or deploy approval is never recorded from typed words. When the
-// draft is a plain choice that names one, the bar shows that card's version,
-// HEAD and chosen option above the input, and the owner's confirmation
-// decides it on the card at the version shown (ownerTodoTypedApprovals); the
-// draft is not sent as a message. Kept apart from owner-todo.ts so the chat
+// A merge or deploy approval is never recorded from typed words, nor a card
+// the agent changed after writing it (revision above 1), which the owner may
+// have read at an older version, with the bar folded while it changed. When
+// the draft is a plain choice that names one, the bar shows that card's
+// version, HEAD and chosen option above the input, and the owner's
+// confirmation decides it on the card at the version shown
+// (ownerTodoTypedConfirms); the draft is not sent as a message. Kept apart from owner-todo.ts so the chat
 // input imports it without the bar's hooks
 // (`@multica/core/router/owner-todo-view`).
 
@@ -187,8 +189,8 @@ export function parseOwnerChoices(content: string, cards: OwnerChoiceCard[]): Ma
   return out.size > 0 ? out : null;
 }
 
-/** A merge or deploy approval the owner's draft chooses, for them to confirm. */
-export type OwnerTodoTypedApproval = { todo: OwnerTodo; key: string };
+/** A card the owner's draft chooses that they confirm themselves. */
+export type OwnerTodoTypedConfirm = { todo: OwnerTodo; key: string };
 
 /** True for the cards the owner decides only on the card: merge and deploy approvals. */
 export function isOwnerTodoApproval(todo: Pick<OwnerTodo, "kind">): boolean {
@@ -196,18 +198,28 @@ export function isOwnerTodoApproval(todo: Pick<OwnerTodo, "kind">): boolean {
 }
 
 /**
- * The merge and deploy approvals a draft chooses when it is a plain choice
- * against the bar's open cards, in the bar's order; others tells whether it
- * also chooses on open ordinary cards. A draft that also names cards decided
+ * True for the cards whose typed choice the owner confirms on the card: an
+ * approval, or a card changed after it was written, whose version the owner
+ * may not have read. The server records neither from typed words.
+ */
+export function ownerTodoNeedsConfirm(todo: Pick<OwnerTodo, "kind" | "revision">): boolean {
+  return isOwnerTodoApproval(todo) || todo.revision > 1;
+}
+
+/**
+ * The cards a draft chooses that the owner confirms themselves
+ * (ownerTodoNeedsConfirm) when it is a plain choice against the bar's open
+ * cards, in the bar's order; others tells whether it also chooses on open
+ * cards the agent records. A draft that also names cards decided
  * meanwhile ("1A 2B" once card 1 is confirmed) still shows its open ones.
  * Empty when the book takes no typed choices.
  */
-export function ownerTodoTypedApprovals(
+export function ownerTodoTypedConfirms(
   book: OwnerTodoBook | undefined,
   draft: string,
-): { approvals: OwnerTodoTypedApproval[]; others: boolean } {
+): { confirms: OwnerTodoTypedConfirm[]; others: boolean } {
   if (!book?.enabled || !book.book_rules || !book.chat_active || draft.length > OWNER_TODO_REPORT_MAX_CONTENT) {
-    return { approvals: [], others: false };
+    return { confirms: [], others: false };
   }
   const open = book.todos.filter((t) => t.status === "open");
   const asCard = (t: OwnerTodo) => ({ id: t.id, number: t.number, keys: t.options.map((o) => o.key) });
@@ -215,16 +227,16 @@ export function ownerTodoTypedApprovals(
   const choices =
     parseOwnerChoices(draft, open.map(asCard)) ??
     (closed.length > 0 ? parseOwnerChoices(draft, [...open, ...closed].map(asCard)) : null);
-  const approvals: OwnerTodoTypedApproval[] = [];
+  const confirms: OwnerTodoTypedConfirm[] = [];
   let others = false;
-  if (!choices) return { approvals, others };
+  if (!choices) return { confirms, others };
   for (const t of open) {
     const key = choices.get(t.id);
     if (key === undefined) continue;
-    if (isOwnerTodoApproval(t)) approvals.push({ todo: t, key });
+    if (ownerTodoNeedsConfirm(t)) confirms.push({ todo: t, key });
     else others = true;
   }
-  return { approvals, others };
+  return { confirms, others };
 }
 
 /** Tells the server what the bar showed while the owner wrote content. */
@@ -278,15 +290,15 @@ function bookIn(qc: QueryClient, wsId: string, chatId: string): OwnerTodoBook | 
 
 /** What the chat input does with the owner's to-do bar around a send. */
 export type OwnerTodoSend = {
-  /** True when the content chooses on a merge or deploy approval: not sent; the owner confirms above the input. */
-  holdsApproval: (chatId: string, content: string) => boolean;
+  /** True when the content chooses on a card the owner confirms themselves: not sent; they confirm above the input. */
+  holdsConfirm: (chatId: string, content: string) => boolean;
   /** What to report when sending to chatId: null for any other chat or an unknown start. */
   report: (chatId: string) => OwnerTodoReportCard[] | null;
 };
 
 /**
  * Follows the draft of the chat the composer is on, for the report a send
- * makes, and tells apart a draft that chooses on an approval.
+ * makes, and tells apart a draft that chooses on a card the owner confirms.
  */
 export function useOwnerTodoSend(wsId: string, chatId: string | null): OwnerTodoSend {
   const qc = useQueryClient();
@@ -300,9 +312,9 @@ export function useOwnerTodoSend(wsId: string, chatId: string | null): OwnerTodo
     tracker.current = t;
     return useChatStore.subscribe((s) => t.onDraft(draftOf(s), () => bookIn(qc, wsId, chatId)));
   }, [qc, wsId, chatId]);
-  const holdsApproval = useCallback(
+  const holdsConfirm = useCallback(
     (sentChatId: string, content: string) =>
-      ownerTodoTypedApprovals(bookIn(qc, wsId, sentChatId), content).approvals.length > 0,
+      ownerTodoTypedConfirms(bookIn(qc, wsId, sentChatId), content).confirms.length > 0,
     [qc, wsId],
   );
   const report = useCallback(
@@ -313,5 +325,5 @@ export function useOwnerTodoSend(wsId: string, chatId: string | null): OwnerTodo
     },
     [qc, wsId],
   );
-  return { holdsApproval, report };
+  return { holdsConfirm, report };
 }

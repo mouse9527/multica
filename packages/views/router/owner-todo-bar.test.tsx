@@ -60,7 +60,7 @@ vi.mock("@multica/core/router", async (importOriginal) => {
   return {
     OWNER_TODO_FLAG: "owner_todo_v1",
     splitOwnerTodos: actual.splitOwnerTodos,
-    ownerTodoTypedApprovals: actual.ownerTodoTypedApprovals,
+    ownerTodoTypedConfirms: actual.ownerTodoTypedConfirms,
     useOwnerTodoBook: (_ws: string, chatId: string) => {
       state.reads.push(chatId);
       return { data: state.book };
@@ -333,16 +333,16 @@ describe("owner to-do bar", () => {
 // A merge or deploy approval is never recorded from typed words: while the
 // draft is a plain choice naming one, the bar shows that card's version, HEAD
 // and option above itself, and only the owner's confirmation decides it.
-describe("typed approvals", () => {
+describe("typed choices the owner confirms", () => {
   const LONG_WHY = "Why this needs you. ".repeat(80);
   const merge = (over: Partial<OwnerTodo> = {}) =>
     todo({ kind: "merge", head: "0123456789abcdef", revision: 4, why: LONG_WHY, ...over });
-  const panel = () => screen.getByRole("region", { name: en.owner_todo.approval_title });
+  const panel = () => screen.getByRole("region", { name: en.owner_todo.typed_title });
   const shown = (key: string, label: string) =>
     en.owner_todo.confirm_title.replace("{{key}}", key).replace("{{label}}", label);
 
   beforeEach(() => {
-    state.book = { enabled: true, book_rules: true, chat_active: true, todos: [merge(), todo({ id: "t5", number: 5, title: "Rename the flag?" })] };
+    state.book = { enabled: true, book_rules: true, chat_active: true, todos: [merge(), todo({ id: "t5", number: 5, title: "Rename the flag?", revision: 1 })] };
   });
 
   it("shows the version, HEAD and option of an approval typed with the bar folded, and decides nothing by itself", () => {
@@ -366,7 +366,7 @@ describe("typed approvals", () => {
     const { rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     openBar();
     expect(screen.getByRole("region", { name: "Merge the release PR?" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: en.owner_todo.approval_title })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: en.owner_todo.typed_title })).not.toBeInTheDocument();
     state.drafts = { "chat-1": "好的，1A 吧" };
     rerender(<OwnerTodoBar sessionId="chat-1" />);
     expect(within(panel()).getByText("0123456789abcdef")).toBeInTheDocument();
@@ -392,11 +392,11 @@ describe("typed approvals", () => {
     state.decide.mockResolvedValue({ todo: merge({ status: "decided", chosen_key: "A", revision: 5 }), wake: "sent" });
     state.drafts = { "chat-1": "1A" };
     const { rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
-    expect(within(panel()).queryByText(en.owner_todo.approval_changed)).not.toBeInTheDocument();
+    expect(within(panel()).queryByText(en.owner_todo.typed_changed)).not.toBeInTheDocument();
     state.book = { ...state.book!, todos: [merge({ revision: 5, head: "fedcba9876543210" }), ...state.book!.todos.slice(1)] };
     rerender(<OwnerTodoBar sessionId="chat-1" />);
     const box = within(panel());
-    expect(box.getByRole("note")).toHaveTextContent(en.owner_todo.approval_changed);
+    expect(box.getByRole("note")).toHaveTextContent(en.owner_todo.typed_changed);
     expect(box.getByText("fedcba9876543210")).toBeInTheDocument();
     expect(box.queryByText("0123456789abcdef")).not.toBeInTheDocument();
     expect(box.getByText("5")).toBeInTheDocument();
@@ -487,18 +487,54 @@ describe("typed approvals", () => {
     expect(state.clearDraft).not.toHaveBeenCalled();
   });
 
+  // R8: an ordinary card changed while the bar was folded. The owner read
+  // the older version; "5B" on the new one is theirs to confirm on the
+  // version shown, not recorded from the message.
+  it("asks to confirm a typed choice on an ordinary card that changed while the bar was folded", async () => {
+    state.decide.mockResolvedValue({ todo: todo({ id: "t5", number: 5, status: "decided", chosen_key: "B", revision: 2 }), wake: "sent" });
+    state.book = {
+      ...state.book!,
+      todos: [
+        todo({
+          id: "t5",
+          number: 5,
+          title: "Rename the flag?",
+          revision: 2,
+          options: [
+            { key: "A", label: "Rename now", consequence: "Breaks old links" },
+            { key: "B", label: "Send the notice", consequence: "Goes out today" },
+          ],
+        }),
+      ],
+    };
+    state.drafts = { "chat-1": "5B" };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const box = within(panel());
+    expect(box.getByText(en.owner_todo.typed_revised)).toBeInTheDocument();
+    expect(box.getByText("2")).toBeInTheDocument();
+    expect(box.getByText(shown("B", "Send the notice"))).toBeInTheDocument();
+    expect(box.getByText("Goes out today")).toBeInTheDocument();
+    expect(box.queryByText(en.owner_todo.kind_merge)).not.toBeInTheDocument();
+    expect(state.decide).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(box.getByRole("button", { name: en.owner_todo.confirm }));
+    });
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t5", optionKey: "B", revision: 2 });
+    expect(state.clearDraft).toHaveBeenCalledWith("chat-1");
+  });
+
   it("shows nothing for an ordinary card, words around the choice, or an archived chat", () => {
     state.drafts = { "chat-1": "5B" };
     const first = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
-    expect(screen.queryByRole("region", { name: en.owner_todo.approval_title })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: en.owner_todo.typed_title })).not.toBeInTheDocument();
     first.unmount();
     state.drafts = { "chat-1": "别执行 1A" };
     const second = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
-    expect(screen.queryByRole("region", { name: en.owner_todo.approval_title })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: en.owner_todo.typed_title })).not.toBeInTheDocument();
     second.unmount();
     state.drafts = { "chat-1": "1A" };
     state.book = { ...state.book!, chat_active: false };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
-    expect(screen.queryByRole("region", { name: en.owner_todo.approval_title })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: en.owner_todo.typed_title })).not.toBeInTheDocument();
   });
 });

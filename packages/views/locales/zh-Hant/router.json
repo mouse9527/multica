@@ -211,9 +211,10 @@
     "kind_deploy": "部署審批",
     "head": "HEAD",
     "recorded": "按你的訊息代記：「{{words}}」",
-    "approval_title": "確認你打字選的審批",
     "revision": "版本",
-    "approval_changed": "這張卡剛改過，請核對後再確認。",
-    "approval_not_sent": "審批不能只靠打字送出，請在輸入框上方確認。"
+    "typed_title": "確認你打字做的選擇",
+    "typed_changed": "這張卡剛改過，請核對後再確認。",
+    "typed_not_sent": "這張卡的選擇不能只靠打字送出，請在輸入框上方確認。",
+    "typed_revised": "這張卡寫出後改過，請核對這個版本再確認。"
   }
 }

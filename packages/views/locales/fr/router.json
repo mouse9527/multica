@@ -211,9 +211,10 @@
     "kind_deploy": "Approbation de déploiement",
     "head": "HEAD",
     "recorded": "enregistré d'après votre message : « {{words}} »",
-    "approval_title": "Confirmez l’approbation saisie",
     "revision": "Version",
-    "approval_changed": "Cette carte a changé. Vérifiez-la avant de confirmer.",
-    "approval_not_sent": "Une approbation saisie n’est pas envoyée. Confirmez-la au-dessus de la zone de saisie."
+    "typed_title": "Confirmez le choix saisi",
+    "typed_changed": "Cette carte a changé. Vérifiez-la avant de confirmer.",
+    "typed_not_sent": "Un choix saisi sur cette carte n’est pas envoyé. Confirmez-le au-dessus de la zone de saisie.",
+    "typed_revised": "Cette carte a changé après sa création. Vérifiez cette version avant de confirmer."
   }
 }

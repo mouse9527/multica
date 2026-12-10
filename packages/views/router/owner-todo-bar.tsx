@@ -14,10 +14,12 @@
 // open, since replies no longer end with a list of open items; a pilot chat
 // with owner_todo_all off keeps the pilot's bar: hidden while empty, no
 // numbers. Nothing for chats without the book, or while `owner_todo_v1` is off.
-// A merge or deploy approval is never recorded from typed words: while the
-// draft in the chat's input is a plain choice naming one ("1A"), the bar shows
-// that card's version, HEAD and chosen option above itself, open or folded,
-// and only the owner's confirmation there decides it, at the version shown.
+// A merge or deploy approval is never recorded from typed words, nor a card
+// the agent changed after writing it, which the owner may have read at an
+// older version: while the draft in the chat's input is a plain choice naming
+// one ("1A"), the bar shows that card's version, HEAD and chosen option above
+// itself, open or folded, and only the owner's confirmation there decides it,
+// at the version shown.
 // If the card changes meanwhile the panel shows the new version as a new
 // control and says so, so a click begun on the old version never confirms the
 // new one; a confirmation the server refuses as stale leaves the current card
@@ -33,7 +35,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import {
   OWNER_TODO_FLAG,
-  ownerTodoTypedApprovals,
+  ownerTodoTypedConfirms,
   splitOwnerTodos,
   useDecideOwnerTodo,
   useOwnerTodoBook,
@@ -90,7 +92,7 @@ function TodoPanel({
   const [open, setOpen] = useState(false);
   return (
     <div className="flex flex-col gap-2 px-4 pb-2" data-owner-todo-open={parts.open.length}>
-      {chatActive && numbered ? <TypedApprovals chatId={chatId} /> : null}
+      {chatActive && numbered ? <TypedConfirms chatId={chatId} /> : null}
       <Collapsible
         open={open}
         onOpenChange={setOpen}
@@ -254,29 +256,30 @@ function useDecideFeedback(chatId: string) {
 }
 
 /**
- * The merge and deploy approvals the chat's draft chooses, for the owner to
- * confirm: typing one records nothing and the draft is not sent. Once the
+ * The cards the chat's draft chooses that the owner confirms themselves
+ * (approvals, and cards changed since they were written): typing one records
+ * nothing and the draft is not sent. Once the
  * last of them is confirmed, the draft is cleared, but only when it chooses
  * nothing else, the owner has not edited it since confirming, and it holds
  * no attachment.
  */
-function TypedApprovals({ chatId }: { chatId: string }) {
+function TypedConfirms({ chatId }: { chatId: string }) {
   const { t } = useT("router");
   const wsId = useWorkspaceId();
   const { data } = useOwnerTodoBook(wsId, chatId, { enabled: true });
   const draft = useChatStore((s) => s.inputDrafts[chatId] ?? "");
-  const { approvals, others } = ownerTodoTypedApprovals(data, draft);
+  const { confirms, others } = ownerTodoTypedConfirms(data, draft);
   // The version of each card the panel first showed, so a newer one is
   // pointed out; forgotten once the panel closes.
   const [firstShown, setFirstShown] = useState<Record<string, number>>({});
-  const unseen = approvals.filter((a) => firstShown[a.todo.id] === undefined);
+  const unseen = confirms.filter((a) => firstShown[a.todo.id] === undefined);
   if (unseen.length > 0) {
     setFirstShown((prev) => ({ ...prev, ...Object.fromEntries(unseen.map((a) => [a.todo.id, a.todo.revision])) }));
-  } else if (approvals.length === 0 && Object.keys(firstShown).length > 0) {
+  } else if (confirms.length === 0 && Object.keys(firstShown).length > 0) {
     setFirstShown({});
   }
-  if (approvals.length === 0) return null;
-  const clearable = !others && approvals.length === 1;
+  if (confirms.length === 0) return null;
+  const clearable = !others && confirms.length === 1;
   const onDecided = (draftAtConfirm: string) => {
     if (!clearable) return;
     const store = useChatStore.getState();
@@ -288,16 +291,16 @@ function TypedApprovals({ chatId }: { chatId: string }) {
   };
   return (
     <section
-      aria-label={t(($) => $.owner_todo.approval_title)}
+      aria-label={t(($) => $.owner_todo.typed_title)}
       className="flex flex-col gap-2 rounded-lg border border-brand/40 bg-background p-2 text-caption text-muted-foreground"
-      data-owner-todo-typed-approvals
+      data-owner-todo-typed-confirms
     >
-      <p className="font-medium text-foreground">{t(($) => $.owner_todo.approval_title)}</p>
-      {approvals.map(({ todo, key }) => (
+      <p className="font-medium text-foreground">{t(($) => $.owner_todo.typed_title)}</p>
+      {confirms.map(({ todo, key }) => (
         // Keyed by version: a new version is a new control, so an
         // interaction begun on the old one (a press not yet released) never
         // lands on it, and the new version takes its own confirmation.
-        <TypedApproval
+        <TypedConfirm
           key={`${todo.id}:${todo.revision}`}
           chatId={chatId}
           todo={todo}
@@ -310,7 +313,7 @@ function TypedApprovals({ chatId }: { chatId: string }) {
   );
 }
 
-function TypedApproval({
+function TypedConfirm({
   chatId,
   todo,
   optionKey,
@@ -347,8 +350,11 @@ function TypedApproval({
     >
       {changed ? (
         <p role="note" className="font-medium text-foreground">
-          {t(($) => $.owner_todo.approval_changed)}
+          {t(($) => $.owner_todo.typed_changed)}
         </p>
+      ) : null}
+      {shown.kind === "decision" ? (
+        <p role="note">{t(($) => $.owner_todo.typed_revised)}</p>
       ) : null}
       <div className="flex min-w-0 items-baseline gap-1.5">
         {shown.number > 0 ? (

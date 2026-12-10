@@ -211,9 +211,10 @@
     "kind_deploy": "部署审批",
     "head": "HEAD",
     "recorded": "按你的消息代记：\"{{words}}\"",
-    "approval_title": "确认你打字选的审批",
     "revision": "版本",
-    "approval_changed": "这张卡刚改过，请核对后再确认。",
-    "approval_not_sent": "审批不能只靠打字发送，请在输入框上方确认。"
+    "typed_title": "确认你打字做的选择",
+    "typed_changed": "这张卡刚改过，请核对后再确认。",
+    "typed_not_sent": "这张卡的选择不能只靠打字发送，请在输入框上方确认。",
+    "typed_revised": "这张卡写出后改过，请核对这个版本再确认。"
   }
 }

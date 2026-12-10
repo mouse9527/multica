@@ -99,8 +99,9 @@ export type { OwnerTodo, OwnerTodoBook, OwnerTodoDecision, OwnerTodoOption } fro
 export {
   OwnerTodoDraftTracker,
   isOwnerTodoApproval,
+  ownerTodoNeedsConfirm,
   ownerTodoReportOf,
-  ownerTodoTypedApprovals,
+  ownerTodoTypedConfirms,
   ownerTodoViewOf,
   parseOwnerChoices,
   postOwnerTodoView,
@@ -111,7 +112,7 @@ export type {
   OwnerChoiceCard,
   OwnerTodoReportCard,
   OwnerTodoSend,
-  OwnerTodoTypedApproval,
+  OwnerTodoTypedConfirm,
   OwnerTodoViewCard,
 } from "./owner-todo-view";
 export type { RouterWorkingAction, RouterWorkingContext, RouterWorkingEvent } from "./working";

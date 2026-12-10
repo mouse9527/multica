@@ -211,9 +211,10 @@
     "kind_deploy": "Deploy approval",
     "head": "HEAD",
     "recorded": "recorded from your message “{{words}}”",
-    "approval_title": "Confirm the approval you typed",
     "revision": "Version",
-    "approval_changed": "This card changed. Check it again before confirming.",
-    "approval_not_sent": "A typed approval is not sent. Confirm it above the input."
+    "typed_title": "Confirm the choice you typed",
+    "typed_changed": "This card changed. Check it again before confirming.",
+    "typed_not_sent": "A typed choice on this card is not sent. Confirm it above the input.",
+    "typed_revised": "This card changed after it was written. Check this version before confirming."
   }
 }

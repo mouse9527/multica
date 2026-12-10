@@ -211,9 +211,10 @@
     "kind_deploy": "Aprobación de despliegue",
     "head": "HEAD",
     "recorded": "registrado a partir de tu mensaje: «{{words}}»",
-    "approval_title": "Confirma la aprobación que escribiste",
     "revision": "Versión",
-    "approval_changed": "Esta tarjeta cambió. Revísala antes de confirmar.",
-    "approval_not_sent": "Una aprobación escrita no se envía. Confírmala encima del cuadro de texto."
+    "typed_title": "Confirma la elección que escribiste",
+    "typed_changed": "Esta tarjeta cambió. Revísala antes de confirmar.",
+    "typed_not_sent": "Una elección escrita en esta tarjeta no se envía. Confírmala encima del cuadro de texto.",
+    "typed_revised": "Esta tarjeta cambió después de crearse. Revisa esta versión antes de confirmar."
   }
 }

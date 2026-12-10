@@ -211,9 +211,10 @@
     "kind_deploy": "Aprovação de deploy",
     "head": "HEAD",
     "recorded": "registrado a partir da sua mensagem: “{{words}}”",
-    "approval_title": "Confirme a aprovação que você digitou",
     "revision": "Versão",
-    "approval_changed": "Este cartão mudou. Confira antes de confirmar.",
-    "approval_not_sent": "Uma aprovação digitada não é enviada. Confirme acima da caixa de texto."
+    "typed_title": "Confirme a escolha que você digitou",
+    "typed_changed": "Este cartão mudou. Confira antes de confirmar.",
+    "typed_not_sent": "Uma escolha digitada neste cartão não é enviada. Confirme acima da caixa de texto.",
+    "typed_revised": "Este cartão mudou depois de criado. Confira esta versão antes de confirmar."
   }
 }

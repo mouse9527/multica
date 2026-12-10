@@ -23,7 +23,8 @@ import {
   OwnerTodoDraftTracker,
   isOwnerTodoApproval,
   ownerTodoReportOf,
-  ownerTodoTypedApprovals,
+  ownerTodoNeedsConfirm,
+  ownerTodoTypedConfirms,
   ownerTodoViewOf,
   parseOwnerChoices,
   reportOwnerTodoView,
@@ -445,13 +446,13 @@ describe("owner to-do view", () => {
     }
   });
 
-  describe("typed approvals", () => {
+  describe("typed choices the owner confirms", () => {
     const merge = todo({ id: "m", number: 1, kind: "merge", head: "abc1234", issue_id: "i", issue_identifier: "M-1", revision: 4 });
     const deploy = todo({ id: "d", number: 2, kind: "deploy", head: "def5678", issue_id: "i", issue_identifier: "M-1" });
     const plain = todo({ id: "p", number: 3 });
     const approvals = (b: OwnerTodoBook | undefined, draft: string) => {
-      const r = ownerTodoTypedApprovals(b, draft);
-      return { approvals: r.approvals.map((a) => `${a.todo.id}:${a.key}`), others: r.others };
+      const r = ownerTodoTypedConfirms(b, draft);
+      return { approvals: r.confirms.map((a) => `${a.todo.id}:${a.key}`), others: r.others };
     };
 
     it("tells a plain choice on a merge or deploy card apart, in the bar's order", () => {
@@ -472,6 +473,18 @@ describe("owner to-do view", () => {
       expect(approvals(undefined, "1A")).toEqual({ approvals: [], others: false });
     });
 
+    // R8: a card the agent changed after writing it may have been read at an
+    // older version (the bar folded while it changed): its typed choice is
+    // confirmed by the owner too, not recorded from the message.
+    it("asks for a confirmation on an ordinary card changed since it was written", () => {
+      const changed = todo({ id: "c", number: 4, revision: 2 });
+      expect(ownerTodoNeedsConfirm(changed) && !ownerTodoNeedsConfirm(plain) && ownerTodoNeedsConfirm(deploy)).toBe(true);
+      const b = book({ todos: [plain, changed] });
+      expect(approvals(b, "4B")).toEqual({ approvals: ["c:B"], others: false });
+      expect(approvals(b, "3A 4B")).toEqual({ approvals: ["c:B"], others: true });
+      expect(approvals(b, "3A")).toEqual({ approvals: [], others: true });
+    });
+
     it("takes a bare key when the approval is the only open card", () => {
       expect(approvals(book({ todos: [merge] }), "选 B")).toEqual({ approvals: ["m:B"], others: false });
     });
@@ -490,11 +503,21 @@ describe("owner to-do view", () => {
       book({ todos: [todo({ id: "m", kind: "merge", head: "abc1234", revision: 2 }), todo({ id: "p", number: 3 })] }),
     );
     const { result } = renderHook(() => useOwnerTodoSend("ws", "chat-1"), { wrapper });
-    expect(result.current.holdsApproval("chat-1", "1A")).toBe(true);
-    expect(result.current.holdsApproval("chat-1", "1A 3B")).toBe(true);
-    expect(result.current.holdsApproval("chat-1", "3B")).toBe(false);
-    expect(result.current.holdsApproval("chat-1", "别执行 1A")).toBe(false);
-    expect(result.current.holdsApproval("chat-2", "1A")).toBe(false);
+    expect(result.current.holdsConfirm("chat-1", "1A")).toBe(true);
+    expect(result.current.holdsConfirm("chat-1", "1A 3B")).toBe(true);
+    expect(result.current.holdsConfirm("chat-1", "3B")).toBe(false);
+    expect(result.current.holdsConfirm("chat-1", "别执行 1A")).toBe(false);
+    expect(result.current.holdsConfirm("chat-2", "1A")).toBe(false);
+    qc.setQueryData(
+      ownerTodoKey("ws", "chat-1"),
+      book({ todos: [todo({ id: "m", kind: "merge", head: "abc1234", revision: 2 }), todo({ id: "p", number: 3 }), todo({ id: "c", number: 4, revision: 2 })] }),
+    );
+    expect(result.current.holdsConfirm("chat-1", "4B")).toBe(true);
+    expect(result.current.holdsConfirm("chat-1", "3B")).toBe(false);
+    qc.setQueryData(
+      ownerTodoKey("ws", "chat-1"),
+      book({ todos: [todo({ id: "m", kind: "merge", head: "abc1234", revision: 2 }), todo({ id: "p", number: 3 })] }),
+    );
     act(() => useChatStore.getState().setInputDraft("chat-1", "3B"));
     expect(result.current.report("chat-1")).toEqual([
       { id: "m", revision: 2, keys: ["A", "B"], confirmed: true },

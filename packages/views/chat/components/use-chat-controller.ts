@@ -53,7 +53,7 @@ import type {
 import { useT } from "../../i18n";
 import { useAppForeground } from "../../common/use-app-foreground";
 // Modified for the mouse9527/multica fork (M-473): a send refused because the chat moved on.
-// Modified for the mouse9527/multica fork (M-714): report the owner's to-do bar with each sent message; a typed approval is confirmed on the bar, not sent.
+// Modified for the mouse9527/multica fork (M-714): report the owner's to-do bar with each sent message; a typed choice the owner confirms on the bar is not sent.
 import { useChatArchivedSendFailure } from "../../chat-iterate/chat-iterated-banner";
 import { reportOwnerTodoView, useOwnerTodoSend } from "@multica/core/router/owner-todo-view";
 
@@ -536,10 +536,11 @@ export function useChatController(opts?: { isActive?: boolean }) {
 
       const finalContent = content;
       const isNewSession = !activeSessionId;
-      // mouse9527/multica fork (M-714): a draft that chooses on a merge or
-      // deploy approval is not sent; the owner confirms it above the input.
-      if (activeSessionId && ownerTodoSend.holdsApproval(activeSessionId, finalContent)) {
-        toast.info(tRouter(($) => $.owner_todo.approval_not_sent));
+      // mouse9527/multica fork (M-714): a draft that chooses on an approval,
+      // or on a card changed since it was written, is not sent; the owner
+      // confirms it above the input.
+      if (activeSessionId && ownerTodoSend.holdsConfirm(activeSessionId, finalContent)) {
+        toast.info(tRouter(($) => $.owner_todo.typed_not_sent));
         return false;
       }
 
