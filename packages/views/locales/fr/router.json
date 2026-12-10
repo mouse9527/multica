@@ -197,7 +197,6 @@
     "confirm": "Confirmer",
     "cancel": "Annuler",
     "deciding": "Enregistrement...",
-    "waiting": "En attente de l'agent",
     "acked": "Traité",
     "withdrawn": "Retiré",
     "history": "Plus anciens : {{n}}",
@@ -211,10 +210,12 @@
     "kind_deploy": "Approbation de déploiement",
     "head": "HEAD",
     "recorded": "enregistré d'après votre message : « {{words}} »",
-    "revision": "Version",
-    "typed_title": "Confirmez le choix saisi",
-    "typed_changed": "Cette carte a changé. Vérifiez-la avant de confirmer.",
-    "typed_not_sent": "Un choix saisi sur cette carte n’est pas envoyé. Confirmez-le au-dessus de la zone de saisie.",
-    "typed_revised": "Cette carte a changé après sa création. Vérifiez cette version avant de confirmer."
+    "details": "Détails de « {{title}} »",
+    "the_agent": "l’agent",
+    "card_number": "N° {{n}}",
+    "decided_state": "choix {{key}}, en attente de {{agent}}",
+    "message_numbered": "Choix {{choice}} sur la carte {{n}}",
+    "message_titled": "Choix {{choice}} sur « {{title}} »",
+    "message_choice": "{{key}} : {{label}}"
   }
 }

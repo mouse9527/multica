@@ -197,7 +197,6 @@
     "confirm": "확인",
     "cancel": "취소",
     "deciding": "저장 중...",
-    "waiting": "에이전트 처리 대기",
     "acked": "처리됨",
     "withdrawn": "철회됨",
     "history": "이전 {{n}}건",
@@ -211,10 +210,12 @@
     "kind_deploy": "배포 승인",
     "head": "HEAD",
     "recorded": "보낸 메시지에서 대신 기록: “{{words}}”",
-    "revision": "버전",
-    "typed_title": "입력한 선택 확인",
-    "typed_changed": "이 카드가 변경되었습니다. 다시 확인한 뒤 승인하세요.",
-    "typed_not_sent": "이 카드의 선택은 입력만으로 전송되지 않습니다. 입력창 위에서 확인하세요.",
-    "typed_revised": "이 카드는 작성된 후 변경되었습니다. 이 버전을 확인한 뒤 승인하세요."
+    "details": "“{{title}}” 세부 정보",
+    "the_agent": "에이전트",
+    "card_number": "{{n}}번",
+    "decided_state": "{{key}} 선택, {{agent}} 처리 대기",
+    "message_numbered": "{{n}}번 카드에서 {{choice}} 선택",
+    "message_titled": "“{{title}}”에서 {{choice}} 선택",
+    "message_choice": "{{key}}: {{label}}"
   }
 }

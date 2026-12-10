@@ -197,7 +197,6 @@
     "confirm": "確認",
     "cancel": "取消",
     "deciding": "儲存中...",
-    "waiting": "等待處理",
     "acked": "已處理",
     "withdrawn": "已撤回",
     "history": "更早的 {{n}} 件",
@@ -211,10 +210,12 @@
     "kind_deploy": "部署審批",
     "head": "HEAD",
     "recorded": "按你的訊息代記：「{{words}}」",
-    "revision": "版本",
-    "typed_title": "確認你打字做的選擇",
-    "typed_changed": "這張卡剛改過，請核對後再確認。",
-    "typed_not_sent": "這張卡的選擇不能只靠打字送出，請在輸入框上方確認。",
-    "typed_revised": "這張卡寫出後改過，請核對這個版本再確認。"
+    "details": "\"{{title}}\"的詳情",
+    "the_agent": "智慧體",
+    "card_number": "{{n}} 號",
+    "decided_state": "已選 {{key}}，等 {{agent}} 處理",
+    "message_numbered": "在 {{n}} 號卡選了 {{choice}}",
+    "message_titled": "在 \"{{title}}\" 上選了 {{choice}}",
+    "message_choice": "{{key}}：{{label}}"
   }
 }

@@ -197,7 +197,6 @@
     "confirm": "Confirmar",
     "cancel": "Cancelar",
     "deciding": "Salvando...",
-    "waiting": "Aguardando o agente",
     "acked": "Concluída",
     "withdrawn": "Retirada",
     "history": "Anteriores: {{n}}",
@@ -211,10 +210,12 @@
     "kind_deploy": "Aprovação de deploy",
     "head": "HEAD",
     "recorded": "registrado a partir da sua mensagem: “{{words}}”",
-    "revision": "Versão",
-    "typed_title": "Confirme a escolha que você digitou",
-    "typed_changed": "Este cartão mudou. Confira antes de confirmar.",
-    "typed_not_sent": "Uma escolha digitada neste cartão não é enviada. Confirme acima da caixa de texto.",
-    "typed_revised": "Este cartão mudou depois de criado. Confira esta versão antes de confirmar."
+    "details": "Detalhes de “{{title}}”",
+    "the_agent": "o agente",
+    "card_number": "Nº {{n}}",
+    "decided_state": "escolheu {{key}}, aguardando {{agent}}",
+    "message_numbered": "Escolheu {{choice}} no cartão {{n}}",
+    "message_titled": "Escolheu {{choice}} em “{{title}}”",
+    "message_choice": "{{key}}: {{label}}"
   }
 }
