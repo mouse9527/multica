@@ -98,23 +98,15 @@ export {
 export type { OwnerTodo, OwnerTodoBook, OwnerTodoDecision, OwnerTodoOption } from "./owner-todo";
 export {
   OwnerTodoDraftTracker,
-  isOwnerTodoApproval,
-  ownerTodoNeedsConfirm,
   ownerTodoReportOf,
-  ownerTodoTypedConfirms,
   ownerTodoViewOf,
-  parseOwnerChoices,
   postOwnerTodoView,
   reportOwnerTodoView,
   useOwnerTodoSend,
 } from "./owner-todo-view";
-export type {
-  OwnerChoiceCard,
-  OwnerTodoReportCard,
-  OwnerTodoSend,
-  OwnerTodoTypedConfirm,
-  OwnerTodoViewCard,
-} from "./owner-todo-view";
+export type { OwnerTodoReportCard, OwnerTodoSend, OwnerTodoViewCard } from "./owner-todo-view";
+export { OWNER_TODO_DECISION_PREFIX, parseOwnerTodoDecisionMessage } from "./owner-todo-message";
+export type { OwnerTodoDecisionMessage } from "./owner-todo-message";
 export type { RouterWorkingAction, RouterWorkingContext, RouterWorkingEvent } from "./working";
 export type { AddRouterScopesInput, AddRouterScopesResult, RouterReleaseMode } from "./mutations";
 

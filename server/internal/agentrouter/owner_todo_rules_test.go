@@ -26,10 +26,11 @@ var bookRules = []string{
 	"or \"选 B\" while it is the only open card",
 	"refuses a message that says more than a plain choice",
 	"record nothing and ask them to choose on the card",
-	// A typed approval is confirmed by the owner, never recorded by the agent.
-	"Never record a merge or deploy approval from their words",
-	"nor a card you changed after writing it",
-	"their confirmation reaches you as a decision",
+	// Every card takes a typed plain choice, approvals included, at its
+	// current version, with no second confirmation (M-732).
+	"merge and deploy approvals and cards you changed included",
+	"recorded at the card's current version",
+	"nothing asks them to confirm it again",
 	"「## 已定决定」",
 	"`multica todo ack <id>`",
 	// No 需要你处理 list; quiet is judged by cards and decisions.
@@ -52,6 +53,14 @@ var needsYouRules = []string{
 	"\"每次回复的格式\"",
 }
 
+// The M-714 rule that kept typed approvals and changed cards for the owner to
+// confirm above the input: gone since M-732, which records them directly.
+var typedConfirmRules = []string{
+	"Never record a merge or deploy approval from their words",
+	"to confirm themselves",
+	"their confirmation reaches you as a decision",
+}
+
 func TestTurnNoteOfAChatWithTheBook(t *testing.T) {
 	scopes := []chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}}
 	book := buildChatTurnNote(scopes, true)
@@ -60,7 +69,7 @@ func TestTurnNoteOfAChatWithTheBook(t *testing.T) {
 			t.Errorf("turn note with the book lacks %q:\n%s", want, book)
 		}
 	}
-	for _, banned := range needsYouRules {
+	for _, banned := range append(needsYouRules, typedConfirmRules...) {
 		if strings.Contains(book, banned) {
 			t.Errorf("turn note with the book still says %q", banned)
 		}
@@ -102,7 +111,7 @@ func TestChatBatchOfAChatWithTheBook(t *testing.T) {
 			t.Errorf("quiet=%v: slim batch with the book does not leave the rules to the turn note:\n%s", quiet, slim)
 		}
 		for _, note := range []string{full, slim} {
-			for _, banned := range append(needsYouRules, routerOwnerDecisions, routerReplyFormat) {
+			for _, banned := range append(append(needsYouRules, typedConfirmRules...), routerOwnerDecisions, routerReplyFormat) {
 				if strings.Contains(note, banned) {
 					t.Errorf("quiet=%v: batch with the book still says %q", quiet, banned)
 				}

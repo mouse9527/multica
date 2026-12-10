@@ -1,30 +1,28 @@
-// Added by the mouse9527/multica fork: the owner's to-do bar reported with each chat message, and typed choices the owner confirms (M-714).
+// Added by the mouse9527/multica fork: the owner's to-do bar reported with each chat message (M-714, M-732).
 //
 // The agent records a choice the owner types in a Super Agent chat ("3B") on
-// an ordinary card only against what the owner's to-do bar showed while they
-// wrote it. The chat input takes the bar when the owner begins a draft and
-// again right before the send: a card is confirmed only when it was on the
-// bar, unchanged, the whole time. The client reports this, with the text and a
-// fresh submission id, before the send, then sends under that id: the server
+// its card only against what the owner's to-do bar showed while they
+// wrote it. The chat input takes the bar when the owner begins a draft (their
+// first insertion into the empty composer, bound to the text it produced) and
+// again right before the send: a card
+// is confirmed only when it was on the bar, unchanged, the whole time. The
+// client reports this, with the text and a fresh submission id, before the
+// send, then sends under that id: the server
 // finds the report through the send's receipt, so it belongs to that one
 // message and is in place before its turn can start.
 //
-// A merge or deploy approval is never recorded from typed words, nor a card
-// the agent changed after writing it (revision above 1), which the owner may
-// have read at an older version, with the bar folded while it changed. When
-// the draft is a plain choice that names one, the bar shows that card's
-// version, HEAD and chosen option above the input, and the owner's
-// confirmation decides it on the card at the version shown
-// (ownerTodoTypedConfirms); the draft is not sent as a message. Kept apart from owner-todo.ts so the chat
-// input imports it without the bar's hooks
-// (`@multica/core/router/owner-todo-view`).
+// Every card takes a typed plain choice this way, merge and deploy approvals
+// included, at its current version (M-732): nothing asks the owner to confirm
+// it again, and a card that changed while they wrote is refused by the
+// server. Kept apart from owner-todo.ts so the chat input imports it without
+// the bar's hooks (`@multica/core/router/owner-todo-view`).
 
 import { useCallback, useEffect, useRef } from "react";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useChatStore } from "../chat";
 import { createSafeId } from "../utils";
-import type { OwnerTodo, OwnerTodoBook } from "./owner-todo";
+import type { OwnerTodoBook } from "./owner-todo";
 
 /** The cache key of a chat's to-do book: routerKeys.all(wsId) + "owner-todos". */
 export const ownerTodoKey = (wsId: string, chatId: string) => ["router", wsId, "owner-todos", chatId] as const;
@@ -84,15 +82,40 @@ export function ownerTodoReportOf(
   return out;
 }
 
+// The composer's text and the stored draft (Markdown) lay out spaces and
+// line breaks differently; a plain choice has no other markup.
+function sameText(shown: string, draft: string): boolean {
+  return shown.replace(/\s+/g, "") === draft.replace(/\s+/g, "");
+}
+
 /**
- * Follows one chat's draft: the bar when the owner began writing it (the
- * draft went from empty to text). A draft that already had text when the
- * tracker started (restored after a reload, or left from another session)
- * has no known start, so its message reports nothing.
+ * Follows one chat's draft: the bar when the owner began writing it. The
+ * start is the owner's first insertion into an empty composer (onEdit, from
+ * the composer's own input events), not the draft reaching the chat store:
+ * the composer writes the store only after a debounce that each keystroke
+ * restarts, so a card changed between the first keystroke and that write
+ * would otherwise count as seen before the owner wrote (M-732 review R1).
+ *
+ * The draft going from empty to text takes the bar of the latest such
+ * insertion only when the draft is the text the owner's editing left in the
+ * composer (onTyped, read after each edit). The chat store also takes drafts
+ * nobody typed there: a queued message put back for editing, voice, an
+ * inserted prompt. Those reach the store with other text than the composer
+ * last showed after an edit, so they never take the bar of an unrelated
+ * keystroke (M-732 review R2). A draft without such a start, or that already
+ * had text when the tracker started (restored after a reload, or left from
+ * another session), reports nothing, and a typed choice in it is not
+ * recorded.
  */
 export class OwnerTodoDraftTracker {
   private started: boolean;
   private atStart: OwnerTodoViewCard[] | null = null;
+  // The bar at the latest insertion into an empty composer, until a draft
+  // takes it. undefined: no such insertion since; null: one, before the bar
+  // loaded.
+  private edited: OwnerTodoViewCard[] | null | undefined = undefined;
+  // The composer's text after the owner's latest edit, until a draft takes it.
+  private typed: string | undefined = undefined;
 
   constructor(
     readonly chatId: string,
@@ -101,8 +124,24 @@ export class OwnerTodoDraftTracker {
     this.started = draft.trim() !== "";
   }
 
-  /** Called with the chat's draft on every change; book reads the bar now. */
-  onDraft(draft: string, book: () => OwnerTodoBook | undefined): void {
+  /**
+   * Called when the owner inserts into an empty composer (typed text, the
+   * start of a composition, a paste or a drop), before the insertion lands;
+   * book reads the bar now. A later one replaces it: an empty composer means
+   * a new start. Kept across the store catching up with an emptied draft, so
+   * a draft begun again right after it is emptied keeps its own start.
+   */
+  onEdit(book: OwnerTodoBook | undefined): void {
+    this.edited = ownerTodoViewOf(book);
+  }
+
+  /** Called with the composer's text after each edit the owner makes. */
+  onTyped(text: string): void {
+    this.typed = text;
+  }
+
+  /** Called with the chat's draft on every change. */
+  onDraft(draft: string): void {
     if (draft.trim() === "") {
       this.started = false;
       this.atStart = null;
@@ -110,7 +149,10 @@ export class OwnerTodoDraftTracker {
     }
     if (this.started) return;
     this.started = true;
-    this.atStart = ownerTodoViewOf(book());
+    const typedHere = this.edited !== undefined && this.typed !== undefined && sameText(this.typed, draft);
+    this.atStart = typedHere ? (this.edited ?? null) : null;
+    this.edited = undefined;
+    this.typed = undefined;
   }
 
   /** The report for sending the draft now, given the bar now. */
@@ -118,125 +160,6 @@ export class OwnerTodoDraftTracker {
     if (!this.started) return null;
     return ownerTodoReportOf(this.atStart, ownerTodoViewOf(book));
   }
-}
-
-/** A card as a typed choice can name it: its number on the bar and its keys. */
-export type OwnerChoiceCard = { id: string; number: number; keys: string[] };
-
-const CHOICE_PREFIXES = ["好的", "那就", "确认", "好", "就", "行", "ok"];
-const CHOICE_SEP = /^[\s,，;；、]/u;
-const CHOICE_SEPS = /^[\s,，;；、]+/u;
-const CHOICE_TAIL = /[\s。.!！~～]+$/u;
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * Reads a message that is a plain choice and nothing else, as the server does
- * (agentrouter.parseOwnerChoices): one or more of "3B", "#3 B", "3. B",
- * "3：B", "3 选 B" (a card's number, then one of its option keys, case
- * aside), separated by spaces or commas, or "B" / "选 B" when the bar shows
- * exactly one open card; optionally opened by 好的 / 那就 / 确认 / ok and
- * closed by 吧 and punctuation. Returns the chosen key per card id, or null
- * when it is not a plain choice.
- */
-export function parseOwnerChoices(content: string, cards: OwnerChoiceCard[]): Map<string, string> | null {
-  let s = content.trim();
-  for (const p of CHOICE_PREFIXES) {
-    if (s.slice(0, p.length).toLowerCase() === p) {
-      s = s.slice(p.length);
-      break;
-    }
-  }
-  s = s.replace(CHOICE_TAIL, "");
-  if (s.endsWith("吧")) s = s.slice(0, -1).replace(CHOICE_TAIL, "");
-  const tokens: { re: RegExp; id: string; key: string }[] = [];
-  for (const c of cards) {
-    for (const k of c.keys) {
-      if (c.number > 0) {
-        tokens.push({
-          re: new RegExp(`^#?${c.number}\\s*[.:：、)）-]?\\s*(?:选择|选)?\\s*${escapeRegExp(k)}`, "iu"),
-          id: c.id,
-          key: k,
-        });
-      }
-      if (cards.length === 1) {
-        tokens.push({ re: new RegExp(`^(?:选择|选)?\\s*${escapeRegExp(k)}`, "iu"), id: c.id, key: k });
-      }
-    }
-  }
-  const out = new Map<string, string>();
-  for (;;) {
-    s = s.replace(CHOICE_SEPS, "");
-    if (s === "") break;
-    let hits = 0;
-    let hit: { id: string; key: string; end: number } | null = null;
-    for (const tok of tokens) {
-      const m = tok.re.exec(s);
-      if (!m) continue;
-      const end = m[0].length;
-      if (end < s.length && !CHOICE_SEP.test(s.slice(end))) continue;
-      hits++;
-      hit = { id: tok.id, key: tok.key, end };
-    }
-    if (hits !== 1 || !hit) return null;
-    const prev = out.get(hit.id);
-    if (prev !== undefined && prev !== hit.key) return null;
-    out.set(hit.id, hit.key);
-    s = s.slice(hit.end);
-  }
-  return out.size > 0 ? out : null;
-}
-
-/** A card the owner's draft chooses that they confirm themselves. */
-export type OwnerTodoTypedConfirm = { todo: OwnerTodo; key: string };
-
-/** True for the cards the owner decides only on the card: merge and deploy approvals. */
-export function isOwnerTodoApproval(todo: Pick<OwnerTodo, "kind">): boolean {
-  return todo.kind === "merge" || todo.kind === "deploy";
-}
-
-/**
- * True for the cards whose typed choice the owner confirms on the card: an
- * approval, or a card changed after it was written, whose version the owner
- * may not have read. The server records neither from typed words.
- */
-export function ownerTodoNeedsConfirm(todo: Pick<OwnerTodo, "kind" | "revision">): boolean {
-  return isOwnerTodoApproval(todo) || todo.revision > 1;
-}
-
-/**
- * The cards a draft chooses that the owner confirms themselves
- * (ownerTodoNeedsConfirm) when it is a plain choice against the bar's open
- * cards, in the bar's order; others tells whether it also chooses on open
- * cards the agent records. A draft that also names cards decided
- * meanwhile ("1A 2B" once card 1 is confirmed) still shows its open ones.
- * Empty when the book takes no typed choices.
- */
-export function ownerTodoTypedConfirms(
-  book: OwnerTodoBook | undefined,
-  draft: string,
-): { confirms: OwnerTodoTypedConfirm[]; others: boolean } {
-  if (!book?.enabled || !book.book_rules || !book.chat_active || draft.length > OWNER_TODO_REPORT_MAX_CONTENT) {
-    return { confirms: [], others: false };
-  }
-  const open = book.todos.filter((t) => t.status === "open");
-  const asCard = (t: OwnerTodo) => ({ id: t.id, number: t.number, keys: t.options.map((o) => o.key) });
-  const closed = book.todos.filter((t) => t.status !== "open" && t.number > 0);
-  const choices =
-    parseOwnerChoices(draft, open.map(asCard)) ??
-    (closed.length > 0 ? parseOwnerChoices(draft, [...open, ...closed].map(asCard)) : null);
-  const confirms: OwnerTodoTypedConfirm[] = [];
-  let others = false;
-  if (!choices) return { confirms, others };
-  for (const t of open) {
-    const key = choices.get(t.id);
-    if (key === undefined) continue;
-    if (ownerTodoNeedsConfirm(t)) confirms.push({ todo: t, key });
-    else others = true;
-  }
-  return { confirms, others };
 }
 
 /** Tells the server what the bar showed while the owner wrote content. */
@@ -290,16 +213,15 @@ function bookIn(qc: QueryClient, wsId: string, chatId: string): OwnerTodoBook | 
 
 /** What the chat input does with the owner's to-do bar around a send. */
 export type OwnerTodoSend = {
-  /** True when the content chooses on a card the owner confirms themselves: not sent; they confirm above the input. */
-  holdsConfirm: (chatId: string, content: string) => boolean;
   /** What to report when sending to chatId: null for any other chat or an unknown start. */
   report: (chatId: string) => OwnerTodoReportCard[] | null;
+  /** The owner is about to insert into an empty composer: the bar now is where their draft starts. */
+  markEdit: () => void;
+  /** The composer's text after an edit the owner made. */
+  markTyped: (text: string) => void;
 };
 
-/**
- * Follows the draft of the chat the composer is on, for the report a send
- * makes, and tells apart a draft that chooses on a card the owner confirms.
- */
+/** Follows the draft of the chat the composer is on, for the report a send makes. */
 export function useOwnerTodoSend(wsId: string, chatId: string | null): OwnerTodoSend {
   const qc = useQueryClient();
   const tracker = useRef<OwnerTodoDraftTracker | null>(null);
@@ -310,13 +232,8 @@ export function useOwnerTodoSend(wsId: string, chatId: string | null): OwnerTodo
     const draftOf = (s: { inputDrafts?: Record<string, string> } | undefined) => s?.inputDrafts?.[chatId] ?? "";
     const t = new OwnerTodoDraftTracker(chatId, draftOf(useChatStore.getState()));
     tracker.current = t;
-    return useChatStore.subscribe((s) => t.onDraft(draftOf(s), () => bookIn(qc, wsId, chatId)));
+    return useChatStore.subscribe((s) => t.onDraft(draftOf(s)));
   }, [qc, wsId, chatId]);
-  const holdsConfirm = useCallback(
-    (sentChatId: string, content: string) =>
-      ownerTodoTypedConfirms(bookIn(qc, wsId, sentChatId), content).confirms.length > 0,
-    [qc, wsId],
-  );
   const report = useCallback(
     (sentChatId: string) => {
       const t = tracker.current;
@@ -325,5 +242,12 @@ export function useOwnerTodoSend(wsId: string, chatId: string | null): OwnerTodo
     },
     [qc, wsId],
   );
-  return { holdsConfirm, report };
+  const markEdit = useCallback(() => {
+    const t = tracker.current;
+    if (t) t.onEdit(bookIn(qc, wsId, t.chatId));
+  }, [qc, wsId]);
+  const markTyped = useCallback((text: string) => {
+    tracker.current?.onTyped(text);
+  }, []);
+  return { report, markEdit, markTyped };
 }

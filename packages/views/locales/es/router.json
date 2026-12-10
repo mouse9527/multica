@@ -197,7 +197,6 @@
     "confirm": "Confirmar",
     "cancel": "Cancelar",
     "deciding": "Guardando...",
-    "waiting": "Esperando al agente",
     "acked": "Hecha",
     "withdrawn": "Retirada",
     "history": "Anteriores: {{n}}",
@@ -211,10 +210,13 @@
     "kind_deploy": "Aprobación de despliegue",
     "head": "HEAD",
     "recorded": "registrado a partir de tu mensaje: «{{words}}»",
-    "revision": "Versión",
-    "typed_title": "Confirma la elección que escribiste",
-    "typed_changed": "Esta tarjeta cambió. Revísala antes de confirmar.",
-    "typed_not_sent": "Una elección escrita en esta tarjeta no se envía. Confírmala encima del cuadro de texto.",
-    "typed_revised": "Esta tarjeta cambió después de crearse. Revisa esta versión antes de confirmar."
+    "details": "Detalles de «{{title}}»",
+    "the_agent": "el agente",
+    "card_number": "N.º {{n}}",
+    "decided_state": "elegiste {{key}}, esperando a {{agent}}",
+    "message_numbered": "Elegiste {{choice}} en la tarjeta {{n}}",
+    "message_titled": "Elegiste {{choice}} en «{{title}}»",
+    "message_choice": "{{key}}: {{label}}",
+    "message_text": "Elegiste en las tareas pendientes: {{text}}"
   }
 }

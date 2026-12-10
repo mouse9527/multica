@@ -67,6 +67,7 @@ var todoRecordCmd = &cobra.Command{
 		"It records only a plain choice: a message that is nothing but the card's number and option (\"3B\", \"3 选 B\", \"3B 5A\"), " +
 		"or the option alone (\"选 B\") when the card was the only open one on the owner's bar. The card must still be at the revision " +
 		"the owner's bar showed when they sent it, and their latest message since must not say anything else about it. " +
+		"This holds for every card, merge and deploy approvals included: the choice is recorded at the card's current revision. " +
 		"When it refuses, record nothing and do not act: ask the owner to choose on the card. " +
 		"The decision counts as the owner's and shows in the to-do bar as recorded by you.",
 	Args: exactArgs(1),
