@@ -459,19 +459,19 @@ describe("owner to-do view", () => {
   });
 
   it("reads the open cards the bar shows, and nothing off the book's rules", () => {
-    expect(ownerTodoViewOf(book())).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"] }]);
+    expect(ownerTodoViewOf(book())).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"] }]);
     expect(ownerTodoViewOf(book({ book_rules: false }))).toBeNull();
     expect(ownerTodoViewOf(book({ chat_active: false }))).toBeNull();
     expect(ownerTodoViewOf(book({ enabled: false }))).toBeNull();
     expect(ownerTodoViewOf(undefined)).toBeNull();
   });
 
-  const card = (id: string, revision: number, keys = ["A", "B"]) => ({ id, revision, keys });
+  const card = (id: string, revision: number, keys = ["A", "B"], number = 1) => ({ id, number, revision, keys });
 
-  it("confirms only cards on the bar, unchanged, from the draft's start to the send", () => {
+  it("confirms only cards on the bar, unchanged and at the same place, from the draft's start to the send", () => {
     const report = ownerTodoReportOf(
-      [card("same", 1), card("moved", 1), card("gone", 1), card("rekeyed", 1)],
-      [card("same", 1), card("moved", 2), card("rekeyed", 1, ["A", "C"]), card("new", 1)],
+      [card("same", 1), card("moved", 1), card("gone", 1), card("rekeyed", 1), card("shifted", 1, ["A", "B"], 3)],
+      [card("same", 1), card("moved", 2), card("rekeyed", 1, ["A", "C"]), card("shifted", 1, ["A", "B"], 2), card("new", 1, ["A", "B"], 3)],
     );
     expect(report).toEqual([
       { ...card("same", 1), confirmed: true },
@@ -479,7 +479,11 @@ describe("owner to-do view", () => {
       { ...card("moved", 1), confirmed: false },
       { ...card("gone", 1), confirmed: false },
       { ...card("rekeyed", 1), confirmed: false },
-      { ...card("new", 1), confirmed: false },
+      // M-746: a card that moved up on the bar while the owner wrote (one
+      // before it closed) keeps the number they began with, unconfirmed.
+      { ...card("shifted", 1, ["A", "B"], 3), confirmed: false },
+      // A card that turned up while the owner wrote carries no number.
+      { ...card("new", 1, ["A", "B"], 0), confirmed: false },
     ]);
     expect(ownerTodoReportOf(null, [card("same", 1)])).toBeNull();
     expect(ownerTodoReportOf([card("same", 1)], null)).toBeNull();
@@ -500,7 +504,7 @@ describe("owner to-do view", () => {
       tracker.onDraft("1");
       tracker.onTyped("1A");
       tracker.onDraft("1A");
-      expect(tracker.reportAtSend(book())).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: true }]);
+      expect(tracker.reportAtSend(book())).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"], confirmed: true }]);
     });
 
     it("does not confirm a card that changed while the owner wrote", () => {
@@ -510,12 +514,12 @@ describe("owner to-do view", () => {
       tracker.onDraft("1");
       current = book({ todos: [todo({ revision: 3 })] });
       tracker.onDraft("1A");
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"], confirmed: false }]);
       // A new draft begun on the new revision.
       tracker.onDraft("");
       type(tracker, current, "1A");
       tracker.onDraft("1A");
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 3, keys: ["A", "B"], confirmed: true }]);
     });
 
     // Review R1: the composer writes the store only after a debounce that each
@@ -529,7 +533,7 @@ describe("owner to-do view", () => {
       current = book({ todos: [todo({ revision: 3 })] });
       tracker.onTyped("3A");
       tracker.onDraft("3A");
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"], confirmed: false }]);
     });
 
     it("keeps a new start made while the store still holds the emptied draft", () => {
@@ -543,7 +547,7 @@ describe("owner to-do view", () => {
       type(tracker, current, "1A");
       tracker.onDraft("");
       tracker.onDraft("1A");
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 3, keys: ["A", "B"], confirmed: true }]);
     });
 
     // Review R2: the start belongs to the text the owner's edit produced. A
@@ -571,7 +575,7 @@ describe("owner to-do view", () => {
       tracker.onDraft("");
       type(tracker, current, "1A 2B");
       tracker.onDraft("1A\n\n2B ");
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 3, keys: ["A", "B"], confirmed: true }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 3, keys: ["A", "B"], confirmed: true }]);
     });
 
     it("reports nothing for a draft begun without an edit, before it was followed, or before the bar loaded", () => {
@@ -596,7 +600,7 @@ describe("owner to-do view", () => {
       tracker.onDraft("1A");
       // The send fails: the draft stays, and the card changes before the retry.
       current = book({ todos: [todo({ revision: 3 })] });
-      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", revision: 2, keys: ["A", "B"], confirmed: false }]);
+      expect(tracker.reportAtSend(current)).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"], confirmed: false }]);
       // The draft clears once a send goes through; the same text put back
       // later has no start of its own.
       tracker.onDraft("");
@@ -622,8 +626,8 @@ describe("owner to-do view", () => {
     });
     act(() => useChatStore.getState().setInputDraft("chat-1", "1A"));
     expect(result.current.report("chat-1")).toEqual([
-      { id: "m", revision: 2, keys: ["A", "B"], confirmed: true },
-      { id: "p", revision: 1, keys: ["A", "B"], confirmed: true },
+      { id: "m", number: 1, revision: 2, keys: ["A", "B"], confirmed: true },
+      { id: "p", number: 3, revision: 1, keys: ["A", "B"], confirmed: true },
     ]);
     expect(result.current.report("chat-2")).toBeNull();
     act(() => useChatStore.getState().clearInputDraft("chat-1"));

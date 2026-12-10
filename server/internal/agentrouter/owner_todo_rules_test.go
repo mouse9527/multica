@@ -23,6 +23,9 @@ var bookRules = []string{
 	// The owner's typed answer is recorded on its card, with its revision.
 	"`multica todo record <id> --option <key> --revision <revision you read>`",
 	"typing a plain choice in this chat",
+	// The number is the card's current place, read against the owner's bar (M-746).
+	"the card's place among the open cards",
+	"reads it against the bar the owner saw while writing",
 	"or \"选 B\" while it is the only open card",
 	"refuses a message that says more than a plain choice",
 	"record nothing and ask them to choose on the card",
@@ -152,11 +155,11 @@ func TestChatBatchOfAChatWithTheBook(t *testing.T) {
 
 func TestOwnerTodoTurnNoteMentionsRecording(t *testing.T) {
 	note := OwnerTodoTurnNote(1, 0, 0, true)
-	if !strings.Contains(note, "`multica todo record`") || !strings.Contains(note, "the card's number and option") {
+	if !strings.Contains(note, "`multica todo record`") || !strings.Contains(note, "the card's place on their to-do bar while they wrote, and the option") {
 		t.Errorf("to-do line does not say how to record a typed choice: %q", note)
 	}
 	// A pilot chat off the book's rules gets the line it had before.
-	if OwnerTodoTurnNote(1, 0, 0, false) != strings.Replace(note, " A plain choice the owner types in the chat instead (\"3B\": the card's number and option) goes on its card with `multica todo record`.", "", 1) {
+	if OwnerTodoTurnNote(1, 0, 0, false) != strings.Replace(note, " A plain choice the owner types in the chat instead (\"2B\": the card's place on their to-do bar while they wrote, and the option) goes on its card with `multica todo record`.", "", 1) {
 		t.Error("the record sentence is not the only difference of the pilot's to-do line")
 	}
 }

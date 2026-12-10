@@ -135,8 +135,8 @@ const (
 
 // In a chat on the owner's to-do book's rules (M-714) the book is where the
 // owner decides: the to-do bar above the chat input lists every open card,
-// so a reply no longer ends with the numbered 「需要你处理」 list, a "3B" names
-// card 3 instead of an item of such a list, and a batch is quiet when it
+// so a reply no longer ends with the numbered 「需要你处理」 list, a "2B" names
+// the second open card on the owner's bar instead of an item of such a list, and a batch is quiet when it
 // brings no new card and no new decision. A reply names a to-do by what it
 // decides, not by its number on the bar, which tells the owner nothing (M-746). These replace turnOwnerDecisions
 // and turnReplyFormat there; off the book's rules the chat gets those again.
@@ -146,7 +146,8 @@ const (
 		"Each card stands on its own: what is decided and why the owner decides it, each option with its consequence (never bare letters), " +
 		"your recommendation, what the approval does not cover, and its scope; name the issue (`--issue`), " +
 		"and make a merge or deploy approval `--kind merge` or `--kind deploy` with the HEAD it approves (`--head`). " +
-		"When the owner answers by typing a plain choice in this chat (\"3B\": the card's number in the to-do bar and in `multica todo list`, which never changes; " +
+		"When the owner answers by typing a plain choice in this chat (\"2B\": the card's place among the open cards, 1, 2, 3 as the to-do bar and `multica todo list` show it, " +
+		"which shifts as cards close or arrive, so the server reads it against the bar the owner saw while writing; " +
 		"or \"选 B\" while it is the only open card), record it on that card for them: `multica todo record <id> --option <key> --revision <revision you read>`. " +
 		"The server reads their message and the to-do bar they saw while they wrote it, and refuses a message that says more than a plain choice " +
 		"(\"别执行 3A\", \"部署那张选 B\"), or answers a card that changed while they wrote or since: then record nothing and ask them to choose on the card. " +

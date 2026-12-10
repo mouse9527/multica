@@ -134,12 +134,12 @@ type OwnerTodo struct {
 	Scope           string            `json:"scope"`
 	IssueID         *string           `json:"issue_id"`
 	IssueIdentifier *string           `json:"issue_identifier"`
-	// Number names the card in its chat: assigned when the card is written,
-	// one more than the highest number in the chat, under a per-chat lock.
-	// It never changes, moves with the book on a chat iteration, and is never
-	// given to another card, so a "3B" the owner typed names one card for
-	// good. 0 for a card written before numbers existed and not numbered by
-	// the migration.
+	// Number is an open card's place among the chat's open cards, oldest
+	// first, from 1: what the owner's to-do bar and `multica todo list` show,
+	// and what a "2B" the owner types names. It changes as cards close or
+	// arrive, so a typed choice is read against the bar the owner saw while
+	// writing (RecordOwnerTodoView), never against the current number. 0 for
+	// a card that is not open (M-746).
 	Number int `json:"number"`
 	// Kind is decision, merge or deploy; Head the commit an approval is for.
 	Kind           string     `json:"kind"`
@@ -219,6 +219,9 @@ type OwnerTodoChat struct {
 	OwnerUserID   string
 }
 
+// ownerTodoColumns reads an item of alias t. Its number is its place among
+// the chat's open items, oldest first; the item itself always counts, since
+// a data-modifying CTE's t is not yet visible to the subquery.
 const ownerTodoColumns = `
 	t.id::text, t.chat_session_id::text, t.agent_id::text, t.owner_user_id::text,
 	t.title, t.why, t.options, t.recommendation, t.not_covered, t.scope,
@@ -230,7 +233,9 @@ const ownerTodoColumns = `
 	COALESCE((SELECT d.kind FROM router_owner_todo_detail d WHERE d.todo_id = t.id), 'decision'),
 	(SELECT d.head_sha FROM router_owner_todo_detail d WHERE d.todo_id = t.id),
 	(SELECT d.owner_words FROM router_owner_todo_detail d WHERE d.todo_id = t.id),
-	COALESCE((SELECT d.number FROM router_owner_todo_detail d WHERE d.todo_id = t.id), 0),
+	CASE WHEN t.status = 'open' THEN (SELECT count(*) FROM router_owner_todo o
+		WHERE o.workspace_id = t.workspace_id AND o.chat_session_id = t.chat_session_id
+		  AND (o.status = 'open' OR o.id = t.id) AND (o.created_at, o.id) <= (t.created_at, t.id))::int ELSE 0 END,
 	CASE WHEN ` + ownerTodoUndoable + `
 		THEN GREATEST(0, ceil(extract(epoch FROM t.decided_at + ` + ownerTodoUndoInterval + ` - clock_timestamp()) * 1000))::bigint
 		ELSE 0 END`
@@ -287,6 +292,7 @@ func (s *Store) ListOwnerTodos(ctx context.Context, workspaceID, chatSessionID s
 		) t
 		ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'decided' THEN 1 ELSE 2 END,
 		         CASE WHEN t.status IN ('open', 'decided') THEN t.created_at END ASC,
+		         CASE WHEN t.status IN ('open', 'decided') THEN t.id END ASC,
 		         t.updated_at DESC, t.id`, workspaceID, chatSessionID, all, closedTodoLimit)
 	if err != nil {
 		return nil, err
@@ -333,9 +339,10 @@ func (s *Store) OwnerTodoCounts(ctx context.Context, workspaceID, chatSessionID 
 // held FOR SHARE until the item commits, so a chat iteration (which locks
 // the chat FOR UPDATE before it moves the book) either moves the new item
 // along or runs first and leaves the chat archived, which refuses the write.
-// The item's Number is assigned here under a per-chat advisory lock held to
-// the commit, so two items written at once never share a number and a number
-// never changes once the item shows.
+// The detail row's stored number is assigned here under a per-chat advisory
+// lock held to the commit, so two items written at once never share one; it
+// is no longer shown (OwnerTodo.Number is the card's place among the open
+// ones, M-746).
 func (s *Store) AddOwnerTodo(ctx context.Context, chat OwnerTodoChat, taskID string, in OwnerTodoInput) (OwnerTodo, error) {
 	title, options, err := validateNewTodo(in)
 	if err != nil {
@@ -846,8 +853,8 @@ func OwnerTodoHandOverSubmission(todoID, chatSessionID string, decidedAt time.Ti
 //     "3B", "3 选 B", "3B 5A", or "选 B" while the bar showed one open card.
 //     A message with anything more ("别执行 3A", "3B 但先等复审") is not, and
 //     neither is one sent from a client that did not report its to-do bar.
-//   - The card's number and revision are read from the to-do bar the owner's
-//     client showed while they wrote it, reported before that very send
+//   - The card's number (its place on the bar, M-746) and revision are read
+//     from the to-do bar the owner's client showed while they wrote it, reported before that very send
 //     (RecordOwnerTodoView, bound to the message by its submission). The
 //     card must have been on the bar, unchanged, from when they began
 //     writing until the send (confirmed), and be at that revision now: an
@@ -1062,9 +1069,10 @@ func ownerViewFor(ctx context.Context, tx pgx.Tx, messageID string) ([]OwnerTodo
 }
 
 // OwnerTodoViewCard is a card as the owner's to-do bar showed it while they
-// wrote a chat message: its revision and option keys, and whether it is
-// confirmed: on the bar, unchanged, from when they began writing until they
-// sent it. Number is the card's own number, filled in by the server.
+// wrote a chat message: its number there (its place among the open cards,
+// 0 when the bar showed none), its revision and option keys, and whether it
+// is confirmed: on the bar, unchanged and at the same place, from when they
+// began writing until they sent it.
 type OwnerTodoViewCard struct {
 	ID        string   `json:"id"`
 	Number    int      `json:"number"`
@@ -1091,8 +1099,9 @@ var todoIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-
 // message with that text under submissionID. It commits before the send
 // starts, so the report is there before the message's turn can run;
 // ownerViewFor finds it through the message's submission. The first report
-// for a submission stands. Cards of other chats are dropped, and each card's
-// number is the server's. A text too long to be a plain choice is not kept.
+// for a submission stands. Cards of other chats are dropped; each card keeps
+// the number the owner's bar showed, since a card's place changes as others
+// close or arrive (M-746). A text too long to be a plain choice is not kept.
 func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, submissionID, content string, cards []OwnerTodoViewCard) error {
 	if !todoIDPattern.MatchString(submissionID) {
 		return fmt.Errorf("%w: submission_id is the UUID the message will be sent with", ErrTodoInvalid)
@@ -1104,10 +1113,15 @@ func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, sub
 		return fmt.Errorf("%w: at most %d cards", ErrTodoInvalid, maxTodoViewCards)
 	}
 	ids := make([]string, 0, len(cards))
+	shown := map[int]bool{}
 	for _, c := range cards {
 		if !todoIDPattern.MatchString(c.ID) || c.Revision <= 0 || len(c.Keys) == 0 || len(c.Keys) > MaxTodoOptions {
 			return fmt.Errorf("%w: every card needs its id, revision and option keys", ErrTodoInvalid)
 		}
+		if c.Number < 0 || c.Number > maxTodoViewCards || (c.Number > 0 && shown[c.Number]) {
+			return fmt.Errorf("%w: each card's number is its own place on the bar, 1-%d", ErrTodoInvalid, maxTodoViewCards)
+		}
+		shown[c.Number] = c.Number > 0
 		for _, k := range c.Keys {
 			if k == "" || utf8.RuneCountInString(k) > maxTodoKeyLen {
 				return fmt.Errorf("%w: option keys are 1-%d characters", ErrTodoInvalid, maxTodoKeyLen)
@@ -1118,10 +1132,9 @@ func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, sub
 	if utf8.RuneCountInString(content) > maxTodoViewContent {
 		return nil
 	}
-	numbers := map[string]int{}
+	mine := map[string]bool{}
 	rows, err := s.DB.Query(ctx, `
-		SELECT t.id::text, COALESCE(d.number, 0) FROM router_owner_todo t
-		LEFT JOIN router_owner_todo_detail d ON d.todo_id = t.id
+		SELECT t.id::text FROM router_owner_todo t
 		WHERE t.workspace_id = $1::uuid AND t.chat_session_id = $2::uuid AND t.id = ANY($3::uuid[])`,
 		chat.WorkspaceID, chat.ChatSessionID, ids)
 	if err != nil {
@@ -1129,12 +1142,11 @@ func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, sub
 	}
 	for rows.Next() {
 		var id string
-		var n int
-		if err := rows.Scan(&id, &n); err != nil {
+		if err := rows.Scan(&id); err != nil {
 			rows.Close()
 			return err
 		}
-		numbers[strings.ToLower(id)] = n
+		mine[strings.ToLower(id)] = true
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -1142,11 +1154,10 @@ func (s *Store) RecordOwnerTodoView(ctx context.Context, chat OwnerTodoChat, sub
 	}
 	view := make([]OwnerTodoViewCard, 0, len(cards))
 	for _, c := range cards {
-		n, ok := numbers[strings.ToLower(c.ID)]
-		if !ok {
+		if !mine[strings.ToLower(c.ID)] {
 			continue
 		}
-		view = append(view, OwnerTodoViewCard{ID: strings.ToLower(c.ID), Number: n, Revision: c.Revision, Keys: c.Keys, Confirmed: c.Confirmed})
+		view = append(view, OwnerTodoViewCard{ID: strings.ToLower(c.ID), Number: c.Number, Revision: c.Revision, Keys: c.Keys, Confirmed: c.Confirmed})
 	}
 	encoded, err := json.Marshal(view)
 	if err != nil {
@@ -1178,7 +1189,7 @@ var ownerChoicePrefixes = []string{"好的", "那就", "确认", "好", "就", "
 
 // parseOwnerChoices reads a message that is a plain choice and nothing else:
 // one or more of "3B", "#3 B", "3. B", "3：B", "3 选 B" (a card's number on
-// the owner's bar, then one of its option keys, case aside), separated by
+// the owner's bar as they saw it, then one of its option keys, case aside), separated by
 // spaces or commas, or "B" / "选 B" when the bar showed exactly one open card;
 // optionally opened by 好的 / 那就 / 确认 / ok and closed by 吧 and
 // punctuation. Anything else in the message, a token that names no card on
@@ -1439,7 +1450,7 @@ func OwnerTodoTurnNote(open, decided, settling int, record bool) string {
 			"do not act on them; each comes into the chat as the owner's message once it settles.", settling)
 	}
 	if record {
-		b.WriteString(" A plain choice the owner types in the chat instead (\"3B\": the card's number and option) goes on its card with `multica todo record`.")
+		b.WriteString(" A plain choice the owner types in the chat instead (\"2B\": the card's place on their to-do bar while they wrote, and the option) goes on its card with `multica todo record`.")
 	}
 	b.WriteString(" How to write and read the book: \"Owner 待办账本\" in `multica router guide`.")
 	return b.String()

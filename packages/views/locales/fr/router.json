@@ -212,7 +212,6 @@
     "recorded": "enregistré d'après votre message : « {{words}} »",
     "details": "Détails de « {{title}} »",
     "the_agent": "l’agent",
-    "card_number": "N° {{n}}",
     "decided_state": "choix {{key}}, en attente de {{agent}}",
     "message": "{{title}} : choix {{key}}",
     "message_labelled": "{{title}} : choix {{key}} ({{label}})",

@@ -212,7 +212,6 @@
     "recorded": "보낸 메시지에서 대신 기록: “{{words}}”",
     "details": "“{{title}}” 세부 정보",
     "the_agent": "에이전트",
-    "card_number": "{{n}}번",
     "decided_state": "{{key}} 선택, {{agent}} 처리 대기",
     "message": "{{title}}: {{key}} 선택",
     "message_labelled": "{{title}}: {{key}}({{label}}) 선택",

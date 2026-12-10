@@ -1,8 +1,10 @@
-// Added by the mouse9527/multica fork: the owner's to-do bar reported with each chat message (M-714, M-732).
+// Added by the mouse9527/multica fork: the owner's to-do bar reported with each chat message (M-714, M-732, M-746).
 //
-// The agent records a choice the owner types in a Super Agent chat ("3B") on
+// The agent records a choice the owner types in a Super Agent chat ("2B") on
 // its card only against what the owner's to-do bar showed while they
-// wrote it. The chat input takes the bar when the owner begins a draft (their
+// wrote it. A card's number on the bar is its place among the open cards,
+// which moves as cards close or arrive (M-746), so the report carries the
+// number the owner saw, and a card counts as unchanged only at the same place. The chat input takes the bar when the owner begins a draft (their
 // first insertion into the empty composer, bound to the text it produced) and
 // again right before the send: a card
 // is confirmed only when it was on the bar, unchanged, the whole time. The
@@ -27,8 +29,8 @@ import type { OwnerTodoBook } from "./owner-todo";
 /** The cache key of a chat's to-do book: routerKeys.all(wsId) + "owner-todos". */
 export const ownerTodoKey = (wsId: string, chatId: string) => ["router", wsId, "owner-todos", chatId] as const;
 
-/** An open card as the owner's to-do bar shows it. */
-export type OwnerTodoViewCard = { id: string; revision: number; keys: string[] };
+/** An open card as the owner's to-do bar shows it: its number there (its place), revision and option keys. */
+export type OwnerTodoViewCard = { id: string; number: number; revision: number; keys: string[] };
 
 /**
  * A card in a report: confirmed when it was on the bar, unchanged, from when
@@ -51,17 +53,20 @@ export function ownerTodoViewOf(book: OwnerTodoBook | undefined): OwnerTodoViewC
   if (!book?.enabled || !book.book_rules || !book.chat_active) return null;
   return book.todos
     .filter((t) => t.status === "open")
-    .map((t) => ({ id: t.id, revision: t.revision, keys: t.options.map((o) => o.key) }));
+    .map((t) => ({ id: t.id, number: t.number, revision: t.revision, keys: t.options.map((o) => o.key) }));
 }
 
 function sameCard(a: OwnerTodoViewCard, b: OwnerTodoViewCard): boolean {
-  return a.revision === b.revision && a.keys.length === b.keys.length && a.keys.every((k, i) => k === b.keys[i]);
+  return (
+    a.number === b.number && a.revision === b.revision && a.keys.length === b.keys.length && a.keys.every((k, i) => k === b.keys[i])
+  );
 }
 
 /**
  * What to report for a message: every card on the bar when the owner began
  * writing or at the send, confirmed only when it was there both times,
- * unchanged. A card that changed keeps the revision the owner began with.
+ * unchanged and at the same place. A card that changed or moved keeps the
+ * revision and number the owner began with.
  * Null when either bar is unknown: then nothing is reported and no typed
  * choice in the message is recorded.
  */
@@ -76,8 +81,10 @@ export function ownerTodoReportOf(
     return { ...c, confirmed: !!n && sameCard(c, n) };
   });
   const started = new Set(atStart.map((c) => c.id));
+  // A card that turned up while the owner wrote has no number they could
+  // have meant, and may sit at a place another card held when they began.
   for (const c of atSend) {
-    if (!started.has(c.id)) out.push({ ...c, confirmed: false });
+    if (!started.has(c.id)) out.push({ ...c, number: 0, confirmed: false });
   }
   return out;
 }

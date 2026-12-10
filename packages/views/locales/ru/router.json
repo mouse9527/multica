@@ -212,7 +212,6 @@
     "recorded": "записано по вашему сообщению: «{{words}}»",
     "details": "Подробности «{{title}}»",
     "the_agent": "агент",
-    "card_number": "№ {{n}}",
     "decided_state": "выбрано {{key}}, ждёт {{agent}}",
     "message": "{{title}}: выбрано {{key}}",
     "message_labelled": "{{title}}: выбрано {{key}} ({{label}})",

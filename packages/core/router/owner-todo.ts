@@ -61,9 +61,10 @@ export const OwnerTodoSchema = z.object({
   issue_id: nullableString,
   issue_identifier: nullableString,
   /**
-   * The card's number in its chat: its place among all the chat's cards in
-   * the order they were written. It never changes and is never reused, so a
-   * "3B" the owner types names one card. 0 from a server that sends none.
+   * An open card's place among the chat's open cards, oldest first, from 1
+   * (M-746): the number on the bar a "2B" the owner types names. It moves as
+   * cards close or arrive, so a send reports the numbers the owner saw. 0 for
+   * a card that is not open, or from a server that sends none.
    */
   number: z.number().int().nonnegative().catch(0).default(0),
   kind: OwnerTodoKindSchema,
