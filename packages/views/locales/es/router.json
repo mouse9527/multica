@@ -216,6 +216,7 @@
     "decided_state": "elegiste {{key}}, esperando a {{agent}}",
     "message_numbered": "Elegiste {{choice}} en la tarjeta {{n}}",
     "message_titled": "Elegiste {{choice}} en «{{title}}»",
-    "message_choice": "{{key}}: {{label}}"
+    "message_choice": "{{key}}: {{label}}",
+    "message_text": "Elegiste en las tareas pendientes: {{text}}"
   }
 }

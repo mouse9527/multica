@@ -20,22 +20,35 @@ function bubble(content: string, locale: "en" | "zh-Hans" = "zh-Hans") {
 
 describe("the owner's choice on a card in their chat", () => {
   it("shows one line naming the card's number and the option, without the agent's instructions", () => {
-    const { container } = bubble(`Decided in the to-do book: 测试卡 Y → A: 测试：批准 (card 3, to-do ${ID}, revision 2). ${ACK}`);
+    const { container } = bubble(`Decided in the to-do book: card 3 "测试卡 Y" → option "A": "测试：批准" (to-do ${ID}, revision 2). ${ACK}`);
     expect(container).toHaveTextContent(/^在 3 号卡选了 A：测试：批准$/);
     expect(screen.queryByText(/multica todo ack/)).not.toBeInTheDocument();
     expect(screen.queryByText(new RegExp(ID))).not.toBeInTheDocument();
   });
 
-  it("names the card by its title when the message has no number", () => {
-    const { container } = bubble(`Decided in the to-do book: Merge? → B: Wait (to-do ${ID}, revision 1). ${ACK}`, "en");
+  // Review R1: an arrow in the option's label stays in the label.
+  it("keeps an option label with an arrow whole", () => {
+    const { container } = bubble(
+      `Decided in the to-do book: card 3 "发布 → 生产" → option "A": "从预发 → 生产" (to-do ${ID}, revision 1). ${ACK}`,
+    );
+    expect(container).toHaveTextContent(/^在 3 号卡选了 A：从预发 → 生产$/);
+  });
+
+  it("names the card by its title when it has no number", () => {
+    const { container } = bubble(`Decided in the to-do book: card "Merge?" → option "B": "Wait" (to-do ${ID}, revision 1). ${ACK}`, "en");
     expect(container).toHaveTextContent(/^Chose B: Wait on “Merge\?”$/);
+  });
+
+  it("shows an older message's card and option as one text, without the agent's instructions", () => {
+    const { container } = bubble(`Decided in the to-do book: 发布 → 生产 → A: 从预发 → 生产 (to-do ${ID}, revision 1). ${ACK}`);
+    expect(container).toHaveTextContent(/^在待办里选了：发布 → 生产 → A: 从预发 → 生产$/);
   });
 
   it("leaves every other message alone: typed text, the agent's, or a near miss", () => {
     expect(ownerTodoDecisionOf(message("3A"))).toBeNull();
     expect(
-      ownerTodoDecisionOf(message(`Decided in the to-do book: Merge? → B (to-do ${ID}, revision 1). ${ACK}`, "assistant")),
+      ownerTodoDecisionOf(message(`Decided in the to-do book: card 3 "Merge?" → option "B" (to-do ${ID}, revision 1). ${ACK}`, "assistant")),
     ).toBeNull();
-    expect(ownerTodoDecisionOf(message(`Decided in the to-do book: Merge? → B (to-do ${ID}, revision 1).`))).toBeNull();
+    expect(ownerTodoDecisionOf(message(`Decided in the to-do book: card 3 "Merge?" → option "B" (to-do ${ID}, revision 1).`))).toBeNull();
   });
 });

@@ -216,6 +216,7 @@
     "decided_state": "{{key}} 선택, {{agent}} 처리 대기",
     "message_numbered": "{{n}}번 카드에서 {{choice}} 선택",
     "message_titled": "“{{title}}”에서 {{choice}} 선택",
-    "message_choice": "{{key}}: {{label}}"
+    "message_choice": "{{key}}: {{label}}",
+    "message_text": "할 일에서 선택: {{text}}"
   }
 }

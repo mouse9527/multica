@@ -18,13 +18,20 @@ export function ownerTodoDecisionOf(message: ChatMessage): OwnerTodoDecisionMess
 /** The owner's bubble for a choice on a card: one line, in their language. */
 export function OwnerTodoDecisionBubble({ decision }: { decision: OwnerTodoDecisionMessage }) {
   const { t } = useT("router");
-  const choice = decision.label
-    ? t(($) => $.owner_todo.message_choice, { key: decision.key, label: decision.label })
-    : decision.key;
-  const line =
-    decision.number !== null
-      ? t(($) => $.owner_todo.message_numbered, { n: decision.number, choice })
-      : t(($) => $.owner_todo.message_titled, { title: decision.title, choice });
+  let line: string;
+  if (decision.form === "text") {
+    // A message from before the fields were quoted: card and option as one
+    // text, which cannot be split safely, so it is shown whole.
+    line = t(($) => $.owner_todo.message_text, { text: decision.text });
+  } else {
+    const choice = decision.label
+      ? t(($) => $.owner_todo.message_choice, { key: decision.key, label: decision.label })
+      : decision.key;
+    line =
+      decision.number !== null
+        ? t(($) => $.owner_todo.message_numbered, { n: decision.number, choice })
+        : t(($) => $.owner_todo.message_titled, { title: decision.title, choice });
+  }
   return (
     <div className="flex justify-end">
       <div

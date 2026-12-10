@@ -216,6 +216,7 @@
     "decided_state": "choix {{key}}, en attente de {{agent}}",
     "message_numbered": "Choix {{choice}} sur la carte {{n}}",
     "message_titled": "Choix {{choice}} sur « {{title}} »",
-    "message_choice": "{{key}} : {{label}}"
+    "message_choice": "{{key}} : {{label}}",
+    "message_text": "Choix dans les tâches à décider : {{text}}"
   }
 }
