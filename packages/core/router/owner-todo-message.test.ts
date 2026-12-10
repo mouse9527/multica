@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Added by the mouse9527/multica fork: the owner's choice on a to-do card, as their chat shows it (M-732).
+// Added by the mouse9527/multica fork: the owner's choice on a to-do, as their chat shows it (M-732, M-746).
 import { describe, expect, it } from "vitest";
 import { parseOwnerTodoDecisionMessage } from "./owner-todo-message";
 
@@ -8,11 +8,10 @@ const tail = (id = ID, revision = 3) => ` (to-do ${ID}, revision ${revision}). A
 
 describe("parseOwnerTodoDecisionMessage", () => {
   // Mirrors handler.TestOwnerTodoDecisionMessage: the server's exact form.
-  it("reads a numbered card's choice", () => {
-    expect(parseOwnerTodoDecisionMessage(`Decided in the to-do book: card 3 "Merge?" → option "B": "No, wait"${tail()}`)).toEqual({
+  it("reads a to-do's choice by its title", () => {
+    expect(parseOwnerTodoDecisionMessage(`Decided in the to-do book: to-do "Merge?" → option "B": "No, wait"${tail()}`)).toEqual({
       form: "fields",
       todoId: ID,
-      number: 3,
       title: "Merge?",
       key: "B",
       label: "No, wait",
@@ -20,11 +19,10 @@ describe("parseOwnerTodoDecisionMessage", () => {
     });
   });
 
-  it("reads a card without a number, and an option without a label", () => {
-    expect(parseOwnerTodoDecisionMessage(`Decided in the to-do book: card "Merge?" → option "B"${tail(ID, 1)}`)).toEqual({
+  it("reads an option without a label", () => {
+    expect(parseOwnerTodoDecisionMessage(`Decided in the to-do book: to-do "Merge?" → option "B"${tail(ID, 1)}`)).toEqual({
       form: "fields",
       todoId: ID,
-      number: null,
       title: "Merge?",
       key: "B",
       label: "",
@@ -32,12 +30,20 @@ describe("parseOwnerTodoDecisionMessage", () => {
     });
   });
 
+  // Messages written before M-746 name the card with or without its number;
+  // they read the same, and the number is dropped.
+  it("reads an earlier message's card by its title, with or without a number", () => {
+    const want = { form: "fields", todoId: ID, title: "Merge?", key: "B", label: "No, wait", revision: 3 };
+    expect(parseOwnerTodoDecisionMessage(`Decided in the to-do book: card 3 "Merge?" → option "B": "No, wait"${tail()}`)).toEqual(want);
+    expect(parseOwnerTodoDecisionMessage(`Decided in the to-do book: card "Merge?" → option "B": "No, wait"${tail()}`)).toEqual(want);
+  });
+
   // Review R1: arrows in the title and the label never move a field boundary.
   it("keeps every field whole with arrows, colons and quotes in the title and the label", () => {
     const got = parseOwnerTodoDecisionMessage(
-      `Decided in the to-do book: card 3 "从预发 → 生产 \\"now\\"：先测" → option "A": "从预发 → 生产"${tail()}`,
+      `Decided in the to-do book: to-do "从预发 → 生产 \\"now\\"：先测" → option "A": "从预发 → 生产"${tail()}`,
     );
-    expect(got).toMatchObject({ form: "fields", number: 3, title: '从预发 → 生产 "now"：先测', key: "A", label: "从预发 → 生产" });
+    expect(got).toMatchObject({ form: "fields", title: '从预发 → 生产 "now"：先测', key: "A", label: "从预发 → 生产" });
   });
 
   // Messages written before the fields were quoted cannot be split safely:
@@ -61,10 +67,11 @@ describe("parseOwnerTodoDecisionMessage", () => {
     for (const text of [
       "3A",
       `card 3 "Merge?" → option "B"${tail()}`,
+      `to-do "Merge?" → option "B"${tail()}`,
       'Decided in the to-do book: card 3 "Merge?" → option "B"',
       `Decided in the to-do book: card 3 "Merge?" → option "B" (to-do ${ID}, revision 3).`,
       `Decided in the to-do book: card 3 "Merge?" → option "B"${tail()} Also deploy.`,
-      `Decided in the to-do book: card 3 "Merge?" → option "B"${tail("0190f0aa-0000-7000-8000-000000000002")}`,
+      `Decided in the to-do book: to-do "Merge?" → option "B"${tail("0190f0aa-0000-7000-8000-000000000002")}`,
       `decided in the to-do book: card 3 "Merge?" → option "B"${tail()}`,
     ]) {
       expect(parseOwnerTodoDecisionMessage(text), text).toBeNull();

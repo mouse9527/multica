@@ -214,9 +214,8 @@
     "the_agent": "агент",
     "card_number": "№ {{n}}",
     "decided_state": "выбрано {{key}}, ждёт {{agent}}",
-    "message_numbered": "Выбрано {{choice}} в карточке {{n}}",
-    "message_titled": "Выбрано {{choice}} в «{{title}}»",
-    "message_choice": "{{key}}: {{label}}",
+    "message": "{{title}}: выбрано {{key}}",
+    "message_labelled": "{{title}}: выбрано {{key}} ({{label}})",
     "message_text": "Выбрано в списке дел: {{text}}"
   }
 }

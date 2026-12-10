@@ -38,6 +38,12 @@ var bookRules = []string{
 	"no new or changed card and brings no new decision of the owner's must not alert them",
 	"in the owner's time zone",
 	"Merged is not fixed",
+	// The owner hears of to-dos by what they decide, never of card numbers
+	// or of a decision's entry number (M-746).
+	"To the owner these are 「待办」 (to-dos), never 「卡」 (cards)",
+	"name each by its title or the matter it decides",
+	"never by its number on the to-do bar",
+	"say which issue, never which entry",
 	"read its current status and latest comments",
 }
 
