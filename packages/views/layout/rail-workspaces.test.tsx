@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { renderWithI18n } from "../test/i18n";
 import { RailWorkspaces } from "./rail-workspaces";
@@ -115,6 +115,28 @@ describe("RailWorkspaces", () => {
       renderWithI18n(<RailWorkspaces />);
       const menu = await openMenu();
       expect(within(menu).getByRole("menuitem", { name: /WS 3$/ })).toHaveAttribute("href", "/ws3/chat");
+    } finally {
+      useLandingPageStore.getState().setPage("issues");
+    }
+  });
+
+  it("follows a landing page change made in another tab, and back", async () => {
+    const fromAnotherTab = (page: string) => {
+      localStorage.setItem("multica_landing_page", JSON.stringify({ state: { page }, version: 0 }));
+      window.dispatchEvent(new StorageEvent("storage", { key: "multica_landing_page" }));
+    };
+    try {
+      state.workspaces = [ws(1), ws(3)];
+      renderWithI18n(<RailWorkspaces />);
+      const menu = await openMenu();
+      const row = () => within(menu).getByRole("menuitem", { name: /WS 3$/ });
+      expect(row()).toHaveAttribute("href", "/ws3/issues");
+
+      act(() => fromAnotherTab("chat"));
+      expect(row()).toHaveAttribute("href", "/ws3/chat");
+
+      act(() => fromAnotherTab("issues"));
+      expect(row()).toHaveAttribute("href", "/ws3/issues");
     } finally {
       useLandingPageStore.getState().setPage("issues");
     }

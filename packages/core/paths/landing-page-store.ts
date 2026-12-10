@@ -10,6 +10,8 @@ import {
   type LandingPage,
 } from "./landing-page";
 
+const STORAGE_KEY = "multica_landing_page";
+
 /**
  * Which page a workspace opens on for this device. A personal habit like the
  * Inbox bar, so it persists globally via `defaultStorage` (web localStorage,
@@ -49,7 +51,7 @@ export const useLandingPageStore = create<LandingPageStore>()(
       },
     }),
     {
-      name: "multica_landing_page",
+      name: STORAGE_KEY,
       storage: createJSONStorage(() => defaultStorage),
       partialize: (state) => ({ page: state.page }),
       // A stored value from another build may not be a known page.
@@ -66,9 +68,39 @@ export const useLandingPageStore = create<LandingPageStore>()(
   ),
 );
 
-/** The current choice, for non-React callers (resolvers, the tab store). */
+// Other web tabs and desktop windows share this storage but hold their own
+// copy of the store. A `storage` event fires in every other document of the
+// origin when one of them writes the key (or clears storage: key null), so
+// re-reading it keeps open settings pages and switcher links current.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === STORAGE_KEY || event.key === null) {
+      void useLandingPageStore.persist.rehydrate();
+    }
+  });
+}
+
+/** The persisted choice, or null when storage holds none. */
+function readStoredLandingPage(): LandingPage | null {
+  const raw = defaultStorage.getItem(STORAGE_KEY);
+  if (raw === null) return null;
+  try {
+    return parseLandingPage((JSON.parse(raw) as { state?: { page?: unknown } }).state?.page);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The current choice, for non-React callers (resolvers, the tab store). Read
+ * from storage on every call rather than from this document's store, so a
+ * change made in another tab or window applies even if its `storage` event
+ * has not been delivered here; nothing stored means the default. Without a
+ * window (SSR, node) there is no storage to read, so the store answers.
+ */
 export function getLandingPage(): LandingPage {
-  return useLandingPageStore.getState().page;
+  if (typeof window === "undefined") return useLandingPageStore.getState().page;
+  return readStoredLandingPage() ?? DEFAULT_LANDING_PAGE;
 }
 
 /** Where opening workspace `slug` lands under the current choice. */

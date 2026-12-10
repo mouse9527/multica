@@ -186,6 +186,21 @@ describe("useTabStore actions", () => {
       expect(useTabStore.getState().byWorkspace.acme.tabs[0].url).toBe("/acme/projects");
     });
 
+    it("follows a change made in another window without this window reloading", () => {
+      // Another window writes the shared storage; this window's store copy
+      // still says chat because no storage event has been handled yet.
+      const fromAnotherWindow = (page: string) =>
+        localStorage.setItem("multica_landing_page", JSON.stringify({ state: { page }, version: 0 }));
+
+      fromAnotherWindow("issues");
+      useTabStore.getState().switchWorkspace("acme");
+      expect(useTabStore.getState().byWorkspace.acme.tabs[0].url).toBe("/acme/issues");
+
+      fromAnotherWindow("chat");
+      useTabStore.getState().switchWorkspace("butter");
+      expect(useTabStore.getState().byWorkspace.butter.tabs[0].url).toBe("/butter/chat");
+    });
+
     it("switching back to issues opens new workspaces on issues again", () => {
       useLandingPageStore.getState().setPage("issues");
       useTabStore.getState().switchWorkspace("acme");

@@ -21,6 +21,16 @@ function cookieValue(): string | null {
   return entry ? entry.slice(LANDING_PAGE_COOKIE.length + 1) : null;
 }
 
+/** What another tab or window does: write the shared storage, then notify. */
+function writeFromAnotherTab(page: string | null) {
+  if (page === null) localStorage.removeItem(STORAGE_KEY);
+  else localStorage.setItem(STORAGE_KEY, JSON.stringify({ state: { page }, version: 0 }));
+}
+
+function deliverStorageEvent(key: string | null = STORAGE_KEY) {
+  window.dispatchEvent(new StorageEvent("storage", { key }));
+}
+
 function clearCookie() {
   document.cookie = `${LANDING_PAGE_COOKIE}=; path=/; max-age=0`;
 }
@@ -81,5 +91,48 @@ describe("useLandingPageStore", () => {
 
     expect(getLandingPage()).toBe("issues");
     expect(landingPathFor("acme")).toBe("/acme/issues");
+  });
+
+  describe("a change made in another tab or window", () => {
+    it("applies to the next landing here before any storage event arrives", () => {
+      writeFromAnotherTab("chat");
+
+      expect(useLandingPageStore.getState().page).toBe("issues");
+      expect(getLandingPage()).toBe("chat");
+      expect(landingPathFor("acme")).toBe("/acme/chat");
+
+      writeFromAnotherTab("issues");
+      expect(landingPathFor("acme")).toBe("/acme/issues");
+    });
+
+    it("updates this document's store when the storage event arrives, and back again", () => {
+      writeFromAnotherTab("chat");
+      deliverStorageEvent();
+      expect(useLandingPageStore.getState().page).toBe("chat");
+
+      writeFromAnotherTab("issues");
+      deliverStorageEvent();
+      expect(useLandingPageStore.getState().page).toBe("issues");
+      expect(landingPathFor("acme")).toBe("/acme/issues");
+    });
+
+    it("falls back to issues when another tab clears storage", () => {
+      useLandingPageStore.getState().setPage("chat");
+
+      localStorage.clear();
+      deliverStorageEvent(null);
+
+      expect(useLandingPageStore.getState().page).toBe("issues");
+      expect(landingPathFor("acme")).toBe("/acme/issues");
+    });
+
+    it("ignores storage events for other keys", () => {
+      useLandingPageStore.getState().setPage("chat");
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ state: { page: "issues" }, version: 0 }));
+
+      deliverStorageEvent("some_other_key");
+
+      expect(useLandingPageStore.getState().page).toBe("chat");
+    });
   });
 });
