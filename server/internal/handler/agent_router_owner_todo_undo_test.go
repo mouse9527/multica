@@ -117,13 +117,13 @@ func undoBody(todo agentrouter.OwnerTodo) map[string]any {
 func sweepOwnerTodo(t *testing.T, todoID string) bool {
 	t.Helper()
 	ctx := context.Background()
-	due, err := testHandler.routerStore().ListOwnerTodoHandOvers(ctx, agentrouter.OwnerTodoHandOverQuery{
+	page, err := testHandler.routerStore().ListOwnerTodoHandOvers(ctx, agentrouter.OwnerTodoHandOverQuery{
 		Within: ownerTodoSweepWithin, Limit: 10000, WorkspaceID: testWorkspaceID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range due {
+	for _, d := range page.Due {
 		if d.TodoID == todoID {
 			if err := testHandler.handOverOwnerTodoDue(ctx, d); err != nil {
 				t.Fatal(err)
@@ -347,6 +347,164 @@ func TestOwnerTodoHandOverSweep(t *testing.T) {
 	testHandler.sweepOwnerTodoHandOvers(ctx, testWorkspaceID)
 	if n := ownerTodoDecisionMessages(t, next); n != 0 {
 		t.Fatalf("%d decision message(s) in the new chat after the old one was deleted, want 0", n)
+	}
+}
+
+// ownerTodoDecisionMessagesFor counts the decision messages for one card in
+// the chat.
+func ownerTodoDecisionMessagesFor(t *testing.T, chatID, todoID string) int {
+	t.Helper()
+	var n int
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT count(*) FROM chat_message WHERE chat_session_id = $1 AND content LIKE $2 AND strpos(content, $3) > 0`,
+		chatID, agentrouter.OwnerTodoDecisionMessagePrefix+"%", "(to-do "+todoID+", revision ").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// ownerTodoMark reads what the card's detail row holds as owner_message_id:
+// the hand-over's claim, the message it sent, or "".
+func ownerTodoMark(t *testing.T, todoID string) string {
+	t.Helper()
+	var mark string
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT COALESCE((SELECT owner_message_id::text FROM router_owner_todo_detail WHERE todo_id = $1), '')`, todoID).Scan(&mark); err != nil {
+		t.Fatal(err)
+	}
+	return mark
+}
+
+// The hand-over claims the card before it sends, so a server that fails to
+// mark the message sent, or stops between its writes, never sends a choice
+// twice, even once the chat is iterated and the old chat deleted with the
+// message and its submission receipt:
+//
+//   - the mark fails after the send: the claim alone keeps the message to one;
+//   - the server stops after the claim, before the send: the sweep sends it,
+//     once, in the chat it was claimed for, and marks it;
+//   - the server stops after the claim and the chat is iterated before the
+//     sweep runs: nothing is sent into the new chat (the agent reads the
+//     choice on its next turn), rather than risk a second message.
+//
+// A claim that cannot be written sends nothing; the sweep tries again.
+func TestOwnerTodoHandOverClaimedBeforeTheSend(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newRouterFixture(t)
+	withOwnerTodoFlags(t, true)
+	held := holdOwnerTodoHandOvers(t)
+	chat, _ := superAgentChat(t, f.agentA)
+	pilotOwnerTodos(t, chat)
+	cleanupOwnerTodos(t, chat)
+	run := chatRun(t, f, chat, testUserID)
+	ctx := context.Background()
+	decide := func(title string) (agentrouter.OwnerTodo, time.Time) {
+		t.Helper()
+		var todo agentrouter.OwnerTodo
+		routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody(title)), f.agentA, run)).Want(http.StatusCreated).JSON(&todo)
+		routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/decide",
+			map[string]any{"option_key": "A", "revision": todo.Revision})).Want(http.StatusOK)
+		// The server stops inside the window: its timer never runs.
+		held.funcs, held.waits = nil, nil
+		settleOwnerTodo(t, todo.ID)
+		var at time.Time
+		if err := testPool.QueryRow(ctx, `SELECT decided_at FROM router_owner_todo WHERE id = $1`, todo.ID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return todo, at
+	}
+	claimed := func(todo agentrouter.OwnerTodo, at time.Time) string {
+		return agentrouter.OwnerTodoHandOverSubmission(todo.ID, chat, at)
+	}
+
+	// The claim cannot be written: nothing is sent, and the sweep tries again.
+	unclaimed, unclaimedAt := decide("Claim fails")
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := testHandler.routerStore().ClaimOwnerTodoHandOver(cancelled, testWorkspaceID, chat, unclaimed.ID, unclaimedAt); err == nil {
+		t.Fatal("a claim on a cancelled context succeeded")
+	}
+	if n := ownerTodoDecisionMessagesFor(t, chat, unclaimed.ID); n != 0 || ownerTodoMark(t, unclaimed.ID) != "" {
+		t.Fatalf("%d message(s), mark %q after a failed claim, want none", n, ownerTodoMark(t, unclaimed.ID))
+	}
+	if !sweepOwnerTodo(t, unclaimed.ID) || ownerTodoDecisionMessagesFor(t, chat, unclaimed.ID) != 1 {
+		t.Fatal("the sweep does not send a choice whose claim failed")
+	}
+
+	// The mark fails after the message was sent.
+	orig := ownerTodoMarkHandedOver
+	t.Cleanup(func() { ownerTodoMarkHandedOver = orig })
+	ownerTodoMarkHandedOver = func(*agentrouter.Store, context.Context, string, string, string, string) error {
+		return context.DeadlineExceeded
+	}
+	unmarked, unmarkedAt := decide("Mark fails")
+	handOverOwnerTodo(t, chat, unmarked.ID)
+	ownerTodoMarkHandedOver = orig
+	if n := ownerTodoDecisionMessagesFor(t, chat, unmarked.ID); n != 1 {
+		t.Fatalf("%d decision message(s) when the mark failed, want 1", n)
+	}
+	if mark := ownerTodoMark(t, unmarked.ID); mark != claimed(unmarked, unmarkedAt) {
+		t.Fatalf("mark %q when the mark failed, want the claim %s", mark, claimed(unmarked, unmarkedAt))
+	}
+
+	// The server stops between the claim and the send: the sweep sends it,
+	// once, and marks it.
+	stopped, stoppedAt := decide("Stops after the claim")
+	if got, err := testHandler.routerStore().ClaimOwnerTodoHandOver(ctx, testWorkspaceID, chat, stopped.ID, stoppedAt); err != nil || got != claimed(stopped, stoppedAt) {
+		t.Fatalf("claim = %q (%v)", got, err)
+	}
+	if !sweepOwnerTodo(t, stopped.ID) {
+		t.Fatal("the sweep does not list a choice claimed and never sent")
+	}
+	if n := ownerTodoDecisionMessagesFor(t, chat, stopped.ID); n != 1 {
+		t.Fatalf("%d decision message(s) after the sweep, want 1", n)
+	}
+	if mark := ownerTodoMark(t, stopped.ID); mark == "" || mark == claimed(stopped, stoppedAt) {
+		t.Fatalf("mark %q after the sweep sent it, want the message", mark)
+	}
+	if sweepOwnerTodo(t, stopped.ID) {
+		t.Fatal("the sweep lists a choice marked sent")
+	}
+
+	// The server stops between the claim and the send, and the chat is
+	// iterated before the sweep runs.
+	lost, lostAt := decide("Stops after the claim, chat iterated")
+	if got, err := testHandler.routerStore().ClaimOwnerTodoHandOver(ctx, testWorkspaceID, chat, lost.ID, lostAt); err != nil || got == "" {
+		t.Fatalf("claim = %q (%v)", got, err)
+	}
+
+	// The chat is iterated, then the old chat deleted with its messages and
+	// submission receipts.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE chat_session_id = $1`, chat)
+	res, err := testHandler.chatIterate().Iterate(ctx, chatiterate.Input{
+		WorkspaceID: util.MustParseUUID(testWorkspaceID), ChatSessionID: util.MustParseUUID(chat),
+		Trigger: chatiterate.TriggerManual, ActorUserID: testUserID,
+	})
+	if err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	next := util.UUIDToString(res.New.ID)
+	cleanupOwnerTodos(t, next)
+	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM chat_session WHERE id = $1`, next) })
+	w := httptest.NewRecorder()
+	testHandler.DeleteChatSession(w, withChatTestWorkspaceCtx(t,
+		withURLParams(newRequest(http.MethodDelete, "/api/chat/sessions/"+chat, nil), "sessionId", chat)))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("delete the old chat: %d %s", w.Code, w.Body.String())
+	}
+	for _, todo := range []agentrouter.OwnerTodo{unclaimed, unmarked, stopped, lost} {
+		if got, err := testHandler.routerStore().GetOwnerTodo(ctx, testWorkspaceID, next, todo.ID); err != nil || got.Status != agentrouter.TodoDecided {
+			t.Fatalf("the decided card in the new chat = %+v (%v)", got, err)
+		}
+		if sweepOwnerTodo(t, todo.ID) {
+			t.Fatalf("the sweep lists %q after the old chat was deleted", todo.Title)
+		}
+	}
+	testHandler.sweepOwnerTodoHandOvers(ctx, testWorkspaceID)
+	if n := ownerTodoDecisionMessages(t, next); n != 0 {
+		t.Fatalf("%d decision message(s) in the new chat, want 0", n)
 	}
 }
 

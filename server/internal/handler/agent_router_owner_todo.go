@@ -44,6 +44,11 @@ const (
 // they choose.
 var ownerTodoAfter = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
 
+// ownerTodoMarkHandedOver marks a hand-over's message sent
+// (agentrouter.Store.MarkOwnerTodoHandedOver). Tests replace it to fail the
+// mark after the message was sent.
+var ownerTodoMarkHandedOver = (*agentrouter.Store).MarkOwnerTodoHandedOver
+
 // ownerTodoHandOverTimeout bounds the hand-over of one decision.
 const ownerTodoHandOverTimeout = 30 * time.Second
 
@@ -379,9 +384,9 @@ func (h *Handler) afterOwnerTodoSettles(chat db.ChatSession, todoID string, deci
 // the owner can still undo it. Nothing is sent for a choice undone, made
 // again or acknowledged meanwhile, or while the agent cannot be woken; a
 // failure is logged and the agent reads the decision on its next turn. The
-// message goes under the choice's own submission
-// (agentrouter.OwnerTodoHandOverSubmission), so the timer, the sweep and
-// another server handing the same choice over write it once.
+// hand-over claims the card first and sends under the claim
+// (sendOwnerTodoDecision), so the timer, the sweep and another server handing
+// the same choice over write it once.
 func (h *Handler) handOverOwnerTodoDecision(ctx context.Context, chat db.ChatSession, todoID string, decidedAt time.Time) time.Duration {
 	todo, rest, err := h.routerStore().SettleOwnerTodoDecision(ctx, todoChatOf(chat), todoID, decidedAt)
 	switch {
@@ -409,8 +414,8 @@ func (h *Handler) handOverOwnerTodoDecision(ctx context.Context, chat db.ChatSes
 // the owner's settled choices that never reached the agent: the hand-over a
 // decision schedules lives in the server that took it, and is lost when that
 // server stops inside the undo window. It does nothing while owner_todo_v1
-// is off. Every server runs it; the hand-over's submission keeps the message
-// to one.
+// is off. Every server runs it; the hand-over's claim on the card keeps the
+// message to one.
 func (h *Handler) RunOwnerTodoHandOvers(ctx context.Context) {
 	ticker := time.NewTicker(ownerTodoSweepEvery)
 	defer ticker.Stop()
@@ -434,22 +439,22 @@ func (h *Handler) RunOwnerTodoHandOvers(ctx context.Context) {
 func (h *Handler) sweepOwnerTodoHandOvers(ctx context.Context, workspaceID string) {
 	q := agentrouter.OwnerTodoHandOverQuery{Within: ownerTodoSweepWithin, Limit: ownerTodoSweepBatch, WorkspaceID: workspaceID}
 	for ctx.Err() == nil {
-		due, err := h.routerStore().ListOwnerTodoHandOvers(ctx, q)
+		page, err := h.routerStore().ListOwnerTodoHandOvers(ctx, q)
 		if err != nil {
 			slog.Warn("owner to-do: listing decisions to hand over failed", "error", err)
 			return
 		}
-		for _, d := range due {
+		for _, d := range page.Due {
 			one, cancel := context.WithTimeout(ctx, ownerTodoHandOverTimeout)
 			if err := h.handOverOwnerTodoDue(one, d); err != nil {
 				slog.Warn("owner to-do: handing over a decision failed; the agent reads it on its next turn", "todo_id", d.TodoID, "error", err)
 			}
 			cancel()
 		}
-		if len(due) < q.Limit {
+		if !page.More {
 			return
 		}
-		q.After = due[len(due)-1]
+		q.After = page.Next
 	}
 }
 
@@ -525,12 +530,19 @@ func (h *Handler) ownerTodoWakeBlocked(ctx context.Context, chat db.ChatSession,
 }
 
 // sendOwnerTodoDecision sends the decision into the chat as the owner's
-// message, through the same path as the owner typing it, under the choice's
-// submission: a second send of the same choice writes nothing. Callers check
+// message, through the same path as the owner typing it. It first claims the
+// hand-over on the card (agentrouter.Store.ClaimOwnerTodoHandOver) and sends
+// only under that claim, as the submission: a card claimed for another chat
+// or already marked sent gets nothing, and a second send into the same chat
+// writes nothing. A server that stops between the claim and the send leaves
+// the card to the sweep, which sends under the same claim; one that stops
+// after the send, before the mark, leaves a claim that keeps the message to
+// one even once the chat is iterated and the old chat deleted. Callers check
 // ownerTodoWakeBlocked first.
 func (h *Handler) sendOwnerTodoDecision(ctx context.Context, chat db.ChatSession, todo agentrouter.OwnerTodo) string {
 	userID := uuidToString(chat.CreatorID)
 	workspaceID := uuidToString(chat.WorkspaceID)
+	chatID := uuidToString(chat.ID)
 	agent, err := h.Queries.GetAgent(ctx, chat.AgentID)
 	if err != nil {
 		slog.Warn("owner to-do: load chat agent for the decision message failed", "todo_id", todo.ID, "error", err)
@@ -540,23 +552,29 @@ func (h *Handler) sendOwnerTodoDecision(ctx context.Context, chat db.ChatSession
 	if todo.DecidedAt == nil {
 		return ownerTodoWakeFailed
 	}
-	submission := parseUUID(agentrouter.OwnerTodoHandOverSubmission(todo.ID, *todo.DecidedAt))
-	sent, err := h.TaskService.SendDirectChatMessageWithSubmission(ctx, chat, agent, chat.CreatorID, content, nil, "member", chat.CreatorID, submission)
+	claim, err := h.routerStore().ClaimOwnerTodoHandOver(ctx, workspaceID, chatID, todo.ID, *todo.DecidedAt)
 	if err != nil {
-		slog.Warn("owner to-do: decision message failed; the agent reads the decision on its next turn", "todo_id", todo.ID, "error", err)
+		slog.Warn("owner to-do: claiming the decision message failed; nothing sent, the sweep tries again", "todo_id", todo.ID, "error", err)
+		return ownerTodoWakeFailed
+	}
+	if claim == "" {
+		return ownerTodoWakeSkipped
+	}
+	sent, err := h.TaskService.SendDirectChatMessageWithSubmission(ctx, chat, agent, chat.CreatorID, content, nil, "member", chat.CreatorID, parseUUID(claim))
+	if err != nil {
+		slog.Warn("owner to-do: decision message failed; the sweep tries again, or the agent reads the decision on its next turn", "todo_id", todo.ID, "error", err)
 		return ownerTodoWakeFailed
 	}
 	if sent.Replayed {
 		if sent.Acceptance != nil {
-			h.markOwnerTodoHandedOver(ctx, chat, todo, sent.Acceptance.MessageID)
+			h.markOwnerTodoHandedOver(ctx, chat, todo, claim, sent.Acceptance.MessageID)
 		}
 		return ownerTodoWakeSent
 	}
-	h.markOwnerTodoHandedOver(ctx, chat, todo, uuidToString(sent.Message.ID))
+	h.markOwnerTodoHandedOver(ctx, chat, todo, claim, uuidToString(sent.Message.ID))
 	if sent.Steered {
 		h.notifyTaskSupplementAvailable(sent.Task)
 	}
-	chatID := uuidToString(chat.ID)
 	h.publishChat(protocol.EventChatMessage, workspaceID, "member", userID, chatID, protocol.ChatMessagePayload{
 		ChatSessionID: chatID,
 		MessageID:     uuidToString(sent.Message.ID),
@@ -568,16 +586,16 @@ func (h *Handler) sendOwnerTodoDecision(ctx context.Context, chat db.ChatSession
 	return ownerTodoWakeSent
 }
 
-// markOwnerTodoHandedOver marks the choice handed over in messageID, so the
-// sweep never sends it again, whatever becomes of the chat the message is in.
-// A failure is logged: the sweep then still finds the message while its chat
-// stands.
-func (h *Handler) markOwnerTodoHandedOver(ctx context.Context, chat db.ChatSession, todo agentrouter.OwnerTodo, messageID string) {
-	if todo.DecidedAt == nil || messageID == "" {
+// markOwnerTodoHandedOver marks the hand-over claimed under claim sent, in
+// messageID. A failure is logged and changes nothing that matters: the claim
+// already keeps the message to one, and the sweep finds the message while its
+// chat stands.
+func (h *Handler) markOwnerTodoHandedOver(ctx context.Context, chat db.ChatSession, todo agentrouter.OwnerTodo, claim, messageID string) {
+	if messageID == "" {
 		return
 	}
-	if err := h.routerStore().MarkOwnerTodoHandedOver(ctx, uuidToString(chat.WorkspaceID), todo.ID, *todo.DecidedAt, messageID); err != nil {
-		slog.Warn("owner to-do: marking the decision handed over failed", "todo_id", todo.ID, "error", err)
+	if err := ownerTodoMarkHandedOver(h.routerStore(), ctx, uuidToString(chat.WorkspaceID), todo.ID, claim, messageID); err != nil {
+		slog.Warn("owner to-do: marking the decision message sent failed", "todo_id", todo.ID, "error", err)
 	}
 }
 

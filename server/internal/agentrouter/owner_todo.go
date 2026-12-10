@@ -696,14 +696,23 @@ type OwnerTodoHandOver struct {
 }
 
 // OwnerTodoHandOverQuery pages through the choices ListOwnerTodoHandOvers
-// returns: up to Limit of those made within the last Within, after After
-// (the last one of the previous page; the zero value starts at the oldest).
-// WorkspaceID, when set, keeps to one workspace.
+// returns: from a page of up to Limit of those made within the last Within,
+// after After (the zero value starts at the oldest). WorkspaceID, when set,
+// keeps to one workspace.
 type OwnerTodoHandOverQuery struct {
 	Within      time.Duration
 	Limit       int
 	After       OwnerTodoHandOver
 	WorkspaceID string
+}
+
+// OwnerTodoHandOverPage is one page of ListOwnerTodoHandOvers: the choices
+// due on it, and where the next page starts (Next, for the query's After)
+// when the page was full (More).
+type OwnerTodoHandOverPage struct {
+	Due  []OwnerTodoHandOver
+	Next OwnerTodoHandOver
+	More bool
 }
 
 // ListOwnerTodoHandOvers returns, across workspaces, the choices the owner
@@ -712,28 +721,31 @@ type OwnerTodoHandOverQuery struct {
 // server that stopped inside the undo window never ran. Oldest first, in
 // pages (OwnerTodoHandOverQuery).
 //
-// A choice handed over is marked on the card itself
-// (MarkOwnerTodoHandedOver), so the mark moves with the card on a chat
-// iteration and outlives the deletion of the chat the message went to. For a
-// hand-over that sent its message but stopped before marking it, the message
-// is also looked for in every chat of the card's agent and owner.
-func (s *Store) ListOwnerTodoHandOvers(ctx context.Context, q OwnerTodoHandOverQuery) ([]OwnerTodoHandOver, error) {
+// A hand-over claims the card before it sends anything
+// (ClaimOwnerTodoHandOver), so the claim moves with the card on a chat
+// iteration and outlives the deletion of the chat the message went to. A card
+// claimed for the chat it sits in is listed until the message is marked sent:
+// handing it over again sends under the same submission, which sends the
+// message if the claim was all that was written and writes nothing if it was
+// sent. A card claimed for another chat, or marked sent, is not listed. The
+// message is also looked for in every chat of the card's agent and owner.
+func (s *Store) ListOwnerTodoHandOvers(ctx context.Context, q OwnerTodoHandOverQuery) (OwnerTodoHandOverPage, error) {
 	afterID := q.After.TodoID
 	if afterID == "" {
 		afterID = "00000000-0000-0000-0000-000000000000"
 	}
 	rows, err := s.DB.Query(ctx, `
-		SELECT t.workspace_id::text, t.chat_session_id::text, t.id::text, t.decided_at
+		SELECT t.workspace_id::text, t.chat_session_id::text, t.id::text, t.decided_at, COALESCE(d.owner_message_id::text, '')
 		FROM router_owner_todo t
 		JOIN chat_session cs ON cs.id = t.chat_session_id AND cs.workspace_id = t.workspace_id AND cs.status = 'active'
 		JOIN agent a ON a.id = cs.agent_id AND a.archived_at IS NULL
+		LEFT JOIN router_owner_todo_detail d ON d.todo_id = t.id
 		WHERE t.status = 'decided'
 		  AND ($6::text = '' OR t.workspace_id = NULLIF($6::text, '')::uuid)
 		  AND t.decided_at <= clock_timestamp() - `+ownerTodoUndoInterval+`
 		  AND t.decided_at > clock_timestamp() - make_interval(secs => $1::float8)
 		  AND (t.decided_at, t.id) > ($4::timestamptz, $5::uuid)
-		  AND NOT EXISTS (SELECT 1 FROM router_owner_todo_detail d
-			WHERE d.todo_id = t.id AND (d.owner_words IS NOT NULL OR d.owner_message_id IS NOT NULL))
+		  AND d.owner_words IS NULL
 		  AND NOT EXISTS (
 			SELECT 1 FROM chat_session prior
 			JOIN chat_message m ON m.chat_session_id = prior.id
@@ -743,34 +755,73 @@ func (s *Store) ListOwnerTodoHandOvers(ctx context.Context, q OwnerTodoHandOverQ
 		ORDER BY t.decided_at, t.id
 		LIMIT $3::int`, q.Within.Seconds(), OwnerTodoDecisionMessagePrefix, q.Limit, q.After.DecidedAt, afterID, q.WorkspaceID)
 	if err != nil {
-		return nil, err
+		return OwnerTodoHandOverPage{}, err
 	}
 	defer rows.Close()
-	out := []OwnerTodoHandOver{}
+	page := OwnerTodoHandOverPage{Due: []OwnerTodoHandOver{}}
+	n := 0
 	for rows.Next() {
 		var h OwnerTodoHandOver
-		if err := rows.Scan(&h.WorkspaceID, &h.ChatSessionID, &h.TodoID, &h.DecidedAt); err != nil {
-			return nil, err
+		var mark string
+		if err := rows.Scan(&h.WorkspaceID, &h.ChatSessionID, &h.TodoID, &h.DecidedAt, &mark); err != nil {
+			return OwnerTodoHandOverPage{}, err
 		}
-		out = append(out, h)
+		n++
+		page.Next = h
+		if mark == "" || mark == OwnerTodoHandOverSubmission(h.TodoID, h.ChatSessionID, h.DecidedAt) {
+			page.Due = append(page.Due, h)
+		}
 	}
-	return out, rows.Err()
+	page.More = n >= q.Limit
+	return page, rows.Err()
 }
 
-// MarkOwnerTodoHandedOver records on the card the message that handed the
-// owner's choice made at decidedAt over to the agent: the detail row's
-// owner_message_id, which for a choice the agent recorded is the owner's
-// typed message (with owner_words) and for a choice on the card is the
-// decision message (without). A choice handed over can no longer be undone
-// or made again, so the mark stays the one of this choice. It writes nothing
-// once the card holds another choice, or for a recorded one.
-func (s *Store) MarkOwnerTodoHandedOver(ctx context.Context, workspaceID, id string, decidedAt time.Time, messageID string) error {
-	_, err := s.DB.Exec(ctx, `
+// ClaimOwnerTodoHandOver claims, before anything is sent, the hand-over of
+// the owner's choice made at decidedAt on a card of chat: it writes the
+// submission the decision message goes under
+// (OwnerTodoHandOverSubmission) into the card's detail row as
+// owner_message_id, and returns it. Only a hand-over that claimed the card
+// sends, and only into the chat it claimed it for, so the message is written
+// once even when the chat it went to is iterated and deleted, its receipt
+// with it. It claims a card again for the same chat (a hand-over that
+// stopped after the claim, or after the send but before MarkOwnerTodoHandedOver):
+// the same submission then writes the message once. It returns "" for a card
+// claimed for another chat or marked sent, a choice recorded by the agent,
+// acknowledged, undone, made again, or still settling.
+func (s *Store) ClaimOwnerTodoHandOver(ctx context.Context, workspaceID, chatSessionID, id string, decidedAt time.Time) (string, error) {
+	claim := OwnerTodoHandOverSubmission(id, chatSessionID, decidedAt)
+	var got string
+	err := s.DB.QueryRow(ctx, `
 		INSERT INTO router_owner_todo_detail (todo_id, workspace_id, owner_message_id)
-		SELECT t.id, t.workspace_id, $4::uuid FROM router_owner_todo t
-		WHERE t.workspace_id = $1::uuid AND t.id = $2::uuid AND t.status IN ('decided', 'acked') AND t.decided_at = $3
+		SELECT t.id, t.workspace_id, $5::uuid FROM router_owner_todo t
+		WHERE t.workspace_id = $1::uuid AND t.chat_session_id = $2::uuid AND t.id = $3::uuid AND t.decided_at = $4
+		  AND t.status = 'decided' AND NOT `+ownerTodoUndoable+`
 		ON CONFLICT (todo_id) DO UPDATE SET owner_message_id = EXCLUDED.owner_message_id, updated_at = now()
-		WHERE router_owner_todo_detail.owner_words IS NULL`, workspaceID, id, decidedAt, messageID)
+		WHERE router_owner_todo_detail.owner_words IS NULL
+		  AND (router_owner_todo_detail.owner_message_id IS NULL OR router_owner_todo_detail.owner_message_id = EXCLUDED.owner_message_id)
+		RETURNING owner_message_id::text`, workspaceID, chatSessionID, id, decidedAt, claim).Scan(&got)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return got, nil
+}
+
+// MarkOwnerTodoHandedOver marks the hand-over claimed under claim sent, in
+// messageID: the detail row's owner_message_id, which for a choice the agent
+// recorded is the owner's typed message (with owner_words) and for a choice
+// on the card is the decision message (without). The sweep then no longer
+// lists the card. It writes nothing unless the card still holds that claim.
+// Without the mark the claim alone still keeps the message to one: it names
+// the chat the message went to, so once the card left that chat nothing is
+// sent again.
+func (s *Store) MarkOwnerTodoHandedOver(ctx context.Context, workspaceID, id, claim, messageID string) error {
+	_, err := s.DB.Exec(ctx, `
+		UPDATE router_owner_todo_detail SET owner_message_id = $4::uuid, updated_at = now()
+		WHERE workspace_id = $1::uuid AND todo_id = $2::uuid AND owner_message_id = $3::uuid AND owner_words IS NULL`,
+		workspaceID, id, claim, messageID)
 	return err
 }
 
@@ -778,11 +829,12 @@ func (s *Store) MarkOwnerTodoHandedOver(ctx context.Context, workspaceID, id str
 var ownerTodoHandOverNamespace = uuid.MustParse("6f0c2b8e-4d1a-5e7b-9c3f-0a7d41e2b6c5")
 
 // OwnerTodoHandOverSubmission is the submission id the decision message for
-// the choice made at decidedAt is sent under. It is the same for every
-// hand-over of that choice, so the chat's submission receipt lets one message
-// through however many servers or passes hand it over.
-func OwnerTodoHandOverSubmission(todoID string, decidedAt time.Time) string {
-	return uuid.NewSHA1(ownerTodoHandOverNamespace, []byte(todoID+"/"+strconv.FormatInt(decidedAt.UnixMicro(), 10))).String()
+// the choice made at decidedAt is sent under into chat chatSessionID, and the
+// claim on the card (ClaimOwnerTodoHandOver). It is the same for every
+// hand-over of that choice into that chat, so the chat's submission receipt
+// lets one message through however many servers or passes hand it over.
+func OwnerTodoHandOverSubmission(todoID, chatSessionID string, decidedAt time.Time) string {
+	return uuid.NewSHA1(ownerTodoHandOverNamespace, []byte(todoID+"/"+chatSessionID+"/"+strconv.FormatInt(decidedAt.UnixMicro(), 10))).String()
 }
 
 // RecordOwnerTodoChoice records a choice the owner typed in the chat on the
