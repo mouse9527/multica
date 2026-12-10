@@ -266,6 +266,7 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load chat channel metadata")
 		return
 	}
+	h.hydrateChatSessionOwnerTodos(r.Context(), workspaceID, resp) // mouse9527/multica fork (M-733)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -2120,6 +2121,9 @@ type ChatSessionResponse struct {
 	HasUnread   bool             `json:"has_unread"`
 	UnreadCount int              `json:"unread_count"`
 	LastMessage *ChatLastMessage `json:"last_message"`
+	// Modified by the mouse9527/multica fork (M-733): open cards in the chat's
+	// owner to-do book, list-only and omitted while the book's rules are off.
+	OwnerTodoOpen int `json:"owner_todo_open,omitempty"`
 	// Pinned marks a chat the user has stuck to the top of the list. Populated
 	// by list endpoints and by the pin/unpin + single-session responses.
 	Pinned bool `json:"pinned"`
