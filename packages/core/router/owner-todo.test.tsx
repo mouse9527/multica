@@ -16,6 +16,7 @@ import {
   ownerTodoUndoDeadline,
   recommendedOptionKey,
   splitOwnerTodos,
+  stampOwnerTodoUndo,
   undoOwnerTodo,
   useDecideOwnerTodo,
   useOwnerTodoBook,
@@ -99,6 +100,7 @@ function todo(over: Partial<OwnerTodo> = {}): OwnerTodo {
     created_at: "",
     updated_at: "",
     undo_left_ms: 0,
+    undo_until: 0,
     ...over,
   };
 }
@@ -125,6 +127,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("owner to-do reads", () => {
@@ -212,23 +215,43 @@ describe("owner to-do reads", () => {
     );
   });
 
-  it("reads how long a choice can still be undone, and an unreadable value as none", async () => {
+  it("reads how long a choice can still be undone and dates it on arrival; an unreadable value as none", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(50_000);
     answer = () => ({
-      body: { todo: { ...todo({ status: "decided", chosen_key: "B", decided_via: "owner" }), undo_left_ms: 9400 }, wake: "scheduled" },
+      body: {
+        todo: { ...todo({ status: "decided", chosen_key: "B", decided_via: "owner" }), undo_left_ms: 9400, undo_until: 1 },
+        wake: "scheduled",
+      },
     });
     const res = await decideOwnerTodo("ws", "chat-1", { todoId: "t1", optionKey: "B", revision: 1 });
-    expect(res).toMatchObject({ wake: "scheduled", todo: { undo_left_ms: 9400 } });
-    answer = () => ({ body: { enabled: true, todos: [{ id: "t1", status: "decided", undo_left_ms: "soon" }] } });
-    expect((await getOwnerTodoBook("ws", "chat-1")).todos[0]!.undo_left_ms).toBe(0);
+    expect(res).toMatchObject({ wake: "scheduled", todo: { undo_left_ms: 9400, undo_until: 59_400 } });
+    answer = () => ({
+      body: {
+        enabled: true,
+        todos: [
+          { id: "t1", status: "decided", undo_left_ms: "soon" },
+          { id: "t2", status: "decided", undo_left_ms: 3000 },
+        ],
+      },
+    });
+    const book = await getOwnerTodoBook("ws", "chat-1");
+    expect(book.todos.map((t) => [t.undo_left_ms, t.undo_until])).toEqual([
+      [0, 0],
+      [3000, 53_000],
+    ]);
   });
 
-  it("posts an undo and reads the card back, failing on a malformed answer", async () => {
+  it("posts an undo naming the choice and reads the card back, failing on a malformed answer", async () => {
     answer = () => ({ body: { todo: todo() } });
-    const got = await undoOwnerTodo("ws", "chat-1", "t1");
+    const got = await undoOwnerTodo("ws", "chat-1", { todoId: "t1", decidedAt: "2026-12-10T06:50:43.123456Z" });
     expect(got.status).toBe("open");
-    expect(calls.at(-1)).toMatchObject({ method: "POST", url: "https://api.example.test/api/router/chats/chat-1/todos/t1/undo" });
+    expect(calls.at(-1)).toEqual({
+      method: "POST",
+      url: "https://api.example.test/api/router/chats/chat-1/todos/t1/undo",
+      body: JSON.stringify({ decided_at: "2026-12-10T06:50:43.123456Z" }),
+    });
     answer = () => ({ body: { nope: true } });
-    await expect(undoOwnerTodo("ws", "chat-1", "t1")).rejects.toThrow(/unexpected response/);
+    await expect(undoOwnerTodo("ws", "chat-1", { todoId: "t1", decidedAt: "x" })).rejects.toThrow(/unexpected response/);
   });
 });
 
@@ -258,13 +281,19 @@ describe("helpers", () => {
     expect(parts.closed.map((t) => t.id)).toEqual(["a", "w"]);
   });
 
-  it("counts the undo window from when the answer arrived, only for a choice made on the card", () => {
-    const decided = todo({ status: "decided", chosen_key: "A", decided_via: "owner", undo_left_ms: 8000 });
-    expect(ownerTodoUndoDeadline(decided, 1_000)).toBe(9_000);
-    expect(ownerTodoUndoDeadline({ ...decided, undo_left_ms: 0 }, 1_000)).toBe(0);
-    expect(ownerTodoUndoDeadline({ ...decided, decided_via: "agent" }, 1_000)).toBe(0);
-    expect(ownerTodoUndoDeadline({ ...decided, status: "acked" }, 1_000)).toBe(0);
-    expect(ownerTodoUndoDeadline(todo({ undo_left_ms: 8000 }), 1_000)).toBe(0);
+  it("counts the undo window from when the card arrived, only for a choice made on the card", () => {
+    const decided = stampOwnerTodoUndo(
+      todo({ status: "decided", chosen_key: "A", decided_via: "owner", decided_at: "2026-12-10T06:50:43Z", undo_left_ms: 8000 }),
+      1_000,
+    );
+    expect(decided.undo_until).toBe(9_000);
+    expect(ownerTodoUndoDeadline(decided)).toBe(9_000);
+    expect(stampOwnerTodoUndo({ ...decided, undo_left_ms: 0 }, 1_000).undo_until).toBe(0);
+    expect(ownerTodoUndoDeadline({ ...decided, undo_left_ms: 0 })).toBe(0);
+    expect(ownerTodoUndoDeadline({ ...decided, decided_via: "agent" })).toBe(0);
+    expect(ownerTodoUndoDeadline({ ...decided, decided_at: null })).toBe(0);
+    expect(ownerTodoUndoDeadline({ ...decided, status: "acked" })).toBe(0);
+    expect(ownerTodoUndoDeadline(stampOwnerTodoUndo(todo({ undo_left_ms: 8000 }), 1_000))).toBe(0);
   });
 
   it("finds the option a recommendation opens with", () => {
@@ -378,8 +407,29 @@ describe("useUndoOwnerTodo", () => {
     });
     answer = (method) => (method === "POST" ? { body: { todo: todo() } } : { body: { enabled: true, todos: [todo()] } });
     const { result } = renderHook(() => useUndoOwnerTodo("ws", "chat-1"), { wrapper });
-    await act(() => result.current.mutateAsync({ todoId: "t1" }));
+    await act(() => result.current.mutateAsync({ todoId: "t1", decidedAt: "2026-12-10T06:50:43Z" }));
     expect(qc.getQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"))?.todos[0]?.status).toBe("open");
+  });
+
+  it("keeps every other card's undo deadline when it patches one, even if the book cannot be read again", async () => {
+    const { qc, wrapper } = setup();
+    const choice = (id: string, until: number) =>
+      todo({ id, status: "decided", chosen_key: "A", decided_via: "owner", decided_at: "2026-12-10T06:50:43Z", undo_left_ms: 9000, undo_until: until });
+    qc.setQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"), {
+      enabled: true,
+      book_rules: true,
+      chat_active: true,
+      todos: [choice("a", 11_000), choice("b", 15_000)],
+    });
+    vi.spyOn(Date, "now").mockReturnValue(16_000);
+    answer = (method) => (method === "POST" ? { body: { todo: todo({ id: "b" }) } } : { status: 500, body: { error: "down" } });
+    const { result } = renderHook(() => useUndoOwnerTodo("ws", "chat-1"), { wrapper });
+    await act(() => result.current.mutateAsync({ todoId: "b", decidedAt: "2026-12-10T06:50:43Z" }));
+    const todos = qc.getQueryData<OwnerTodoBook>(ownerTodoKey("ws", "chat-1"))!.todos;
+    expect(todos.map((t) => [t.id, t.status, ownerTodoUndoDeadline(t)])).toEqual([
+      ["a", "decided", 11_000],
+      ["b", "open", 0],
+    ]);
   });
 
   it("rejects an undo that came too late", async () => {
@@ -389,7 +439,9 @@ describe("useUndoOwnerTodo", () => {
         ? { status: 409, body: { error: "the choice can no longer be undone: it was already handed to the agent" } }
         : { body: { enabled: true, todos: [todo({ status: "decided", chosen_key: "A" })] } };
     const { result } = renderHook(() => useUndoOwnerTodo("ws", "chat-1"), { wrapper });
-    await expect(act(() => result.current.mutateAsync({ todoId: "t1" }))).rejects.toMatchObject({ status: 409 });
+    await expect(act(() => result.current.mutateAsync({ todoId: "t1", decidedAt: "2026-12-10T06:50:43Z" }))).rejects.toMatchObject({
+      status: 409,
+    });
   });
 });
 

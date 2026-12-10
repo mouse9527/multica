@@ -87,6 +87,13 @@ export const OwnerTodoSchema = z.object({
    * without undo.
    */
   undo_left_ms: z.number().nonnegative().catch(0).default(0),
+  /**
+   * Not from the server: when, in this client's clock, the owner can no
+   * longer undo the choice. Set from undo_left_ms as each answer carrying the
+   * card arrives (stampOwnerTodoUndo), so every card keeps its own deadline
+   * however the cached book is patched afterwards.
+   */
+  undo_until: z.number().catch(0).default(0),
 });
 
 export const OwnerTodoBookSchema = z.object({
@@ -130,12 +137,23 @@ function scoped(wsId: string, init: RequestInit = {}): RequestInit {
   return { ...init, headers: { "X-Workspace-Slug": "", "X-Workspace-ID": wsId } };
 }
 
+/**
+ * The card as it arrived at receivedAt, with the deadline of its undo in this
+ * client's clock: undo_left_ms counted from its arrival. Not counting from the
+ * server's own clock keeps a skewed client clock out of it.
+ */
+export function stampOwnerTodoUndo(todo: OwnerTodo, receivedAt: number): OwnerTodo {
+  return { ...todo, undo_until: todo.undo_left_ms > 0 ? receivedAt + todo.undo_left_ms : 0 };
+}
+
 /** The chat's book, with the latest acknowledged and withdrawn items. */
 export async function getOwnerTodoBook(wsId: string, chatId: string): Promise<OwnerTodoBook> {
   const raw = await api.request(`/api/router/chats/${encodeURIComponent(chatId)}/todos?all=true`, scoped(wsId));
-  return parseWithFallback(raw, OwnerTodoBookSchema, EMPTY_OWNER_TODO_BOOK, {
+  const receivedAt = Date.now();
+  const book = parseWithFallback(raw, OwnerTodoBookSchema, EMPTY_OWNER_TODO_BOOK, {
     endpoint: "GET /api/router/chats/:id/todos",
   });
+  return { ...book, todos: book.todos.map((todo) => stampOwnerTodoUndo(todo, receivedAt)) };
 }
 
 /** The owner's choice on the revision of the card they saw. */
@@ -151,20 +169,30 @@ export async function decideOwnerTodo(
       body: JSON.stringify({ option_key: input.optionKey, revision: input.revision }),
     }),
   );
+  const receivedAt = Date.now();
   const parsed = OwnerTodoDecisionSchema.safeParse(raw);
   if (!parsed.success) throw new Error("POST /api/router/chats/:id/todos/:id/decide: unexpected response");
-  return parsed.data;
+  return { ...parsed.data, todo: stampOwnerTodoUndo(parsed.data.todo, receivedAt) };
 }
 
-/** Takes back the owner's choice on the card while it can still be undone. */
-export async function undoOwnerTodo(wsId: string, chatId: string, todoId: string): Promise<OwnerTodo> {
+/**
+ * Takes back the owner's choice on the card while it can still be undone.
+ * decidedAt names the choice (the card's decided_at as shown): the server
+ * refuses the undo when the card holds another one by now.
+ */
+export async function undoOwnerTodo(
+  wsId: string,
+  chatId: string,
+  input: { todoId: string; decidedAt: string },
+): Promise<OwnerTodo> {
   const raw = await api.request(
-    `/api/router/chats/${encodeURIComponent(chatId)}/todos/${encodeURIComponent(todoId)}/undo`,
-    scoped(wsId, { method: "POST" }),
+    `/api/router/chats/${encodeURIComponent(chatId)}/todos/${encodeURIComponent(input.todoId)}/undo`,
+    scoped(wsId, { method: "POST", body: JSON.stringify({ decided_at: input.decidedAt }) }),
   );
+  const receivedAt = Date.now();
   const parsed = OwnerTodoUndoSchema.safeParse(raw);
   if (!parsed.success) throw new Error("POST /api/router/chats/:id/todos/:id/undo: unexpected response");
-  return parsed.data.todo;
+  return stampOwnerTodoUndo(parsed.data.todo, receivedAt);
 }
 
 export { ownerTodoKey };
@@ -204,14 +232,12 @@ export function splitOwnerTodos(todos: OwnerTodo[]): { open: OwnerTodo[]; decide
 
 /**
  * When the owner can no longer undo the choice on a decided card, in this
- * client's clock: the server's undo_left_ms counted from receivedAt, when
- * the answer carrying it arrived (a query's dataUpdatedAt). Not counting from
- * the server's own clock keeps a skewed client clock out of it. 0 when the
- * card cannot be undone.
+ * client's clock (undo_until, stamped when the card arrived). 0 when the card
+ * cannot be undone.
  */
-export function ownerTodoUndoDeadline(todo: OwnerTodo, receivedAt: number): number {
-  if (todo.status !== "decided" || todo.decided_via === "agent" || todo.undo_left_ms <= 0) return 0;
-  return receivedAt + todo.undo_left_ms;
+export function ownerTodoUndoDeadline(todo: OwnerTodo): number {
+  if (todo.status !== "decided" || todo.decided_via === "agent" || !todo.decided_at || todo.undo_left_ms <= 0) return 0;
+  return todo.undo_until;
 }
 
 /** Words that may open a recommendation before the option it names ("推荐 A：…", "Recommend B"). */
@@ -302,8 +328,8 @@ export function useDecideOwnerTodo(wsId: string, chatId: string) {
  */
 export function useUndoOwnerTodo(wsId: string, chatId: string) {
   const qc = useQueryClient();
-  return useMutation<OwnerTodo, Error, { todoId: string }>({
-    mutationFn: ({ todoId }) => undoOwnerTodo(wsId, chatId, todoId),
+  return useMutation<OwnerTodo, Error, { todoId: string; decidedAt: string }>({
+    mutationFn: (input) => undoOwnerTodo(wsId, chatId, input),
     onSuccess: (todo) => {
       qc.setQueryData<OwnerTodoBook>(ownerTodoKey(wsId, chatId), (book) =>
         book ? { ...book, todos: book.todos.map((t) => (t.id === todo.id ? todo : t)) } : book,

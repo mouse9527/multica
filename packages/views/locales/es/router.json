@@ -206,7 +206,6 @@
     "toast_undo_closed": "Ya no se puede deshacer: la elección ya pasó al agente.",
     "toast_undo_failed": "No se pudo deshacer: {{error}}",
     "archived": "Este chat está archivado; no se puede decidir aquí.",
-    "none": "No hay nada que decidir por ahora.",
     "kind_merge": "Aprobación de merge",
     "kind_deploy": "Aprobación de despliegue",
     "head": "HEAD",

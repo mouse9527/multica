@@ -206,7 +206,6 @@
     "toast_undo_closed": "Não dá mais para desfazer: a escolha já foi passada ao agente.",
     "toast_undo_failed": "Não foi possível desfazer: {{error}}",
     "archived": "Este chat está arquivado; não é possível decidir aqui.",
-    "none": "Nada para você decidir agora.",
     "kind_merge": "Aprovação de merge",
     "kind_deploy": "Aprovação de deploy",
     "head": "HEAD",

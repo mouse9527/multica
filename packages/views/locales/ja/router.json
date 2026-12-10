@@ -206,7 +206,6 @@
     "toast_undo_closed": "すでにエージェントに渡されたため、取り消せません。",
     "toast_undo_failed": "取り消せませんでした：{{error}}",
     "archived": "このチャットはアーカイブ済みのため、ここでは決定できません。",
-    "none": "いま決める必要のあることはありません。",
     "kind_merge": "マージ承認",
     "kind_deploy": "デプロイ承認",
     "head": "HEAD",

@@ -18,15 +18,17 @@
 // the message. Decided items then fold into one line each ("3 号 · 已选 A，
 // 等 Mika 处理"), marked when the agent recorded the choice.
 //
+// The bar shows only while a card is open or a choice can still be undone:
+// with nothing left to decide it is gone, decided cards and all, and it comes
+// back when a card arrives. Each card's undo counts down from when that card
+// arrived (`undo_until`), so patching one card never stretches another's.
+//
 // In a chat on the book's rules (`book_rules`, owner_todo_all) each card
 // shows its own number, the one `multica todo list` shows and that is never
-// given to another card, so a "3B" the owner types names one card for both.
-// On an archived chat the cards are shown but offer no choice, as the server
-// refuses one. In a chat on the book's rules the bar shows even with nothing
-// open, folded to one line, since replies no longer end with a list of open
-// items; a pilot chat with owner_todo_all off keeps the pilot's bar: hidden
-// while empty, no numbers. Nothing for chats without the book, or while
-// `owner_todo_v1` is off.
+// given to another card, so a "3B" the owner types names one card for both;
+// a pilot chat with owner_todo_all off shows no numbers. On an archived chat
+// the cards are shown but offer no choice, as the server refuses one.
+// Nothing for chats without the book, or while `owner_todo_v1` is off.
 
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -69,21 +71,28 @@ export function OwnerTodoBar({
   return <TodoBook key={sessionId} chatId={sessionId} agentName={agentName ?? null} />;
 }
 
+const NO_TODOS: OwnerTodo[] = [];
+
 function TodoBook({ chatId, agentName }: { chatId: string; agentName: string | null }) {
   const wsId = useWorkspaceId();
-  const { data, dataUpdatedAt } = useOwnerTodoBook(wsId, chatId, { enabled: true });
-  const parts = data?.enabled ? splitOwnerTodos(data.todos) : null;
-  const rules = data?.book_rules === true;
-  const visible = !!parts && (rules || parts.open.length + parts.decided.length > 0);
+  const { data } = useOwnerTodoBook(wsId, chatId, { enabled: true });
+  const parts = splitOwnerTodos(data?.enabled ? data.todos : NO_TODOS);
+  const now = useClockUntil(Math.max(0, ...parts.decided.map(ownerTodoUndoDeadline)));
+  // A card can be undone until its own deadline, shown no longer than the
+  // server left: a clock read before the card arrived never stretches it.
+  const undoLeft = (todo: OwnerTodo) => Math.min(todo.undo_left_ms, ownerTodoUndoDeadline(todo) - now);
+  const settling = parts.decided.filter((todo) => undoLeft(todo) > 0);
+  const visible = parts.open.length + settling.length > 0;
   return (
     <CollapsibleSlot slotKey="owner-todo" visible={visible}>
-      {parts && visible ? (
+      {visible ? (
         <TodoPanel
           chatId={chatId}
           parts={parts}
-          receivedAt={dataUpdatedAt}
+          settling={settling}
+          undoLeft={undoLeft}
           chatActive={data?.chat_active !== false}
-          numbered={rules}
+          numbered={data?.book_rules === true}
           agentName={agentName}
         />
       ) : null}
@@ -131,26 +140,22 @@ const byNumber = (a: OwnerTodo, b: OwnerTodo) => a.number - b.number || a.create
 function TodoPanel({
   chatId,
   parts,
-  receivedAt,
+  settling,
+  undoLeft,
   chatActive,
   numbered,
   agentName,
 }: {
   chatId: string;
   parts: Parts;
-  receivedAt: number;
+  settling: OwnerTodo[];
+  undoLeft: (todo: OwnerTodo) => number;
   chatActive: boolean;
   numbered: boolean;
   agentName: string | null;
 }) {
   const { t } = useT("router");
-  const deadlines = new Map(parts.decided.map((todo) => [todo.id, ownerTodoUndoDeadline(todo, receivedAt)]));
-  const now = useClockUntil(Math.max(0, ...deadlines.values()));
-  // A card can be undone until its deadline, shown no longer than the server
-  // left: a clock read before the answer arrived never stretches it.
-  const undoLeft = (todo: OwnerTodo) => Math.min(todo.undo_left_ms, (deadlines.get(todo.id) ?? 0) - now);
-  const settling = parts.decided.filter((todo) => undoLeft(todo) > 0);
-  const waiting = parts.decided.filter((todo) => undoLeft(todo) <= 0);
+  const waiting = parts.decided.filter((todo) => !settling.includes(todo));
   const active = [...parts.open, ...settling].sort(byNumber);
   const [open, setOpen] = useBarOpen(active);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -181,7 +186,6 @@ function TodoPanel({
       </CollapsibleTrigger>
       <CollapsibleContent>
         <div className="flex flex-col gap-2 border-t border-surface-border p-2">
-          {active.length + waiting.length === 0 ? <p className="px-1">{t(($) => $.owner_todo.none)}</p> : null}
           {!chatActive && parts.open.length > 0 ? (
             <p role="note" className="px-1">
               {t(($) => $.owner_todo.archived)}
@@ -515,7 +519,7 @@ function useUndoFeedback(chatId: string) {
   const wsId = useWorkspaceId();
   const undo = useUndoOwnerTodo(wsId, chatId);
   const undoOn = (todo: OwnerTodo) => {
-    void undo.mutateAsync({ todoId: todo.id }).then(undefined, (e: unknown) => {
+    void undo.mutateAsync({ todoId: todo.id, decidedAt: todo.decided_at ?? "" }).then(undefined, (e: unknown) => {
       if (e instanceof ApiError && e.status === 409) {
         toast.error(t(($) => $.owner_todo.toast_undo_closed));
       } else if (e instanceof ApiError && e.status === 404) {

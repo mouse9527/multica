@@ -206,7 +206,6 @@
     "toast_undo_closed": "Trop tard pour annuler : le choix a déjà été transmis à l’agent.",
     "toast_undo_failed": "Impossible d'annuler : {{error}}",
     "archived": "Ce chat est archivé ; impossible de décider ici.",
-    "none": "Rien à décider pour l'instant.",
     "kind_merge": "Approbation de fusion",
     "kind_deploy": "Approbation de déploiement",
     "head": "HEAD",

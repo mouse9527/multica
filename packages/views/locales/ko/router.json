@@ -206,7 +206,6 @@
     "toast_undo_closed": "이미 에이전트에게 전달되어 취소할 수 없습니다.",
     "toast_undo_failed": "취소하지 못했습니다: {{error}}",
     "archived": "보관된 채팅이라 여기서 결정할 수 없습니다.",
-    "none": "지금 결정할 일이 없습니다.",
     "kind_merge": "병합 승인",
     "kind_deploy": "배포 승인",
     "head": "HEAD",

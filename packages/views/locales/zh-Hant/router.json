@@ -206,7 +206,6 @@
     "toast_undo_closed": "已經交給智慧體處理，無法撤銷了。",
     "toast_undo_failed": "沒能撤銷：{{error}}",
     "archived": "這個對話已封存，不能在這裡做決定。",
-    "none": "目前沒有要你決定的事。",
     "kind_merge": "合併審批",
     "kind_deploy": "部署審批",
     "head": "HEAD",

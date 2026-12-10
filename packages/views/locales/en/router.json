@@ -206,7 +206,6 @@
     "toast_undo_closed": "Too late to undo: the choice already went to the agent.",
     "toast_undo_failed": "Could not undo: {{error}}",
     "archived": "This chat is archived, so its to-dos can't be decided here.",
-    "none": "Nothing for you to decide right now.",
     "kind_merge": "Merge approval",
     "kind_deploy": "Deploy approval",
     "head": "HEAD",

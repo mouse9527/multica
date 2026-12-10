@@ -94,6 +94,7 @@ export {
   ownerTodoUndoDeadline,
   recommendedOptionKey,
   splitOwnerTodos,
+  stampOwnerTodoUndo,
   undoOwnerTodo,
   useDecideOwnerTodo,
   useOwnerTodoBook,

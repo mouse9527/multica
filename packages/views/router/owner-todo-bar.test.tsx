@@ -1,5 +1,5 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place (M-741).
-import { beforeEach, describe, expect, it, vi } from "vitest";
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place, the bar gone with nothing to decide (M-741).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { ApiError } from "@multica/core/api";
 import type { OwnerTodo, OwnerTodoBook, OwnerTodoDecision } from "@multica/core/router";
@@ -12,11 +12,10 @@ type DecideInput = { todoId: string; optionKey: string; revision: number };
 const state = vi.hoisted(() => ({
   flag: true,
   book: undefined as OwnerTodoBook | undefined,
-  receivedAt: 0,
   reads: [] as string[],
   decide: vi.fn<(input: DecideInput) => Promise<OwnerTodoDecision>>(),
   deciding: false,
-  undo: vi.fn<(input: { todoId: string }) => Promise<OwnerTodo>>(),
+  undo: vi.fn<(input: { todoId: string; decidedAt: string }) => Promise<OwnerTodo>>(),
   info: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
@@ -51,7 +50,7 @@ vi.mock("@multica/core/router", async (importOriginal) => {
     recommendedOptionKey: actual.recommendedOptionKey,
     useOwnerTodoBook: (_ws: string, chatId: string) => {
       state.reads.push(chatId);
-      return { data: state.book, dataUpdatedAt: state.receivedAt };
+      return { data: state.book };
     },
     useDecideOwnerTodo: () => ({ mutateAsync: state.decide, isPending: state.deciding }),
     useUndoOwnerTodo: () => ({ mutateAsync: state.undo, isPending: false }),
@@ -87,21 +86,38 @@ function todo(over: Partial<OwnerTodo> = {}): OwnerTodo {
     created_at: "",
     updated_at: "",
     undo_left_ms: 0,
+    undo_until: 0,
     ...over,
   };
 }
 
-/** A card the owner chose B on, with ms left to undo it when the book arrived. */
+const DECIDED_AT = "2026-12-10T06:50:43.123456Z";
+
+/**
+ * A card the owner chose B on, with ms left to undo it when it arrived, just
+ * now unless over sets its own deadline (undo_until).
+ */
 function justDecided(ms: number, over: Partial<OwnerTodo> = {}): OwnerTodo {
-  return todo({ status: "decided", chosen_key: "B", decided_via: "owner", undo_left_ms: ms, ...over });
+  return todo({
+    status: "decided",
+    chosen_key: "B",
+    decided_via: "owner",
+    decided_at: DECIDED_AT,
+    undo_left_ms: ms,
+    undo_until: Date.now() + ms,
+    ...over,
+  });
 }
 
 const n = (text: string, value: number) => text.replace("{{n}}", String(value));
 const undoLabel = (s: number) => en.owner_todo.undo.replace("{{s}}", String(s));
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 beforeEach(() => {
   state.flag = true;
-  state.receivedAt = Date.now();
   state.book = {
     enabled: true,
     book_rules: true,
@@ -164,16 +180,36 @@ describe("owner to-do bar", () => {
     expect(state.reads).toContain("chat-1");
   });
 
-  // Replies no longer end with a list of open items, so the bar is where the
-  // owner sees that nothing waits on them.
-  it("shows the bar with nothing open or waiting, and says so when opened", () => {
-    state.book = { enabled: true, book_rules: true, chat_active: true, todos: [todo({ status: "acked", chosen_key: "A" })] };
-    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
-    expect(screen.getByRole("button", { name: en.owner_todo.toggle })).toHaveTextContent(n(en.owner_todo.summary, 0));
-    // Nothing open: folded to its one line.
-    expect(screen.queryByText(en.owner_todo.none)).not.toBeInTheDocument();
-    toggleBar();
-    expect(screen.getByText(en.owner_todo.none)).toBeInTheDocument();
+  // Nothing to decide: no bar, not even a decision waiting for the agent
+  // holds it up; a new card brings it back.
+  it("hides the bar with nothing open or settling, and shows it again on a new card", () => {
+    state.book = {
+      enabled: true,
+      book_rules: true,
+      chat_active: true,
+      todos: [todo({ id: "t2", status: "decided", chosen_key: "B" }), todo({ id: "t3", status: "acked", chosen_key: "A" })],
+    };
+    const { container, rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(container).toBeEmptyDOMElement();
+    state.book = { ...state.book!, todos: [...state.book!.todos, todo({ id: "t9", number: 9, title: "Deploy M-700?" })] };
+    rerender(<OwnerTodoBar sessionId="chat-1" />);
+    expect(card("Deploy M-700?")).toBeInTheDocument();
+    expect(decidedRow()).toBeInTheDocument();
+  });
+
+  it("goes away once the last choice's undo window ends", () => {
+    vi.useFakeTimers();
+    state.book = { enabled: true, book_rules: true, chat_active: true, todos: [justDecided(2_000)] };
+    const { container } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(screen.getByRole("button", { name: undoLabel(2) })).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(screen.getByRole("button", { name: undoLabel(1) })).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(1_500);
+    });
+    expect(container).toBeEmptyDOMElement();
   });
 
   // The number is the card's own, as `multica todo list` shows it, not its
@@ -280,9 +316,12 @@ describe("owner to-do bar", () => {
     expect(state.decide).toHaveBeenCalledWith({ todoId: "t4", optionKey: "A", revision: 3 });
   });
 
-  it("shows a choice in place with an undo counting the seconds left, and undoes it", async () => {
-    state.book = { ...state.book!, todos: [todo({ id: "t0", number: 1, title: "First" }), justDecided(10_000, { number: 2 })] };
-    state.receivedAt = Date.now() - 3_000;
+  it("shows a choice in place with an undo counting the seconds left, and undoes that choice", async () => {
+    // It arrived 3 seconds ago with 10 left.
+    state.book = {
+      ...state.book!,
+      todos: [todo({ id: "t0", number: 1, title: "First" }), justDecided(10_000, { number: 2, undo_until: Date.now() + 7_000 })],
+    };
     state.undo.mockResolvedValue(todo());
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     const chosen = card("Merge the release PR?");
@@ -295,8 +334,23 @@ describe("owner to-do bar", () => {
     await act(async () => {
       fireEvent.click(within(chosen).getByRole("button", { name: undoLabel(7) }));
     });
-    expect(state.undo).toHaveBeenCalledWith({ todoId: "t1" });
+    expect(state.undo).toHaveBeenCalledWith({ todoId: "t1", decidedAt: DECIDED_AT });
     expect(state.error).not.toHaveBeenCalled();
+  });
+
+  // Each card counts down from when it arrived: a card patched in later (a
+  // second choice, an undo) leaves the others' deadlines as they were.
+  it("counts each card's undo down from its own deadline", () => {
+    state.book = {
+      ...state.book!,
+      todos: [
+        justDecided(10_000, { id: "t0", number: 1, title: "First", undo_until: Date.now() + 3_000 }),
+        justDecided(10_000, { number: 2 }),
+      ],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(card("First")).getByRole("button", { name: undoLabel(3) })).toBeInTheDocument();
+    expect(within(card("Merge the release PR?")).getByRole("button", { name: undoLabel(10) })).toBeInTheDocument();
   });
 
   it("keeps the bar open on a lone choice that can still be undone", () => {
@@ -306,10 +360,11 @@ describe("owner to-do bar", () => {
   });
 
   it("folds a choice into a decided line once its undo window passed", () => {
-    state.book = { ...state.book!, todos: [justDecided(10_000)] };
-    state.receivedAt = Date.now() - 11_000;
+    state.book = {
+      ...state.book!,
+      todos: [todo({ id: "t0", number: 1, title: "First" }), justDecided(10_000, { number: 2, undo_until: Date.now() - 1_000 })],
+    };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" agentName="Mika" />);
-    toggleBar();
     expect(screen.queryByRole("button", { name: /Undo/ })).not.toBeInTheDocument();
     expect(decidedRow()).toHaveTextContent(en.owner_todo.decided_state.replace("{{key}}", "B").replace("{{agent}}", "Mika"));
   });
@@ -329,10 +384,12 @@ describe("owner to-do bar", () => {
       enabled: true,
       book_rules: true,
       chat_active: true,
-      todos: [todo({ status: "decided", chosen_key: "B", decided_via: "agent", owner_words: "选 B" })],
+      todos: [
+        todo({ id: "t0", number: 1, title: "First" }),
+        todo({ number: 2, status: "decided", chosen_key: "B", decided_via: "agent", decided_at: DECIDED_AT, owner_words: "选 B" }),
+      ],
     };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
-    toggleBar();
     expect(screen.queryByRole("button", { name: /Undo/ })).not.toBeInTheDocument();
     expect(decidedRow()).toHaveTextContent(en.owner_todo.recorded.replace("{{words}}", "选 B"));
   });
@@ -360,10 +417,9 @@ describe("owner to-do bar", () => {
     state.book = {
       ...state.book!,
       book_rules: false,
-      todos: [todo({ id: "t2", number: 3, title: "Rename the flag?", status: "decided", chosen_key: "B" })],
+      todos: [todo(), todo({ id: "t2", number: 3, title: "Rename the flag?", status: "decided", chosen_key: "B" })],
     };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
-    toggleBar();
     expect(decidedRow()).toHaveTextContent(
       `Rename the flag? · ${en.owner_todo.decided_state.replace("{{key}}", "B").replace("{{agent}}", en.owner_todo.the_agent)}`,
     );

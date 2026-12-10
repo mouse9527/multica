@@ -206,7 +206,6 @@
     "toast_undo_closed": "已经交给智能体处理，不能撤销了。",
     "toast_undo_failed": "没能撤销：{{error}}",
     "archived": "这个对话已归档，不能在这里做决定。",
-    "none": "目前没有要你决定的事。",
     "kind_merge": "合并审批",
     "kind_deploy": "部署审批",
     "head": "HEAD",
