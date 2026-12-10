@@ -53,7 +53,9 @@ import type {
 import { useT } from "../../i18n";
 import { useAppForeground } from "../../common/use-app-foreground";
 // Modified for the mouse9527/multica fork (M-473): a send refused because the chat moved on.
+// Modified for the mouse9527/multica fork (M-714): report the owner's to-do bar with each sent message; a typed choice the owner confirms on the bar is not sent.
 import { useChatArchivedSendFailure } from "../../chat-iterate/chat-iterated-banner";
+import { reportOwnerTodoView, useOwnerTodoSend } from "@multica/core/router/owner-todo-view";
 
 const uiLogger = createLogger("chat.ui");
 const apiLogger = createLogger("chat.api");
@@ -327,6 +329,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
 
   const qc = useQueryClient();
   const handleArchivedSend = useChatArchivedSendFailure(wsId); // mouse9527/multica fork (M-473)
+  const ownerTodoSend = useOwnerTodoSend(wsId, activeSessionId); // mouse9527/multica fork (M-714)
+  const { t: tRouter } = useT("router"); // mouse9527/multica fork (M-714)
   const createSession = useCreateChatSession();
   const markRead = useMarkChatSessionRead();
   const setSessionProject = useSetChatSessionProject();
@@ -532,6 +536,13 @@ export function useChatController(opts?: { isActive?: boolean }) {
 
       const finalContent = content;
       const isNewSession = !activeSessionId;
+      // mouse9527/multica fork (M-714): a draft that chooses on an approval,
+      // or on a card changed since it was written, is not sent; the owner
+      // confirms it above the input.
+      if (activeSessionId && ownerTodoSend.holdsConfirm(activeSessionId, finalContent)) {
+        toast.info(tRouter(($) => $.owner_todo.typed_not_sent));
+        return false;
+      }
 
       apiLogger.info("sendChatMessage.start", {
         sessionId: activeSessionId,
@@ -571,11 +582,21 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // draft is never cleared, before the roundtrip settles — a slow send never
       // reads as "posted but the box is still full", and a rejected one keeps
       // the draft for retry (ChatInput never cleared it).
+      // mouse9527/multica fork (M-714): report what the owner's to-do bar
+      // showed while they wrote under a fresh submission id, before the send,
+      // and send under that id, so the report belongs to this message and is
+      // on the server by the time its turn can start. Never fails the send.
+      const ownerTodoReport = ownerTodoSend.report(sessionId);
+      const submissionId = ownerTodoReport
+        ? await reportOwnerTodoView(wsId, sessionId, finalContent, ownerTodoReport)
+        : null;
       let result;
       try {
-        result = options?.queue
-          ? await api.sendChatMessage(sessionId, finalContent, attachmentIds, options)
-          : await api.sendChatMessage(sessionId, finalContent, attachmentIds);
+        result = submissionId
+          ? await api.sendChatMessage(sessionId, finalContent, attachmentIds, { ...options, submissionId })
+          : options?.queue
+            ? await api.sendChatMessage(sessionId, finalContent, attachmentIds, options)
+            : await api.sendChatMessage(sessionId, finalContent, attachmentIds);
       } catch (err) {
         apiLogger.error("sendChatMessage.error", { sessionId, err });
         if (handleArchivedSend(err)) return false; // mouse9527/multica fork (M-473)
@@ -686,6 +707,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
       setActiveSession,
       t,
       handleArchivedSend,
+      ownerTodoSend, // mouse9527/multica fork (M-714)
+      tRouter, // mouse9527/multica fork (M-714)
     ],
   );
 

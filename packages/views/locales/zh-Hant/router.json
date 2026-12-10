@@ -205,6 +205,16 @@
     "toast_failed": "選擇沒有儲存：{{error}}",
     "toast_wake_failed": "選擇已儲存，智能體下一輪會讀到。",
     "toast_wake_skipped": "選擇已儲存，但沒能喚醒智能體；它要等下次在這個對話裡執行時才會讀到。",
-    "archived": "這個對話已封存，不能在這裡做決定。"
+    "archived": "這個對話已封存，不能在這裡做決定。",
+    "none": "目前沒有要你決定的事。",
+    "kind_merge": "合併審批",
+    "kind_deploy": "部署審批",
+    "head": "HEAD",
+    "recorded": "按你的訊息代記：「{{words}}」",
+    "revision": "版本",
+    "typed_title": "確認你打字做的選擇",
+    "typed_changed": "這張卡剛改過，請核對後再確認。",
+    "typed_not_sent": "這張卡的選擇不能只靠打字送出，請在輸入框上方確認。",
+    "typed_revised": "這張卡寫出後改過，請核對這個版本再確認。"
   }
 }

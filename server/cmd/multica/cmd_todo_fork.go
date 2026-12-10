@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recording the owner's typed choices (M-714).
 
 package main
 
@@ -15,8 +15,9 @@ import (
 )
 
 // The to-do commands act on the book of the chat the calling run is in; they
-// fail outside a chat run. The owner decides in the chat's to-do bar, not
-// here.
+// fail outside a chat run. The owner decides in the chat's to-do bar; when
+// they answer a card by typing in the chat instead, the agent records that
+// choice for them with `todo record`.
 
 var todoCmd = &cobra.Command{
 	Use:   "todo",
@@ -58,6 +59,20 @@ var todoWithdrawCmd = &cobra.Command{
 	RunE:  runTodoWithdraw,
 }
 
+var todoRecordCmd = &cobra.Command{
+	Use:   "record <id>",
+	Short: "Record on its card a plain choice the owner typed in the chat (\"3B\")",
+	Long: "Record on its card a choice the owner typed in this chat instead of choosing in the to-do bar.\n\n" +
+		"Pass the option and the revision of the card you read; the server reads the owner's messages itself. " +
+		"It records only a plain choice: a message that is nothing but the card's number and option (\"3B\", \"3 选 B\", \"3B 5A\"), " +
+		"or the option alone (\"选 B\") when the card was the only open one on the owner's bar. The card must still be at the revision " +
+		"the owner's bar showed when they sent it, and their latest message since must not say anything else about it. " +
+		"When it refuses, record nothing and do not act: ask the owner to choose on the card. " +
+		"The decision counts as the owner's and shows in the to-do bar as recorded by you.",
+	Args: exactArgs(1),
+	RunE: runTodoRecord,
+}
+
 var todoAckCmd = &cobra.Command{
 	Use:   "ack <id>",
 	Short: "Acknowledge the owner's decision on a to-do once you acted on it",
@@ -70,7 +85,7 @@ func init() {
 	// (TestRootHelpListsEveryCommand).
 	todoCmd.GroupID = groupCore
 	rootCmd.AddCommand(todoCmd)
-	todoCmd.AddCommand(todoListCmd, todoGetCmd, todoAddCmd, todoUpdateCmd, todoWithdrawCmd, todoAckCmd)
+	todoCmd.AddCommand(todoListCmd, todoGetCmd, todoAddCmd, todoUpdateCmd, todoWithdrawCmd, todoRecordCmd, todoAckCmd)
 
 	todoListCmd.Flags().Bool("all", false, "Also list the latest acknowledged and withdrawn to-dos")
 	todoListCmd.Flags().String("output", "table", "Output format: table or json")
@@ -87,19 +102,35 @@ func init() {
 		c.Flags().String("not-covered", "", "What the approval does not cover")
 		c.Flags().String("scope", "", "What the decision applies to: version, HEAD, environment")
 		c.Flags().String("issue", "", "The issue it is about (key or UUID)")
+		c.Flags().String("kind", "", "decision (default), or merge / deploy for an approval card, which names --issue and --head")
+		c.Flags().String("head", "", "The commit SHA a merge or deploy approval is for")
 		c.Flags().String("output", "json", "Output format: table or json")
 	}
 	todoUpdateCmd.Flags().Int("revision", 0, "Revision you read (from list or get); refuse the change if it moved")
 	todoWithdrawCmd.Flags().String("reason", "", "Why it no longer needs a decision")
 	todoWithdrawCmd.Flags().String("output", "json", "Output format: table or json")
 	todoAckCmd.Flags().String("output", "json", "Output format: table or json")
+	todoRecordCmd.Flags().String("option", "", "The option key the owner chose, e.g. B")
+	todoRecordCmd.Flags().Int("revision", 0, "Revision of the card you read (from list or get)")
+	todoRecordCmd.Flags().String("output", "json", "Output format: table or json")
 }
 
-var todoHeaders = []string{"ID", "STATUS", "REV", "TITLE", "OPTIONS", "CHOSEN", "ISSUE"}
+var todoHeaders = []string{"NO", "ID", "STATUS", "REV", "KIND", "TITLE", "OPTIONS", "CHOSEN", "ISSUE", "HEAD"}
 
+// todoRows renders to-dos as a table. NO is the card's number in its chat,
+// as the owner's to-do bar shows it: it never changes and is never reused,
+// so a "3B" the owner types names one card.
 func todoRows(todos []map[string]any) [][]string {
 	rows := make([][]string, 0, len(todos))
 	for _, t := range todos {
+		no := ""
+		if n, ok := t["number"].(float64); ok && n > 0 {
+			no = fmt.Sprint(int(n))
+		}
+		chosen := strVal(t, "chosen_key")
+		if chosen != "" && strVal(t, "decided_via") == "agent" {
+			chosen += " (recorded)"
+		}
 		var keys []string
 		if options, ok := t["options"].([]any); ok {
 			for _, o := range options {
@@ -109,8 +140,8 @@ func todoRows(todos []map[string]any) [][]string {
 			}
 		}
 		rows = append(rows, []string{
-			strVal(t, "id"), strVal(t, "status"), fmt.Sprint(t["revision"]), strVal(t, "title"),
-			strings.Join(keys, "/"), strVal(t, "chosen_key"), strVal(t, "issue_identifier"),
+			no, strVal(t, "id"), strVal(t, "status"), fmt.Sprint(t["revision"]), strVal(t, "kind"), strVal(t, "title"),
+			strings.Join(keys, "/"), chosen, strVal(t, "issue_identifier"), strVal(t, "head"),
 		})
 	}
 	return rows
@@ -202,6 +233,7 @@ func todoBody(ctx context.Context, cmd *cobra.Command, client *cli.APIClient) (m
 	body := map[string]any{}
 	for flag, field := range map[string]string{
 		"title": "title", "recommend": "recommendation", "not-covered": "not_covered", "scope": "scope",
+		"kind": "kind", "head": "head",
 	} {
 		if cmd.Flags().Changed(flag) {
 			v, _ := cmd.Flags().GetString(flag)
@@ -273,7 +305,7 @@ func runTodoUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if len(body) == 0 {
-		return fmt.Errorf("nothing to change: pass --title, --why, --option, --consequence, --recommend, --not-covered, --scope or --issue")
+		return fmt.Errorf("nothing to change: pass --title, --why, --option, --consequence, --recommend, --not-covered, --scope, --issue, --kind or --head")
 	}
 	if rev, _ := cmd.Flags().GetInt("revision"); rev > 0 {
 		body["revision"] = rev
@@ -296,6 +328,37 @@ func runTodoWithdraw(cmd *cobra.Command, args []string) error {
 	var todo map[string]any
 	if err := client.PostJSON(ctx, todoPath(args[0])+"/withdraw", map[string]any{"reason": reason}, &todo); err != nil {
 		return fmt.Errorf("withdraw to-do: %w", err)
+	}
+	return printTodo(cmd, todo)
+}
+
+// todoRecordBody checks the flags of `todo record` and builds its request.
+func todoRecordBody(cmd *cobra.Command) (map[string]any, error) {
+	option, _ := cmd.Flags().GetString("option")
+	revision, _ := cmd.Flags().GetInt("revision")
+	switch {
+	case strings.TrimSpace(option) == "":
+		return nil, fmt.Errorf("--option is required: the option key the owner chose")
+	case revision <= 0:
+		return nil, fmt.Errorf("--revision is required: the revision of the card you read")
+	}
+	return map[string]any{"option_key": strings.TrimSpace(option), "revision": revision}, nil
+}
+
+func runTodoRecord(cmd *cobra.Command, args []string) error {
+	body, err := todoRecordBody(cmd)
+	if err != nil {
+		return err
+	}
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	var todo map[string]any
+	if err := client.PostJSON(ctx, todoPath(args[0])+"/record", body, &todo); err != nil {
+		return fmt.Errorf("record the owner's choice: %w", err)
 	}
 	return printTodo(cmd, todo)
 }

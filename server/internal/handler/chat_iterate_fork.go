@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/multica-ai/multica/server/internal/agentrouter"
 	"github.com/multica-ai/multica/server/internal/chatiterate"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
@@ -32,6 +33,9 @@ func (h *Handler) chatIterate() *chatiterate.Service {
 		Thresholds:           chatiterate.ThresholdsFromEnv(),
 		Tasks:                h.TaskService,
 		OwnerTodoListedChats: featureflags.OwnerTodoListedChats,
+		OwnerTodoBook: func(ctx context.Context, q chatiterate.Querier, workspaceID, chatSessionID string) (bool, error) {
+			return agentrouter.ChatHasOwnerTodoRules(ctx, q, workspaceID, chatSessionID, agentrouter.OwnerTodoScopeFromFlags(ctx, h.FeatureFlags))
+		},
 	}
 }
 

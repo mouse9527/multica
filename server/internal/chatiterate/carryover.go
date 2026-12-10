@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353).
+// Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353), with the owner's to-do book (M-714).
 
 package chatiterate
 
@@ -99,6 +99,10 @@ type Material struct {
 	// OwnerAsks is the last "需要你处理" section the agent wrote in the old
 	// chat, in full; only the handoff reads it (M-498).
 	OwnerAsks string
+	// OwnerTodoBook marks a new chat on the owner's to-do book's rules (M-714):
+	// its open items are cards that moved along, so the handoff asks for no
+	// 「需要你处理」 list.
+	OwnerTodoBook bool
 }
 
 // BuildCarryover renders the first message of the new chat. It is built only

@@ -205,6 +205,16 @@
     "toast_failed": "Impossible d'enregistrer le choix : {{error}}",
     "toast_wake_failed": "Choix enregistré. L'agent le lira à son prochain tour.",
     "toast_wake_skipped": "Choix enregistré, mais l'agent n'a pas pu être réveillé. Il le verra à sa prochaine exécution dans ce chat.",
-    "archived": "Ce chat est archivé ; impossible de décider ici."
+    "archived": "Ce chat est archivé ; impossible de décider ici.",
+    "none": "Rien à décider pour l'instant.",
+    "kind_merge": "Approbation de fusion",
+    "kind_deploy": "Approbation de déploiement",
+    "head": "HEAD",
+    "recorded": "enregistré d'après votre message : « {{words}} »",
+    "revision": "Version",
+    "typed_title": "Confirmez le choix saisi",
+    "typed_changed": "Cette carte a changé. Vérifiez-la avant de confirmer.",
+    "typed_not_sent": "Un choix saisi sur cette carte n’est pas envoyé. Confirmez-le au-dessus de la zone de saisie.",
+    "typed_revised": "Cette carte a changé après sa création. Vérifiez cette version avant de confirmer."
   }
 }

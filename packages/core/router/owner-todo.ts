@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714).
 //
 // The decisions the chat's agent asks of the owner. The book is read once and
 // then follows the WebSocket: the server announces chat:owner_todo to the
@@ -11,7 +11,7 @@ import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient }
 import { z } from "zod";
 import { api, parseWithFallback } from "../api";
 import { useWS } from "../realtime/provider";
-import { routerKeys } from "./queries";
+import { ownerTodoKey } from "./owner-todo-view";
 
 /** Frontend flag: the owner's to-do bar; on only while router_chat is. */
 export const OWNER_TODO_FLAG = "owner_todo_v1";
@@ -28,6 +28,22 @@ export const OwnerTodoStatusSchema = z
   .enum(["open", "decided", "acked", "withdrawn"])
   .catch("withdrawn");
 
+/** An approval card (merge, deploy) or an ordinary decision. */
+export const OwnerTodoKindSchema = z
+  .enum(["decision", "merge", "deploy"])
+  .nullable()
+  .optional()
+  .catch("decision")
+  .transform((v) => v ?? "decision");
+
+/** Who made the decision: the owner on the card, or the agent from their words. */
+export const OwnerTodoDecidedViaSchema = z
+  .enum(["owner", "agent"])
+  .nullable()
+  .optional()
+  .catch(null)
+  .transform((v) => v ?? null);
+
 export const OwnerTodoSchema = z.object({
   id: z.string(),
   chat_session_id: z.string().default(""),
@@ -43,10 +59,22 @@ export const OwnerTodoSchema = z.object({
   scope: z.string().default(""),
   issue_id: nullableString,
   issue_identifier: nullableString,
+  /**
+   * The card's number in its chat: its place among all the chat's cards in
+   * the order they were written. It never changes and is never reused, so a
+   * "3B" the owner types names one card. 0 from a server that sends none.
+   */
+  number: z.number().int().nonnegative().catch(0).default(0),
+  kind: OwnerTodoKindSchema,
+  /** The commit an approval card is for. */
+  head: nullableString,
   revision: z.number().int().default(1),
   status: OwnerTodoStatusSchema,
   chosen_key: nullableString,
   decided_at: nullableString,
+  decided_via: OwnerTodoDecidedViaSchema,
+  /** The owner's words the agent recorded the choice from. */
+  owner_words: nullableString,
   acked_at: nullableString,
   withdrawn_reason: nullableString,
   created_at: z.string().default(""),
@@ -55,6 +83,12 @@ export const OwnerTodoSchema = z.object({
 
 export const OwnerTodoBookSchema = z.object({
   enabled: z.boolean().default(false),
+  /**
+   * The chat runs on the book's rules (owner_todo_all): the bar shows even
+   * while empty and numbers the cards. False for a pilot chat with it off,
+   * whose bar is as in the pilot.
+   */
+  book_rules: z.boolean().catch(false).default(false),
   /** False once the chat is archived: the server refuses choices on it. */
   chat_active: z.boolean().default(true),
   todos: z
@@ -75,7 +109,7 @@ export type OwnerTodoBook = z.infer<typeof OwnerTodoBookSchema>;
 export type OwnerTodoDecision = z.infer<typeof OwnerTodoDecisionSchema>;
 
 /** What the bar shows when the book cannot be read: nothing. */
-export const EMPTY_OWNER_TODO_BOOK: OwnerTodoBook = { enabled: false, chat_active: true, todos: [] };
+export const EMPTY_OWNER_TODO_BOOK: OwnerTodoBook = { enabled: false, book_rules: false, chat_active: true, todos: [] };
 
 function scoped(wsId: string, init: RequestInit = {}): RequestInit {
   return { ...init, headers: { "X-Workspace-Slug": "", "X-Workspace-ID": wsId } };
@@ -107,7 +141,7 @@ export async function decideOwnerTodo(
   return parsed.data;
 }
 
-export const ownerTodoKey = (wsId: string, chatId: string) => [...routerKeys.all(wsId), "owner-todos", chatId] as const;
+export { ownerTodoKey };
 
 export function ownerTodoBookOptions(wsId: string, chatId: string) {
   return queryOptions({

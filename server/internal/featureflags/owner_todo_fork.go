@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), in every Super Agent chat (M-714).
 
 package featureflags
 
@@ -29,6 +29,18 @@ const OwnerTodoChatsEnv = "MULTICA_OWNER_TODO_CHATS"
 
 func OwnerTodoV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 	return RouterChatEnabled(ctx, flags) && flags.IsEnabled(ctx, OwnerTodoV1, false)
+}
+
+// OwnerTodoAll gives the book to every Super Agent chat (FF_OWNER_TODO_ALL),
+// not only the pilot's: every chat a Router subscription is bound to, and the
+// chats they are iterated into. Those chats ask the owner through the book
+// and stop ending replies with the numbered 「需要你处理」 list. It only takes
+// effect with OwnerTodoV1 on. Off by default; turning it off brings back the
+// pilot alone and the earlier rules in every other chat.
+const OwnerTodoAll = "owner_todo_all"
+
+func OwnerTodoAllEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return OwnerTodoV1Enabled(ctx, flags) && flags.IsEnabled(ctx, OwnerTodoAll, false)
 }
 
 // OwnerTodoPilotChats returns the chats listed for the pilot while the book

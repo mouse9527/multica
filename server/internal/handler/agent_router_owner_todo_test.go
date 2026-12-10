@@ -89,6 +89,7 @@ func todoBody(title string) map[string]any {
 
 type todoList struct {
 	Enabled    bool                    `json:"enabled"`
+	BookRules  bool                    `json:"book_rules"`
 	ChatActive bool                    `json:"chat_active"`
 	Todos      []agentrouter.OwnerTodo `json:"todos"`
 }

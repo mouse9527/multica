@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), recording the owner's typed choices and approval cards (M-714).
 
 package main
 
@@ -61,5 +61,103 @@ func TestRouterGuideExplainsTheOwnerTodoBook(t *testing.T) {
 		if !strings.Contains(section, want) {
 			t.Errorf("owner to-do section lacks %q", want)
 		}
+	}
+}
+
+func todoRecordFlagsCmd(t *testing.T, args ...string) *cobra.Command {
+	t.Helper()
+	cmd := &cobra.Command{Use: "x"}
+	cmd.Flags().String("option", "", "")
+	cmd.Flags().Int("revision", 0, "")
+	if err := cmd.Flags().Parse(args); err != nil {
+		t.Fatal(err)
+	}
+	return cmd
+}
+
+// `todo record` names the option and the revision the agent read; the
+// server finds the owner's message itself. Without either it sends nothing.
+func TestTodoRecordNeedsOptionAndRevision(t *testing.T) {
+	body, err := todoRecordBody(todoRecordFlagsCmd(t, "--option", " B ", "--revision", "2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) != 2 || body["option_key"] != "B" || body["revision"] != 2 {
+		t.Fatalf("body = %v", body)
+	}
+	if todoRecordCmd.Flags().Lookup("owner-words") != nil {
+		t.Error("todo record still takes the owner's words from the agent")
+	}
+	for name, args := range map[string][]string{
+		"no option":   {"--revision", "2"},
+		"no revision": {"--option", "B"},
+	} {
+		if _, err := todoRecordBody(todoRecordFlagsCmd(t, args...)); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+// NO is each card's own number from the server, as the owner's to-do bar
+// shows it, whatever its place in the list; the table marks a choice the
+// agent recorded.
+func TestTodoRowsNumberCardsAndMarkRecordedChoices(t *testing.T) {
+	rows := todoRows([]map[string]any{
+		{"id": "a", "number": float64(4), "status": "open", "revision": 1, "kind": "merge", "head": "3f2a9c1"},
+		{"id": "b", "number": float64(7), "status": "open", "revision": 2, "kind": "decision"},
+		{"id": "c", "number": float64(2), "status": "decided", "revision": 1, "chosen_key": "B", "decided_via": "agent"},
+		{"id": "d", "status": "decided", "revision": 1, "chosen_key": "A", "decided_via": "owner"},
+	})
+	col := func(name string) int {
+		for i, h := range todoHeaders {
+			if h == name {
+				return i
+			}
+		}
+		t.Fatalf("no %s column", name)
+		return -1
+	}
+	no, chosen, head := col("NO"), col("CHOSEN"), col("HEAD")
+	if rows[0][no] != "4" || rows[1][no] != "7" || rows[2][no] != "2" || rows[3][no] != "" {
+		t.Errorf("numbers = %q %q %q %q", rows[0][no], rows[1][no], rows[2][no], rows[3][no])
+	}
+	if rows[2][chosen] != "B (recorded)" || rows[3][chosen] != "A" {
+		t.Errorf("chosen = %q, %q", rows[2][chosen], rows[3][chosen])
+	}
+	if rows[0][head] != "3f2a9c1" {
+		t.Errorf("head = %q", rows[0][head])
+	}
+}
+
+// The guide's book section covers approvals and recording the owner's words,
+// and its opening section says which rules a chat with the book drops.
+func TestRouterGuideExplainsTheBookForEverySuperAgentChat(t *testing.T) {
+	guide := runRouterGuide(t)
+	start := strings.Index(guide, "## 有待办账本的 chat")
+	if start < 0 {
+		t.Fatal("`multica router guide` lacks the section on chats with the book")
+	}
+	intro := guide[start:]
+	if end := strings.Index(intro[1:], "\n## "); end >= 0 {
+		intro = intro[:end+1]
+	}
+	for _, want := range []string{"## Owner to-dos", "This chat has the owner's to-do book", "回复末尾**不写**「需要你处理」", "`multica todo record`", "`[无需你处理]`", "只适用于**没有**账本的 chat", "是试点 chat"} {
+		if !strings.Contains(intro, want) {
+			t.Errorf("the section on chats with the book lacks %q", want)
+		}
+	}
+	book := guide[strings.Index(guide, "## Owner 待办账本"):]
+	for _, want := range []string{
+		"--kind merge --issue M-12 --head", "--kind deploy --issue M-12 --head",
+		"multica todo record <id> --option B --revision",
+		"「## 已定决定」", "代记", "先问", "一直不变", "只是选择、没有别的话", "以最后一条为准", "别执行 3A", "随消息一起记下", "**试点 chat**",
+		"合并、部署审批卡不代记", "Owner 点「确认」才算定",
+	} {
+		if !strings.Contains(book, want) {
+			t.Errorf("owner to-do section lacks %q", want)
+		}
+	}
+	if strings.Contains(book, "试点期间「需要你处理」照旧写") || strings.Contains(book, "未结卡中的位置") || strings.Contains(book, "看过这张卡") {
+		t.Error("the book section still carries the pilot-era rules for every chat")
 	}
 }

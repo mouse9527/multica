@@ -30,7 +30,7 @@ func slimTestInput(chat, quiet, slim bool) noteInput {
 // turn gets still has every one of them, in short form, so no rule is lost
 // (M-240, M-423).
 func TestSlimChatBatchLeavesOutTheTurnNoteRules(t *testing.T) {
-	turnNote := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree RT-1", Enabled: true}})
+	turnNote := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree RT-1", Enabled: true}}, false)
 	for _, quiet := range []bool{false, true} {
 		note := buildNote(slimTestInput(true, quiet, true))
 		for name, rule := range turnNoteRules {
@@ -117,7 +117,7 @@ func TestSlimQuietChatBatchStillListsOpenItems(t *testing.T) {
 			t.Errorf("slim quiet chat batch lacks %q:\n%s", want, note)
 		}
 	}
-	turnNote := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree RT-1", Enabled: true}})
+	turnNote := buildChatTurnNote([]chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree RT-1", Enabled: true}}, false)
 	for _, want := range turnReplyFormatRules {
 		if !strings.Contains(turnNote, want) {
 			t.Errorf("chat turn note lacks %q", want)
