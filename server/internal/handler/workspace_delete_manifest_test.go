@@ -229,6 +229,9 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	// Modified for the mouse9527/multica fork: a round of the owner's
 	// choices (M-794), deleted by agentrouter.DeleteWorkspaceData.
 	"router_owner_todo_round": workspaceDelete,
+	// Modified for the mouse9527/multica fork: issue trees left out of a
+	// subscription (M-802), deleted by agentrouter.DeleteWorkspaceData.
+	"router_subscription_exclusion": workspaceDelete,
 	// mouse9527/multica fork: Evolution tables (M-136, M-138, M-139, M-140), deleted
 	// by evolution.DeleteWorkspaceData.
 	"evolution_cursor":         workspaceDelete,

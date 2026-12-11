@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router page settings (M-105), a chat's pending events (M-659), and the owner's to-do book (M-700, M-714), and the owner's words with a choice (M-795), and choices made together in one message (M-794).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router page settings (M-105), a chat's pending events (M-659), and the owner's to-do book (M-700, M-714), and the owner's words with a choice (M-795), and choices made together in one message (M-794), and issue trees left out of a subscription (M-802).
 
 package agentrouter
 
@@ -55,13 +55,25 @@ type Store struct {
 func NewStore(db Querier, tx TxStarter) *Store { return &Store{DB: db, Tx: tx} }
 
 // membersCTE resolves, for every enabled subscription in workspace $1, the
-// issues it owns after the narrowest-scope rule (see pickNarrowest). It
-// defines members(sub_id, agent_id, issue_id).
+// issues it owns after the narrowest-scope rule (see pickNarrowest), its
+// excluded trees left out (M-802). It defines members(sub_id, agent_id,
+// issue_id).
 const membersCTE = `
 subs AS (
     SELECT id, agent_id, scope_type, scope_id, created_at
     FROM router_subscription
     WHERE workspace_id = $1::uuid AND enabled
+),
+excluded AS (
+    SELECT x.subscription_id AS sub_id, i.id AS issue_id, 0 AS depth
+    FROM router_subscription_exclusion x
+    JOIN subs s ON s.id = x.subscription_id
+    JOIN issue i ON i.id = x.issue_id AND i.workspace_id = $1::uuid
+    UNION ALL
+    SELECT e.sub_id, c.id, e.depth + 1
+    FROM excluded e
+    JOIN issue c ON c.parent_issue_id = e.issue_id
+    WHERE e.depth < 32
 ),
 tree AS (
     SELECT s.id AS sub_id, i.id AS issue_id, 0 AS depth
@@ -86,8 +98,14 @@ members AS (
     SELECT DISTINCT ON (s.agent_id, c.issue_id) c.sub_id, s.agent_id, c.issue_id
     FROM cand c
     JOIN subs s ON s.id = c.sub_id
+    WHERE NOT EXISTS (SELECT 1 FROM excluded e WHERE e.sub_id = c.sub_id AND e.issue_id = c.issue_id)
     ORDER BY s.agent_id, c.issue_id, c.rank, s.created_at, s.id
 )`
+
+// excludedRootsSQL lists the roots of the trees excluded from subscription
+// s (M-802), for scopeSub.Excluded.
+const excludedRootsSQL = `COALESCE((SELECT array_agg(x.issue_id::text ORDER BY x.issue_id)
+    FROM router_subscription_exclusion x WHERE x.subscription_id = s.id), '{}'::text[])`
 
 const subscriptionColumns = `
     s.id::text, s.workspace_id::text, s.agent_id::text, s.owner_user_id::text,
@@ -345,8 +363,8 @@ func (s *Store) setEnabled(ctx context.Context, workspaceID, id string, c Change
 	return s.Get(ctx, workspaceID, id)
 }
 
-// Delete removes a subscription with its events, seen rows, dispatch records
-// and chat binding. Its audit records stay.
+// Delete removes a subscription with its events, seen rows, dispatch records,
+// excluded trees and chat binding. Its audit records stay.
 func (s *Store) Delete(ctx context.Context, workspaceID, id string, c Change) error {
 	tx, err := s.Tx.Begin(ctx)
 	if err != nil {
@@ -370,6 +388,9 @@ func (s *Store) Delete(ctx context.Context, workspaceID, id string, c Change) er
 		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM router_dispatch WHERE subscription_id = $1::uuid`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM router_subscription_exclusion WHERE subscription_id = $1::uuid`, id); err != nil {
 		return err
 	}
 	// The binding is deleted under the subscription's row lock, which a
@@ -544,6 +565,7 @@ func DeleteWorkspaceData(ctx context.Context, q Querier, workspaceID any) error 
 		"router_hold", "router_owner_todo", "router_owner_todo_pilot", "router_owner_todo_detail", "router_owner_todo_view",
 		"router_owner_todo_note",
 		"router_owner_todo_round",
+		"router_subscription_exclusion",
 	} {
 		if _, err := q.Exec(ctx, `DELETE FROM `+table+` WHERE workspace_id = $1`, workspaceID); err != nil {
 			return fmt.Errorf("delete %s: %w", table, err)

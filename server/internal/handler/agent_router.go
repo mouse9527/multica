@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router page settings (M-105), the chat list's Router marker (M-108), Router inbox S3a (M-118), live Super Agent settings (M-147), the issue coverage and overlap checks (M-194), the Super Agent chat's working panel (M-356), and a chat's pending events (M-659), and the owner's to-do book (M-700).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router page settings (M-105), the chat list's Router marker (M-108), Router inbox S3a (M-118), live Super Agent settings (M-147), the issue coverage and overlap checks (M-194), the Super Agent chat's working panel (M-356), and a chat's pending events (M-659), and the owner's to-do book (M-700), and excluded trees with the overlap hint on subscribe (M-802).
 //
 // HTTP surface of internal/agentrouter. It lives in package handler only to
 // reuse the request helpers (actor, workspace, issue and agent loaders,
@@ -45,6 +45,7 @@ func (h *Handler) MountAgentRouter(r chi.Router) {
 	h.mountRouterChatWorking(r)
 	h.mountRouterChatPending(r)
 	h.mountOwnerTodos(r)
+	h.mountRouterExclusions(r)
 }
 
 func (h *Handler) requireRouterV1(next http.Handler) http.Handler {
@@ -212,7 +213,8 @@ func (h *Handler) CreateRouterSubscription(w http.ResponseWriter, r *http.Reques
 		}
 		anchorID = uuidToString(anchor.ID)
 	}
-	if !req.AllowOverlap && h.refuseRouterOverlap(w, r, workspaceID, uuidToString(agent.ID), scopeType, scopeID) {
+	overlaps, ok := h.routerSubscribeOverlaps(w, r, workspaceID, uuidToString(agent.ID), scopeType, scopeID, req.AllowOverlap)
+	if !ok {
 		return
 	}
 
@@ -235,7 +237,7 @@ func (h *Handler) CreateRouterSubscription(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.publishRouterSubscriptionChanged(workspaceID, sub.ID, routerChangeCreated, actorType, actorID)
-	writeJSON(w, http.StatusCreated, sub)
+	writeJSON(w, http.StatusCreated, routerSubscriptionCreated{Subscription: sub, Overlaps: overlaps})
 }
 
 func (h *Handler) loadRouterProject(w http.ResponseWriter, r *http.Request, workspaceID, projectID string) bool {

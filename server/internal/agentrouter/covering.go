@@ -1,4 +1,5 @@
 // Added by the mouse9527/multica fork: which Super Agents cover an issue (M-194).
+// Modified for the mouse9527/multica fork: excluded trees and overlaps between Super Agents (M-802).
 
 package agentrouter
 
@@ -45,7 +46,7 @@ func (s *Store) loadCoverSubs(ctx context.Context, workspaceID, agentID string) 
 		       ca.chat_session_id::text, COALESCE(cs.title, ''), COALESCE(cs.creator_id::text, ''),
 		       COALESCE(p.id, i.project_id)::text,
 		       COALESCE(p.title, w.issue_prefix || '-' || i.number, ''),
-		       (p.id IS NOT NULL OR i.id IS NOT NULL)
+		       (p.id IS NOT NULL OR i.id IS NOT NULL), `+excludedRootsSQL+`
 		FROM router_subscription s
 		LEFT JOIN agent a ON a.id = s.agent_id
 		LEFT JOIN router_chat_anchor ca ON ca.subscription_id = s.id
@@ -65,7 +66,7 @@ func (s *Store) loadCoverSubs(ctx context.Context, workspaceID, agentID string) 
 		if err := rows.Scan(&c.ID, &c.AgentID, &c.ScopeType, &c.ScopeID, &c.EventTypes, &c.CreatedAt,
 			&c.Enabled, &c.PausedReason, &c.OwnerUserID, &c.AgentName,
 			&c.ChatSessionID, &c.ChatTitle, &c.ChatCreatorID,
-			&c.ScopeProjectID, &c.ScopeName, &c.ScopeFound); err != nil {
+			&c.ScopeProjectID, &c.ScopeName, &c.ScopeFound, &c.Excluded); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -133,9 +134,19 @@ type Covering struct {
 	PausedReason  *string `json:"paused_reason"`
 	// Effective is whether this subscription delivers the issue's events to
 	// its agent. A running subscription that does not is SupersededBy the
-	// agent's narrower one; a paused one delivers nothing.
+	// agent's narrower one, or has the issue in one of its excluded trees;
+	// a paused one delivers nothing.
 	Effective    bool    `json:"effective"`
 	SupersededBy *string `json:"superseded_by"`
+	// ExcludedIssueID is the root of the excluded tree (M-802) that keeps
+	// the issue out of this subscription's scope, and ExcludedIssue its
+	// identifier; null when the issue is not excluded.
+	ExcludedIssueID *string `json:"excluded_issue_id"`
+	ExcludedIssue   *string `json:"excluded_issue"`
+	// Overlap is whether the issue's events also go to another agent's
+	// Super Agent: this subscription delivers them, and so does a
+	// subscription of a different agent (M-802).
+	Overlap bool `json:"overlap"`
 }
 
 // Covering lists the subscriptions whose scope contains issueID, the ones
@@ -159,7 +170,7 @@ func (s *Store) Covering(ctx context.Context, workspaceID, issueID, readerUserID
 	}
 	var found []ranked
 	for _, c := range subs {
-		rank := scopeRank(c.scopeSub, depth, place.projectID)
+		rank := scopeReach(c.scopeSub, depth, place.projectID)
 		if rank < 0 {
 			continue
 		}
@@ -182,10 +193,30 @@ func (s *Store) Covering(ctx context.Context, workspaceID, issueID, readerUserID
 			title := c.ChatTitle
 			cov.ChatSessionID, cov.ChatTitle = c.ChatSessionID, &title
 		}
-		if owner, ok := owners[c.AgentID]; ok && c.Enabled && owner != c.ID {
+		if root := c.excludedRoot(depth); root != "" {
+			cov.ExcludedIssueID = &root
+		} else if owner, ok := owners[c.AgentID]; ok && c.Enabled && owner != c.ID {
 			cov.SupersededBy = &owner
 		}
+		cov.Overlap = cov.Effective && len(owners) > 1
 		found = append(found, ranked{Covering: cov, rank: rank, createdAt: c.CreatedAt})
+	}
+	var roots []string
+	for _, f := range found {
+		if f.ExcludedIssueID != nil {
+			roots = append(roots, *f.ExcludedIssueID)
+		}
+	}
+	names, err := issueIdentifiers(ctx, s.DB, workspaceID, roots, hiddenProjects)
+	if err != nil {
+		return nil, err
+	}
+	for i := range found {
+		if id := found[i].ExcludedIssueID; id != nil {
+			if name, ok := names[*id]; ok {
+				found[i].ExcludedIssue = &name
+			}
+		}
 	}
 	sort.SliceStable(found, func(i, j int) bool {
 		a, b := found[i], found[j]
@@ -205,6 +236,35 @@ func (s *Store) Covering(ctx context.Context, workspaceID, issueID, readerUserID
 		out[i] = f.Covering
 	}
 	return out, nil
+}
+
+// issueIdentifiers maps issue ids to their identifiers (M-12), leaving out
+// issues in hiddenProjects.
+func issueIdentifiers(ctx context.Context, q Querier, workspaceID string, ids, hiddenProjects []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	if hiddenProjects == nil {
+		hiddenProjects = []string{}
+	}
+	rows, err := q.Query(ctx, `
+		SELECT i.id::text, w.issue_prefix || '-' || i.number
+		FROM issue i JOIN workspace w ON w.id = i.workspace_id
+		WHERE i.workspace_id = $1::uuid AND i.id = ANY($2::uuid[])
+		  AND (i.project_id IS NULL OR NOT (i.project_id = ANY($3::uuid[])))`, workspaceID, ids, hiddenProjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
 }
 
 func (c coverSub) scopeVisible(hiddenProjects []string) bool {
@@ -250,6 +310,19 @@ func (s *Store) CreatedIssueScope(ctx context.Context, workspaceID, agentID, cha
 	out := &CreatedIssueScope{ChatSessionID: chatSessionID}
 	ownerID, ok := place.owners(subs)[agentID]
 	if !ok {
+		depth := chainDepths(place.chain)
+		for _, c := range subs {
+			if !c.Enabled || c.ChatSessionID == nil || *c.ChatSessionID != chatSessionID || scopeReach(c.scopeSub, depth, place.projectID) < 0 {
+				continue
+			}
+			if root := c.excludedRoot(depth); root != "" {
+				out.Hint = fmt.Sprintf("%s is in an issue tree excluded from subscription %s of this Super Agent, "+
+					"so its events will not reach this chat. Tell the owner; to take it back in, run "+
+					"`multica router exclude remove %s --issue <excluded issue>` (`multica router exclude list %s` lists them).",
+					identifier, c.ID, c.ID, c.ID)
+				return out, nil
+			}
+		}
 		out.Hint = fmt.Sprintf("%s is not in this Super Agent's scope: no subscription of it covers the issue, "+
 			"so its batches will not report it. Tell the owner and ask whether to add it; only after they agree, run "+
 			"`multica router subscribe --issue %s --anchor-chat current`.", identifier, identifier)

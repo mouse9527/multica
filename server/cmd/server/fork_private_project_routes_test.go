@@ -3,6 +3,7 @@
 // Modified for the mouse9527/multica fork: issue-naming parameters (M-277).
 // Modified for the mouse9527/multica fork: cross-workspace read grants (M-307).
 // Modified for the mouse9527/multica fork: a Super Agent chat's working panel (M-356).
+// Modified for the mouse9527/multica fork: issue trees excluded from a Super Agent subscription (M-802).
 //
 // Upstream's test (private_project_routes_test.go) refuses any route
 // parameter it has no entry for, even on a route it does not probe. The
@@ -55,6 +56,8 @@ var forkRouteParamsOutsideProjects = map[string]string{
 // forkPrivateProjectRoutesNotProbed.
 var forkIssueRouteParams = map[string]string{
 	"proposals/{issueId}": "an Evolution proposal is its issue, loaded through loadIssueForUser (M-138)",
+	// M-802: the root of an issue tree excluded from a Super Agent subscription.
+	"exclusions/{issue}": "the root of a tree excluded from a Super Agent subscription: a key is loaded through loadIssueForUser; a UUID only names the subscription's exclusion row",
 }
 
 // forkPrivateProjectRoutesNotProbed are fork routes declaring a
@@ -62,6 +65,8 @@ var forkIssueRouteParams = map[string]string{
 // each with the reason. They go into upstream's privateProjectRoutesNotProbed.
 var forkPrivateProjectRoutesNotProbed = map[string]string{
 	"GET /api/router/issues/{id}/covering": "404 unless router_v1 is on, and the probe's router has no feature flags; TestRouterIssueCoveringHidesPrivateProjects probes it with router_v1 on",
+	// M-802: taking an excluded tree back into a subscription's scope.
+	"DELETE /api/router/subscriptions/{id}/exclusions/{issue}": "404 unless router_v1 is on, and the probe's router has no feature flags; only who may change the subscription reaches it, a key is loaded through loadIssueForUser (404 outside the private project), and a UUID deletes the subscription's exclusion row without reading the issue (TestRouterExclusions)",
 	// M-138: Evolution proposals, loaded through loadIssueForUser.
 	"GET /api/evolution/proposals/{issueId}":           "404 unless evolution_v1 is on, and the probe's router has no feature flags; TestEvolutionProposalInPrivateProject probes it with evolution_v1 on",
 	"POST /api/evolution/proposals/{issueId}/apply":    "404 unless evolution_v1 is on, and the probe's router has no feature flags; non-admins get 403 before the issue is loaded, and owners and admins load it through loadIssueForUser, 404 outside the private project (TestEvolutionProposalInPrivateProject)",

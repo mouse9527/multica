@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router v6, slice 2 (M-97), Router inbox S3b (M-133), and own actions by run (M-193, M-233).
+// Modified for the mouse9527/multica fork: Router v6, slice 2 (M-97), Router inbox S3b (M-133), own actions by run (M-193, M-233), and issue trees left out of a subscription (M-802).
 
 package agentrouter
 
@@ -322,7 +322,7 @@ func (h *HoldShadow) subscriptions(ctx context.Context) *holdSnapshot {
 func (h *HoldShadow) loadSubscriptions(ctx context.Context) (map[[2]string][]holdSub, error) {
 	rows, err := h.Store.DB.Query(ctx, `
 		SELECT s.id::text, s.workspace_id::text, s.agent_id::text, s.scope_type, s.scope_id::text,
-		       s.event_types, s.created_at, COALESCE(`+subscriptionOwnerSQL+`::text, '')
+		       s.event_types, s.created_at, COALESCE(`+subscriptionOwnerSQL+`::text, ''), `+excludedRootsSQL+`
 		FROM router_subscription s
 		JOIN router_chat_anchor ca ON ca.subscription_id = s.id
 		JOIN chat_session cs ON cs.id = ca.chat_session_id
@@ -336,7 +336,7 @@ func (h *HoldShadow) loadSubscriptions(ctx context.Context) (map[[2]string][]hol
 	for rows.Next() {
 		var s holdSub
 		var ws string
-		if err := rows.Scan(&s.ID, &ws, &s.AgentID, &s.ScopeType, &s.ScopeID, &s.EventTypes, &s.CreatedAt, &s.OwnerUserID); err != nil {
+		if err := rows.Scan(&s.ID, &ws, &s.AgentID, &s.ScopeType, &s.ScopeID, &s.EventTypes, &s.CreatedAt, &s.OwnerUserID, &s.Excluded); err != nil {
 			return nil, err
 		}
 		if s.OwnerUserID == "" {

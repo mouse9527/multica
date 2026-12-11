@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), sending a batch when it is due (M-671), lettered options (M-686), numbering 需要你处理 from 1 in every reply (M-696), the owner's to-do book rules in chat batches (M-714), and sending a held batch on request (M-735).
+// Modified for the mouse9527/multica fork: Router MVP, slice S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router parallelism (M-104), the Router's boundary (M-112), no rate pause (M-111), self-contained owner decisions (M-162), the chat wakeup and batch split (M-164), what "subscribed" means (M-175), own actions by run (M-193), the self-loop brake (M-233), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), slim chat batches (M-240), a chat's pending events (M-659), sending a batch when it is due (M-671), lettered options (M-686), numbering 需要你处理 from 1 in every reply (M-696), the owner's to-do book rules in chat batches (M-714), sending a held batch on request (M-735), and overlaps between Super Agents (M-802).
 
 package agentrouter
 
@@ -473,10 +473,14 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 			return outcomeWaiting, "", err
 		}
 	}
+	overlaps, err := loadBatchOverlaps(ctx, tx, sub, batch)
+	if err != nil {
+		return outcomeWaiting, "", err
+	}
 	note := buildNote(noteInput{
 		sub: sub, anchorKey: anchorKey, scopeLabel: scopeLabel(ctx, tx, sub),
 		batch: batch, inflight: inflight, inflightTotal: total, now: time.Now(), chat: chatID != "", quiet: d.Quiet, slim: d.Slim,
-		book: book, shadow: shadow, shadowTotal: shadowTotal,
+		book: book, shadow: shadow, shadowTotal: shadowTotal, overlaps: overlaps,
 	})
 
 	if testHookBeforeEnqueue != nil {
@@ -750,6 +754,7 @@ func (d *Dispatcher) liftRatePauses(ctx context.Context, workspaceID string) (in
 // batchEvent is one pending event as the note shows it.
 type batchEvent struct {
 	ID         string
+	IssueID    string
 	Kind       string
 	IssueKey   string
 	IssueTitle string
@@ -792,7 +797,7 @@ func (b batch) ids() []string {
 // of them cannot hold a batch back.
 func loadBatch(ctx context.Context, q Querier, subscriptionID string) (batch, error) {
 	rows, err := q.Query(ctx, `
-		SELECT e.id::text, e.kind, COALESCE(w.issue_prefix || '-' || i.number, ''), COALESCE(i.title, ''),
+		SELECT e.id::text, COALESCE(e.issue_id::text, ''), e.kind, COALESCE(w.issue_prefix || '-' || i.number, ''), COALESCE(i.title, ''),
 		       e.actor_type, COALESCE(a.name, u.name, ''), e.is_self, e.payload, e.occurred_at
 		FROM router_event e
 		LEFT JOIN issue i ON i.id = e.issue_id
@@ -807,7 +812,7 @@ func loadBatch(ctx context.Context, q Querier, subscriptionID string) (batch, er
 	}
 	evs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (batchEvent, error) {
 		var e batchEvent
-		err := r.Scan(&e.ID, &e.Kind, &e.IssueKey, &e.IssueTitle, &e.ActorType, &e.ActorName, &e.Self, &e.Payload, &e.OccurredAt)
+		err := r.Scan(&e.ID, &e.IssueID, &e.Kind, &e.IssueKey, &e.IssueTitle, &e.ActorType, &e.ActorName, &e.Self, &e.Payload, &e.OccurredAt)
 		return e, err
 	})
 	if err != nil || len(evs) == 0 {
@@ -911,6 +916,9 @@ type noteInput struct {
 	// shadowTotal not yet listed.
 	shadow      []shadowHold
 	shadowTotal int
+	// overlaps marks the batch's issues other agents' Super Agents also
+	// receive (M-802).
+	overlaps []batchOverlap
 }
 
 const (
@@ -1068,6 +1076,7 @@ func buildNote(in noteInput) string {
 		fmt.Fprintf(&b, "- ... %d more: `multica router events --subscription %s --state pending --output json`\n", others-shown, id)
 	}
 
+	writeOverlaps(&b, in)
 	writeShadowHolds(&b, in)
 
 	fmt.Fprintf(&b, "\nOpen issues in scope (%d of %d, most recently updated first):\n", len(in.inflight), in.inflightTotal)
