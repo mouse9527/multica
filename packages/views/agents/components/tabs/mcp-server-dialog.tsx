@@ -1105,7 +1105,7 @@ function KeyValueEditor({
  * connection or the MCP client sets per call. Mirrors the server's
  * ReservedFixedHeader, which refuses them on save too.
  */
-const OAUTH_RESERVED_HEADERS: Record<string, string> = Object.fromEntries(
+const OAUTH_RESERVED_HEADERS: ReadonlyMap<string, string> = new Map(
   [
     "Authorization",
     "Host",
@@ -1124,11 +1124,13 @@ const OAUTH_RESERVED_HEADERS: Record<string, string> = Object.fromEntries(
     "Mcp-Session-Id",
     "Mcp-Protocol-Version",
     "Last-Event-ID",
-  ].map((name) => [name.toLowerCase(), name]),
+  ].map((name) => [name.toLowerCase(), name] as const),
 );
 
+// A Map, not an object: a header such as "Constructor" must not find an
+// inherited Object.prototype property and read as reserved.
 function oauthReservedHeader(name: string): string | null {
-  return OAUTH_RESERVED_HEADERS[name.trim().toLowerCase()] ?? null;
+  return OAUTH_RESERVED_HEADERS.get(name.trim().toLowerCase()) ?? null;
 }
 
 function isOAuthReservedHeader(name: string): boolean {

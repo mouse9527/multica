@@ -206,6 +206,26 @@ describe("McpServerDialog authentication", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  // Header names that are also Object.prototype keys are ordinary headers.
+  it("saves an OAuth entry whose headers are named like object properties", async () => {
+    const user = userEvent.setup();
+    const entry = { ...OAUTH_ENTRY, headers: { Constructor: "c", toString: "s", __proto__x: "p", "X-Tenant": "acme" } };
+    const { onSave } = renderDialog({ server: httpServer(entry), hideNameWhenEditing: true, oauthAvailable: true });
+
+    const tenant = screen.getByLabelText("Fixed request headers: Value 4");
+    await user.clear(tenant);
+    await user.type(tenant, "globex");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith("gateway", {
+        ...OAUTH_ENTRY,
+        headers: { Constructor: "c", toString: "s", __proto__x: "p", "X-Tenant": "globex" },
+      }),
+    );
+    expect(screen.queryByText(/is set by the MCP connection/)).toBeNull();
+  });
+
   it("refuses a header the connection sets as a fixed header of an OAuth entry", async () => {
     const user = userEvent.setup();
     const { onSave } = renderDialog({ server: httpServer(OAUTH_ENTRY), hideNameWhenEditing: true, oauthAvailable: true });
