@@ -222,7 +222,7 @@
     "other_needs_words": "先在這裡寫下你的答案，再選「其他」。",
     "own_state": "自己寫了「{{answer}}」",
     "note_state": "補充：{{note}}",
-    "decided_state_own": "自己寫了答案，等 {{agent}} 處理",
+    "decided_state_own": "自己寫了「{{answer}}」，等 {{agent}} 處理",
     "message_own": "{{title}}：自己寫了「{{answer}}」"
   }
 }

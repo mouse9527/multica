@@ -4,7 +4,7 @@
 // for the agent (to-do id, revision, the `multica todo ack` command). The
 // agent still gets all of it; the owner's side of the chat shows only what
 // they did, named by the to-do's title: "<标题>：选了 A（批准）", with what
-// they wrote along with it under it ("补充：…"), or "<标题>：自己写了「…」"
+// they wrote along with it under it ("补充：…"), or '<标题>：自己写了"…"'
 // for an answer of their own.
 
 import { parseOwnerTodoDecisionMessage, type OwnerTodoDecisionMessage } from "@multica/core/router/owner-todo-message";

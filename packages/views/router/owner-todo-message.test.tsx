@@ -69,7 +69,7 @@ describe("the owner's choice on a to-do in their chat", () => {
       `Decided in the to-do book: to-do "prod 换镜像" → own answer "先只换 staging" (to-do ${ID}, revision 2). ` +
         `Act on what the owner wrote, asking them in the chat first if it is unclear, and keep their answer word for word in the decision you record, then run \`multica todo ack ${ID}\`.`,
     );
-    expect(container).toHaveTextContent(/^prod 换镜像：自己写了「先只换 staging」$/);
+    expect(container).toHaveTextContent(/^prod 换镜像：自己写了"先只换 staging"$/);
     expect(screen.queryByText(/multica todo ack/)).not.toBeInTheDocument();
   });
 

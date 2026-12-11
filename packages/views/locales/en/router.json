@@ -222,7 +222,7 @@
     "other_needs_words": "Write your answer here first, then choose Other.",
     "own_state": "Wrote: “{{answer}}”",
     "note_state": "Note: {{note}}",
-    "decided_state_own": "wrote your own answer, waiting for {{agent}}",
+    "decided_state_own": "wrote “{{answer}}”, waiting for {{agent}}",
     "message_own": "{{title}}: wrote “{{answer}}”"
   }
 }

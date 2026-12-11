@@ -727,7 +727,7 @@ function DecidedRow({ todo, agentName }: { todo: OwnerTodo; agentName: string | 
   const agent = agentName || t(($) => $.owner_todo.the_agent);
   const state =
     todo.chosen_key === OWNER_TODO_OTHER_KEY
-      ? t(($) => $.owner_todo.decided_state_own, { agent })
+      ? t(($) => $.owner_todo.decided_state_own, { answer: todo.owner_note ?? "", agent })
       : t(($) => $.owner_todo.decided_state, { key: todo.chosen_key ?? "", agent });
   return (
     <li className="flex min-w-0 items-center gap-1 px-1 py-1" data-owner-todo-status={todo.status}>

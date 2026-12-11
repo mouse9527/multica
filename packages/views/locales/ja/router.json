@@ -222,7 +222,7 @@
     "other_needs_words": "先にここに回答を書いてから「その他」を選んでください。",
     "own_state": "自分で回答：「{{answer}}」",
     "note_state": "補足：{{note}}",
-    "decided_state_own": "自分で回答、{{agent}} の対応待ち",
+    "decided_state_own": "自分で回答「{{answer}}」、{{agent}} の対応待ち",
     "message_own": "{{title}}：自分で回答「{{answer}}」"
   }
 }

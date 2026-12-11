@@ -222,7 +222,7 @@
     "other_needs_words": "Écrivez d'abord votre réponse ici, puis choisissez Autre.",
     "own_state": "Réponse écrite : « {{answer}} »",
     "note_state": "Note : {{note}}",
-    "decided_state_own": "réponse écrite, en attente de {{agent}}",
+    "decided_state_own": "réponse écrite « {{answer}} », en attente de {{agent}}",
     "message_own": "{{title}} : réponse écrite « {{answer}} »"
   }
 }

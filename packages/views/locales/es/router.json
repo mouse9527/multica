@@ -222,7 +222,7 @@
     "other_needs_words": "Escribe primero tu respuesta aquí y luego elige Otra.",
     "own_state": "Escribiste: «{{answer}}»",
     "note_state": "Nota: {{note}}",
-    "decided_state_own": "escribiste tu respuesta, esperando a {{agent}}",
+    "decided_state_own": "escribiste «{{answer}}», esperando a {{agent}}",
     "message_own": "{{title}}: escribiste «{{answer}}»"
   }
 }

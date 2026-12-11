@@ -914,7 +914,7 @@ describe("the owner's own words with a choice", () => {
     };
     rerender(<OwnerTodoBar sessionId="chat-1" agentName="Mika" />);
     const rows = [...document.querySelectorAll('[data-owner-todo-status="decided"]')] as HTMLElement[];
-    expect(rows[0]).toHaveTextContent(`Own · ${en.owner_todo.decided_state_own.replace("{{agent}}", "Mika")}`);
+    expect(rows[0]).toHaveTextContent(`Own · ${en.owner_todo.decided_state_own.replace("{{answer}}", "Ship to staging only").replace("{{agent}}", "Mika")}`);
     expect(rows[1]).toHaveTextContent(en.owner_todo.note_state.replace("{{note}}", "ping me first"));
   });
 
