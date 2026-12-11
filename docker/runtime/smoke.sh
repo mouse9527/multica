@@ -52,7 +52,7 @@ ok "multica version $VERSION, commit ${COMMIT:0:7}"
 # 3. Every CLI runs and reports the version in its label and in VERSIONS.
 versions=$(run cat /opt/multica-runtime/VERSIONS)
 echo "$versions"
-for c in claude codex pi dsh; do
+for c in claude codex pi dsh pnpm; do
   want=$(label "$c")
   [ -n "$want" ] || fail "label multica-runtime.$c missing"
   run "$c" --version 2>&1 | tee /dev/stderr | grep -qF "$want" || fail "$c --version does not report $want"
@@ -64,7 +64,20 @@ run git --version >/dev/null || fail "git"
 run rg --version >/dev/null || fail "ripgrep"
 run node --version >/dev/null || fail "node"
 run sh -c 'python3 -m venv /tmp/venv && /tmp/venv/bin/python -c "import sys; print(sys.version)"' >/dev/null || fail "python3 venv"
-ok "claude, codex, pi, dsh match their labels and VERSIONS; gh, git, rg, node, python3 venv run"
+[ "$(run pnpm config get update-notifier)" = false ] || fail "pnpm update notifier is on"
+ok "claude, codex, pi, dsh, pnpm match their labels and VERSIONS; gh, git, rg, node, python3 venv run"
+
+# 3b. The dsh profile install path works: `dsh plugin --profile multica add`
+# is what the daemon runs for MULTICA_DSH_PROFILE_BUNDLE, and it needs pnpm.
+# A local stand-in package replaces the real bundle, which deployments supply.
+run sh -c 'set -e
+  mkdir -p "$HOME/smoke-bundle"
+  printf "{\"name\":\"multica-runtime-smoke-bundle\",\"version\":\"1.0.0\"}\n" > "$HOME/smoke-bundle/package.json"
+  dsh plugin --profile multica add "$HOME/smoke-bundle"
+  test -f "$HOME/.dsh/profiles/multica/node_modules/multica-runtime-smoke-bundle/package.json"
+  dsh plugin --profile multica remove multica-runtime-smoke-bundle
+  rm -rf "$HOME/smoke-bundle"' || fail "dsh plugin --profile multica add did not install a package"
+ok "dsh plugin --profile multica add installs a package (pnpm on PATH)"
 
 # 4. No credentials or agent configuration in the image.
 docker run --rm --entrypoint sh "$IMG" -c 'test -z "$(ls -A /home/agent)"' || fail "/home/agent is not empty in the image"
@@ -101,6 +114,9 @@ waitlog "not logged in" || fail "entrypoint did not report the missing login"
 # daemon then starts and fails to reach the unroutable server, which is fine.
 docker exec "$NAME" sh -c 'mkdir -p ~/.multica && printf "{\"server_url\":\"http://127.0.0.1:9\",\"token\":\"mul_%s\"}\n" "$(printf 0%.0s $(seq 40))" > ~/.multica/config.json'
 waitlog "starting the multica daemon $VERSION" || fail "entrypoint did not start the daemon after login"
-ok "entrypoint waits for a login, then execs the daemon"
+# The daemon's own first log line, which it writes only to ~/.multica/daemon.log:
+# proves the exec'd daemon ran and that its log reaches the container output.
+waitlog "starting daemon" || fail "the daemon's log did not reach the container output"
+ok "entrypoint waits for a login, then execs the daemon; its log reaches the container output"
 
 echo "smoke test passed"

@@ -21,6 +21,7 @@ on:
     # Everything the image is built from: server/ is compiled into it.
     paths:
       - Dockerfile.runtime
+      - .dockerignore
       - docker/runtime/**
       - server/**
       - LICENSE

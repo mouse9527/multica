@@ -75,18 +75,22 @@ RUN set -eu; \
     rm -f /tmp/node.tar.xz /tmp/gh.tar.gz
 
 # Coding-agent CLIs, root-owned under /opt so the runtime user cannot update
-# or replace them.
+# or replace them. pnpm is there for dsh: `dsh plugin` (and with it the
+# daemon's MULTICA_DSH_PROFILE_BUNDLE install of the Multica runtime profile)
+# runs pnpm from PATH.
 ARG CLAUDE_VERSION=2.1.341
 ARG CODEX_VERSION=0.177.1
 ARG PI_VERSION=1.9.1
 ARG DSH_VERSION=0.2.2-rc.5
+ARG PNPM_VERSION=11.29.1
 RUN set -eu; \
     mkdir -p /opt/multica-runtime/cli; cd /opt/multica-runtime/cli; \
     echo '{"name":"multica-runtime-cli","private":true}' > package.json; \
     npm install --omit=dev --no-audit --no-fund --save-exact \
       "@anthropic-ai/claude-code@${CLAUDE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
-      "@earendil-works/pi-coding-agent@${PI_VERSION}" "@deepseek-ai/dsh@${DSH_VERSION}"; \
-    for b in claude codex pi dsh; do ln -s /opt/multica-runtime/cli/node_modules/.bin/$b /usr/local/bin/$b; done; \
+      "@earendil-works/pi-coding-agent@${PI_VERSION}" "@deepseek-ai/dsh@${DSH_VERSION}" \
+      "pnpm@${PNPM_VERSION}"; \
+    for b in claude codex pi dsh pnpm; do ln -s /opt/multica-runtime/cli/node_modules/.bin/$b /usr/local/bin/$b; done; \
     rm -rf /root/.npm /root/.cache /tmp/*
 
 COPY --from=multica /out/multica /usr/local/bin/multica
@@ -99,7 +103,7 @@ RUN chmod 0755 /usr/local/bin/multica /opt/multica-runtime/bin/* \
  && install -d -o 10001 -g 10001 -m 0700 /home/agent
 
 # Self-update off: claude (DISABLE_AUTOUPDATER), pi (PI_SKIP_VERSION_CHECK),
-# gh (GH_NO_UPDATE_NOTIFIER), npm, and the multica daemon
+# gh (GH_NO_UPDATE_NOTIFIER), npm, pnpm, and the multica daemon
 # (MULTICA_DAEMON_AUTO_UPDATE; auto-reload has nothing to reload in an image).
 # dsh has no self-updater. codex's startup update check has no environment
 # switch; it runs only in the interactive TUI, not in the `codex app-server`
@@ -113,6 +117,7 @@ ENV HOME=/home/agent \
     PI_SKIP_VERSION_CHECK=1 \
     GH_NO_UPDATE_NOTIFIER=1 \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
+    pnpm_config_update_notifier=false \
     MULTICA_DAEMON_AUTO_UPDATE=false \
     MULTICA_DAEMON_AUTO_RELOAD=false \
     PYTHONDONTWRITEBYTECODE=1
@@ -127,6 +132,7 @@ RUN set -eu; export HOME=/tmp/versions-home; { \
       echo "codex: $(codex --version)"; \
       echo "pi: $(pi --version 2>&1)"; \
       echo "dsh: $(dsh --version)"; \
+      echo "pnpm: $(pnpm --version)"; \
       echo "gh: $(gh --version | head -1)"; \
       echo "node: $(node --version)"; \
       echo "python: $(python3 --version)"; \
@@ -137,6 +143,7 @@ RUN set -eu; export HOME=/tmp/versions-home; { \
     grep -qF "${CODEX_VERSION}" /opt/multica-runtime/VERSIONS; \
     grep -qF "pi: ${PI_VERSION}" /opt/multica-runtime/VERSIONS; \
     grep -qF "dsh: ${DSH_VERSION}" /opt/multica-runtime/VERSIONS; \
+    grep -qxF "pnpm: ${PNPM_VERSION}" /opt/multica-runtime/VERSIONS; \
     rm -rf /tmp/versions-home; \
     test -z "$(ls -A /home/agent)"
 
@@ -145,10 +152,13 @@ LABEL multica-runtime.multica="${VERSION}" \
       multica-runtime.codex="${CODEX_VERSION}" \
       multica-runtime.pi="${PI_VERSION}" \
       multica-runtime.dsh="${DSH_VERSION}" \
+      multica-runtime.pnpm="${PNPM_VERSION}" \
       multica-runtime.node="${NODE_VERSION}" \
       multica-runtime.gh="${GH_VERSION}"
 
 USER 10001:10001
 WORKDIR /home/agent
-ENTRYPOINT ["/usr/bin/tini", "--"]
+# -g: signals go to the whole process group, so the entrypoint's log follower
+# stops together with the daemon.
+ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
 CMD ["/opt/multica-runtime/bin/multica-runtime-entrypoint"]

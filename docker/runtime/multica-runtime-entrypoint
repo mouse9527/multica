@@ -34,4 +34,9 @@ while ! logged_in; do
 done
 
 log "starting the multica daemon $(multica version --output json | jq -r .version)"
+# Without a terminal on stderr the daemon writes its log only to the rotating
+# ~/.multica/daemon.log. Follow that file (by name, across rotations) so the
+# log also reaches the container output. The follower stays a child of this
+# PID after exec and stops with the daemon: tini signals the process group.
+tail -F -n 0 "$HOME/.multica/daemon.log" 2>/dev/null &
 exec multica daemon start --foreground
