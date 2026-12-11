@@ -66,6 +66,7 @@ func superAgentChat(t *testing.T, agentID string) (chat, subscription string) {
 func cleanupOwnerTodos(t *testing.T, chats ...string) {
 	t.Cleanup(func() {
 		for _, chat := range chats {
+			dbfx.Exec(t, `DELETE FROM router_owner_todo_note WHERE todo_id IN (SELECT id FROM router_owner_todo WHERE chat_session_id = $1)`, chat)
 			dbfx.Exec(t, `DELETE FROM router_owner_todo WHERE chat_session_id = $1`, chat)
 			dbfx.Exec(t, `DELETE FROM router_owner_todo_pilot WHERE chat_session_id = $1`, chat)
 			dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id = $1`, chat)
@@ -488,5 +489,50 @@ func TestOwnerTodoDecisionMessage(t *testing.T) {
 		if got := ownerTodoDecisionMessage(todo); got != c.want {
 			t.Errorf("%s: message = %q\nwant      %q", c.name, got, c.want)
 		}
+	}
+}
+
+// What the owner wrote with the choice (M-795) is in the message as a JSON
+// string, with an instruction to keep it: a note to the option, or the
+// owner's own answer instead of one. packages/core/router/owner-todo-message.test.ts
+// reads these same messages.
+func TestOwnerTodoDecisionMessageCarriesTheOwnersWords(t *testing.T) {
+	const id = "0190f0aa-0000-7000-8000-000000000001"
+	ack := ", then run `multica todo ack " + id + "`."
+	note := `周末再做 → "prod"` + "\n第二行"
+	key := "B"
+	todo := agentrouter.OwnerTodo{
+		ID: id, Title: "Merge?", Revision: 3, ChosenKey: &key, OwnerNote: &note,
+		Options: []agentrouter.OwnerTodoOption{{Key: "A", Label: "Yes"}, {Key: "B", Label: "No, wait"}},
+	}
+	want := `Decided in the to-do book: to-do "Merge?" → option "B": "No, wait", note "周末再做 → \"prod\"\n第二行" (to-do ` + id + `, revision 3). ` +
+		"Act on it and keep the owner's note word for word in the decision you record" + ack
+	if got := ownerTodoDecisionMessage(todo); got != want {
+		t.Errorf("note: message = %q\nwant      %q", got, want)
+	}
+
+	other := agentrouter.OwnerTodoOtherKey
+	answer := "先只发 staging"
+	todo.ChosenKey, todo.OwnerNote = &other, &answer
+	want = `Decided in the to-do book: to-do "Merge?" → own answer "先只发 staging" (to-do ` + id + `, revision 3). ` +
+		"Act on what the owner wrote, asking them in the chat first if it is unclear, and keep their answer word for word in the decision you record" + ack
+	if got := ownerTodoDecisionMessage(todo); got != want {
+		t.Errorf("own answer: message = %q\nwant      %q", got, want)
+	}
+
+	// The owner's words go as written: an indented first line and a closing
+	// line break stay.
+	indented := "    replicas: 2\n"
+	todo.ChosenKey, todo.OwnerNote = &key, &indented
+	if got := ownerTodoDecisionMessage(todo); !strings.Contains(got, `, note "    replicas: 2\n" (to-do `) {
+		t.Errorf("indented note: message = %q", got)
+	}
+
+	// An empty note is no note: the message is as before.
+	empty := "  "
+	todo.ChosenKey, todo.OwnerNote = &key, &empty
+	want = `Decided in the to-do book: to-do "Merge?" → option "B": "No, wait" (to-do ` + id + `, revision 3). Act on it` + ack
+	if got := ownerTodoDecisionMessage(todo); got != want {
+		t.Errorf("empty note: message = %q\nwant      %q", got, want)
 	}
 }

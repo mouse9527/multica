@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772), the owner's own words with a choice (M-795).
 //
 // Above the chat's input, in the same column as it (RouterChatDock): how many
 // decisions the chat's agent is waiting on and, open by default while any
@@ -43,8 +43,18 @@
 // (IssueKeyText); pressing one neither folds the card nor chooses an option.
 // A key of the chat's own workspace, and the card's own issue, are shown as
 // a chat message shows them: the issue chip with its preview card on hover.
+//
+// Under every card's options the owner can write a few words with the choice
+// ("补充说明（可选）"), and after the options there is one more, "其他，我自己写",
+// for an answer of their own, which needs words (M-795). What they wrote goes
+// with the choice they press, is shown with it while it can be undone and
+// while the agent handles it, and goes back with an undo. They go as written,
+// spaces and line breaks included. The words belong to the card's revision:
+// an undo shows them again to edit, while a card the agent changed starts
+// with an empty field, so words written for an earlier revision never go
+// with a choice on the new one.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
 import { useFeatureEnabled } from "@multica/core/config";
@@ -52,6 +62,8 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import {
   compareOwnerTodosByWriting,
   OWNER_TODO_FLAG,
+  OWNER_TODO_NOTE_MAX,
+  OWNER_TODO_OTHER_KEY,
   ownerTodoNumbers,
   ownerTodoUndoDeadline,
   recommendedOptionKey,
@@ -63,6 +75,7 @@ import {
 } from "@multica/core/router";
 import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
+import { Textarea } from "@multica/ui/components/ui/textarea";
 import { ChevronRight, ListTodo } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { CollapsibleSlot } from "../chat/components/collapsible-slot";
@@ -151,6 +164,42 @@ function useClockUntil(until: number): number {
   return now;
 }
 
+/**
+ * What the owner is writing on a card, and how many times "other" was pressed
+ * since without it (each press moves the cursor to the field again).
+ */
+type NoteDraft = { text: string; missing: number };
+
+/** Drafts are kept per card revision (draftKey). */
+type NoteDrafts = {
+  draft: (todo: OwnerTodo) => NoteDraft;
+  setText: (todo: OwnerTodo, text: string) => void;
+  setMissing: (todo: OwnerTodo) => void;
+};
+
+const draftKey = (todo: OwnerTodo) => `${todo.id}:${todo.revision}`;
+
+const EMPTY_DRAFT: NoteDraft = { text: "", missing: 0 };
+
+const NoteDraftsContext = createContext<NoteDrafts>({ draft: () => EMPTY_DRAFT, setText: () => {}, setMissing: () => {} });
+
+/**
+ * The words the owner is writing on each card revision, kept by the panel: a
+ * card that moves between a row and a whole card, or comes back open at the
+ * same revision after an undo, keeps them; a new revision starts empty.
+ */
+function useNoteDraftsState(): NoteDrafts {
+  const [drafts, setDrafts] = useState<Record<string, NoteDraft>>({});
+  return {
+    draft: (todo) => drafts[draftKey(todo)] ?? EMPTY_DRAFT,
+    setText: (todo, text) => setDrafts((d) => ({ ...d, [draftKey(todo)]: { text, missing: 0 } })),
+    setMissing: (todo) =>
+      setDrafts((d) => {
+        const draft = d[draftKey(todo)] ?? EMPTY_DRAFT;
+        return { ...d, [draftKey(todo)]: { ...draft, missing: draft.missing + 1 } };
+      }),
+  };
+}
 
 function TodoPanel({
   chatId,
@@ -178,6 +227,7 @@ function TodoPanel({
   const active = [...parts.open, ...settling].sort(compareOwnerTodosByWriting);
   const [open, setOpen] = useBarOpen(active);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const drafts = useNoteDraftsState();
   const single = parts.open.length === 1;
   // Numbered from the cache as it is now, like the report a send makes: a
   // choice or an undo patches one cached card before the book is read again.
@@ -207,41 +257,43 @@ function TodoPanel({
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="flex flex-col gap-2 border-t border-surface-border p-2">
-          {!chatActive && parts.open.length > 0 ? (
-            <p role="note" className="px-1">
-              {t(($) => $.owner_todo.archived)}
-            </p>
-          ) : null}
-          {active.map((todo) => {
-            const number = numberOf(todo);
-            if (todo.status === "decided") {
-              return <SettlingCard key={todo.id} chatId={chatId} todo={todo} number={number} leftMs={undoLeft(todo)} />;
-            }
-            if (single) {
-              return <WholeCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} number={number} readOnly={!chatActive} />;
-            }
-            return (
-              <RowCard
-                key={`${todo.id}:${todo.revision}`}
-                chatId={chatId}
-                todo={todo}
-                number={number}
-                readOnly={!chatActive}
-                open={expanded === todo.id}
-                onOpenChange={(next) => setExpanded(next ? todo.id : null)}
-              />
-            );
-          })}
-          {waiting.length > 0 ? (
-            <ul className="flex flex-col gap-0.5">
-              {waiting.map((todo) => (
-                <DecidedRow key={todo.id} todo={todo} agentName={agentName} />
-              ))}
-            </ul>
-          ) : null}
-          {parts.closed.length > 0 ? <History todos={parts.closed} /> : null}
-        </div>
+        <NoteDraftsContext.Provider value={drafts}>
+          <div className="flex flex-col gap-2 border-t border-surface-border p-2">
+            {!chatActive && parts.open.length > 0 ? (
+              <p role="note" className="px-1">
+                {t(($) => $.owner_todo.archived)}
+              </p>
+            ) : null}
+            {active.map((todo) => {
+              const number = numberOf(todo);
+              if (todo.status === "decided") {
+                return <SettlingCard key={todo.id} chatId={chatId} todo={todo} number={number} leftMs={undoLeft(todo)} />;
+              }
+              if (single) {
+                return <WholeCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} number={number} readOnly={!chatActive} />;
+              }
+              return (
+                <RowCard
+                  key={`${todo.id}:${todo.revision}`}
+                  chatId={chatId}
+                  todo={todo}
+                  number={number}
+                  readOnly={!chatActive}
+                  open={expanded === todo.id}
+                  onOpenChange={(next) => setExpanded(next ? todo.id : null)}
+                />
+              );
+            })}
+            {waiting.length > 0 ? (
+              <ul className="flex flex-col gap-0.5">
+                {waiting.map((todo) => (
+                  <DecidedRow key={todo.id} todo={todo} agentName={agentName} />
+                ))}
+              </ul>
+            ) : null}
+            {parts.closed.length > 0 ? <History todos={parts.closed} /> : null}
+          </div>
+        </NoteDraftsContext.Provider>
       </CollapsibleContent>
     </Collapsible>
   );
@@ -343,8 +395,10 @@ function useDecideFeedback(chatId: string) {
   const { t } = useT("router");
   const wsId = useWorkspaceId();
   const decide = useDecideOwnerTodo(wsId, chatId);
-  const decideOn = (todo: OwnerTodo, optionKey: string) => {
-    void decide.mutateAsync({ todoId: todo.id, optionKey, revision: todo.revision }).then(
+  const decideOn = (todo: OwnerTodo, optionKey: string, note = "") => {
+    // As written; blank words are none.
+    const words = note.trim() ? note : "";
+    void decide.mutateAsync({ todoId: todo.id, optionKey, revision: todo.revision, ...(words ? { note: words } : {}) }).then(
       (res) => {
         if (res.wake === "failed") {
           toast.info(t(($) => $.owner_todo.toast_wake_failed));
@@ -385,8 +439,16 @@ function Options({
   whole: boolean;
   readOnly: boolean;
 }) {
+  const { t } = useT("router");
   const recommended = recommendedOptionKey(todo);
   const { decideOn, pending } = useDecideFeedback(chatId);
+  const drafts = useContext(NoteDraftsContext);
+  const { text } = drafts.draft(todo);
+  // "Other" is the owner's own answer: without words there is nothing to send.
+  const chooseOther = () => {
+    if (text.trim()) decideOn(todo, OWNER_TODO_OTHER_KEY, text);
+    else drafts.setMissing(todo);
+  };
   const body = (o: OwnerTodo["options"][number]) => (
     <>
       <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-medium">
@@ -416,7 +478,7 @@ function Options({
               disabled={pending}
               aria-busy={pending || undefined}
               data-owner-todo-option={o.key}
-              onClick={() => decideOn(todo, o.key)}
+              onClick={() => decideOn(todo, o.key, text)}
               className={cn(
                 OPTION_BUTTON,
                 "flex flex-col gap-0.5",
@@ -429,7 +491,63 @@ function Options({
           )}
         </li>
       ))}
+      {readOnly ? null : (
+        <li className={whole ? "min-w-0" : "min-w-0 max-w-full"}>
+          <button
+            type="button"
+            disabled={pending}
+            aria-busy={pending || undefined}
+            data-owner-todo-option={OWNER_TODO_OTHER_KEY}
+            onClick={chooseOther}
+            className={cn(OPTION_BUTTON, "flex flex-col gap-0.5 border-dashed font-medium", whole && "w-full")}
+          >
+            {t(($) => $.owner_todo.other_option)}
+          </button>
+        </li>
+      )}
     </ul>
+  );
+}
+
+/**
+ * Under a card's options: what the owner writes with the choice, a note to
+ * the option they press or their answer for "other". Pressing "other" with
+ * nothing written says so here and moves the cursor here. Nothing on an
+ * archived chat, which takes no choice.
+ */
+function NoteField({ todo, readOnly }: { todo: OwnerTodo; readOnly: boolean }) {
+  const { t } = useT("router");
+  const drafts = useContext(NoteDraftsContext);
+  const { text, missing } = drafts.draft(todo);
+  const id = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (missing > 0) field.current?.focus();
+  }, [missing]);
+  if (readOnly) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-owner-todo-note={todo.id}>
+      <label htmlFor={id} className="text-caption">
+        {t(($) => $.owner_todo.note_label)}
+      </label>
+      <Textarea
+        id={id}
+        ref={field}
+        value={text}
+        maxLength={OWNER_TODO_NOTE_MAX}
+        rows={1}
+        placeholder={t(($) => $.owner_todo.note_placeholder)}
+        aria-invalid={missing > 0 || undefined}
+        aria-describedby={missing > 0 ? `${id}-missing` : undefined}
+        onChange={(e) => drafts.setText(todo, e.target.value)}
+        className="min-h-11 bg-background text-body text-foreground md:text-body"
+      />
+      {missing > 0 ? (
+        <p id={`${id}-missing`} role="alert" className="text-caption text-destructive">
+          {t(($) => $.owner_todo.other_needs_words)}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -445,6 +563,7 @@ function CardBody({ chatId, todo, readOnly }: { chatId: string; todo: OwnerTodo;
       <Detail label={t(($) => $.owner_todo.why)} text={todo.why} />
       <Detail label={t(($) => $.owner_todo.recommendation)} text={todo.recommendation} />
       <Options chatId={chatId} todo={todo} whole readOnly={readOnly} />
+      <NoteField todo={todo} readOnly={readOnly} />
       <CardFooter todo={todo} />
     </>
   );
@@ -519,6 +638,11 @@ function RowCard({
           </CollapsibleTrigger>
           {open ? null : <Options chatId={chatId} todo={todo} whole={false} readOnly={readOnly} />}
         </div>
+        {open ? null : (
+          <div className="pt-1 pb-1.5">
+            <NoteField todo={todo} readOnly={readOnly} />
+          </div>
+        )}
         <CollapsibleContent>
           <div className="flex flex-col gap-2 pt-1 pb-1.5">
             <CardBody chatId={chatId} todo={todo} readOnly={readOnly} />
@@ -565,7 +689,7 @@ function SettlingCard({
 }) {
   const { t } = useT("router");
   const { undoOn, pending } = useUndoFeedback(chatId);
-  const label = todo.options.find((o) => o.key === todo.chosen_key)?.label ?? "";
+  const choice = useChoiceText(todo);
   return (
     <section
       aria-label={todo.title}
@@ -577,7 +701,8 @@ function SettlingCard({
         <CardHeading todo={todo} number={number} />
       </div>
       <span role="status" className="min-w-0 break-words font-medium text-foreground">
-        <IssueKeyText text={t(($) => $.owner_todo.undo_state, { key: todo.chosen_key ?? "", label })} />
+        <IssueKeyText text={choice} />
+        <OwnerNoteMark todo={todo} />
       </span>
       <Button
         type="button"
@@ -600,7 +725,10 @@ function SettlingCard({
 function DecidedRow({ todo, agentName }: { todo: OwnerTodo; agentName: string | null }) {
   const { t } = useT("router");
   const agent = agentName || t(($) => $.owner_todo.the_agent);
-  const state = t(($) => $.owner_todo.decided_state, { key: todo.chosen_key ?? "", agent });
+  const state =
+    todo.chosen_key === OWNER_TODO_OTHER_KEY
+      ? t(($) => $.owner_todo.decided_state_own, { answer: todo.owner_note ?? "", agent })
+      : t(($) => $.owner_todo.decided_state, { key: todo.chosen_key ?? "", agent });
   return (
     <li className="flex min-w-0 items-center gap-1 px-1 py-1" data-owner-todo-status={todo.status}>
       <span className="min-w-0 truncate" title={todo.title}>
@@ -610,8 +738,32 @@ function DecidedRow({ todo, agentName }: { todo: OwnerTodo; agentName: string | 
         <span aria-hidden> · </span>
         {state}
         <RecordedMark todo={todo} />
+        <OwnerNoteMark todo={todo} />
       </span>
     </li>
+  );
+}
+
+/** What the owner chose on a card, as its settling line says it: the option, or their own answer. */
+function useChoiceText(todo: OwnerTodo): string {
+  const { t } = useT("router");
+  if (todo.chosen_key === OWNER_TODO_OTHER_KEY) return t(($) => $.owner_todo.own_state, { answer: todo.owner_note ?? "" });
+  const label = todo.options.find((o) => o.key === todo.chosen_key)?.label ?? "";
+  return t(($) => $.owner_todo.undo_state, { key: todo.chosen_key ?? "", label });
+}
+
+/**
+ * The note the owner wrote with an option. Their own answer ("other") is the
+ * choice itself and is shown as such where the choice is.
+ */
+function OwnerNoteMark({ todo }: { todo: OwnerTodo }) {
+  const { t } = useT("router");
+  if (!todo.owner_note || todo.chosen_key === OWNER_TODO_OTHER_KEY) return null;
+  return (
+    <span data-owner-todo-owner-note>
+      <span aria-hidden> · </span>
+      <IssueKeyText text={t(($) => $.owner_todo.note_state, { note: todo.owner_note })} />
+    </span>
   );
 }
 
@@ -630,6 +782,7 @@ function RecordedMark({ todo }: { todo: OwnerTodo }) {
 function ClosedRow({ todo }: { todo: OwnerTodo }) {
   const { t } = useT("router");
   const chosen = todo.options.find((o) => o.key === todo.chosen_key);
+  const own = todo.chosen_key === OWNER_TODO_OTHER_KEY;
   const state = todo.status === "acked" ? t(($) => $.owner_todo.acked) : t(($) => $.owner_todo.withdrawn);
   return (
     <li className="flex min-w-0 items-center gap-1 px-1 py-1" data-owner-todo-status={todo.status}>
@@ -637,7 +790,12 @@ function ClosedRow({ todo }: { todo: OwnerTodo }) {
         {/* In the line's text, so the chip shares the line's ellipsis instead of crowding it. */}
         <IssueLink todo={todo} />
         <IssueKeyText text={todo.title} />
-        {todo.chosen_key ? (
+        {own ? (
+          <>
+            {" → "}
+            <IssueKeyText text={t(($) => $.owner_todo.own_state, { answer: todo.owner_note ?? "" })} />
+          </>
+        ) : todo.chosen_key ? (
           <>
             {` → ${todo.chosen_key}`}
             {chosen ? (
@@ -651,6 +809,7 @@ function ClosedRow({ todo }: { todo: OwnerTodo }) {
         <span aria-hidden> · </span>
         {state}
         <RecordedMark todo={todo} />
+        <OwnerNoteMark todo={todo} />
       </span>
     </li>
   );

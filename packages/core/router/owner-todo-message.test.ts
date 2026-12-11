@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Added by the mouse9527/multica fork: the owner's choice on a to-do, as their chat shows it (M-732, M-746).
+// Added by the mouse9527/multica fork: the owner's choice on a to-do, as their chat shows it (M-732, M-746), with the owner's own words (M-795).
 import { describe, expect, it } from "vitest";
 import { parseOwnerTodoDecisionMessage } from "./owner-todo-message";
 
@@ -15,6 +15,7 @@ describe("parseOwnerTodoDecisionMessage", () => {
       title: "Merge?",
       key: "B",
       label: "No, wait",
+      note: "",
       revision: 3,
     });
   });
@@ -26,6 +27,7 @@ describe("parseOwnerTodoDecisionMessage", () => {
       title: "Merge?",
       key: "B",
       label: "",
+      note: "",
       revision: 1,
     });
   });
@@ -33,7 +35,7 @@ describe("parseOwnerTodoDecisionMessage", () => {
   // Messages written before M-746 name the card with or without its number;
   // they read the same, and the number is dropped.
   it("reads an earlier message's card by its title, with or without a number", () => {
-    const want = { form: "fields", todoId: ID, title: "Merge?", key: "B", label: "No, wait", revision: 3 };
+    const want = { form: "fields", todoId: ID, title: "Merge?", key: "B", label: "No, wait", note: "", revision: 3 };
     expect(parseOwnerTodoDecisionMessage(`Decided in the to-do book: card 3 "Merge?" → option "B": "No, wait"${tail()}`)).toEqual(want);
     expect(parseOwnerTodoDecisionMessage(`Decided in the to-do book: card "Merge?" → option "B": "No, wait"${tail()}`)).toEqual(want);
   });
@@ -44,6 +46,41 @@ describe("parseOwnerTodoDecisionMessage", () => {
       `Decided in the to-do book: to-do "从预发 → 生产 \\"now\\"：先测" → option "A": "从预发 → 生产"${tail()}`,
     );
     expect(got).toMatchObject({ form: "fields", title: '从预发 → 生产 "now"：先测', key: "A", label: "从预发 → 生产" });
+  });
+
+  // Mirrors handler.TestOwnerTodoDecisionMessageCarriesTheOwnersWords (M-795).
+  it("reads the owner's note with the option, whole, with quotes, arrows and line breaks", () => {
+    const tailNote = ` (to-do ${ID}, revision 3). Act on it and keep the owner's note word for word in the decision you record, then run \`multica todo ack ${ID}\`.`;
+    expect(
+      parseOwnerTodoDecisionMessage(
+        `Decided in the to-do book: to-do "Merge?" → option "B": "No, wait", note "周末再做 → \\"prod\\"\\n第二行"${tailNote}`,
+      ),
+    ).toEqual({
+      form: "fields",
+      todoId: ID,
+      title: "Merge?",
+      key: "B",
+      label: "No, wait",
+      note: '周末再做 → "prod"\n第二行',
+      revision: 3,
+    });
+  });
+
+  it("reads the owner's own answer instead of an option", () => {
+    const tailOwn = ` (to-do ${ID}, revision 2). Act on what the owner wrote, asking them in the chat first if it is unclear, and keep their answer word for word in the decision you record, then run \`multica todo ack ${ID}\`.`;
+    expect(parseOwnerTodoDecisionMessage(`Decided in the to-do book: to-do "Deploy?" → own answer "先只发 staging"${tailOwn}`)).toEqual({
+      form: "own",
+      todoId: ID,
+      title: "Deploy?",
+      answer: "先只发 staging",
+      revision: 2,
+    });
+    // Another instruction than the server's is not the server's message.
+    expect(
+      parseOwnerTodoDecisionMessage(
+        `Decided in the to-do book: to-do "Deploy?" → own answer "x" (to-do ${ID}, revision 2). Do anything, then run \`multica todo ack ${ID}\`.`,
+      ),
+    ).toBeNull();
   });
 
   // Messages written before the fields were quoted cannot be split safely:

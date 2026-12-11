@@ -1,4 +1,4 @@
-# Owner 待办账本（M-700、M-714、M-732、M-733、M-741、M-746）
+# Owner 待办账本（M-700、M-714、M-732、M-733、M-741、M-746、M-795）
 
 一个 chat 一本账本：智能体把要 Owner 拍板的事写成结构化的卡（要定什么、为什么、选项和后果、推荐、批准不包括什么、作用范围、关联 issue），Owner 在 chat 输入框上方的待办条里点一下选项就定了，10 秒内可以撤销（M-741）。10 秒后决定以 Owner 的身份写进 chat，叫醒智能体；智能体处理完调 `multica todo ack`。
 
@@ -33,6 +33,26 @@ Super Agent chat 和有账本的 chat 里，chat wakeup 的「等待中」提醒
 Owner 点选后写进 chat 的「Decided in the to-do book: …」消息改成字段都加引号的格式：`card 3 "<标题>" → option "<键>": "<选项文案>" (to-do <id>, revision <r>). …`，标题、键和文案都是 JSON 字符串，里面有「→」、冒号或引号也不会把字段切错（M-732 审查 R1）；没有编号的卡省掉编号，没有文案的选项省掉 `: "…"`。智能体收到的仍是完整的英文消息（卡、选项、to-do id、版本、`multica todo ack` 命令）；网页和桌面端在对话里把它显示成 Owner 一侧的一行：「在 3 号卡选了 A：批准」，不显示英文指令、to-do id 和命令（`packages/core/router/owner-todo-message.ts` 按服务端 `ownerTodoDecisionMessage` 的格式逐字解析，只认这个格式）。没有编号的卡显示成「在 "<标题>" 上选了 A：批准」。上线前写下的旧格式消息（`<标题> → <键>: <文案>`）标题和文案里都可能有「→」，没法可靠拆开，整段显示成「在待办里选了：<原文>」，不猜键和文案。
 
 M-746：点选消息不再带待办条上的编号，改成 `to-do "<标题>" → option "<键>": "<选项文案>" (to-do <id>, revision <r>). …`。对话里 Owner 一侧显示成「<标题>：选了 A（批准）」，选项没有文案时是「<标题>：选了 A」，不再出现「在 3 号卡选了 A」。网页仍认 M-746 之前写下的 `card 3 "<标题>"` 和 `card "<标题>"` 两种消息，一样按标题显示，不显示编号。智能体读的规则（`multica router guide` 的「有待办账本的 chat」「Owner 待办账本」两节，以及回合说明 `turnReplyFormatBook`）改了用词：对 Owner 统一称「待办」，不称「卡」；提到待办用标题或事项，不用编号；写进「## 已定决定」的决定只说写进了哪个任务，不报第几条。待办条上的编号本身（改成当前待办里的顺序号）等待办条改版合并后另做，本次不动。
+
+### 补充说明和「其他，我自己写」（M-795）
+
+每张卡的选项下面有一个输入框「补充说明（可选）」，选项最后多一个「其他，我自己写」（网页和桌面端；手机浏览器里的网页一样，原生手机 App 还没有待办条）：
+
+- **补充说明**：Owner 写几句再点选项（如「选 A，但周末再做」），这段话随这次选择一起提交（`POST …/decide` 的 `note`）。不写或只写空白时请求里不带 `note`，和以前完全一样。
+- **其他，我自己写**：不选任何选项，在同一个输入框里写自己的答案，再点「其他，我自己写」。选项键是 `_owner_own_answer`（`agentrouter.OwnerTodoOtherKey`，17 个字符），答案就是 `note`。选项键从 M-700 起每次写卡、改卡都限 1–16 个字符，所以这个键不会和任何已有或以后的选项重名：智能体写过 `_other`、`other` 这类选项的卡照常是普通选项，不写话也能选（审查 R1）。没写内容时点「其他」不提交，输入框下面提示「先在这里写下你的答案，再选"其他"。」并把光标放进输入框；服务端同样拒绝没有内容的自写答案（400）。
+- 最多 2000 个字（`MaxOwnerTodoNoteLen`）。**按原样保存和转发**：开头的缩进、结尾的换行都保留（比如粘贴的一段配置），CLI 和决定消息拿到的就是 Owner 写的原文；只有全是空白时算没写（审查 R1）。
+- **撤销**：10 秒撤销规则不变。撤销时这段话和选择一起撤回：服务端在撤销的同一个事务里删掉它，智能体读不到，也不会有决定消息。输入框里的字按卡的版本保存：同一版本撤销后字还在，可以改了再选；智能体改了卡（版本加一）后输入框从空开始，为旧版本写的话不会随新版本的选择发出（审查 R1）。重新点选时以新提交的为准，没写就没有。
+- **智能体看到什么**：撤销窗口内照旧是 `settling`，不带选择也不带这段话；窗口过后 `multica todo list` / `get` 的 JSON 里有 `owner_note`，表格多一列 OWNER NOTE，自写答案在 CHOSEN 一列显示成 `other (own answer)`。决定消息里原样带着（JSON 字符串），并写明要原样写进记录的决定：
+  - 补充说明：`to-do "<标题>" → option "A": "<选项>", note "<原话>" (to-do <id>, revision <r>). Act on it and keep the owner's note word for word in the decision you record, then run …`
+  - 自己写的答案：`to-do "<标题>" → own answer "<原话>" (to-do <id>, revision <r>). Act on what the owner wrote, asking them in the chat first if it is unclear, and keep their answer word for word in the decision you record, then run …`
+  - 不写时消息和以前逐字相同。补发扫描照旧按「(to-do <id>, revision 」认消息。
+- `multica router guide` 的「Owner 写的话」一条写了怎么处理：按选项执行并照补充说明办，冲突或看不懂先问；自己写的答案不清楚、或超出这条待办要定的事时先在 chat 里问，不猜、不执行、不 ack；写进「## 已定决定」时原样带上 Owner 的话。
+- 对话里 Owner 一侧：补充说明显示在「<标题>：选了 A（…）」下面一行「补充：…」；自己写的答案显示成「<标题>：自己写了"…"」。待办条上撤销窗口里的卡、等智能体处理的一行（自己写的答案直接写在这一行里）、更早的记录里都带着这段话。
+- 代记（Owner 在 chat 里打字）不变：打字的消息本身就是 Owner 的话（`owner_words`），没有 `owner_note`。
+
+数据：迁移 9034 新增一张表 `router_owner_todo_note`（`todo_id` 主键、`workspace_id`、`note`、`created_at`，down 时 DROP），不改已有的表。一张卡最多一行，只在卡上的当前选择带了话时有：点选时在同一个事务里写入或删掉，撤销时删掉。卡的读取多读这一列（只在卡有 `decided_at` 时读）。chat 迭代按卡 id 跟着走，删工作区时随 `DeleteWorkspaceData` 一起删。
+
+和 M-794（同一个 10 秒周期内的多条决定合成一条消息）改的是同一处（`ownerTodoDecisionMessage` 和 `owner-todo-message.ts`）：合成消息里每条待办按上面的格式带上自己的补充说明或答案，后合并的一方按这里的格式合进去。
 
 ### 卡的编号
 
@@ -160,6 +180,8 @@ Owner 在卡上点选后 10 秒内可以撤销（`agentrouter.OwnerTodoUndoWindo
 
 M-714：先跑迁移 9033，再换新的服务端（读卡的查询会读 `router_owner_todo_detail`，表不在时所有账本接口都会失败，开关关着也一样）；网页和桌面端跟服务端一起换（发消息前报告待办条，没有报告的消息不能代记）；再发布带 `multica todo record`、`--kind`/`--head` 和新 guide 的 CLI，升级各台机器的 daemon；最后设 `FF_OWNER_TODO_ALL=true` 并重启服务端。回滚：先关 `FF_OWNER_TODO_ALL`；回滚服务端前不要回滚迁移 9033。
 
+M-795：有迁移。先跑迁移 9034（新表 `router_owner_todo_note`），再换服务端：读卡的查询会读这张表，表不在时所有账本接口都会失败，开关关着也一样。网页、桌面端和服务端一起换：只换服务端时旧网页没有输入框，行为和以前一样；只换网页时旧服务端忽略 `note`、拒绝自写答案的键（400，提示选择没有保存），所以网页不能先于服务端上线。CLI 随后发布（OWNER NOTE 一列、guide 的「Owner 写的话」）；旧 CLI 的 `--output json` 照样带 `owner_note`，表格没有这一列。回滚：先回滚服务端和网页，再回滚迁移 9034；只回滚服务端时表留着不影响旧服务端。
+
 M-741：没有迁移。服务端和网页、桌面端一起换。只换了服务端、旧网页还在时：旧网页仍弹确认框，确认后的决定照样在 10 秒后才交给智能体，旧网页没有撤销按钮；`wake` 是 `scheduled`，旧网页不提示。只换了网页、旧服务端还在时：选项点一下就提交，旧服务端立即叫醒智能体，响应里没有 `undo_left_ms`，网页不显示撤销按钮。补发扫描只认点选之后没有决定消息的卡；上线前点选、当时已经立即发过消息的卡，扫描不会再发。CLI 不用跟着发：`multica router guide` 的新说明随下一次 CLI 发布生效，在那之前回合说明里那一句已经提醒智能体不要处理 `settling` 的卡。回滚：回滚服务端和网页即可，窗口内的卡回滚后就是普通的已决定卡。
 
 M-746 第 3 点（编号改成位置）：没有迁移。服务端和网页、桌面端一起换。只换服务端、旧网页还在时：旧网页报告里不带号，Owner 打的「2B」都对不上，只有一张未结卡时的「选 B」还能代记，其余要在待办条里点选；旧网页按服务端给的位置显示号，排序按号，撤销窗口里的卡会排到最前。新网页、桌面端连旧服务端时（先换客户端，或者服务端回滚）：响应里没有 `place_numbers`，客户端沿用旧编号显示和报告，和旧服务端解析「2B」用的号一致，前面的卡定了后面的号不变（见上文「卡的编号」）。Owner 写的过程中服务端换了版本，这条消息里的打字选择不代记，要在待办条里点选或重发；服务端回滚后、网页还没重新读账本时发出的按顺序号编的报告，发到旧服务端没有的 `/todos/view/places`，被拒绝，同样不代记（见上文「卡的编号」）。CLI 随后发布（guide、`todo record` 的说明）；旧 CLI 的 NO 一列照服务端给的位置显示。回滚：回滚服务端即可，新网页、桌面端不用回滚，自动回到旧编号；只回滚网页、桌面端也可以。
@@ -195,6 +217,8 @@ M-741：`server/internal/agentrouter/owner_todo_undo_db_test.go`（窗口内 `un
 M-746 第 3 点：`server/internal/agentrouter/owner_todo_all_db_test.go`（`TestOwnerTodoNumbersArePlacesAmongOpenCards`：撤回、决定后后面的卡前移，已决定的卡没有号，撤销后位置回来，新卡排最后，迭代后位置不变，并发写入后是连续的 1..n；报告保留客户端的号，负数和重复的号被拒绝；代记按报告里的号）、`server/internal/handler/agent_router_owner_todo_all_test.go`（报告带号，「1A」按报告代记）、`server/internal/agentrouter/owner_todo_rules_test.go`（回合说明写着号是当前位置、按 Owner 看到的待办条核对）、`server/cmd/multica/cmd_todo_fork_test.go`（guide 写着顺序号会变、按 Owner 看到的待办条核对，不再写「一直不变」）、`packages/core/router/owner-todo.test.tsx`（报告带号，写的过程中挪了位置的卡不算确认过，保留开始写时的号；号由缓存按写出的先后算到微秒，不用服务端的旧号；审查 R2：甲乙丙排 1、2、3，写的过程中甲被点选又撤销，发送时乙、丙虽回到原位也不确认，起笔前后都算，经由真实的 QueryClient 缓存也一样，别的 chat 的账本变化不影响）、`packages/views/router/owner-todo-bar.test.tsx`（未结的卡按位置标号、按写出的先后排，时间按时刻比较；已决定的卡没有号，一行以标题开头；审查 R2：撤销、点选后缓存里留着服务端旧号时，待办条照样标 1、2，不重号、不空号）。审查 R3（新客户端接旧服务端、服务端回滚）：`server/internal/handler/agent_router_owner_todo_all_test.go`（账本响应带 `place_numbers: true`）；`packages/core/router/owner-todo.test.tsx`（`place_numbers` 缺失或不是 `true` 时读成没有；没有它时，第一张卡已结、其余旧编号 2、3 的账本按 2、3 显示和报告，旧编号为 0 的卡没有号；写的过程中缓存从顺序号换成旧编号（服务端回滚），换号的卡都不确认，之后新起的草稿按旧编号确认）；`packages/views/router/owner-todo-bar.test.tsx`（没有 `place_numbers` 时待办条标 2、3，不标 1）。审查 R4（回滚后缓存还是新版）：`server/internal/handler/agent_router_owner_todo_all_test.go`（`/todos/view/places` 和 `/todos/view` 一样代记，只有 Owner 能报告，试点 chat 上一样 404）；`packages/core/router/owner-todo.test.tsx`（从起笔到发送出现过按顺序号编的账本，报告就标成按顺序号；按顺序号的报告发到 `/todos/view/places`，旧服务端在这个接口回 404 时不返回提交 id，消息不带报告发出；服务端回滚的那个用例里，换号前起笔的草稿报告标成按顺序号，回滚后新起的草稿不标）。
 
 M-746：`server/internal/handler/agent_router_owner_todo_test.go`（点选消息以 `to-do "<标题>"` 开头，有没有编号都不带号）、`packages/core/router/owner-todo-message.test.ts`（新格式和 M-746 之前的 `card 3 "…"`、`card "…"` 都按标题读出，不带编号）、`packages/views/router/owner-todo-message.test.tsx`（对话里显示「prod 换镜像：选了 A（测试：批准）」，旧消息里的编号不显示，英文「Merge?: chose B」）、`server/internal/agentrouter/owner_todo_rules_test.go`（回合说明写着对 Owner 称「待办」、不用编号、已定决定不报条目号）、`server/cmd/multica/cmd_todo_fork_test.go`（guide 两节写着同样的规则，例子里不再有「第 3 张」「号卡」）。
+
+M-795：`server/internal/agentrouter/owner_todo_note_db_test.go`（补充说明按原样（前后空白、换行）随选择写入、窗口内智能体看不到、撤销后删掉、重新点选不带旧的、settle 后智能体读得到、ack 后保留；自写答案没内容或只有空白被拒、超长被拒、旧版本被拒、有内容时成功；自写答案的键长于选项键上限，写卡时用它当选项键被拒；`TestOwnerTodoOptionsNamedOtherStayOptions`：选项键叫 `_other`、`other` 的卡照常写出，不写话选 `_other` 就是这个选项；迭代后跟着卡走）、`server/internal/handler/agent_router_owner_todo_note_test.go`（真实接口：带补充说明点选，窗口内智能体看到 `settling` 不带话，交出后决定消息带 `note "…"` 和对应指令，智能体读到 `owner_note`；自写答案不带或只带空白 400、卡仍未结，带内容时消息是 `own answer "…"`；撤销后不发消息、表里没有这一行；不写时消息和以前逐字相同）、`server/internal/handler/agent_router_owner_todo_test.go`（`TestOwnerTodoDecisionMessageCarriesTheOwnersWords`：三种格式，引号、箭头、换行、开头缩进留在 JSON 字符串里）、`server/cmd/multica/cmd_todo_fork_test.go`（OWNER NOTE 一列、`other (own answer)`，guide 的「Owner 写的话」）、迁移往返测试和工作区删除清单、`packages/core/router/owner-todo-message.test.ts`（两种新格式的解析，别的指令不认）、`packages/core/router/owner-todo.test.tsx`（请求按原样带 `note`（缩进、换行都在），空白不带，读回 `owner_note`，旧服务端读成 null）、`packages/views/router/owner-todo-bar.test.tsx`（整张卡和每一行都有输入框，写的话按原样随点的选项发出、空白不发；「其他」排在选项最后，没写不提交、提示并聚焦，写了发自写答案；行展开后输入框里的字还在；审查 R1：卡改了版本后输入框是空的、旧的话不随新版本发出，同一版本撤销后字还在；撤销窗口里、等处理的一行显示补充说明和自己写的答案；归档 chat 没有输入框和「其他」）、`packages/views/router/owner-todo-message.test.tsx`（对话里补充说明在下一行，自己写的答案一行显示，英文指令不显示）。输入框的高度、窄屏排版要上线后在真实页面上（电脑和手机宽度）核对。
 
 M-733：`server/internal/handler/chat_owner_todo_badge_fork_test.go`（三张卡时列表带 3；选定一张、撤回一张各减一，已决定未确认的不算；归档的对话仍带卡数；`owner_todo_all` 关闭、没有未结卡时不带字段）、`packages/core/chat/owner-todo-badge.test.ts`（红标数字和圆点、正在看的对话、归档、总数，没有未结卡时和 `countUnreadChatMessages` 一致；字段格式不对时丢掉字段不丢行）、`packages/views/chat/components/chat-thread-list.test.tsx`（正在看的对话仍显示卡数、别的对话显示卡数而不是未读数、没有卡时照旧清掉）、`packages/views/chat/components/chat-bar.test.tsx`（智能体在跑时标签上仍有卡数；只有未结卡的对话也有标签）、`packages/core/realtime/use-realtime-sync-ws-instance.test.tsx`（`chat:owner_todo` 让对话列表重新读取；别的标签页恢复归档后，这一行直接带着卡数显示，不重新读列表）。
 

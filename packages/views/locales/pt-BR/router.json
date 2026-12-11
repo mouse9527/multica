@@ -215,6 +215,14 @@
     "decided_state": "escolheu {{key}}, aguardando {{agent}}",
     "message": "{{title}}: escolheu {{key}}",
     "message_labelled": "{{title}}: escolheu {{key}} ({{label}})",
-    "message_text": "Escolheu nas pendências: {{text}}"
+    "message_text": "Escolheu nas pendências: {{text}}",
+    "other_option": "Outra: eu escrevo",
+    "note_label": "Observação (opcional)",
+    "note_placeholder": "ex.: A, mas só depois do fim de semana",
+    "other_needs_words": "Escreva sua resposta aqui primeiro e depois escolha Outra.",
+    "own_state": "Escreveu: “{{answer}}”",
+    "note_state": "Observação: {{note}}",
+    "decided_state_own": "escreveu “{{answer}}”, aguardando {{agent}}",
+    "message_own": "{{title}}: escreveu “{{answer}}”"
   }
 }

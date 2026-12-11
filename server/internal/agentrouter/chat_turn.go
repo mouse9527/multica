@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the create warning (M-194), the reply format (M-206), wakeups on issues in scope (M-208), its short form (M-423), lettered options (M-686), numbering 需要你处理 from 1 in every reply (M-696), and the owner's to-do book in place of 需要你处理 (M-714).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the create warning (M-194), the reply format (M-206), wakeups on issues in scope (M-208), its short form (M-423), lettered options (M-686), numbering 需要你处理 from 1 in every reply (M-696), the owner's to-do book in place of 需要你处理 (M-714), and the owner's own words with a choice (M-795).
 
 package agentrouter
 
@@ -153,7 +153,9 @@ const (
 		"(\"别执行 3A\", \"部署那张选 B\"), or answers a card that changed while they wrote or since: then record nothing and ask them to choose on the card. " +
 		"This holds for every card, merge and deploy approvals and cards you changed included: the choice is recorded at the card's current version, " +
 		"the one their to-do bar showed while they wrote, and nothing asks them to confirm it again. " +
-		"Act on each decision, write it into the issue's 「## 已定决定」 when the card names an issue, then `multica todo ack <id>`.\n"
+		"A choice on the to-do bar may carry the owner's own words (`owner_note`, quoted in the decision message): a note to the option, which you follow too, " +
+		"or, with `chosen_key` `_owner_own_answer`, their own answer instead of an option; when either is unclear or goes beyond the card, ask them in the chat before acting, never guess. " +
+		"Act on each decision, write it into the issue's 「## 已定决定」 when the card names an issue, with the owner's words word for word, then `multica todo ack <id>`.\n"
 
 	turnReplyFormatBook = "Reply in the owner's language. Do not end a reply with a 「需要你处理」 (\"Needs you\") section or any numbered list of open items: " +
 		"the to-do bar shows every open card; say in one line of the body when you add, change or withdraw one. " +

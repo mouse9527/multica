@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), undoing a choice on the card within a few seconds (M-741).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), undoing a choice on the card within a few seconds (M-741), the owner's own words with a choice (M-795).
 
 package agentrouter
 
@@ -71,6 +71,19 @@ const (
 	TodoDecidedByOwner = "owner"
 	TodoDecidedByAgent = "agent"
 )
+
+// OwnerTodoOtherKey is the choice the owner makes when no option fits:
+// "other, I write it myself" on the to-do bar, after every card's options.
+// The owner's words (OwnerTodo.OwnerNote) are then the answer itself. It is
+// longer than any option key can be (maxTodoKeyLen, enforced on every card
+// since M-700), so it never names an option a card has, written before or
+// after it existed.
+const OwnerTodoOtherKey = "_owner_own_answer"
+
+// MaxOwnerTodoNoteLen caps, in characters, what the owner writes with a
+// choice on the to-do bar. The words are kept as written, leading and
+// trailing spaces and line breaks included.
+const MaxOwnerTodoNoteLen = 2000
 
 // Limits on what an agent writes into a to-do.
 const (
@@ -152,8 +165,13 @@ type OwnerTodo struct {
 	DecidedAt      *time.Time `json:"decided_at"`
 	// DecidedVia is owner (chosen on the card) or agent (the agent recorded
 	// what the owner typed, quoted in OwnerWords); nil until decided.
-	DecidedVia      *string    `json:"decided_via"`
-	OwnerWords      *string    `json:"owner_words"`
+	DecidedVia *string `json:"decided_via"`
+	OwnerWords *string `json:"owner_words"`
+	// OwnerNote is what the owner wrote on the to-do bar with their choice on
+	// the card: a note to the option they chose, or, when ChosenKey is
+	// OwnerTodoOtherKey, their own answer instead of an option (M-795). nil
+	// when they wrote nothing, and until the card is decided.
+	OwnerNote       *string    `json:"owner_note"`
 	AckedAt         *time.Time `json:"acked_at"`
 	WithdrawnReason *string    `json:"withdrawn_reason"`
 	WithdrawnAt     *time.Time `json:"withdrawn_at"`
@@ -178,10 +196,18 @@ func (t OwnerTodo) ForAgent() OwnerTodo {
 	}
 	t.Status = TodoSettling
 	t.ChosenKey, t.ChosenRevision, t.DecidedBy, t.DecidedAt, t.DecidedVia = nil, nil, nil, nil, nil
+	t.OwnerNote = nil
 	return t
 }
 
-// Chosen returns the option the owner picked, if any.
+// ChoseOther reports whether the owner wrote their own answer instead of
+// choosing one of the options.
+func (t OwnerTodo) ChoseOther() bool {
+	return t.ChosenKey != nil && *t.ChosenKey == OwnerTodoOtherKey
+}
+
+// Chosen returns the option the owner picked, if any: for their own answer
+// (ChoseOther), an option with OwnerTodoOtherKey and no label.
 func (t OwnerTodo) Chosen() (OwnerTodoOption, bool) {
 	if t.ChosenKey == nil {
 		return OwnerTodoOption{}, false
@@ -238,7 +264,8 @@ const ownerTodoColumns = `
 		  AND (o.status = 'open' OR o.id = t.id) AND (o.created_at, o.id) <= (t.created_at, t.id))::int ELSE 0 END,
 	CASE WHEN ` + ownerTodoUndoable + `
 		THEN GREATEST(0, ceil(extract(epoch FROM t.decided_at + ` + ownerTodoUndoInterval + ` - clock_timestamp()) * 1000))::bigint
-		ELSE 0 END`
+		ELSE 0 END,
+	CASE WHEN t.decided_at IS NOT NULL THEN (SELECT n.note FROM router_owner_todo_note n WHERE n.todo_id = t.id) END`
 
 // ownerTodoUndoable holds for an item of alias t the owner chose on the card
 // less than OwnerTodoUndoWindow ago: decided, not acknowledged, and not
@@ -257,7 +284,7 @@ func scanOwnerTodo(row pgx.Row) (OwnerTodo, error) {
 		&t.IssueID, &t.IssueIdentifier,
 		&t.Revision, &t.Status, &t.ChosenKey, &t.ChosenRevision, &t.DecidedBy,
 		&t.DecidedAt, &t.AckedAt, &t.WithdrawnReason, &t.WithdrawnAt, &t.CreatedAt, &t.UpdatedAt,
-		&t.Kind, &t.Head, &t.OwnerWords, &t.Number, &t.UndoLeftMs)
+		&t.Kind, &t.Head, &t.OwnerWords, &t.Number, &t.UndoLeftMs, &t.OwnerNote)
 	if err != nil {
 		return OwnerTodo{}, err
 	}
@@ -514,9 +541,28 @@ func (s *Store) WithdrawOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, r
 // an archive (or a chat iteration) that runs at the same time either waits
 // for the choice or goes first and the choice is refused.
 func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key string, revision int) (OwnerTodo, error) {
+	return s.DecideOwnerTodoWithNote(ctx, chat, id, key, revision, "")
+}
+
+// DecideOwnerTodoWithNote is DecideOwnerTodo with what the owner wrote on the
+// to-do bar along with the choice (M-795): a note to the option, kept with
+// the choice (OwnerTodo.OwnerNote), or, with key OwnerTodoOtherKey, their own
+// answer instead of an option, which needs words. The note is kept as the
+// owner wrote it; only blank words count as none. It is written in the
+// choice's transaction and goes with it: an undo deletes it, a later choice
+// replaces it.
+func (s *Store) DecideOwnerTodoWithNote(ctx context.Context, chat OwnerTodoChat, id, key string, revision int, note string) (OwnerTodo, error) {
 	key = strings.TrimSpace(key)
-	if key == "" || revision <= 0 {
+	if strings.TrimSpace(note) == "" {
+		note = ""
+	}
+	switch {
+	case key == "" || revision <= 0:
 		return OwnerTodo{}, fmt.Errorf("%w: an option key and the revision you saw are required", ErrTodoInvalid)
+	case key == OwnerTodoOtherKey && note == "":
+		return OwnerTodo{}, fmt.Errorf("%w: write your own answer to choose \"other\"", ErrTodoInvalid)
+	case utf8.RuneCountInString(note) > MaxOwnerTodoNoteLen:
+		return OwnerTodo{}, fmt.Errorf("%w: what you wrote is longer than %d characters", ErrTodoInvalid, MaxOwnerTodoNoteLen)
 	}
 	tx, err := s.Tx.Begin(ctx)
 	if err != nil {
@@ -537,18 +583,23 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 	if status != "active" {
 		return OwnerTodo{}, ErrTodoChatInactive
 	}
-	t, err := scanOwnerTodo(tx.QueryRow(ctx, `
-		WITH t AS (
-			UPDATE router_owner_todo SET status = 'decided', chosen_key = $5, chosen_revision = revision,
-				decided_by = $3::uuid, decided_at = now(), updated_at = now()
-			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND owner_user_id = $3::uuid AND id = $4::uuid
-			  AND status = 'open' AND revision = $6
-			  AND options @> jsonb_build_array(jsonb_build_object('key', $5::text))
-			RETURNING *
-		)
-		SELECT `+ownerTodoColumns+` FROM t`,
-		chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID, id, key, revision))
+	var decided string
+	err = tx.QueryRow(ctx, `
+		UPDATE router_owner_todo SET status = 'decided', chosen_key = $5, chosen_revision = revision,
+			decided_by = $3::uuid, decided_at = now(), updated_at = now()
+		WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND owner_user_id = $3::uuid AND id = $4::uuid
+		  AND status = 'open' AND revision = $6
+		  AND ($5::text = $7::text OR options @> jsonb_build_array(jsonb_build_object('key', $5::text)))
+		RETURNING id::text`,
+		chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID, id, key, revision, OwnerTodoOtherKey).Scan(&decided)
 	if err == nil {
+		if err := writeOwnerTodoNote(ctx, tx, chat.WorkspaceID, decided, note); err != nil {
+			return OwnerTodo{}, err
+		}
+		t, err := readOwnerTodo(ctx, tx, decided)
+		if err != nil {
+			return OwnerTodo{}, err
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return OwnerTodo{}, err
 		}
@@ -620,6 +671,11 @@ func (s *Store) UndoOwnerTodoDecision(ctx context.Context, chat OwnerTodoChat, i
 		RETURNING t.id::text`,
 		chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID, id, decidedAt).Scan(&undone)
 	if err == nil {
+		// The owner's words go back with the choice: nothing of them reaches
+		// the agent.
+		if err := writeOwnerTodoNote(ctx, tx, chat.WorkspaceID, undone, ""); err != nil {
+			return OwnerTodo{}, err
+		}
 		t, err := readOwnerTodo(ctx, tx, undone)
 		if err != nil {
 			return OwnerTodo{}, err
@@ -1297,6 +1353,20 @@ func lockTodoChat(ctx context.Context, tx pgx.Tx, chat OwnerTodoChat) error {
 		return ErrTodoChatInactive
 	}
 	return nil
+}
+
+// writeOwnerTodoNote keeps note as the owner's words with the card's current
+// choice, inside the transaction that made or undid it; "" deletes any.
+func writeOwnerTodoNote(ctx context.Context, tx pgx.Tx, workspaceID, id, note string) error {
+	if note == "" {
+		_, err := tx.Exec(ctx, `DELETE FROM router_owner_todo_note WHERE todo_id = $1::uuid`, id)
+		return err
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO router_owner_todo_note (todo_id, workspace_id, note)
+		VALUES ($1::uuid, $2::uuid, $3)
+		ON CONFLICT (todo_id) DO UPDATE SET note = EXCLUDED.note, created_at = now()`, id, workspaceID, note)
+	return err
 }
 
 // readOwnerTodo reads one item inside the writer's transaction, after the

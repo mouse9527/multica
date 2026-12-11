@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recording the owner's typed choices (M-714).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recording the owner's typed choices (M-714), the owner's own words with a choice (M-795).
 
 package main
 
@@ -118,12 +118,18 @@ func init() {
 	todoRecordCmd.Flags().String("output", "json", "Output format: table or json")
 }
 
-var todoHeaders = []string{"NO", "ID", "STATUS", "REV", "KIND", "TITLE", "OPTIONS", "CHOSEN", "ISSUE", "HEAD"}
+var todoHeaders = []string{"NO", "ID", "STATUS", "REV", "KIND", "TITLE", "OPTIONS", "CHOSEN", "ISSUE", "HEAD", "OWNER NOTE"}
+
+// todoOtherKey is the chosen_key of the owner's own answer instead of an
+// option (agentrouter.OwnerTodoOtherKey); the answer is in owner_note.
+const todoOtherKey = "_owner_own_answer"
 
 // todoRows renders to-dos as a table. NO is an open card's place among the
 // chat's open cards, as the owner's to-do bar shows it now; it moves as cards
 // close or arrive, so a "2B" the owner typed is checked by the server against
-// the bar they saw (M-746). Cards that are not open have none.
+// the bar they saw (M-746). Cards that are not open have none. OWNER NOTE is
+// what the owner wrote with their choice on the to-do bar (M-795): a note to
+// the option, or, where CHOSEN is "other", their own answer.
 func todoRows(todos []map[string]any) [][]string {
 	rows := make([][]string, 0, len(todos))
 	for _, t := range todos {
@@ -132,6 +138,9 @@ func todoRows(todos []map[string]any) [][]string {
 			no = fmt.Sprint(int(n))
 		}
 		chosen := strVal(t, "chosen_key")
+		if chosen == todoOtherKey {
+			chosen = "other (own answer)"
+		}
 		if chosen != "" && strVal(t, "decided_via") == "agent" {
 			chosen += " (recorded)"
 		}
@@ -145,7 +154,7 @@ func todoRows(todos []map[string]any) [][]string {
 		}
 		rows = append(rows, []string{
 			no, strVal(t, "id"), strVal(t, "status"), fmt.Sprint(t["revision"]), strVal(t, "kind"), strVal(t, "title"),
-			strings.Join(keys, "/"), chosen, strVal(t, "issue_identifier"), strVal(t, "head"),
+			strings.Join(keys, "/"), chosen, strVal(t, "issue_identifier"), strVal(t, "head"), oneLineCell(strVal(t, "owner_note")),
 		})
 	}
 	return rows
@@ -379,4 +388,11 @@ func runTodoAck(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("acknowledge to-do: %w", err)
 	}
 	return printTodo(cmd, todo)
+}
+
+// oneLineCell keeps a multi-line value in its table row: line breaks are
+// shown as \n and \r, so the table stays aligned. --output json keeps the
+// value as written.
+func oneLineCell(s string) string {
+	return strings.NewReplacer("\r", `\r`, "\n", `\n`).Replace(s)
 }

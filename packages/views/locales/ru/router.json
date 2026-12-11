@@ -215,6 +215,14 @@
     "decided_state": "выбрано {{key}}, ждёт {{agent}}",
     "message": "{{title}}: выбрано {{key}}",
     "message_labelled": "{{title}}: выбрано {{key}} ({{label}})",
-    "message_text": "Выбрано в списке дел: {{text}}"
+    "message_text": "Выбрано в списке дел: {{text}}",
+    "other_option": "Другое: напишу сам",
+    "note_label": "Примечание (необязательно)",
+    "note_placeholder": "например: A, но не раньше выходных",
+    "other_needs_words": "Сначала напишите здесь свой ответ, затем выберите «Другое».",
+    "own_state": "Свой ответ: «{{answer}}»",
+    "note_state": "Примечание: {{note}}",
+    "decided_state_own": "свой ответ «{{answer}}», ждёт {{agent}}",
+    "message_own": "{{title}}: свой ответ «{{answer}}»"
   }
 }

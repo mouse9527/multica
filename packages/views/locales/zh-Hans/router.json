@@ -215,6 +215,14 @@
     "decided_state": "已选 {{key}}，等 {{agent}} 处理",
     "message": "{{title}}：选了 {{key}}",
     "message_labelled": "{{title}}：选了 {{key}}（{{label}}）",
-    "message_text": "在待办里选了：{{text}}"
+    "message_text": "在待办里选了：{{text}}",
+    "other_option": "其他，我自己写",
+    "note_label": "补充说明（可选）",
+    "note_placeholder": "例如：选 A，但周末再做",
+    "other_needs_words": "先在这里写下你的答案，再选\"其他\"。",
+    "own_state": "自己写了\"{{answer}}\"",
+    "note_state": "补充：{{note}}",
+    "decided_state_own": "自己写了\"{{answer}}\"，等 {{agent}} 处理",
+    "message_own": "{{title}}：自己写了\"{{answer}}\""
   }
 }
