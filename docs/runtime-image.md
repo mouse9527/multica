@@ -32,13 +32,17 @@ docker image inspect ghcr.io/<owner>/multica-runtime:<tag> --format '{{json .Con
 
 ### CLI 版本怎么定
 
-`docker/runtime/resolve-cli-versions.sh` 在构建前决定 claude / codex / pi / dsh 的版本，作为构建参数传给 `Dockerfile.runtime`：
+`docker/runtime/resolve-cli-versions.sh` 在构建前取 npm 上 claude / codex / pi / dsh 各自 `latest` dist-tag 当时指向的版本（只接受形如 `1.2.3` / `1.2.3-rc.4` 的版本号），作为构建参数传给 `Dockerfile.runtime`。
 
-- 默认取 npm 上各包 `latest` dist-tag 当时指向的版本（只接受形如 `1.2.3` / `1.2.3-rc.4` 的版本号）。
-- 如果这次要推送的 tag（发版 tag，或 `main` 的 `sha-<commit>`）在 GHCR 上**已经存在**（比如重跑一次已推送过的构建），就沿用那个镜像 label 里记录的版本，不再取最新。这样同一个镜像 tag 的内容不会因为重跑而变。查询 GHCR 出错（不是「不存在」）时构建直接失败，不会悄悄换成新版本。
-- PR 构建不推送，总是取最新版，所以 PR 的 smoke test 测的就是下一次发版会装的那组 CLI。上游 CLI 出了坏版本时，PR、`main` 和发版的 smoke test 会失败，镜像不推送。
+**已发布的镜像 tag 不会重建，也不会被覆盖。** 构建前先用 `docker/runtime/published-digest.sh` 查这次要推送的 tag（发版 tag，或 `main` 的 `sha-<commit>`）在 GHCR 上是否已经存在：
 
-实际装上的版本从二进制读回来，写进镜像的 `/opt/multica-runtime/VERSIONS` 和 label `multica-runtime.{claude,codex,pi,dsh}`（见上文「内容」），构建摘要里也有一份，并注明版本来自 npm 还是已发布的镜像。所以任何一个镜像 tag 都能查到当时装的是哪组版本。npm 的完整解析结果（含依赖）在镜像的 `/opt/multica-runtime/cli/package-lock.json`。
+- 已存在（比如重跑一次已推送过的构建，或对已发布的提交手动运行）：不解析版本、不构建、不推送，沿用已发布的 digest；发版 tag 的 `latest` 也指向这个 digest。所以同一个 tag 的内容（连同 npm 依赖）永远是第一次推送的那份。
+- 查询 GHCR 出错（不是「不存在」）：构建直接失败，不会把「查不到」当成「还没发布」去覆盖。
+- 同一个 tag 的运行按 tag 串行（job 级 `concurrency`，组名是要推送的 tag）：两次运行不会同时看到「还没发布」再各推一次，后面那次会看到已发布并沿用。不同提交的运行不在同一组，互不排队。
+
+PR 构建不推送，总是取最新版，所以 PR 的 smoke test 测的就是下一次发版会装的那组 CLI。上游 CLI 出了坏版本时，PR、`main` 和发版的 smoke test 会失败，镜像不推送。
+
+实际装上的版本从二进制读回来，写进镜像的 `/opt/multica-runtime/VERSIONS` 和 label `multica-runtime.{claude,codex,pi,dsh}`（见上文「内容」），构建摘要里也有一份。所以任何一个镜像 tag 都能查到当时装的是哪组版本。npm 的完整解析结果（含依赖）在镜像的 `/opt/multica-runtime/cli/package-lock.json`。
 
 要用某一组指定版本重建（比如复现旧镜像），在本地构建时把这组版本作为 `--build-arg` 传进去（见「构建与 smoke test」）。
 
@@ -150,7 +154,7 @@ profile 装在家目录卷里，换镜像不用重装；但升级 dsh 版本后�
 
 ## 构建与 smoke test
 
-`.github/workflows/build-runtime-image.yml`：决定 CLI 版本（`resolve-cli-versions.sh`，先跑它的测试 `resolve-cli-versions.test.sh`）→ 构建 → `docker/runtime/smoke.sh` → 通过才推送。smoke test 用只读根文件系统、`/tmp` tmpfs、家目录卷、去掉所有 capability、非 root 的方式运行镜像，检查：
+`.github/workflows/build-runtime-image.yml`：跑版本脚本的测试（`resolve-cli-versions.test.sh`）→ 查这次的 tag 是否已发布（已发布就到此为止，见「CLI 版本怎么定」）→ 决定 CLI 版本（`resolve-cli-versions.sh`）→ 构建 → `docker/runtime/smoke.sh` → 通过才推送。smoke test 用只读根文件系统、`/tmp` tmpfs、家目录卷、去掉所有 capability、非 root 的方式运行镜像，检查：
 
 1. 以 10001:10001 运行；家目录可写，CLI 目录不可写。
 2. `multica version` 的版本和提交与这次构建一致，并和 label 一致。
