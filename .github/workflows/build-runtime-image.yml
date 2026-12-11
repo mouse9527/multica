@@ -3,6 +3,14 @@
 # it, and only then pushes it to ghcr.io/<owner>/multica-runtime.
 # See docs/runtime-image.md.
 #
+# Every fork CLI release (the vX.Y.Z-mouse.N tag that release-fork.yml
+# publishes the runner binaries for) builds a runtime image with that daemon
+# version and the newest claude/codex/pi/dsh on npm at build time; main
+# pushes and pull requests do the same. Re-running a build whose image tag is
+# already published reuses the CLI versions recorded in that image's labels
+# (docker/runtime/resolve-cli-versions.sh), so an existing tag never changes.
+# No scheduled rebuilds.
+#
 # Tags, the same rules as build-image.yml:
 #   - main:              `sha-<full commit SHA>`; `latest` is never moved.
 #   - vX.Y.Z-mouse.N:    the version tag, then `latest` is moved to the same
@@ -99,6 +107,33 @@ jobs:
             echo "date=$(git show -s --format=%cI HEAD)"
           } | tee -a "$GITHUB_OUTPUT"
 
+      # Before resolving versions: the published image's labels are read from
+      # GHCR when this build's tag already exists.
+      - name: Login to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # npm `latest` of each CLI, or, when the tag this run publishes (the
+      # release tag, or sha-<commit> on main) is already in GHCR, the versions
+      # that image was built with. Pull requests always take npm `latest`.
+      - name: Resolve CLI versions
+        id: cli
+        env:
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          bash docker/runtime/resolve-cli-versions.test.sh
+          published=""
+          if [ "$PUBLISH" = "true" ]; then
+            if [ "$IS_TAG" = "true" ]; then published="$IMAGE:$REF_NAME"; else published="$IMAGE:sha-$GITHUB_SHA"; fi
+          fi
+          bash docker/runtime/resolve-cli-versions.sh ${published:+"$published"} | tee -a "$GITHUB_OUTPUT"
+
       - name: Compute image tags
         id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
@@ -137,6 +172,10 @@ jobs:
             VERSION=${{ steps.version.outputs.version }}
             COMMIT=${{ steps.version.outputs.commit }}
             DATE=${{ steps.version.outputs.date }}
+            CLAUDE_VERSION=${{ steps.cli.outputs.claude }}
+            CODEX_VERSION=${{ steps.cli.outputs.codex }}
+            PI_VERSION=${{ steps.cli.outputs.pi }}
+            DSH_VERSION=${{ steps.cli.outputs.dsh }}
           cache-from: type=gha,scope=build-runtime-image
           cache-to: type=gha,mode=max,scope=build-runtime-image
 
@@ -164,22 +203,16 @@ jobs:
           docker rm -f rehearsal-registry >/dev/null
 
       - name: Versions and size
+        env:
+          CLI_SOURCE: ${{ steps.cli.outputs.source }}
         run: |
           {
-            echo '### Installed'
+            echo "### Installed (CLI versions from: $CLI_SOURCE)"
             echo '```'
             docker run --rm --entrypoint cat "$SMOKE_TAG" /opt/multica-runtime/VERSIONS
             echo '```'
             echo "uncompressed: $(docker image inspect "$SMOKE_TAG" --format '{{.Size}}') bytes"
           } | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Login to GHCR
-        if: env.PUBLISH == 'true'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push
         id: push

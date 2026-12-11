@@ -6,10 +6,12 @@
 # smoke-tested and pushed by .github/workflows/build-runtime-image.yml. See
 # docs/runtime-image.md.
 #
-# Pinned: both base images (digest), Node and gh (sha256), and the CLI
-# versions below (npm verifies registry integrity). Bumping a CLI is a reviewed
-# change to this file. CI builds linux/amd64; the arm64 sums exist only for
-# local builds.
+# Pinned: both base images (digest), Node and gh (sha256) and pnpm. The
+# claude/codex/pi/dsh versions are build args: CI passes the npm `latest` of
+# each at build time (docker/runtime/resolve-cli-versions.sh) and records what
+# was installed in VERSIONS and the labels; the defaults below are only for
+# local builds. npm verifies registry integrity. CI builds linux/amd64; the
+# arm64 sums exist only for local builds.
 
 # --- multica CLI/daemon, built from this checkout ---
 FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS multica
@@ -75,9 +77,10 @@ RUN set -eu; \
     rm -f /tmp/node.tar.xz /tmp/gh.tar.gz
 
 # Coding-agent CLIs, root-owned under /opt so the runtime user cannot update
-# or replace them. pnpm is there for dsh: `dsh plugin` (and with it the
-# daemon's MULTICA_DSH_PROFILE_BUNDLE install of the Multica runtime profile)
-# runs pnpm from PATH.
+# or replace them. CI overrides the claude/codex/pi/dsh defaults (see the
+# top). pnpm is there for dsh: `dsh plugin` (and with it the daemon's
+# MULTICA_DSH_PROFILE_BUNDLE install of the Multica runtime profile) runs pnpm
+# from PATH.
 ARG CLAUDE_VERSION=2.1.341
 ARG CODEX_VERSION=0.177.1
 ARG PI_VERSION=1.9.1
