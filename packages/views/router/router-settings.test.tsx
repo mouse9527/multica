@@ -1,6 +1,6 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), live
 // Super Agent settings (M-147, M-172), the overlap refusal on subscribe (M-194),
-// and the batch delay across a Super Agent's subscriptions (M-692).
+// the batch delay across a Super Agent's subscriptions (M-692), and excluded issue trees (M-802).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -21,6 +21,8 @@ const state = vi.hoisted(() => ({
   dispatches: [] as unknown[],
   sessions: [] as unknown[],
   changes: [] as unknown[],
+  exclusions: [] as unknown[],
+  covering: [] as unknown[],
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -116,6 +118,8 @@ function routeForkRequest() {
     if (method === "GET" && path === "/api/router/subscriptions") return { subscriptions: state.subscriptions };
     if (method === "GET" && path.startsWith("/api/router/dispatches")) return { dispatches: state.dispatches };
     if (method === "GET" && path.endsWith("/changes")) return { changes: state.changes };
+    if (method === "GET" && path.endsWith("/exclusions")) return { exclusions: state.exclusions };
+    if (method === "GET" && path.endsWith("/covering")) return { issue_id: "issue-30", covering: state.covering };
     if (method === "DELETE") return undefined;
     if (method === "PATCH") {
       // The server returns the subscription as stored: still paused until resumed.
@@ -162,6 +166,8 @@ beforeEach(() => {
   state.dispatches = [];
   state.sessions = [session];
   state.changes = [];
+  state.exclusions = [];
+  state.covering = [];
   routeForkRequest();
 });
 
@@ -537,5 +543,57 @@ describe("Routers settings tab", () => {
   it("explains how to make a Router when there is none", async () => {
     show(<RoutersTab />);
     expect(await screen.findByText(en.list.empty)).toBeInTheDocument();
+  });
+});
+
+// M-802: issue trees left out of the Super Agent's scopes.
+describe("excluded issue trees in Super Agent settings", () => {
+  async function openSettings() {
+    show(<Harness chat={session} />);
+    openMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: en.menu.settings }));
+    return screen.findByRole("dialog", { name: en.dialog.title_settings });
+  }
+
+  it("lists the exclusions and takes one back", async () => {
+    state.subscriptions = [sub()];
+    state.exclusions = [{ subscription_id: "sub-1", issue_id: "issue-30", identifier: "M-30", title: "Deploy", reason: "ops follows it" }];
+    const dialog = await openSettings();
+    const section = await within(dialog).findByTestId("router-exclusions");
+    expect(await within(section).findByText("M-30")).toBeInTheDocument();
+    expect(section).toHaveTextContent("ops follows it");
+
+    fireEvent.click(within(section).getByRole("button", { name: en.exclusions.remove.replace("{{issue}}", "M-30") }));
+    await waitFor(() => expect(calls("DELETE")).toEqual([{ path: "/api/router/subscriptions/sub-1/exclusions/issue-30", body: undefined }]));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(en.toast.included.replace("{{issue}}", "M-30")));
+  });
+
+  it("excludes an issue key from the chat's subscription that covers it", async () => {
+    state.subscriptions = [sub()];
+    state.covering = [
+      { subscription_id: "sub-1", effective: true },
+      { subscription_id: "sub-other-chat", effective: true },
+    ];
+    const dialog = await openSettings();
+    const section = await within(dialog).findByTestId("router-exclusions");
+    expect(within(section).getByText(en.exclusions.empty)).toBeInTheDocument();
+    fireEvent.change(within(section).getByLabelText(en.exclusions.placeholder), { target: { value: "M-30" } });
+    fireEvent.click(within(section).getByRole("button", { name: en.exclusions.add }));
+
+    await waitFor(() =>
+      expect(calls("POST")).toEqual([{ path: "/api/router/subscriptions/sub-1/exclusions", body: { issue: "issue-30", reason: "" } }]),
+    );
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(en.toast.excluded.replace("{{issue}}", "M-30")));
+  });
+
+  it("says so when no scope of the Super Agent covers the issue", async () => {
+    state.subscriptions = [sub()];
+    state.covering = [{ subscription_id: "sub-other-chat", effective: true }];
+    const dialog = await openSettings();
+    const section = await within(dialog).findByTestId("router-exclusions");
+    fireEvent.change(within(section).getByLabelText(en.exclusions.placeholder), { target: { value: "M-30" } });
+    fireEvent.click(within(section).getByRole("button", { name: en.exclusions.add }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(en.toast.exclude_not_in_scope.replace("{{issue}}", "M-30")));
+    expect(calls("POST")).toEqual([]);
   });
 });

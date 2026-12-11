@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router settings by instruction (M-105), the Super Agent name in help (M-148), the guide pointer (M-150), the issue subscriber help in a Super Agent chat (M-175), and the overlap refusal on subscribe (M-194).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router settings by instruction (M-105), the Super Agent name in help (M-148), the guide pointer (M-150), the issue subscriber help in a Super Agent chat (M-175), the overlap refusal on subscribe (M-194), and the overlap hint after subscribing anyway (M-802).
 
 package main
 
@@ -123,7 +123,7 @@ func init() {
 	routerSubscribeCmd.Flags().String("project", "", "Subscribed project (ID)")
 	routerSubscribeCmd.Flags().StringSlice("events", nil, "Event types to capture (default: all): issue_created, status_changed, assignee_changed, comment_created, task_failed")
 	routerSubscribeCmd.Flags().String("anchor-chat", "", "Bind the subscription to a chat (a Super Agent): current (inside a chat run) or a chat session UUID; a --project scope without --anchor gets a board issue (needs router_chat)")
-	routerSubscribeCmd.Flags().Bool("allow-overlap", false, "Subscribe even when other Super Agents already receive events from the scope (only after the owner agreed)")
+	routerSubscribeCmd.Flags().Bool("allow-overlap", false, "Subscribe even when other Super Agents already receive events from the scope (only after the owner agreed); the shared issues are then marked in batches")
 	routerSubscribeCmd.Flags().String("output", "json", "Output format: table or json")
 	for _, c := range []*cobra.Command{routerGetCmd, routerPauseCmd, routerResumeCmd, routerDeleteCmd} {
 		c.Flags().String("chat", "", "Act on every subscription of the Super Agent bound to this chat: current (inside a chat run) or a chat session UUID")
@@ -239,6 +239,7 @@ func runRouterSubscribe(cmd *cobra.Command, _ []string) error {
 		}
 		return fmt.Errorf("subscribe: %w", err)
 	}
+	printRouterOverlapHint(os.Stderr, sub)
 	return printRouterSubscription(cmd, sub)
 }
 

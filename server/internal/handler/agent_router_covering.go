@@ -1,6 +1,8 @@
 // Added by the mouse9527/multica fork: which Super Agents cover an issue, the
 // scope check on issues a Super Agent chat creates, and the overlap check on
 // subscribe (M-194).
+// Modified for the mouse9527/multica fork: the overlap hint on a subscribe that
+// allows the overlap, and exclusion as the way to settle one (M-802).
 
 package handler
 
@@ -90,23 +92,32 @@ func (h *Handler) superAgentCreatedIssueScope(ctx context.Context, r *http.Reque
 
 // routerScopeOverlapCode marks the 409 a subscribe gets when other agents
 // already receive events from the scope. Repeating the request with
-// allow_overlap subscribes anyway.
+// allow_overlap subscribes anyway, and the response lists the overlaps.
 const routerScopeOverlapCode = "router_scope_overlap"
 
-// refuseRouterOverlap answers 409 and returns true when agents other than
-// agentID already receive the events of issues in the scope.
-func (h *Handler) refuseRouterOverlap(w http.ResponseWriter, r *http.Request, workspaceID, agentID, scopeType, scopeID string) bool {
+// routerSubscriptionCreated is a new subscription, with the other agents'
+// subscriptions it overlaps when it was created with allow_overlap (M-802).
+type routerSubscriptionCreated struct {
+	agentrouter.Subscription
+	Overlaps []agentrouter.Overlap `json:"overlaps,omitempty"`
+}
+
+// routerSubscribeOverlaps lists the subscriptions of agents other than
+// agentID that already receive the events of issues in the scope. Without
+// allowOverlap a non-empty list answers 409 and ok is false; with it the
+// list is returned for the created subscription's response.
+func (h *Handler) routerSubscribeOverlaps(w http.ResponseWriter, r *http.Request, workspaceID, agentID, scopeType, scopeID string, allowOverlap bool) ([]agentrouter.Overlap, bool) {
 	hidden, ok := h.routerHiddenProjects(w, r, workspaceID)
 	if !ok {
-		return true
+		return nil, false
 	}
 	overlaps, err := h.routerStore().Overlaps(r.Context(), workspaceID, agentID, scopeType, scopeID, hidden)
 	if err != nil {
 		h.routerFail(w, r, err)
-		return true
+		return nil, false
 	}
-	if len(overlaps) == 0 {
-		return false
+	if len(overlaps) == 0 || allowOverlap {
+		return overlaps, true
 	}
 	names := make([]string, 0, len(overlaps))
 	for _, o := range overlaps {
@@ -121,8 +132,9 @@ func (h *Handler) refuseRouterOverlap(w http.ResponseWriter, r *http.Request, wo
 	writeJSON(w, http.StatusConflict, map[string]any{
 		"code": routerScopeOverlapCode,
 		"error": "other Super Agents already receive events from this scope (" + strings.Join(names, ", ") +
-			"); each would act on the same issues. Confirm with the owner, then repeat with allow_overlap to subscribe anyway",
+			"); each would act on the same issues. Confirm with the owner, then repeat with allow_overlap to subscribe anyway; " +
+			"batches then mark the shared issues, and either side can exclude them from its scope",
 		"overlaps": overlaps,
 	})
-	return true
+	return nil, false
 }

@@ -98,7 +98,11 @@
     "released": "Super Agent를 해제했습니다",
     "failed": "Super Agent를 업데이트하지 못했습니다: {{error}}",
     "scope_taken": "{{scope}}은(는) 이미 다른 채팅의 Super Agent에 있습니다. 먼저 그 Super Agent를 해제하거나 거기서 이 범위를 제거하세요.",
-    "deleted": "구독을 삭제했습니다"
+    "deleted": "구독을 삭제했습니다",
+    "excluded": "{{issue}}와 하위 이슈를 제외했습니다",
+    "included": "{{issue}}를 범위에 다시 넣었습니다",
+    "exclude_not_in_scope": "{{issue}}는 이 Super Agent의 범위에 없습니다",
+    "exclude_failed": "{{issue}}를 제외하지 못했습니다: {{error}}"
   },
   "list": {
     "tab": "Super Agent",
@@ -131,7 +135,10 @@
   "covering": {
     "label": "Super Agent",
     "none": "없음",
-    "superseded": "이 에이전트의 더 좁은 범위가 이벤트를 받습니다"
+    "superseded": "이 에이전트의 더 좁은 범위가 이벤트를 받습니다",
+    "overlap": "중복",
+    "excluded": "제외됨({{issue}})",
+    "excluded_plain": "제외됨"
   },
   "iterate": {
     "menu": "새 채팅에서 계속하기",
@@ -225,5 +232,12 @@
     "decided_state_own": "직접 답함 “{{answer}}”, {{agent}} 처리 대기",
     "message_own": "{{title}}: 직접 작성 “{{answer}}”",
     "message_round": "할 일 {{n}}건을 한 번에 결정"
+  },
+  "exclusions": {
+    "title": "제외한 이슈 트리",
+    "empty": "제외한 항목이 없습니다.",
+    "placeholder": "이슈 키(예: MUL-12)",
+    "add": "제외",
+    "remove": "{{issue}} 제외 취소"
   }
 }

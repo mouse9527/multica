@@ -1,5 +1,5 @@
 // Added by the mouse9527/multica fork: a Super Agent chat's working panel (M-356).
-// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363), and issue trees left out of a subscription (M-802).
 
 package agentrouter
 
@@ -11,34 +11,50 @@ import (
 // chatScopeCTE resolves the issues covered by every subscription bound to
 // the chats in $2 (a uuid array) in workspace $1, paused ones included: the
 // panel shows who is working inside a chat's scopes, not what the chat is
-// being sent. The tree walk is the one membersCTE uses. It defines
+// being sent. The tree walk is the one membersCTE uses, and as there a
+// subscription's excluded trees are not in its scope (M-802). It defines
 // chat_scope(chat_id, issue_id), one row per chat and issue however many of
 // the chat's scopes cover it. Issues in projects listed in $3 are left out.
 const chatScopeCTE = `
 chat_subs AS (
-    SELECT ca.chat_session_id AS chat_id, s.scope_type, s.scope_id
+    SELECT ca.chat_session_id AS chat_id, s.id AS sub_id, s.scope_type, s.scope_id
     FROM router_chat_anchor ca
     JOIN router_subscription s ON s.id = ca.subscription_id AND s.workspace_id = $1::uuid
     WHERE ca.workspace_id = $1::uuid AND ca.chat_session_id = ANY($2::uuid[])
 ),
 chat_tree AS (
-    SELECT s.chat_id, i.id AS issue_id, 0 AS depth
+    SELECT s.chat_id, s.sub_id, i.id AS issue_id, 0 AS depth
     FROM chat_subs s
     JOIN issue i ON i.id = s.scope_id AND i.workspace_id = $1::uuid
     WHERE s.scope_type = 'issue_tree'
     UNION ALL
-    SELECT t.chat_id, c.id, t.depth + 1
+    SELECT t.chat_id, t.sub_id, c.id, t.depth + 1
     FROM chat_tree t
     JOIN issue c ON c.parent_issue_id = t.issue_id
     WHERE t.depth < 32
 ),
-chat_cand AS (
-    SELECT chat_id, issue_id FROM chat_tree
-    UNION
-    SELECT s.chat_id, i.id
+chat_excluded AS (
+    SELECT s.sub_id, i.id AS issue_id, 0 AS depth
     FROM chat_subs s
-    JOIN issue i ON i.project_id = s.scope_id AND i.workspace_id = $1::uuid
-    WHERE s.scope_type = 'project'
+    JOIN router_subscription_exclusion x ON x.subscription_id = s.sub_id
+    JOIN issue i ON i.id = x.issue_id AND i.workspace_id = $1::uuid
+    UNION ALL
+    SELECT e.sub_id, c.id, e.depth + 1
+    FROM chat_excluded e
+    JOIN issue c ON c.parent_issue_id = e.issue_id
+    WHERE e.depth < 32
+),
+chat_cand AS (
+    SELECT u.chat_id, u.issue_id FROM (
+        SELECT chat_id, sub_id, issue_id FROM chat_tree
+        UNION ALL
+        SELECT s.chat_id, s.sub_id, i.id
+        FROM chat_subs s
+        JOIN issue i ON i.project_id = s.scope_id AND i.workspace_id = $1::uuid
+        WHERE s.scope_type = 'project'
+    ) u
+    WHERE NOT EXISTS (SELECT 1 FROM chat_excluded e WHERE e.sub_id = u.sub_id AND e.issue_id = u.issue_id)
+    GROUP BY u.chat_id, u.issue_id
 ),
 chat_scope AS (
     SELECT c.chat_id, c.issue_id

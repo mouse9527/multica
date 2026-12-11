@@ -98,7 +98,11 @@
     "released": "Super Agent 已解除",
     "failed": "Super Agent 更新失败：{{error}}",
     "scope_taken": "{{scope}} 已在另一个对话的 Super Agent 里。先解除那个 Super Agent，或在那里移除这个范围。",
-    "deleted": "订阅已删除"
+    "deleted": "订阅已删除",
+    "excluded": "已排除 {{issue}} 及其子任务",
+    "included": "已撤销排除 {{issue}}",
+    "exclude_not_in_scope": "{{issue}} 不在这个 Super Agent 的范围里",
+    "exclude_failed": "排除 {{issue}} 失败：{{error}}"
   },
   "list": {
     "tab": "Super Agent",
@@ -131,7 +135,10 @@
   "covering": {
     "label": "Super Agent",
     "none": "无",
-    "superseded": "事件由这个智能体更窄的范围接收"
+    "superseded": "事件由这个智能体更窄的范围接收",
+    "overlap": "有重叠",
+    "excluded": "已排除（{{issue}}）",
+    "excluded_plain": "已排除"
   },
   "iterate": {
     "menu": "在新对话中继续",
@@ -225,5 +232,12 @@
     "decided_state_own": "自己写了\"{{answer}}\"，等 {{agent}} 处理",
     "message_own": "{{title}}：自己写了\"{{answer}}\"",
     "message_round": "你一次决定了 {{n}} 条待办"
+  },
+  "exclusions": {
+    "title": "排除的任务树",
+    "empty": "没有排除的任务树。",
+    "placeholder": "任务编号，例如 MUL-12",
+    "add": "排除",
+    "remove": "撤销排除 {{issue}}"
   }
 }

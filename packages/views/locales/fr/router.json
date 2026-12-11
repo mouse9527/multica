@@ -98,7 +98,11 @@
     "released": "Super Agent retiré",
     "failed": "Impossible de mettre à jour le Super Agent : {{error}}",
     "scope_taken": "{{scope}} appartient déjà au Super Agent d’une autre discussion. Retirez d’abord ce Super Agent ou retirez-y ce périmètre.",
-    "deleted": "Abonnement supprimé"
+    "deleted": "Abonnement supprimé",
+    "excluded": "{{issue}} et ses sous-tickets sont exclus",
+    "included": "{{issue}} est de nouveau dans le périmètre",
+    "exclude_not_in_scope": "{{issue}} n'est dans aucun périmètre de ce Super Agent",
+    "exclude_failed": "Impossible d'exclure {{issue}} : {{error}}"
   },
   "list": {
     "tab": "Super Agents",
@@ -131,7 +135,10 @@
   "covering": {
     "label": "Super Agent",
     "none": "Aucun",
-    "superseded": "Un périmètre plus restreint de cet agent reçoit les événements"
+    "superseded": "Un périmètre plus restreint de cet agent reçoit les événements",
+    "overlap": "Chevauchement",
+    "excluded": "Exclu avec {{issue}}",
+    "excluded_plain": "Exclu"
   },
   "iterate": {
     "menu": "Continuer dans une nouvelle discussion",
@@ -225,5 +232,12 @@
     "decided_state_own": "réponse écrite « {{answer}} », en attente de {{agent}}",
     "message_own": "{{title}} : réponse écrite « {{answer}} »",
     "message_round": "{{n}} tâches décidées en une fois"
+  },
+  "exclusions": {
+    "title": "Arbres de tickets exclus",
+    "empty": "Rien n'est exclu.",
+    "placeholder": "Clé du ticket, par ex. MUL-12",
+    "add": "Exclure",
+    "remove": "Réintégrer {{issue}}"
   }
 }
