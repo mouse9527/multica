@@ -154,7 +154,7 @@ func todoRows(todos []map[string]any) [][]string {
 		}
 		rows = append(rows, []string{
 			no, strVal(t, "id"), strVal(t, "status"), fmt.Sprint(t["revision"]), strVal(t, "kind"), strVal(t, "title"),
-			strings.Join(keys, "/"), chosen, strVal(t, "issue_identifier"), strVal(t, "head"), strVal(t, "owner_note"),
+			strings.Join(keys, "/"), chosen, strVal(t, "issue_identifier"), strVal(t, "head"), oneLineCell(strVal(t, "owner_note")),
 		})
 	}
 	return rows
@@ -388,4 +388,11 @@ func runTodoAck(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("acknowledge to-do: %w", err)
 	}
 	return printTodo(cmd, todo)
+}
+
+// oneLineCell keeps a multi-line value in its table row: line breaks are
+// shown as \n and \r, so the table stays aligned. --output json keeps the
+// value as written.
+func oneLineCell(s string) string {
+	return strings.NewReplacer("\r", `\r`, "\n", `\n`).Replace(s)
 }

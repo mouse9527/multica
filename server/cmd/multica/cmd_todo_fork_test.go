@@ -175,6 +175,13 @@ func TestTodoRowsShowTheOwnersWords(t *testing.T) {
 	if rows[2][note] != "" {
 		t.Errorf("no words: note %q", rows[2][note])
 	}
+	// A note over several lines stays on its row of the table.
+	multi := todoRows([]map[string]any{
+		{"id": "d", "status": "decided", "revision": 1, "chosen_key": "A", "decided_via": "owner", "owner_note": "选 A\r\n周末再做\n"},
+	})
+	if got := multi[0][note]; got != `选 A\r\n周末再做\n` || strings.ContainsAny(got, "\r\n") {
+		t.Errorf("multi-line note: %q", got)
+	}
 }
 
 // The guide's book section covers approvals and recording the owner's words,

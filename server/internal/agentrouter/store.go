@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router page settings (M-105), a chat's pending events (M-659), and the owner's to-do book (M-700, M-714).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router v6 slices 1 (M-96) and 2 (M-97), Router page settings (M-105), a chat's pending events (M-659), and the owner's to-do book (M-700, M-714), and the owner's words with a choice (M-795).
 
 package agentrouter
 
