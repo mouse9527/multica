@@ -36,7 +36,21 @@ done
 log "starting the multica daemon $(multica version --output json | jq -r .version)"
 # Without a terminal on stderr the daemon writes its log only to the rotating
 # ~/.multica/daemon.log. Follow that file (by name, across rotations) so the
-# log also reaches the container output. The follower stays a child of this
-# PID after exec and stops with the daemon: tini signals the process group.
+# log also reaches the container output. The daemon runs as a child rather
+# than exec'd so the follower can print its last lines after it exits; a stop
+# signal from tini is passed on to the daemon.
 tail -F -n 0 "$HOME/.multica/daemon.log" 2>/dev/null &
-exec multica daemon start --foreground
+tail_pid=$!
+multica daemon start --foreground &
+daemon_pid=$!
+trap 'kill -TERM "$daemon_pid" 2>/dev/null || true' TERM INT
+status=0
+wait "$daemon_pid" || status=$?
+# A trapped signal ends the first wait early; wait again for the real exit.
+while kill -0 "$daemon_pid" 2>/dev/null; do
+  status=0
+  wait "$daemon_pid" || status=$?
+done
+sleep 1
+kill "$tail_pid" 2>/dev/null || true
+exit "$status"

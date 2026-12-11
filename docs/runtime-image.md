@@ -38,7 +38,7 @@ docker image inspect ghcr.io/<owner>/multica-runtime:<tag> --format '{{json .Con
 
 - 用户：UID/GID `10001`（`agent`），家目录 `/home/agent`。镜像里的家目录是空的。
 - 只读的部分：`multica` 在 `/usr/local/bin`，四个 CLI 在 `/opt/multica-runtime/cli`，都属于 root，运行用户改不了，自更新也写不进去。可以开 `readOnlyRootFilesystem`。
-- 入口：`tini` 作为 PID 1，运行 `/opt/multica-runtime/bin/multica-runtime-entrypoint`。它等到 `multica login` 完成，再 `exec multica daemon start --foreground`。没登录时不会退出，每 30 秒打一行提示，方便进容器登录。
+- 入口：`tini` 作为 PID 1，运行 `/opt/multica-runtime/bin/multica-runtime-entrypoint`。它等到 `multica login` 完成，再运行 `multica daemon start --foreground`，停止信号转给 daemon，daemon 退出码就是容器退出码。没登录时不会退出，每 30 秒打一行提示，方便进容器登录。
 - 日志：容器里 stderr 不是终端，daemon 只把日志写进 `~/.multica/daemon.log`（按大小轮转）。入口脚本跟随这个文件，把内容同时输出到容器日志，所以 `kubectl logs` 能看到。
 - daemon 启动时连不上服务端会退出，容器随之退出，由 Kubernetes 重启。
 

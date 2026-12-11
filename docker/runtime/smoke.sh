@@ -115,8 +115,8 @@ waitlog "not logged in" || fail "entrypoint did not report the missing login"
 docker exec "$NAME" sh -c 'mkdir -p ~/.multica && printf "{\"server_url\":\"http://127.0.0.1:9\",\"token\":\"mul_%s\"}\n" "$(printf 0%.0s $(seq 40))" > ~/.multica/config.json'
 waitlog "starting the multica daemon $VERSION" || fail "entrypoint did not start the daemon after login"
 # The daemon's own first log line, which it writes only to ~/.multica/daemon.log:
-# proves the exec'd daemon ran and that its log reaches the container output.
+# proves the daemon itself ran and that its log reaches the container output.
 waitlog "starting daemon" || fail "the daemon's log did not reach the container output"
-ok "entrypoint waits for a login, then execs the daemon; its log reaches the container output"
+ok "entrypoint waits for a login, then starts the daemon; its log reaches the container output"
 
 echo "smoke test passed"

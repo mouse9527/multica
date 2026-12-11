@@ -158,7 +158,5 @@ LABEL multica-runtime.multica="${VERSION}" \
 
 USER 10001:10001
 WORKDIR /home/agent
-# -g: signals go to the whole process group, so the entrypoint's log follower
-# stops together with the daemon.
-ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/opt/multica-runtime/bin/multica-runtime-entrypoint"]
