@@ -2,6 +2,7 @@
 // Added by the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: extra authorization parameters (M-295 stage 3).
+// Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
 
 import type { ComponentProps, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -77,7 +78,8 @@ describe("McpServerDialog authentication", () => {
 
     expect(screen.getByRole("button", { name: "OAuth 2.1" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByLabelText("Scope (optional)")).toHaveValue("mcp read");
-    expect(screen.queryByRole("button", { name: "Add header" })).toBeNull();
+    expect(screen.getByText("Fixed request headers")).toBeTruthy();
+    expect(screen.queryByLabelText("Fixed request headers: Header name 1")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(onSave).toHaveBeenCalledWith("gateway", OAUTH_ENTRY));
@@ -129,18 +131,115 @@ describe("McpServerDialog authentication", () => {
 
     expect(screen.getByRole("button", { name: "Fixed headers" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Add header" })).toBeTruthy();
-    // Switching to OAuth leaves the static key behind: an OAuth entry carries
-    // no credential of its own.
-    await user.click(screen.getByRole("button", { name: "OAuth 2.1" }));
+    // None leaves the headers behind.
+    await user.click(screen.getByRole("button", { name: "None" }));
+    expect(screen.queryByRole("button", { name: "Add header" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
       expect(onSave).toHaveBeenCalledWith("gateway", {
         type: "http",
         url: "https://mcp.example.com/mcp",
+      }),
+    );
+  });
+
+  // M-820: an OAuth entry may send fixed headers next to its token; they are
+  // plain settings, shown and saved as typed.
+  it("keeps headers as an OAuth entry's fixed headers when switching to OAuth", async () => {
+    const user = userEvent.setup();
+    const { onSave } = renderDialog({
+      server: httpServer({ type: "http", url: "https://mcp.example.com/mcp", headers: { "x-api-key": "k" } }),
+      hideNameWhenEditing: true,
+      oauthAvailable: true,
+    });
+
+    await user.click(screen.getByRole("button", { name: "OAuth 2.1" }));
+    expect(screen.getByLabelText("Fixed request headers: Header name 1")).toHaveValue("x-api-key");
+    expect(screen.getByLabelText("Fixed request headers: Value 1")).toHaveValue("k");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith("gateway", {
+        type: "http",
+        url: "https://mcp.example.com/mcp",
+        headers: { "x-api-key": "k" },
         auth: { type: "oauth" },
       }),
     );
+  });
+
+  it("opens an OAuth entry's fixed headers in the form and saves edits to them", async () => {
+    const user = userEvent.setup();
+    const entry = { ...OAUTH_ENTRY, headers: { "X-Tenant": "acme" } };
+    const { onSave } = renderDialog({ server: httpServer(entry), hideNameWhenEditing: true, oauthAvailable: true });
+
+    expect(screen.getByRole("tab", { name: "Visual editor" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("Fixed request headers: Header name 1")).toHaveValue("X-Tenant");
+    const value = screen.getByLabelText("Fixed request headers: Value 1");
+    expect(value).toHaveValue("acme");
+    expect(value).not.toHaveAttribute("type", "password");
+    await user.click(screen.getByRole("button", { name: "Add header" }));
+    await user.type(screen.getByLabelText("Fixed request headers: Header name 2"), "X-Region");
+    await user.type(screen.getByLabelText("Fixed request headers: Value 2"), "eu");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith("gateway", {
+        ...OAUTH_ENTRY,
+        headers: { "X-Tenant": "acme", "X-Region": "eu" },
+      }),
+    );
+  });
+
+  it("refuses Authorization as a fixed header of an OAuth entry", async () => {
+    const user = userEvent.setup();
+    const { onSave } = renderDialog({ server: httpServer(OAUTH_ENTRY), hideNameWhenEditing: true, oauthAvailable: true });
+
+    await user.click(screen.getByRole("button", { name: "Add header" }));
+    await user.type(screen.getByLabelText("Fixed request headers: Header name 1"), "authorization");
+    await user.type(screen.getByLabelText("Fixed request headers: Value 1"), "Bearer k");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Authorization is set by OAuth. Remove this header.")).toBeTruthy();
+    expect(screen.getByLabelText("Fixed request headers: Header name 1")).toHaveAttribute("aria-invalid", "true");
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  // Header names that are also Object.prototype keys are ordinary headers.
+  it("saves an OAuth entry whose headers are named like object properties", async () => {
+    const user = userEvent.setup();
+    const entry = { ...OAUTH_ENTRY, headers: { Constructor: "c", toString: "s", __proto__x: "p", "X-Tenant": "acme" } };
+    const { onSave } = renderDialog({ server: httpServer(entry), hideNameWhenEditing: true, oauthAvailable: true });
+
+    const tenant = screen.getByLabelText("Fixed request headers: Value 4");
+    await user.clear(tenant);
+    await user.type(tenant, "globex");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith("gateway", {
+        ...OAUTH_ENTRY,
+        headers: { Constructor: "c", toString: "s", __proto__x: "p", "X-Tenant": "globex" },
+      }),
+    );
+    expect(screen.queryByText(/is set by the MCP connection/)).toBeNull();
+  });
+
+  it("refuses a header the connection sets as a fixed header of an OAuth entry", async () => {
+    const user = userEvent.setup();
+    const { onSave } = renderDialog({ server: httpServer(OAUTH_ENTRY), hideNameWhenEditing: true, oauthAvailable: true });
+
+    await user.click(screen.getByRole("button", { name: "Add header" }));
+    await user.type(screen.getByLabelText("Fixed request headers: Header name 1"), "X-Tenant");
+    await user.click(screen.getByRole("button", { name: "Add header" }));
+    await user.type(screen.getByLabelText("Fixed request headers: Header name 2"), "host");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Host is set by the MCP connection. Remove this header.")).toBeTruthy();
+    expect(screen.getByLabelText("Fixed request headers: Header name 1")).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByLabelText("Fixed request headers: Header name 2")).toHaveAttribute("aria-invalid", "true");
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it("does not offer authentication for a command", () => {

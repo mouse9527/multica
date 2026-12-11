@@ -32,7 +32,11 @@
     "oauth": "OAuth 2.1",
     "scope_label": "Scope (facultatif)",
     "oauth_hint": "Après l’enregistrement, connectez-le depuis la liste des serveurs.",
-    "https_required": "OAuth nécessite une URL HTTPS."
+    "https_required": "OAuth nécessite une URL HTTPS.",
+    "headers_label": "En-têtes de requête fixes",
+    "headers_hint": "Envoyés à chaque appel avec le jeton OAuth.",
+    "headers_authorization": "Authorization est défini par OAuth. Supprimez cet en-tête.",
+    "headers_reserved": "{{name}} est défini par la connexion MCP. Supprimez cet en-tête."
   },
   "client": {
     "label": "Client",

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -146,6 +147,9 @@ func (h *Handler) requireWorkspaceMcpWriter(w http.ResponseWriter, r *http.Reque
 type WorkspaceMcpServerRequest struct {
 	Name   string          `json:"name"`
 	Config json.RawMessage `json:"config"`
+	// BaseRevision (mouse9527/multica fork, M-820), on an update: write only
+	// if the entry is still at this revision (GetWorkspaceMcpServerConfig).
+	BaseRevision string `json:"base_revision,omitempty"`
 }
 
 // CreateWorkspaceMcpServer adds a server to the workspace library. It is bound
@@ -279,8 +283,13 @@ func (h *Handler) UpdateWorkspaceMcpServer(w http.ResponseWriter, r *http.Reques
 
 	// mouse9527/multica fork: the config this update replaces, to spot a changed OAuth client (M-295).
 	previousMCPOAuthConfig := h.workspaceMCPOAuthConfigBefore(r.Context(), params)
-	server, err := h.Queries.UpdateWorkspaceMcpServer(r.Context(), params)
+	// mouse9527/multica fork: compare-and-swap on base_revision (M-820).
+	server, err := h.updateWorkspaceMcpServer(r.Context(), params, req.BaseRevision)
 	if err != nil {
+		if errors.Is(err, errWorkspaceMcpServerChanged) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		if isUniqueViolation(err) {
 			writeError(w, http.StatusConflict, "an MCP server with this name already exists in the workspace")
 			return

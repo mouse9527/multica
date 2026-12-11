@@ -1,4 +1,5 @@
 // Added by the mouse9527/multica fork: server-hosted OAuth 2.1 MCP (M-230).
+// Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
 
 package daemon
 
@@ -90,10 +91,16 @@ func (f *countingFetcher) fetch(_ context.Context, serverID, rejectedHash string
 
 func startTestProxy(t *testing.T, upstream *upstreamMCP, fetch mcpOAuthCredentialFetcher) (string, *mcpOAuthProxySet) {
 	t.Helper()
+	return startTestProxyWithHeaders(t, upstream, fetch, nil)
+}
+
+// startTestProxyWithHeaders serves the entry with fixed request headers.
+func startTestProxyWithHeaders(t *testing.T, upstream *upstreamMCP, fetch mcpOAuthCredentialFetcher, headers map[string]string) (string, *mcpOAuthProxySet) {
+	t.Helper()
 	config, set, notices := applyMCPOAuthServers(mcpOAuthMountInput{
 		Agent: &AgentData{
 			MCPOAuthNames: []string{"gateway"},
-			MCPOAuthProxy: []MCPOAuthProxyServerData{{Name: "gateway", ServerID: "srv-1", URL: upstream.srv.URL + "/mcp"}},
+			MCPOAuthProxy: []MCPOAuthProxyServerData{{Name: "gateway", ServerID: "srv-1", URL: upstream.srv.URL + "/mcp", Headers: headers}},
 		},
 		Provider:  "claude",
 		Effective: json.RawMessage(`{"mcpServers":{}}`),
@@ -173,6 +180,37 @@ func TestMCPOAuthProxyForwardsWithTheFetchedToken(t *testing.T) {
 	}
 	if n := fetcher.calls.Load(); n != 1 {
 		t.Fatalf("%d credential fetches, want 1 (cached)", n)
+	}
+}
+
+// The entry's fixed headers reach the MCP server as configured on every call,
+// the retry after a 401 included, over the runtime's own headers of the same
+// name (User-Agent too, which the transport would otherwise fill in, and
+// Cookie, which the runtime's own is dropped); the token's Authorization wins
+// over a fixed one.
+func TestMCPOAuthProxySendsFixedHeaders(t *testing.T) {
+	upstream := newUpstreamMCP(t, "tok-2", nil)
+	fetcher := &countingFetcher{tokens: []string{"tok-1", "tok-2"}, ttl: time.Hour}
+	proxyURL, _ := startTestProxyWithHeaders(t, upstream, fetcher.fetch,
+		map[string]string{"X-Tenant": "acme", "x-region": "eu", "authorization": "Bearer fixed", "User-Agent": "tenant-gateway/1", "Cookie": "route=eu"})
+
+	resp := postMCP(t, proxyURL, `{}`, http.Header{"X-Tenant": {"runtime"}, "Mcp-Session-Id": {"session-1"}, "User-Agent": {"runtime-client"}})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	seen, _ := upstream.requests()
+	if len(seen) != 2 {
+		t.Fatalf("upstream saw %d requests, want the call and its retry", len(seen))
+	}
+	for i, r := range seen {
+		if tenant := r.Header.Values("X-Tenant"); len(tenant) != 1 || tenant[0] != "acme" || r.Header.Get("X-Region") != "eu" ||
+			len(r.Header.Values("Authorization")) != 1 || r.Header.Get("Mcp-Session-Id") != "session-1" ||
+			r.UserAgent() != "tenant-gateway/1" || r.Header.Get("Cookie") != "route=eu" {
+			t.Fatalf("upstream request %d: %v", i, r.Header)
+		}
+	}
+	if got := seen[1].Header.Get("Authorization"); got != "Bearer tok-2" {
+		t.Fatalf("Authorization = %q, want the token's", got)
 	}
 }
 

@@ -32,7 +32,11 @@
     "oauth": "OAuth 2.1",
     "scope_label": "스코프(선택)",
     "oauth_hint": "저장한 뒤 서버 목록에서 연결하세요.",
-    "https_required": "OAuth에는 HTTPS URL이 필요합니다."
+    "https_required": "OAuth에는 HTTPS URL이 필요합니다.",
+    "headers_label": "고정 요청 헤더",
+    "headers_hint": "호출할 때마다 OAuth 토큰과 함께 전송됩니다.",
+    "headers_authorization": "Authorization은 OAuth가 설정합니다. 이 헤더를 삭제하세요.",
+    "headers_reserved": "{{name}}은(는) MCP 연결이 설정합니다. 이 헤더를 삭제하세요."
   },
   "client": {
     "label": "클라이언트",

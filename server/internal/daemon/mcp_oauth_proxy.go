@@ -1,5 +1,6 @@
 // Added by the mouse9527/multica fork: server-hosted OAuth 2.1 MCP (M-230).
 // Modified for the mouse9527/multica fork: refuse a credential for another URL (M-269).
+// Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
 
 package daemon
 
@@ -26,11 +27,13 @@ import (
 
 // MCPOAuthProxyServerData is an OAuth MCP server the server asked this daemon
 // to serve through a local proxy. It carries no token. ServerID is opaque
-// here: the daemon passes it back to fetch a credential.
+// here: the daemon passes it back to fetch a credential. Headers are the
+// entry's fixed request headers, sent with every call next to the token.
 type MCPOAuthProxyServerData struct {
-	Name     string `json:"name"`
-	ServerID string `json:"server_id"`
-	URL      string `json:"url"`
+	Name     string            `json:"name"`
+	ServerID string            `json:"server_id"`
+	URL      string            `json:"url"`
+	Headers  map[string]string `json:"headers,omitempty"`
 }
 
 // mcpOAuthCredential is the current token for one server, as the server's
@@ -95,9 +98,12 @@ type mcpOAuthProxy struct {
 	targetURL string
 	target    *url.URL
 	path      string
-	fetch     mcpOAuthCredentialFetcher
-	client    *http.Client
-	logger    *slog.Logger
+	// headers are the entry's fixed request headers; the credential's
+	// replace any of the same name.
+	headers map[string]string
+	fetch   mcpOAuthCredentialFetcher
+	client  *http.Client
+	logger  *slog.Logger
 
 	mu     sync.Mutex
 	cached *mcpOAuthCredential
@@ -126,8 +132,9 @@ func newMCPOAuthProxy(server MCPOAuthProxyServerData, fetch mcpOAuthCredentialFe
 	}
 	return &mcpOAuthProxy{
 		name: server.Name, serverID: server.ServerID, targetURL: server.URL, target: target,
-		path:  "/" + hex.EncodeToString(pathToken),
-		fetch: fetch, logger: logger,
+		path:    "/" + hex.EncodeToString(pathToken),
+		headers: server.Headers,
+		fetch:   fetch, logger: logger,
 		client: &http.Client{
 			Transport: transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -239,6 +246,9 @@ func (p *mcpOAuthProxy) forward(r *http.Request, body []byte, rejected *mcpOAuth
 		for _, value := range values {
 			outbound.Header.Add(key, value)
 		}
+	}
+	for key, value := range p.headers {
+		outbound.Header.Set(key, value)
 	}
 	for key, value := range credential.Headers {
 		outbound.Header.Set(key, value)

@@ -1,6 +1,7 @@
 // Added by the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: manual endpoints, resource and audience (M-295 stage 2).
+// Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
 
 package mcpoauth
 
@@ -22,10 +23,12 @@ import (
 //
 //	"auth": {"type": "oauth", "scope": "optional scopes"}
 //
-// next to its "url", optionally with a pre-registered client (ClientConfig).
-// The entry itself holds no credential: the tokens are in
-// mcp_oauth_connection, keyed by the entry's ref and the connecting user, and
-// a pre-registered client's secret is in mcp_oauth_client.
+// next to its "url", optionally with a pre-registered client (ClientConfig)
+// and fixed "headers" sent with every call. The entry itself holds no OAuth
+// credential: the tokens are in mcp_oauth_connection, keyed by the entry's
+// ref and the connecting user, and a pre-registered client's secret is in
+// mcp_oauth_client. Its fixed headers are plain settings, stored and shown
+// as written.
 const AuthTypeOAuth = "oauth"
 
 // A ref names the entry a connection belongs to:
@@ -123,6 +126,10 @@ type Entry struct {
 	// Server overrides what the connect discovers about the authorization
 	// server.
 	Server ServerConfig
+	// Headers are fixed request headers sent with every call to the MCP
+	// server, next to the OAuth token. Never Authorization: that one is the
+	// token's. Nil when the entry has none.
+	Headers map[string]string
 	// Disabled is an entry switched off with "enabled": false or
 	// "disabled": true; it is not mounted, so it needs no token.
 	Disabled bool
@@ -218,13 +225,12 @@ func ParseEntry(raw json.RawMessage) (Entry, error) {
 			return Entry{}, fmt.Errorf("%w: OAuth needs type \"http\"", ErrInvalidInput)
 		}
 	}
-	// The token is the entry's only credential: the claim builds the
-	// request headers from it alone.
 	if rawHeaders, ok := fields["headers"]; ok {
-		var headers map[string]json.RawMessage
-		if json.Unmarshal(rawHeaders, &headers) != nil || len(headers) > 0 {
-			return Entry{}, fmt.Errorf("%w: an OAuth entry takes no headers", ErrInvalidInput)
+		headers, err := parseFixedHeaders(rawHeaders)
+		if err != nil {
+			return Entry{}, err
 		}
+		out.Headers = headers
 	}
 	var rawURL string
 	if err := json.Unmarshal(fields["url"], &rawURL); err != nil {
@@ -243,6 +249,99 @@ func ParseEntry(raw json.RawMessage) (Entry, error) {
 		out.Disabled = true
 	}
 	return out, nil
+}
+
+// oauthHeaderName is the header the OAuth token is sent in; an entry cannot
+// set it as a fixed header.
+const oauthHeaderName = "Authorization"
+
+// connectionManagedHeaders cannot be fixed headers: the HTTP transport writes
+// them from the request itself (Host, Content-Length, the hop-by-hop
+// headers), or the runtime's MCP client sets them per call (content
+// negotiation, the MCP session and protocol version), so a configured value
+// would be dropped or would break the session. Keys are lower case.
+var connectionManagedHeaders = map[string]string{
+	"host": "Host", "content-length": "Content-Length", "transfer-encoding": "Transfer-Encoding",
+	"trailer": "Trailer", "te": "TE", "connection": "Connection", "keep-alive": "Keep-Alive",
+	"proxy-connection": "Proxy-Connection", "upgrade": "Upgrade",
+	"proxy-authorization": "Proxy-Authorization", "proxy-authenticate": "Proxy-Authenticate",
+	"content-type": "Content-Type", "accept": "Accept",
+	"mcp-session-id": "Mcp-Session-Id", "mcp-protocol-version": "Mcp-Protocol-Version", "last-event-id": "Last-Event-ID",
+}
+
+// ReservedFixedHeader reports whether name cannot be a fixed header of an
+// OAuth entry, and the spelling to name it by: Authorization (the token's)
+// or a header the connection manages.
+func ReservedFixedHeader(name string) (string, bool) {
+	folded := strings.ToLower(strings.TrimSpace(name))
+	if folded == strings.ToLower(oauthHeaderName) {
+		return oauthHeaderName, true
+	}
+	reserved, ok := connectionManagedHeaders[folded]
+	return reserved, ok
+}
+
+// parseFixedHeaders reads an OAuth entry's "headers": an object of string
+// values whose names are valid HTTP field names, none of them reserved
+// (ReservedFixedHeader), and no two the same name in different letter case.
+// An empty object is no headers. Errors name the field, never a value.
+func parseFixedHeaders(raw json.RawMessage) (map[string]string, error) {
+	var headers map[string]string
+	if err := json.Unmarshal(raw, &headers); err != nil {
+		return nil, fmt.Errorf("%w: headers must be an object of string values", ErrInvalidInput)
+	}
+	if len(headers) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(headers))
+	for name, value := range headers {
+		if !validHeaderName(name) {
+			return nil, fmt.Errorf("%w: headers: a header name is not a valid HTTP header name", ErrInvalidInput)
+		}
+		if reserved, ok := ReservedFixedHeader(name); ok {
+			if reserved == oauthHeaderName {
+				return nil, fmt.Errorf("%w: headers: %s is set by OAuth and cannot be a fixed header", ErrInvalidInput, oauthHeaderName)
+			}
+			return nil, fmt.Errorf("%w: headers: %s is managed by the HTTP connection and cannot be a fixed header", ErrInvalidInput, reserved)
+		}
+		folded := strings.ToLower(name)
+		if seen[folded] {
+			return nil, fmt.Errorf("%w: headers: %q is set more than once", ErrInvalidInput, name)
+		}
+		seen[folded] = true
+		if !validHeaderValue(value) {
+			return nil, fmt.Errorf("%w: headers: the value of %q is not a valid HTTP header value", ErrInvalidInput, name)
+		}
+	}
+	return headers, nil
+}
+
+// validHeaderName reports whether name is an RFC 9110 field name (a token).
+func validHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validHeaderValue reports whether value can be sent as a field value: no
+// control characters other than horizontal tab, so no line breaks.
+func validHeaderValue(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if c := value[i]; (c < 0x20 && c != '\t') || c == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidateEntryForSave checks one entry as it is saved. An entry without an

@@ -32,7 +32,11 @@
     "oauth": "OAuth 2.1",
     "scope_label": "Scope (optional)",
     "oauth_hint": "After saving, connect it from the server list.",
-    "https_required": "OAuth needs an HTTPS URL."
+    "https_required": "OAuth needs an HTTPS URL.",
+    "headers_label": "Fixed request headers",
+    "headers_hint": "Sent with every call along with the OAuth token.",
+    "headers_authorization": "Authorization is set by OAuth. Remove this header.",
+    "headers_reserved": "{{name}} is set by the MCP connection. Remove this header."
   },
   "client": {
     "label": "Client",

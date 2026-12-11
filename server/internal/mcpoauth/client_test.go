@@ -1,5 +1,6 @@
 // Added by the mouse9527/multica fork: pre-registered OAuth clients for MCP entries (M-295).
 // Modified for the mouse9527/multica fork: issuer alone, AuthorizationChange (M-295 stage 2).
+// Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
 
 package mcpoauth
 
@@ -7,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -19,7 +21,7 @@ func TestParseEntryPreregisteredClient(t *testing.T) {
 	want := Entry{URL: "https://mcp.example.com/mcp", Scope: "mcp", Client: ClientConfig{
 		ID: "client-1", Issuer: "https://auth.example.com/tenant", TokenEndpointAuthMethod: AuthMethodClientSecretPost,
 	}}
-	if err != nil || entry != want {
+	if err != nil || !reflect.DeepEqual(entry, want) {
 		t.Fatalf("entry = %+v, err = %v", entry, err)
 	}
 	for raw, want := range map[string]ClientConfig{

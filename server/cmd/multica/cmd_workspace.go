@@ -146,7 +146,13 @@ var workspaceMcpUpdateCmd = &cobra.Command{
 	Short: "Rename or replace a workspace MCP server (admin/owner only)",
 	Long: "Renames a server, replaces its configuration, or both. Agents keep " +
 		"their assignment across a rename because assignments key off the server " +
-		"id, not its name.",
+		"id, not its name.\n\n" +
+		// mouse9527/multica fork: fixed request headers (M-820).
+		"--header and --remove-header change the entry's fixed request headers; " +
+		"without a new configuration they edit the saved one. On an OAuth entry " +
+		"the headers are sent next to the OAuth token, and Authorization cannot be set.",
+	Example: "  multica workspace mcp update <server-id> --header \"X-Tenant: acme\"\n" +
+		"  multica workspace mcp update <server-id> --remove-header X-Tenant",
 	Args: cobra.RangeArgs(1, 2),
 	RunE: runWorkspaceMcpUpdate,
 }
@@ -212,6 +218,9 @@ func init() {
 	workspaceMcpUpdateCmd.Flags().String("server-config-file", "", "Read the replacement server entry JSON from a file")
 	workspaceMcpUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 	workspaceMcpRemoveCmd.Flags().String("output", "json", "Output format: table or json")
+	// mouse9527/multica fork: fixed request headers, OAuth entries included (M-820).
+	addWorkspaceMcpHeaderFlags(workspaceMcpAddCmd, false)
+	addWorkspaceMcpHeaderFlags(workspaceMcpUpdateCmd, true)
 }
 
 // workspaceSummary is the subset of fields the CLI needs from /api/workspaces
@@ -651,6 +660,14 @@ func runWorkspaceMcpAdd(cmd *cobra.Command, args []string) error {
 	if !ok {
 		return fmt.Errorf("one of --server-config, --server-config-stdin, or --server-config-file is required")
 	}
+	// mouse9527/multica fork: --header (M-820).
+	headers, err := workspaceMcpHeaderFlags(cmd)
+	if err != nil {
+		return err
+	}
+	if entry, err = applyWorkspaceMcpHeaders(entry, headers); err != nil {
+		return err
+	}
 
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -691,11 +708,13 @@ func runWorkspaceMcpUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if ok {
-		body["config"] = entry
+	// mouse9527/multica fork: --header and --remove-header (M-820).
+	headers, err := workspaceMcpHeaderFlags(cmd)
+	if err != nil {
+		return err
 	}
-	if len(body) == 0 {
-		return fmt.Errorf("nothing to update; pass --name and/or one of --server-config, --server-config-stdin, --server-config-file")
+	if !ok && len(body) == 0 && headers.empty() {
+		return fmt.Errorf("nothing to update; pass --name, --header, --remove-header, and/or one of --server-config, --server-config-stdin, --server-config-file")
 	}
 
 	client, err := newAPIClient(cmd)
@@ -705,6 +724,23 @@ func runWorkspaceMcpUpdate(cmd *cobra.Command, args []string) error {
 
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
+
+	if !ok && !headers.empty() {
+		// Only the headers change: edit the saved entry, and write it only
+		// if it is still the version read.
+		var revision string
+		if entry, revision, err = fetchWorkspaceMcpServerConfig(ctx, client, wsID, serverID); err != nil {
+			return err
+		}
+		body["base_revision"] = revision
+		ok = true
+	}
+	if ok {
+		if entry, err = applyWorkspaceMcpHeaders(entry, headers); err != nil {
+			return err
+		}
+		body["config"] = entry
+	}
 
 	var server workspaceMcpServer
 	path := "/api/workspaces/" + wsID + "/mcp-servers/" + url.PathEscape(serverID)
