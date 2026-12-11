@@ -132,18 +132,25 @@ func workspaceMcpEntryUsesOAuth(fields map[string]json.RawMessage) bool {
 }
 
 // fetchWorkspaceMcpServerConfig reads the saved entry of a library server
-// (owners and admins only), for an update that changes only its headers. The
-// entry is never printed.
-func fetchWorkspaceMcpServerConfig(ctx context.Context, client *cli.APIClient, wsID, serverID string) (json.RawMessage, error) {
+// (owners and admins only) and its revision, for an update that changes only
+// its headers. The update sends the revision back as base_revision, so the
+// server refuses it if someone changed the entry in between rather than the
+// CLI overwriting their change. The entry is never printed.
+func fetchWorkspaceMcpServerConfig(ctx context.Context, client *cli.APIClient, wsID, serverID string) (json.RawMessage, string, error) {
 	var saved struct {
-		Config json.RawMessage `json:"config"`
+		Config   json.RawMessage `json:"config"`
+		Revision string          `json:"revision"`
 	}
 	path := "/api/workspaces/" + wsID + "/mcp-servers/" + url.PathEscape(serverID) + "/config"
 	if err := client.GetJSON(ctx, path, &saved); err != nil {
-		return nil, fmt.Errorf("read workspace mcp server: %w", err)
+		return nil, "", fmt.Errorf("read workspace mcp server: %w", err)
 	}
 	if len(saved.Config) == 0 {
-		return nil, errors.New("read workspace mcp server: the server returned no entry")
+		return nil, "", errors.New("read workspace mcp server: the server returned no entry")
 	}
-	return saved.Config, nil
+	if saved.Revision == "" {
+		// Without a revision the write could overwrite a concurrent change.
+		return nil, "", errors.New("read workspace mcp server: the server does not support editing headers alone; pass the whole entry with --server-config-file")
+	}
+	return saved.Config, saved.Revision, nil
 }

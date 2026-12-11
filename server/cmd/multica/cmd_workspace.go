@@ -726,10 +726,13 @@ func runWorkspaceMcpUpdate(cmd *cobra.Command, args []string) error {
 	defer cancel()
 
 	if !ok && !headers.empty() {
-		// Only the headers change: edit the saved entry.
-		if entry, err = fetchWorkspaceMcpServerConfig(ctx, client, wsID, serverID); err != nil {
+		// Only the headers change: edit the saved entry, and write it only
+		// if it is still the version read.
+		var revision string
+		if entry, revision, err = fetchWorkspaceMcpServerConfig(ctx, client, wsID, serverID); err != nil {
 			return err
 		}
+		body["base_revision"] = revision
 		ok = true
 	}
 	if ok {

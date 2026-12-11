@@ -4,12 +4,15 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"github.com/multica-ai/multica/server/internal/cli"
 )
 
 const testOAuthEntry = `{"type":"http","url":"https://mcp.example.com/mcp","headers":{"X-Old":"1"},"auth":{"type":"oauth"}}`
@@ -71,7 +74,7 @@ func TestRunWorkspaceMcpUpdateEditsSavedHeaders(t *testing.T) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": testMcpServerID, "name": "gateway", "transport": "http", "config": json.RawMessage(testOAuthEntry)})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": testMcpServerID, "name": "gateway", "transport": "http", "config": json.RawMessage(testOAuthEntry), "revision": "rev-1"})
 			return
 		}
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
@@ -98,8 +101,60 @@ func TestRunWorkspaceMcpUpdateEditsSavedHeaders(t *testing.T) {
 	if _, renamed := gotBody["name"]; renamed {
 		t.Fatalf("body = %v, want no rename", gotBody)
 	}
+	// The write is based on the version read, so the server can refuse it
+	// if the entry changed in between.
+	if gotBody["base_revision"] != "rev-1" {
+		t.Fatalf("base_revision = %v, want the revision read", gotBody["base_revision"])
+	}
 	if strings.Contains(out, "acme") || strings.Contains(out, "headers") {
 		t.Fatalf("stdout carries the entry: %q", out)
+	}
+}
+
+// Another admin changed the entry between the read and the write: the
+// server's 409 is returned as is, with no retry that would overwrite it.
+func TestRunWorkspaceMcpUpdateHeadersStopsOnAConflict(t *testing.T) {
+	var calls []string
+	mcpTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method)
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(map[string]any{"config": json.RawMessage(testOAuthEntry), "revision": "rev-1"})
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "the MCP server was changed since it was read; read it again and retry"})
+	})
+
+	cmd := newWorkspaceMcpHeaderTestCmd("update")
+	_ = cmd.Flags().Set("header", "X-Tenant: acme")
+	err := runWorkspaceMcpUpdate(cmd, []string{testMcpServerID})
+	var httpErr *cli.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusConflict {
+		t.Fatalf("error = %v, want the 409", err)
+	}
+	if strings.Join(calls, ",") != "GET,PUT" {
+		t.Fatalf("calls = %v, want one read and one refused write", calls)
+	}
+}
+
+// A server that returns no revision cannot refuse a stale write, so the CLI
+// does not write a header-only edit to it.
+func TestRunWorkspaceMcpUpdateHeadersNeedsARevision(t *testing.T) {
+	var calls []string
+	mcpTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"config": json.RawMessage(testOAuthEntry)})
+	})
+
+	cmd := newWorkspaceMcpHeaderTestCmd("update")
+	_ = cmd.Flags().Set("header", "X-Tenant: acme")
+	if err := runWorkspaceMcpUpdate(cmd, []string{testMcpServerID}); err == nil || !strings.Contains(err.Error(), "--server-config-file") {
+		t.Fatalf("error = %v", err)
+	}
+	if strings.Join(calls, ",") != "GET" {
+		t.Fatalf("calls = %v, want no write", calls)
 	}
 }
 

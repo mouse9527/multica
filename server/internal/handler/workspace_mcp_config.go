@@ -1,4 +1,5 @@
 // Added by the mouse9527/multica fork: read back a workspace MCP entry for editing (M-535).
+// Modified for the mouse9527/multica fork: the entry's revision, for compare-and-swap updates (M-820).
 
 package handler
 
@@ -24,6 +25,8 @@ type WorkspaceMcpServerConfigResponse struct {
 	Name      string          `json:"name"`
 	Transport string          `json:"transport"`
 	Config    json.RawMessage `json:"config"`
+	// Revision is passed back as base_revision to update only this version.
+	Revision string `json:"revision"`
 }
 
 // GetWorkspaceMcpServerConfig returns the saved entry of one library server.
@@ -73,5 +76,6 @@ func (h *Handler) GetWorkspaceMcpServerConfig(w http.ResponseWriter, r *http.Req
 		Name:      server.Name,
 		Transport: mcpTransportOf(config),
 		Config:    config,
+		Revision:  workspaceMcpServerRevision(server),
 	})
 }
