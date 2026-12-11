@@ -1,4 +1,5 @@
 // Added by the mouse9527/multica fork: which Super Agents cover an issue (M-194).
+// Modified for the mouse9527/multica fork: links to the Super Agent chat, overlaps and excluded trees (M-802).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -11,6 +12,16 @@ const state = vi.hoisted(() => ({ flag: true, covering: [] as unknown[] }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/config", () => ({ useFeatureEnabled: () => state.flag }));
+vi.mock("@multica/core/paths", () => ({
+  useWorkspacePaths: () => ({ chatSession: (id: string) => `/acme/chat?session=${id}` }),
+}));
+vi.mock("../navigation", () => ({
+  AppLink: ({ children, href, className }: { children: React.ReactNode; href: string; className?: string }) => (
+    <a href={href} className={className}>
+      {children}
+    </a>
+  ),
+}));
 vi.mock("@multica/core/api", async (original) => ({
   ...(await original<typeof import("@multica/core/api")>()),
   api: { request: vi.fn() },
@@ -34,6 +45,9 @@ function covering(over: Record<string, unknown> = {}) {
     paused_reason: null,
     effective: true,
     superseded_by: null,
+    excluded_issue_id: null,
+    excluded_issue: null,
+    overlap: false,
     ...over,
   };
 }
@@ -86,5 +100,29 @@ describe("IssueSuperAgentsRow", () => {
     expect(items[1]).not.toHaveTextContent("·");
     await waitFor(() => expect(items[2]).toHaveTextContent(en.covering.superseded));
     expect(items[2]).toHaveTextContent(en.list.untitled);
+  });
+
+  it("opens the member's Super Agent chat from its name", async () => {
+    state.covering = [covering(), covering({ subscription_id: "sub-other", agent_name: "ops", chat_session_id: null, chat_title: null })];
+    show();
+    expect(await screen.findByRole("link", { name: "Mika" })).toHaveAttribute("href", "/acme/chat?session=chat-1");
+    expect(screen.queryByRole("link", { name: "ops" })).not.toBeInTheDocument();
+  });
+
+  it("marks an overlap and a tree the subscription excludes", async () => {
+    state.covering = [
+      covering({ overlap: true }),
+      covering({ subscription_id: "sub-ops", agent_name: "ops", overlap: true }),
+      covering({ subscription_id: "sub-x", agent_name: "lead", effective: false, excluded_issue_id: "i-30", excluded_issue: "M-30" }),
+      covering({ subscription_id: "sub-y", agent_name: "dev", effective: false, excluded_issue_id: "i-31", excluded_issue: null }),
+    ];
+    show();
+    const items = await screen.findAllByRole("listitem");
+    expect(within(items[0]!).getByText(en.covering.overlap)).toBeInTheDocument();
+    expect(within(items[1]!).getByText(en.covering.overlap)).toBeInTheDocument();
+    expect(items[2]).toHaveTextContent(en.covering.excluded.replace("{{issue}}", "M-30"));
+    expect(items[2]).not.toHaveTextContent(en.covering.superseded);
+    expect(items[2]).not.toHaveTextContent(en.covering.overlap);
+    expect(items[3]).toHaveTextContent(en.covering.excluded_plain);
   });
 });

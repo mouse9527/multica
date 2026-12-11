@@ -2,12 +2,16 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
 // chat list's Router marker (M-108), and issue coverage and overlaps (M-194).
 // Modified for the mouse9527/multica fork: the chat list's working indicator (M-363, M-366),
-// and per-field settings writes (M-692).
+// and per-field settings writes (M-692), and issue trees excluded from a subscription (M-802).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, setApiInstance } from "../api";
 import {
   addRouterScopes,
+  excludeRouterIssue,
   groupRouters,
+  listRouterExclusions,
+  removeRouterExclusion,
+  RouterExcludeNotInScopeError,
   RouterScopeOverlapError,
   RouterScopeTakenError,
   unboundSubscriptions,
@@ -429,6 +433,9 @@ describe("listRouterIssueCovering", () => {
         chat_session_id: null,
         superseded_by: null,
         enabled: true,
+        excluded_issue_id: null,
+        excluded_issue: null,
+        overlap: false,
       }),
     ]);
   });
@@ -492,5 +499,65 @@ describe("listRouterChatsWorking / listRouterChatsScopeIssues", () => {
     expect(new URL(calls[0]!.url).pathname).toBe("/api/router/chats/scope-issues");
     serve(() => Response.json({ issue_ids: "nope" }));
     await expect(listRouterChatsScopeIssues("ws")).resolves.toEqual([]);
+  });
+});
+
+// M-802: issue trees excluded from a subscription.
+describe("router exclusions", () => {
+  it("lists a subscription's exclusions with defaults, and none on a malformed response", async () => {
+    serve(() => Response.json({ exclusions: [{ subscription_id: "s1", issue_id: "i9", identifier: "M-9" }] }));
+    expect(await listRouterExclusions("ws", "s1")).toEqual([
+      {
+        subscription_id: "s1",
+        issue_id: "i9",
+        identifier: "M-9",
+        title: "",
+        reason: "",
+        created_by_type: "",
+        created_by_id: null,
+        created_at: "",
+      },
+    ]);
+    expect(new URL(calls[0]!.url).pathname).toBe("/api/router/subscriptions/s1/exclusions");
+    serve(() => Response.json({ exclusions: "nope" }));
+    expect(await listRouterExclusions("ws", "s1")).toEqual([]);
+  });
+
+  it("excludes an issue key from each of the chat's subscriptions that still covers it", async () => {
+    serve((url, init) => {
+      if (url.endsWith("/covering")) {
+        return Response.json({
+          issue_id: "i9",
+          covering: [
+            { subscription_id: "s1", effective: true },
+            { subscription_id: "s2", effective: false, excluded_issue_id: "i9" },
+            { subscription_id: "other-chat", effective: true },
+          ],
+        });
+      }
+      return Response.json({ subscription_id: "s1", issue_id: "i9" }, { status: init.method === "POST" ? 201 : 200 });
+    });
+    const done = await excludeRouterIssue("ws", { subscriptionIds: ["s1", "s2"], issue: " M-9 ", reason: "ops has it" });
+    expect(done).toEqual(["s1"]);
+    expect(new URL(calls[0]!.url).pathname).toBe("/api/router/issues/M-9/covering");
+    expect(calls.slice(1)).toEqual([
+      expect.objectContaining({ method: "POST", body: { issue: "i9", reason: "ops has it" } }),
+    ]);
+    expect(new URL(calls[1]!.url).pathname).toBe("/api/router/subscriptions/s1/exclusions");
+  });
+
+  it("refuses an issue none of the chat's subscriptions covers, writing nothing", async () => {
+    serve(() => Response.json({ issue_id: "i9", covering: [{ subscription_id: "other-chat", effective: true }] }));
+    await expect(excludeRouterIssue("ws", { subscriptionIds: ["s1"], issue: "M-9" })).rejects.toBeInstanceOf(
+      RouterExcludeNotInScopeError,
+    );
+    expect(calls).toHaveLength(1);
+  });
+
+  it("takes an excluded tree back by its id", async () => {
+    serve(() => new Response(null, { status: 204 }));
+    await removeRouterExclusion("ws", { subscriptionId: "s1", issueId: "i9" });
+    expect(calls[0]).toMatchObject({ method: "DELETE" });
+    expect(new URL(calls[0]!.url).pathname).toBe("/api/router/subscriptions/s1/exclusions/i9");
   });
 });

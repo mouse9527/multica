@@ -98,7 +98,11 @@
     "released": "Super Agent liberado",
     "failed": "Não foi possível atualizar o Super Agent: {{error}}",
     "scope_taken": "{{scope}} já pertence ao Super Agent de outro chat. Libere esse Super Agent ou remova o escopo de lá primeiro.",
-    "deleted": "Inscrição excluída"
+    "deleted": "Inscrição excluída",
+    "excluded": "{{issue}} e suas sub-issues foram excluídas",
+    "included": "{{issue}} voltou ao escopo",
+    "exclude_not_in_scope": "{{issue}} não está nos escopos deste Super Agent",
+    "exclude_failed": "Não foi possível excluir {{issue}}: {{error}}"
   },
   "list": {
     "tab": "Super Agents",
@@ -131,7 +135,10 @@
   "covering": {
     "label": "Super Agent",
     "none": "Nenhum",
-    "superseded": "Um escopo mais restrito deste agente recebe os eventos"
+    "superseded": "Um escopo mais restrito deste agente recebe os eventos",
+    "overlap": "Sobreposição",
+    "excluded": "Excluída com {{issue}}",
+    "excluded_plain": "Excluída"
   },
   "iterate": {
     "menu": "Continuar em um novo chat",
@@ -225,5 +232,12 @@
     "decided_state_own": "escreveu “{{answer}}”, aguardando {{agent}}",
     "message_own": "{{title}}: escreveu “{{answer}}”",
     "message_round": "Decidiu {{n}} pendências de uma vez"
+  },
+  "exclusions": {
+    "title": "Árvores de issues excluídas",
+    "empty": "Nada excluído.",
+    "placeholder": "Chave da issue, ex. MUL-12",
+    "add": "Excluir",
+    "remove": "Incluir {{issue}} de volta"
   }
 }

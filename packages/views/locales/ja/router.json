@@ -98,7 +98,11 @@
     "released": "Super Agent を解除しました",
     "failed": "Super Agent を更新できませんでした：{{error}}",
     "scope_taken": "{{scope}} は別のチャットの Super Agent に含まれています。先にその Super Agent を解除するか、そちらでこの範囲を削除してください。",
-    "deleted": "購読を削除しました"
+    "deleted": "購読を削除しました",
+    "excluded": "{{issue}} とそのサブ課題を除外しました",
+    "included": "{{issue}} をスコープに戻しました",
+    "exclude_not_in_scope": "{{issue}} はこの Super Agent のスコープにありません",
+    "exclude_failed": "{{issue}} を除外できませんでした：{{error}}"
   },
   "list": {
     "tab": "Super Agent",
@@ -131,7 +135,10 @@
   "covering": {
     "label": "Super Agent",
     "none": "なし",
-    "superseded": "このエージェントのより狭いスコープがイベントを受け取ります"
+    "superseded": "このエージェントのより狭いスコープがイベントを受け取ります",
+    "overlap": "重複あり",
+    "excluded": "除外済み（{{issue}}）",
+    "excluded_plain": "除外済み"
   },
   "iterate": {
     "menu": "新しいチャットで続ける",
@@ -225,5 +232,12 @@
     "decided_state_own": "自分で回答「{{answer}}」、{{agent}} の対応待ち",
     "message_own": "{{title}}：自分で回答「{{answer}}」",
     "message_round": "{{n}} 件の To-do をまとめて決定"
+  },
+  "exclusions": {
+    "title": "除外した課題ツリー",
+    "empty": "除外しているものはありません。",
+    "placeholder": "課題キー（例：MUL-12）",
+    "add": "除外",
+    "remove": "{{issue}} の除外を取り消す"
   }
 }

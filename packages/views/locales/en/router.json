@@ -98,7 +98,11 @@
     "released": "Super Agent released",
     "failed": "Couldn't update the Super Agent: {{error}}",
     "scope_taken": "{{scope}} already belongs to another chat's Super Agent. Release that Super Agent or remove the scope there first.",
-    "deleted": "Subscription deleted"
+    "deleted": "Subscription deleted",
+    "excluded": "{{issue}} and its sub-issues are excluded",
+    "included": "{{issue}} is back in scope",
+    "exclude_not_in_scope": "{{issue}} is not in this Super Agent's scopes",
+    "exclude_failed": "Couldn't exclude {{issue}}: {{error}}"
   },
   "list": {
     "tab": "Super Agents",
@@ -131,7 +135,10 @@
   "covering": {
     "label": "Super Agent",
     "none": "None",
-    "superseded": "A narrower scope of this agent receives the events"
+    "superseded": "A narrower scope of this agent receives the events",
+    "overlap": "Overlap",
+    "excluded": "Excluded with {{issue}}",
+    "excluded_plain": "Excluded"
   },
   "iterate": {
     "menu": "Continue in a new chat",
@@ -225,5 +232,12 @@
     "decided_state_own": "wrote “{{answer}}”, waiting for {{agent}}",
     "message_own": "{{title}}: wrote “{{answer}}”",
     "message_round": "Decided {{n}} to-dos at once"
+  },
+  "exclusions": {
+    "title": "Excluded issue trees",
+    "empty": "Nothing excluded.",
+    "placeholder": "Issue key, e.g. MUL-12",
+    "add": "Exclude",
+    "remove": "Take back {{issue}}"
   }
 }

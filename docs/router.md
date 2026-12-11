@@ -501,6 +501,22 @@ chat 列表里，Super Agent chat 的条目在 Super Agent 标记旁边显示：
 - **Super Agent chat 里建 issue**：`router_chat` 生效、请求来自智能体的 chat 运行（`X-Task-ID` 指向这个智能体的 chat 任务）、这个 chat 绑定了订阅时，`POST /api/issues` 的响应多一个 `super_agent_scope`：`in_scope`、收这个 issue 事件的订阅、它绑定在别的 chat 时的 `other_chat_session_id`，以及不在范围时的 `hint`（不在任何范围，或被这个智能体的另一个 chat 接走）。CLI 的 `issue create` 把 `hint` 以「Super Agent:」开头打印到 stderr。不自动加入范围：加不加仍由 Owner 决定（Owner 2026-11-23 选定 1A）。其他请求（成员、issue 上的运行、普通 chat、开关关闭）和读失败时都没有这个字段，与上游一致。上游触点：`issue.go` 的 `CreateIssueResponse` 加一个字段、`CreateIssue` 的写响应处加一次调用，`cmd_issue.go` 加一行打印。
 - **订阅重叠**：`POST /api/router/subscriptions` 发现新范围里的 issue 已经有**其他智能体**的运行中订阅在收事件（或同一个项目已被其他智能体订阅）时，返回 409，`code` 为 `router_scope_overlap`，`overlaps` 列出每条重叠的订阅、重叠的 issue 数和最多 10 个调用者看得到的编号（未关闭的在前）。请求带 `allow_overlap: true`（CLI `--allow-overlap`）才建立。同一智能体的重叠不拒绝。Super Agent 设置对话框收到这个 409 时不弹错误，而是在范围下方列出重叠的 Super Agent，并保留这些范围；再点一次「设为 Super Agent」或「保存」就带上 `allow_overlap` 添加。检查只发生在新建订阅时：恢复暂停的订阅（例如 A 暂停期间 B 订阅了同一批 issue，A 再恢复）、设置页接管保留的订阅，以及之后 issue 换了项目或父任务，都不会再检查，仍可能出现重叠，用 `covering` 或详情页那一行查看。
 
+## 排除任务树与 Super Agent 之间的重叠（M-802）
+
+不同智能体的 Super Agent 覆盖同一个 issue 时，平台**不替它们选**：两边照常都收，但在批次里标出来，由 Super Agent 自己决定在哪一边排除。同一个智能体多条订阅之间「只进最窄的那条」的规则不变，也不算重叠。攒批时间、最长等待和提醒阈值都不变。
+
+- **数据**：迁移 9036 只新增表 `router_subscription_exclusion`（主键 `(subscription_id, issue_id)`，另存 `workspace_id`、`reason`、`created_by_type`/`created_by_id`、`created_at`；无外键，down 时 DROP）。一行表示这条订阅的范围去掉这个 issue 和它的全部子孙（沿 `parent_issue_id` 往下，最多 32 层）。删订阅、删工作区时一起删。审计记在 `router_subscription_change`，动作是 `update`，`detail` 里是 `exclude_issue_id` / `include_issue_id` 和 `reason`（不改那张表的动作清单）。
+- **范围怎么算**：捕获（`scopeRank`，`scopeSub.Excluded`）、对账和派发（`membersCTE` 里的 `excluded`）、暂扣影子、chat 工作状态（`chatScopeCTE`）、`router scope`、`covering` 和建 issue 时的范围检查，都按「项目或任务树减去排除的树」算。排除只影响这一条订阅：别的智能体照常收；同一个智能体还有更宽的订阅覆盖它时，按最窄规则改由那一条收。
+- **排除时**：这条订阅在这棵树上已捕获、还没发出的事件一起删掉，`router_issue_seen` 同步（`syncSeen`）。撤销排除后从当时的状态重新建基线，排除期间的变化不补报。不能排除任务树订阅的树根本身（等于整条订阅不要了，返回 400，提示用暂停或删除），也不能排除不在范围里的 issue。
+- **API**（都在 `router_v1` 下，权限同改订阅 `canChangeRouterSubscription`：订阅的智能体自己、建它的成员、智能体所有者、工作区管理员；别的智能体凭这轮运行发起人的权限）：`GET /api/router/subscriptions/{id}/exclusions`（看不到的私有项目里的 issue 不显示编号和标题）、`POST /api/router/subscriptions/{id}/exclusions`（`{issue, reason}`，新建 201，已排除过 200）、`DELETE /api/router/subscriptions/{id}/exclusions/{issue}`（编号或 UUID；issue 已删时用 UUID）。改动发 `router:subscription_changed`。
+- **CLI**：`multica router exclude add|list|remove`，可以给订阅 id，也可以 `--chat current`（`add` 只作用于这个 chat 里覆盖该 issue、还没排除它的订阅）。
+- **批次里的重叠提示**：派发时对批次里每个 issue 查其他智能体是否也在收（`loadBatchOverlaps`，同样按 `membersCTE`），有就在批次里加一段「Overlap with other Super Agents」，列出 issue、对方智能体、订阅 id、范围和 chat（chat 标题只在对方 chat 的创建者就是本订阅的所有者时显示），并给出排除命令和 `router guide` 里「多个 Super Agent 的范围重叠」一节。一边排除后，两边批次都不再标。
+- **新建订阅时的提示**：仍是 409 `router_scope_overlap`；带 `allow_overlap` 建成时，响应里多一个 `overlaps` 列表，CLI 在 stderr 打印重叠的 Super Agent 和排除命令。
+- **covering**：每条多了 `overlap`（这条在收、同时还有别的智能体在收）、`excluded_issue_id` / `excluded_issue`（这条订阅因为排除了哪棵树而不收）。CLI 的 DELIVERS 显示 `yes (overlap)`、`no (excluded M-12)`。issue 详情页「Super Agent」一行：重叠的标「有重叠」，排除的显示「已排除（M-12）」，自己的 Super Agent 名字点开就是那个 chat。
+- **页面**：Super Agent 设置对话框多一节「排除的任务树」，列出每条订阅的排除记录（可撤销），输入任务编号点「排除」，作用于这个 chat 里覆盖该任务的订阅。
+- **使用说明**：`multica router guide` 新增「多个 Super Agent 的范围重叠」：怎么判断谁留着（范围更贴近、正在跟进的一方保留）、怎么执行、在对话里交代一行；这件事不用先等 Owner 确认。
+- **功能开关**：全部在 `router_v1`（批次提示随派发、页面随 `router_chat`）之下，开关关闭时与之前一致；没有排除记录时范围计算的结果不变。
+
 ## 聊天列表的 Super Agent 标记（M-108）
 
 在聊天列表和会话头部一眼看出哪个会话是 Super Agent。开关与入口同上（只在 `router_chat` 生效时显示；关闭时不发请求，列表和头部与上游一致）。
