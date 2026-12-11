@@ -1,4 +1,5 @@
 // Added by the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
+// Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
 
 package mcpoauth
 
@@ -6,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -27,9 +29,13 @@ func TestParseEntry(t *testing.T) {
 		`{"url":"https://mcp.example.com/mcp","disabled":true,"auth":{"type":"oauth"}}`:                    {URL: "https://mcp.example.com/mcp", Disabled: true},
 		`{"url":"https://mcp.example.com/mcp","disabled":false,"enabled":true,"auth":{"type":"oauth"}}`:    {URL: "https://mcp.example.com/mcp"},
 		`{"url":"https://mcp.example.com/mcp","auth":{"type":"oauth","scope":"  offline_access  "},"x":1}`: {URL: "https://mcp.example.com/mcp", Scope: "offline_access"},
+		`{"url":"https://mcp.example.com/mcp","headers":null,"auth":{"type":"oauth"}}`:                     {URL: "https://mcp.example.com/mcp"},
+		`{"url":"https://mcp.example.com/mcp","headers":{"x-api-key":"k","X-Tenant":"acme corp"},"auth":{"type":"oauth"}}`: {
+			URL: "https://mcp.example.com/mcp", Headers: map[string]string{"x-api-key": "k", "X-Tenant": "acme corp"},
+		},
 	} {
 		got, err := ParseEntry(json.RawMessage(raw))
-		if err != nil || got != want {
+		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("ParseEntry(%s) = %+v, %v; want %+v", raw, got, err, want)
 		}
 	}
@@ -46,7 +52,14 @@ func TestParseEntry(t *testing.T) {
 		"scope with a newline":  `{"url":"https://mcp.example.com/mcp","auth":{"type":"oauth","scope":"a\nb"}}`,
 		"stdio":                 `{"command":"npx","url":"https://mcp.example.com/mcp","auth":{"type":"oauth"}}`,
 		"sse":                   `{"type":"sse","url":"https://mcp.example.com/mcp","auth":{"type":"oauth"}}`,
-		"headers":               `{"url":"https://mcp.example.com/mcp","headers":{"x-api-key":"k"},"auth":{"type":"oauth"}}`,
+		"authorization header":  `{"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer x"},"auth":{"type":"oauth"}}`,
+		"authorization lower":   `{"url":"https://mcp.example.com/mcp","headers":{"authorization":"Bearer x"},"auth":{"type":"oauth"}}`,
+		"headers not an object": `{"url":"https://mcp.example.com/mcp","headers":["x-api-key: k"],"auth":{"type":"oauth"}}`,
+		"header not a string":   `{"url":"https://mcp.example.com/mcp","headers":{"x-api-key":1},"auth":{"type":"oauth"}}`,
+		"header name invalid":   `{"url":"https://mcp.example.com/mcp","headers":{"x api key":"k"},"auth":{"type":"oauth"}}`,
+		"header name empty":     `{"url":"https://mcp.example.com/mcp","headers":{"":"k"},"auth":{"type":"oauth"}}`,
+		"header value newline":  `{"url":"https://mcp.example.com/mcp","headers":{"x-api-key":"k\r\nX-Injected: 1"},"auth":{"type":"oauth"}}`,
+		"header set twice":      `{"url":"https://mcp.example.com/mcp","headers":{"X-Tenant":"a","x-tenant":"b"},"auth":{"type":"oauth"}}`,
 		"no url":                `{"type":"http","auth":{"type":"oauth"}}`,
 		"http url":              `{"url":"http://mcp.example.com/mcp","auth":{"type":"oauth"}}`,
 		"url with userinfo":     `{"url":"https://u:p@mcp.example.com/mcp","auth":{"type":"oauth"}}`,
@@ -61,11 +74,22 @@ func TestParseEntry(t *testing.T) {
 	}
 }
 
-// A header value is never repeated in an error: it is usually a key.
+// A header value is never repeated in an error, nor is a name that is not a
+// valid one; Authorization is refused by name.
 func TestParseEntryDoesNotEchoValues(t *testing.T) {
-	_, err := ParseEntry(json.RawMessage(`{"url":"https://mcp.example.com/mcp","headers":{"x-api-key":"sk-secret-value"},"auth":{"type":"oauth"}}`))
-	if err == nil || strings.Contains(err.Error(), "sk-secret-value") {
-		t.Fatalf("err = %v", err)
+	for _, raw := range []string{
+		`{"url":"https://mcp.example.com/mcp","headers":{"x-api-key":"sk-secret-value\n"},"auth":{"type":"oauth"}}`,
+		`{"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer sk-secret-value"},"auth":{"type":"oauth"}}`,
+		`{"url":"https://mcp.example.com/mcp","headers":{"sk-secret-value: x":"v"},"auth":{"type":"oauth"}}`,
+	} {
+		_, err := ParseEntry(json.RawMessage(raw))
+		if err == nil || strings.Contains(err.Error(), "sk-secret-value") {
+			t.Errorf("%s: err = %v", raw, err)
+		}
+	}
+	_, err := ParseEntry(json.RawMessage(`{"url":"https://mcp.example.com/mcp","headers":{"AUTHORIZATION":"Bearer x"},"auth":{"type":"oauth"}}`))
+	if err == nil || !strings.Contains(err.Error(), "Authorization is set by OAuth") {
+		t.Fatalf("err = %v, want it to say Authorization is OAuth's", err)
 	}
 }
 
@@ -147,14 +171,19 @@ func TestValidateForSave(t *testing.T) {
 	t.Setenv(remotemcp.DevOriginsEnv, "")
 	t.Setenv(AllowedOriginsEnv, "")
 
-	// Entries that do not declare auth are not this package's business.
-	for _, raw := range []string{`{"command":"npx"}`, `{"url":"http://anything"}`, `[1]`} {
+	// Entries that do not declare auth are not this package's business,
+	// whatever headers they carry.
+	for _, raw := range []string{`{"command":"npx"}`, `{"url":"http://anything"}`, `[1]`,
+		`{"url":"https://plain.example","headers":{"Authorization":"Bearer static","x api":"\n"}}`} {
 		if err := ValidateEntryForSave(ctx, json.RawMessage(raw)); err != nil {
 			t.Errorf("%s: %v", raw, err)
 		}
 	}
 	if err := ValidateEntryForSave(ctx, json.RawMessage(validEntry)); err != nil {
 		t.Fatalf("valid entry: %v", err)
+	}
+	if err := ValidateEntryForSave(ctx, json.RawMessage(`{"url":"https://mcp.example.com/mcp","headers":{"X-Tenant":"acme"},"auth":{"type":"oauth"}}`)); err != nil {
+		t.Fatalf("entry with fixed headers: %v", err)
 	}
 	for _, raw := range []string{
 		`{"url":"https://mcp.example.com/mcp","auth":{}}`,

@@ -1,6 +1,7 @@
 // Added by the mouse9527/multica fork: server-hosted OAuth 2.1 MCP (M-230).
 // Modified for the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
 // Modified for the mouse9527/multica fork: cleanup covers pre-registered client secrets (M-295).
+// Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
 
 package handler
 
@@ -281,7 +282,7 @@ func TestMCPOAuthAgentListInvalidEntryHasNoConnection(t *testing.T) {
 	cleanupMCPOAuth(t, agentID)
 	connectForTest(t, store, mcpoauth.AgentRef(agentID, "gateway"), mcpOAuthTestURL, ownerID, "token-of-a-broken-entry")
 	// Saved directly, as an entry stored while the flag was off would be.
-	setAgentMcpConfig(t, agentID, `{"mcpServers":{"gateway":{"url":"https://mcp.example.com/mcp","headers":{"x-api-key":"k"},"auth":{"type":"oauth"}}}}`)
+	setAgentMcpConfig(t, agentID, `{"mcpServers":{"gateway":{"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer k"},"auth":{"type":"oauth"}}}}`)
 
 	var listed mcpOAuthListResponse
 	mcpOAuthCall(t, ownerID, "GET", "/api/agents/"+agentID+"/mcp-oauth", nil).Want(http.StatusOK).JSON(&listed)

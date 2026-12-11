@@ -1,5 +1,6 @@
 // Added by the mouse9527/multica fork: server-hosted OAuth 2.1 MCP (M-230).
 // Modified for the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
+// Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
 
 package handler
 
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -424,7 +426,7 @@ func TestClaimForAProxyingDaemonCarriesNoToken(t *testing.T) {
 	if servers := decodeServers(t, agent.McpConfig); len(servers) != 1 || servers["own"] == nil {
 		t.Fatalf("servers = %v, want only own", serverNames(servers))
 	}
-	if len(agent.MCPOAuthProxy) != 1 || agent.MCPOAuthProxy[0] != (MCPOAuthProxyServer{Name: "gateway", ServerID: mcpoauth.ProxyHandle(ref, "https://mcp.example.com/gateway"), URL: "https://mcp.example.com/gateway"}) {
+	if len(agent.MCPOAuthProxy) != 1 || !reflect.DeepEqual(agent.MCPOAuthProxy[0], MCPOAuthProxyServer{Name: "gateway", ServerID: mcpoauth.ProxyHandle(ref, "https://mcp.example.com/gateway"), URL: "https://mcp.example.com/gateway"}) {
 		t.Fatalf("proxy = %+v", agent.MCPOAuthProxy)
 	}
 	if strings.Join(agent.MCPOAuthNames, ",") != "gateway,pending" {

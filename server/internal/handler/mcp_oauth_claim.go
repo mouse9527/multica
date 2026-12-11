@@ -2,6 +2,7 @@
 // Modified for the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
 // Modified for the mouse9527/multica fork: correct what the claim margin promises (M-279).
 // Modified for the mouse9527/multica fork: grants bound to the entry's pre-registered client (M-295).
+// Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
 
 package handler
 
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
@@ -45,11 +47,13 @@ const (
 // through a local proxy, fetching the token for each call. ServerID is the
 // entry's proxy handle (mcpoauth.ProxyHandle: its ref bound to URL), which the
 // daemon passes back to the credential endpoint, so the token it gets is only
-// ever one for the URL it proxies to.
+// ever one for the URL it proxies to. Headers are the entry's fixed request
+// headers, which the proxy sends with every call next to the token.
 type MCPOAuthProxyServer struct {
-	Name     string `json:"name"`
-	ServerID string `json:"server_id"`
-	URL      string `json:"url"`
+	Name     string            `json:"name"`
+	ServerID string            `json:"server_id"`
+	URL      string            `json:"url"`
+	Headers  map[string]string `json:"headers,omitempty"`
 }
 
 // mcpOAuthClaim is what the OAuth entries contribute to a claim.
@@ -86,7 +90,8 @@ type mcpOAuthClaim struct {
 // no token goes into the claim: the daemon fetches one per call, so a token
 // expiring mid-task is replaced and none is written to the runtime's config
 // files. Without it, the token is put in the entry's headers, refreshed first
-// when less than mcpOAuthClaimMargin remains.
+// when less than mcpOAuthClaimMargin remains. Either way the entry's fixed
+// headers go with every call; they never include Authorization (ParseEntry).
 //
 // A config without OAuth entries is returned untouched without touching the
 // database, and so is every config with mcp_oauth_v1 off: the claim behaves
@@ -158,10 +163,10 @@ func (h *Handler) applyMCPOAuthServers(ctx context.Context, task *db.AgentTaskQu
 			continue
 		}
 		if proxy {
-			out.Proxy = append(out.Proxy, MCPOAuthProxyServer{Name: entry.Name, ServerID: mcpoauth.ProxyHandle(entry.Ref, entry.Entry.URL), URL: entry.Entry.URL})
+			out.Proxy = append(out.Proxy, MCPOAuthProxyServer{Name: entry.Name, ServerID: mcpoauth.ProxyHandle(entry.Ref, entry.Entry.URL), URL: entry.Entry.URL, Headers: entry.Entry.Headers})
 			continue
 		}
-		mounted, err := json.Marshal(map[string]any{"type": "http", "url": entry.Entry.URL, "headers": credential.Headers()})
+		mounted, err := json.Marshal(map[string]any{"type": "http", "url": entry.Entry.URL, "headers": mcpOAuthRequestHeaders(entry.Entry.Headers, credential.Headers())})
 		if err != nil {
 			continue
 		}
@@ -169,6 +174,24 @@ func (h *Handler) applyMCPOAuthServers(ctx context.Context, task *db.AgentTaskQu
 	}
 	out.Config = mcpConfigWithServers(doc, servers)
 	return out
+}
+
+// mcpOAuthRequestHeaders is what a call to an OAuth entry carries: its fixed
+// headers and the token's, the token's winning on a name both set.
+func mcpOAuthRequestHeaders(fixed, credential map[string]string) map[string]string {
+	headers := make(map[string]string, len(fixed)+len(credential))
+	for name, value := range fixed {
+		headers[name] = value
+	}
+	for name, value := range credential {
+		for fixedName := range fixed {
+			if strings.EqualFold(fixedName, name) {
+				delete(headers, fixedName)
+			}
+		}
+		headers[name] = value
+	}
+	return headers
 }
 
 // mcpConfigWithServers writes servers back as the document's only container,
