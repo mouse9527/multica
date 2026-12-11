@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772).
 //
 // Above the chat's input, in the same column as it (RouterChatDock): how many
 // decisions the chat's agent is waiting on and, open by default while any
@@ -41,13 +41,14 @@
 // scope, the choice shown while it can be undone, the owner's recorded words)
 // opens its issue, in the one workspace of the owner's that has it
 // (IssueKeyText); pressing one neither folds the card nor chooses an option.
+// A key of the chat's own workspace, and the card's own issue, are shown as
+// a chat message shows them: the issue chip with its preview card on hover.
 
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
 import { useFeatureEnabled } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import {
   compareOwnerTodosByWriting,
   OWNER_TODO_FLAG,
@@ -66,8 +67,7 @@ import { ChevronRight, ListTodo } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { CollapsibleSlot } from "../chat/components/collapsible-slot";
 import { useT } from "../i18n";
-import { AppLink } from "../navigation";
-import { IssueKeyText } from "./owner-todo-issue-text";
+import { IssueKeyText, OwnerTodoIssueMention } from "./owner-todo-issue-text";
 
 /**
  * The bar for the open chat. While `owner_todo_v1` is off it touches no query
@@ -247,17 +247,10 @@ function TodoPanel({
   );
 }
 
+/** The card's own issue, as a chat message shows it. */
 function IssueLink({ todo }: { todo: OwnerTodo }) {
-  const paths = useWorkspacePaths();
   if (!todo.issue_id || !todo.issue_identifier) return null;
-  return (
-    <AppLink
-      href={paths.issueDetail(issueRouteRef({ id: todo.issue_id, identifier: todo.issue_identifier }))}
-      className="shrink-0 rounded-sm font-medium text-foreground tabular-nums outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
-    >
-      {todo.issue_identifier}
-    </AppLink>
-  );
+  return <OwnerTodoIssueMention issueId={todo.issue_id} identifier={todo.issue_identifier} />;
 }
 
 function Detail({ label, text }: { label: string; text: string }) {
@@ -640,8 +633,9 @@ function ClosedRow({ todo }: { todo: OwnerTodo }) {
   const state = todo.status === "acked" ? t(($) => $.owner_todo.acked) : t(($) => $.owner_todo.withdrawn);
   return (
     <li className="flex min-w-0 items-center gap-1 px-1 py-1" data-owner-todo-status={todo.status}>
-      <IssueLink todo={todo} />
       <span className="min-w-0 truncate">
+        {/* In the line's text, so the chip shares the line's ellipsis instead of crowding it. */}
+        <IssueLink todo={todo} />
         <IssueKeyText text={todo.title} />
         {todo.chosen_key ? (
           <>

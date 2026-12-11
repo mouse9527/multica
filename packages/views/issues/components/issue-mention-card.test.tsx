@@ -1,3 +1,4 @@
+// Modified for the mouse9527/multica fork (M-772): a known key addresses the link before the issue loads.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -91,6 +92,20 @@ describe("IssueMentionCard", () => {
     const anchor = screen.getByTestId("issue-chip").closest("a");
     expect(anchor).toHaveAttribute("href", "/acme/issues/issue-1");
     expect(anchor).not.toHaveAttribute("target");
+  });
+
+  // mouse9527/multica fork (M-772): a caller that knows the key passes it.
+  it("addresses the link by a key the caller already knows, before the issue loads", () => {
+    const push = vi.fn();
+    renderWithI18n(
+      <NavigationProvider value={makeAdapter({ push })}>
+        <IssueMentionCard issueId="issue-1" fallbackLabel="MUL-7" identifier="MUL-7" />
+      </NavigationProvider>,
+    );
+    const anchor = screen.getByTestId("issue-chip").closest("a");
+    expect(anchor).toHaveAttribute("href", "/acme/issues/MUL-7");
+    fireEvent.click(screen.getByTestId("issue-chip"));
+    expect(push).toHaveBeenCalledWith("/acme/issues/MUL-7");
   });
 
   it("plain click pushes in place", () => {

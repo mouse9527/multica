@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@multica/core/router", () => ({ useOwnerTodoIssueRef: () => null }));
 vi.mock("../navigation", () => ({ AppLink: () => null }));
+vi.mock("../issues/components/issue-mention-card", () => ({ IssueMentionCard: () => null }));
 
 import { preprocessIssueIdentifiers } from "@multica/ui/markdown/issue-identifiers";
 import { splitIssueKeys } from "./owner-todo-issue-text";
