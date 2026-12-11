@@ -29,7 +29,8 @@ docker image inspect ghcr.io/<owner>/multica-runtime:<tag> --format '{{json .Con
 
 - `main` 上每个提交：`sha-<完整提交 SHA>`。
 - `vX.Y.Z-mouse.N` 发版 tag：镜像 tag 就是这个 git tag；只有它是最新的 `-mouse.N` 时才把 `latest` 移过来，重跑旧 tag 不会把 `latest` 拉回去。
-- PR 只构建和跑 smoke test，不推送。PR 只在改到 `Dockerfile.runtime`、`docker/runtime/`、本 workflow 时触发；`main` 的每次 push 都会构建。
+- PR 只构建、跑 smoke test、在本地临时 registry 上演练打标签，不推送到 GHCR。PR 在改到镜像的构建输入时触发：`Dockerfile.runtime`、`docker/runtime/`、`server/`、`LICENSE`、`NOTICE`、本 workflow；`main` 的每次 push 都会构建。
+- 移动 `latest` 用 `docker/runtime/point-tag.sh`：保留原 manifest，不包成新的 index（`--prefer-index=false`），并核对 `latest` 和发版 tag 解析到同一个 digest。
 
 **回滚**：把部署里的镜像改回之前的 tag（上一个 `vX.Y.Z-mouse.N`，或某个 `sha-<commit>`），重启 Pod。旧 tag 一直保留在 GHCR 上。家目录卷不用动：登录状态和各 CLI 的配置都在卷里。用 `latest` 的部署回滚时要改成固定 tag，否则下次拉取又回到 `latest`。
 
@@ -132,6 +133,8 @@ profile 装在家目录卷里，换镜像不用重装；但升级 dsh 版本后�
 4. 镜像里家目录为空；家目录和 `/opt` 下没有 auth / 凭据 / provider 配置文件，也没有 token 形状的数据（`docker/runtime/scan_secrets.py`，同时用一个植入的假 token 验证扫描器本身有效）；镜像没有预设 provider 或凭据类环境变量。
 5. `/opt/multica-runtime/` 里有 `LICENSE` 和 `NOTICE`。
 6. 入口脚本没登录时保持运行并提示；写入登录信息后启动 daemon。
+
+smoke test 之后，workflow 在一个本地临时 registry 上用发版同样的步骤推送镜像，再用 `point-tag.sh` 打 `latest`，核对两个标签指向同一个 digest。
 
 本地构建（需要 Docker）：
 

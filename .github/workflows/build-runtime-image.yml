@@ -7,7 +7,8 @@
 #   - main:              `sha-<full commit SHA>`; `latest` is never moved.
 #   - vX.Y.Z-mouse.N:    the version tag, then `latest` is moved to the same
 #                        digest only if this is the newest -mouse.N tag.
-# Pull requests build and smoke-test but never push. Only linux/amd64.
+# Pull requests build and smoke-test, and rehearse the tagging against a
+# local registry, but never push to GHCR. Only linux/amd64.
 name: Build Runtime Image
 
 on:
@@ -17,10 +18,15 @@ on:
       - "v*.*.*-mouse.*"
   pull_request:
     branches: [main]
+    # Everything the image is built from: server/ is compiled into it.
     paths:
       - Dockerfile.runtime
       - docker/runtime/**
+      - server/**
+      - LICENSE
+      - NOTICE
       - .github/workflows/build-runtime-image.yml
+      - scripts/fork-release-is-newest.sh
   workflow_dispatch:
 
 permissions: {}
@@ -108,6 +114,12 @@ jobs:
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          # The plain-HTTP local registry of the tagging rehearsal below.
+          buildkitd-config-inline: |
+            [registry."localhost:5000"]
+              http = true
+              insecure = true
 
       # Built into the local daemon first; pushed only after the smoke test.
       - name: Build
@@ -132,6 +144,23 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           COMMIT: ${{ steps.version.outputs.commit }}
         run: bash docker/runtime/smoke.sh "$SMOKE_TAG" "$VERSION" "$COMMIT"
+
+      # The same push and retag as a release, against a throwaway local
+      # registry, so the digest handling is tested on every run.
+      - name: Rehearse tagging against a local registry
+        env:
+          REGISTRY_IMAGE: registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5
+        run: |
+          set -eu
+          docker run -d --name rehearsal-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE" >/dev/null
+          for _ in $(seq 30); do curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && break; sleep 1; done
+          repo=localhost:5000/multica-runtime
+          docker tag "$SMOKE_TAG" "$repo:v0.0.0-mouse.1"
+          docker push -q "$repo:v0.0.0-mouse.1"
+          digest="$(docker image inspect "$SMOKE_TAG" --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+            | grep -F "$repo@" | head -1 | cut -d@ -f2)"
+          bash docker/runtime/point-tag.sh "$repo" "$digest" latest v0.0.0-mouse.1
+          docker rm -f rehearsal-registry >/dev/null
 
       - name: Versions and size
         run: |
@@ -191,9 +220,4 @@ jobs:
             echo "::notice::$TAG is not the newest release; latest left unchanged"
             exit 0
           fi
-          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"
-          got="$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Manifest}}' | jq -r .digest)"
-          if [ "$got" != "$DIGEST" ]; then
-            echo "::error::latest points to $got, expected $DIGEST"
-            exit 1
-          fi
+          bash docker/runtime/point-tag.sh "$IMAGE" "$DIGEST" latest "$TAG"
