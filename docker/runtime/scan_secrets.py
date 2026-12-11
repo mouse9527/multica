@@ -27,6 +27,13 @@ PATTERNS = {
 }
 # Documented placeholder values that match the shapes above.
 ALLOWED = {b'AKIAIOSFODNN7EXAMPLE', b'AKIAI44QH8DHBEXAMPLE'}
+# (pattern, path regex) for strings that ship publicly inside a pinned
+# package and are not credentials of this deployment: dsh's inspector bundles
+# the Chrome DevTools frontend, which embeds Chromium's public API key.
+ALLOWED_PATHS = [
+    ('google-api-key', re.compile(
+        r'^/opt/multica-runtime/cli/node_modules/@deepseek-ai/dsh-experimental-inspector/lib/devtools/')),
+]
 MAX_BYTES = 512 * 1024 * 1024
 COMPILED = {k: re.compile(v) for k, v in PATTERNS.items()}
 
@@ -40,8 +47,9 @@ def scan_file(path):
             data = f.read()
     except OSError:
         return []
+    allowed_here = {name for name, rx_path in ALLOWED_PATHS if rx_path.match(path)}
     return [(path, name, m.start())
-            for name, rx in COMPILED.items()
+            for name, rx in COMPILED.items() if name not in allowed_here
             for m in rx.finditer(data) if m.group(0) not in ALLOWED]
 
 
