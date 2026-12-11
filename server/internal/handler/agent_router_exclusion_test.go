@@ -118,9 +118,15 @@ func TestRouterExclusionRequests(t *testing.T) {
 	decline := requests + "/decline"
 	routerCall(t, asA(newRequest("POST", decline, map[string]any{"issue": f.root}))).Want(http.StatusForbidden)
 	routerCall(t, newRequest("POST", decline, map[string]any{"issue": f.child})).Want(http.StatusNotFound)
-	routerCall(t, newRequest("POST", decline, map[string]any{"issue": f.root})).Want(http.StatusOK).JSON(&req)
-	if req["declined_at"] == nil {
-		t.Fatalf("declined request = %v", req)
+	routerCall(t, newRequest("POST", decline, map[string]any{"issue": f.root, "from_subscription_id": b})).Want(http.StatusNotFound)
+	var answered struct {
+		Requests []map[string]any `json:"requests"`
+	}
+	// By UUID, as a batch names a root its reader cannot see.
+	routerCall(t, newRequest("POST", decline, map[string]any{"issue": f.root, "from_subscription_id": a})).
+		Want(http.StatusOK).JSON(&answered)
+	if len(answered.Requests) != 1 || answered.Requests[0]["from_subscription_id"] != a || answered.Requests[0]["declined_at"] == nil {
+		t.Fatalf("declined = %v", answered.Requests)
 	}
 
 	// B drops the tree from its own subscription: the overlap and the

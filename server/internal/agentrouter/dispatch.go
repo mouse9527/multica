@@ -269,8 +269,12 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 			return 0, false, err
 		}
 		released = int(tag.RowsAffected())
-		// Trees excluded while the batch ran stay out of the retry (M-802).
+		// Trees excluded while the batch ran stay out of the retry, and the
+		// exclusion requests and declines it carried go out again (M-802).
 		if err := dropExcludedEvents(ctx, tx, subID); err != nil {
+			return 0, false, err
+		}
+		if err := releaseExclusionNotices(ctx, tx, taskID); err != nil {
 			return 0, false, err
 		}
 		// The hold rows the failed batch listed are listed again.
@@ -309,16 +313,25 @@ func (d *Dispatcher) dueSubscriptions(ctx context.Context, workspaceID string) (
 		SELECT s.id::text, s.workspace_id::text, s.agent_id::text
 		FROM router_subscription s
 		JOIN LATERAL (
-		    SELECT min(e.created_at) AS first_at, max(e.created_at) AS last_at
-		    FROM router_event e
-		    WHERE e.subscription_id = s.id AND e.consumed_task_id IS NULL AND NOT e.is_self
+		    SELECT min(x.at) AS first_at, max(x.at) AS last_at FROM (
+		        SELECT e.created_at AS at
+		        FROM router_event e
+		        WHERE e.subscription_id = s.id AND e.consumed_task_id IS NULL AND NOT e.is_self
+		        UNION ALL
+		        -- Exclusion requests and declines to deliver to a chat
+		        -- (M-802), timed like events.
+		        SELECT COALESCE(r.declined_at, r.created_at)
+		        FROM router_exclusion_request r
+		        WHERE $3::boolean AND `+undeliveredNoticesSQL("s.id")+`
+		          AND EXISTS (SELECT 1 FROM router_chat_anchor ca WHERE ca.subscription_id = s.id)
+		    ) x
 		) p ON p.first_at IS NOT NULL
 		WHERE s.enabled AND s.paused_reason IS NULL AND s.anchor_issue_id IS NOT NULL
 		  AND ($2 = '' OR s.workspace_id = NULLIF($2, '')::uuid)
 		  AND (p.last_at <= now() - make_interval(secs => s.debounce_seconds)
 		       OR p.first_at <= now() - make_interval(secs => s.max_wait_seconds))
 		ORDER BY p.first_at
-		LIMIT $1`, maxDueSubscriptions, workspaceID)
+		LIMIT $1`, maxDueSubscriptions, workspaceID, d.Chat)
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +459,17 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 	if err != nil {
 		return outcomeWaiting, "", err
 	}
-	if !batch.hasOthers() {
+	// Exclusion requests and declines go to a chat with its next batch, or
+	// in a batch of their own (M-802).
+	var notices []exclusionNotice
+	if chatID != "" {
+		if notices, err = loadExclusionNotices(ctx, tx, sub); err != nil {
+			return outcomeWaiting, "", err
+		}
+	}
+	if !batch.hasOthers() && (len(notices) == 0 || due.WhenDue) {
+		// A due timer follows events only; the dispatch pass sends a batch
+		// of notices alone once their debounce has passed.
 		return outcomeWaiting, "", tx.Commit(ctx)
 	}
 	// Judged on the events this batch takes, not on a read before it:
@@ -457,7 +480,7 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 			return outcomeWaiting, "", err
 		}
 	}
-	if due.Chat == "" {
+	if due.Chat == "" && batch.hasOthers() {
 		if held, notice, err := d.selfLoopBrake(ctx, tx, sub, batch, agentName, agentOwner); err != nil || held {
 			if err != nil {
 				return outcomeWaiting, "", err
@@ -492,7 +515,7 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 	note := buildNote(noteInput{
 		sub: sub, anchorKey: anchorKey, scopeLabel: scopeLabel(ctx, tx, sub),
 		batch: batch, inflight: inflight, inflightTotal: total, now: time.Now(), chat: chatID != "", quiet: d.Quiet, slim: d.Slim,
-		book: book, shadow: shadow, shadowTotal: shadowTotal, overlaps: overlaps,
+		book: book, shadow: shadow, shadowTotal: shadowTotal, overlaps: overlaps, notices: notices,
 	})
 
 	if testHookBeforeEnqueue != nil {
@@ -534,6 +557,9 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 	if _, err := tx.Exec(ctx, `
 		UPDATE router_event SET consumed_task_id = $2::uuid
 		WHERE id = ANY($1::uuid[]) AND consumed_task_id IS NULL`, batch.ids(), taskID); err != nil {
+		return outcomeWaiting, "", err
+	}
+	if err := markExclusionNoticesDelivered(ctx, tx, notices, taskID); err != nil {
 		return outcomeWaiting, "", err
 	}
 	if len(shadow) > 0 {
@@ -931,6 +957,9 @@ type noteInput struct {
 	// overlaps marks the batch's issues other agents' Super Agents also
 	// receive (M-802).
 	overlaps []batchOverlap
+	// notices are the exclusion requests and declines the batch delivers
+	// (M-802).
+	notices []exclusionNotice
 }
 
 const (
@@ -1087,7 +1116,11 @@ func buildNote(in noteInput) string {
 	if shown < others {
 		fmt.Fprintf(&b, "- ... %d more: `multica router events --subscription %s --state pending --output json`\n", others-shown, id)
 	}
+	if others == 0 && len(in.notices) > 0 {
+		b.WriteString("- (none: this batch brings exclusion requests from other Super Agents only)\n")
+	}
 
+	writeExclusionNotices(&b, in)
 	writeOverlaps(&b, in)
 	writeShadowHolds(&b, in)
 

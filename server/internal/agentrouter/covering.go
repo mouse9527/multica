@@ -261,7 +261,7 @@ func issueIdentifiers(ctx context.Context, q Querier, workspaceID string, ids, h
 		SELECT i.id::text, w.issue_prefix || '-' || i.number
 		FROM issue i JOIN workspace w ON w.id = i.workspace_id
 		WHERE i.workspace_id = $1::uuid AND i.id = ANY($2::uuid[])
-		  AND (i.project_id IS NULL OR NOT (i.project_id = ANY($3::uuid[])))`, workspaceID, ids, hiddenProjects)
+		  AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[]))`, workspaceID, ids, hiddenProjects)
 	if err != nil {
 		return nil, err
 	}

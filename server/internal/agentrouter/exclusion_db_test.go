@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: issue trees left out of a Super Agent subscription, and overlaps marked in batches (M-802).
+// Added by the mouse9527/multica fork: issue trees left out of a Super Agent subscription, overlaps marked in batches, and requests between Super Agents (M-802).
 
 package agentrouter
 
@@ -409,61 +409,107 @@ func TestBatchesMarkOverlapsUntilOneSideExcludes(t *testing.T) {
 	}
 }
 
-// A Super Agent that decides the other side should drop the tree asks it;
-// the other side drops it from its own subscription, or declines, and then
-// the asking side drops it itself.
+// ask files a request from from to target on issue.
+func (o *overlapEnv) ask(target, from Subscription, issue string) error {
+	o.t.Helper()
+	_, err := o.store.RequestExclusion(o.ctx, target, from, AddExclusionParams{
+		IssueID: issue, Identifier: o.identifier(issue), Reason: "A follows this tree", Change: testChange,
+	})
+	return err
+}
+
+// deliver makes the pending requests and declines old enough to be due,
+// runs one dispatch pass and returns the runs it started.
+func (o *overlapEnv) deliver() []fakeRun {
+	o.t.Helper()
+	o.fx.Exec(o.t, `UPDATE router_exclusion_request
+		SET created_at = created_at - interval '2 hours', declined_at = declined_at - interval '2 hours'
+		WHERE workspace_id = $1`, o.ws)
+	from := len(o.runs.calls)
+	o.tick(o.d)
+	return o.runs.calls[from:]
+}
+
+func (o *overlapEnv) complete(runs []fakeRun) {
+	o.t.Helper()
+	for _, r := range runs {
+		o.setTask(r.task, "completed")
+	}
+	o.tick(o.d)
+}
+
+// A Super Agent that decides the other side should drop the tree asks it.
+// The request reaches the other chat in a batch of its own after both sides
+// already took the events and nothing else happens on the tree; a decline
+// comes back the same way, and the asking side then drops the tree itself.
 func TestOverlapRequestLetsTheOtherSideDropTheTree(t *testing.T) {
 	o := newOverlapEnv(t)
 	e := o.env
 	rootKey := e.identifier(o.root)
-	ask := func(target, from Subscription, issue string) error {
-		_, err := e.store.RequestExclusion(e.ctx, target, from, AddExclusionParams{
-			IssueID: issue, Identifier: e.identifier(issue), Reason: "A follows this tree", Change: testChange,
-		})
-		return err
-	}
 	// Only between two Super Agents that both receive the issue now.
-	if err := ask(o.cP, o.aTree, o.root); !errors.Is(err, ErrInvalid) {
+	if err := o.ask(o.cP, o.aTree, o.root); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("asking a subscription without a chat: err = %v, want ErrInvalid", err)
 	}
-	if err := ask(o.aTree, o.aTree, o.root); !errors.Is(err, ErrInvalid) {
+	if err := o.ask(o.aTree, o.aTree, o.root); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("asking the same agent: err = %v, want ErrInvalid", err)
 	}
-	if err := ask(o.bProject, o.aTree, o.root); err != nil {
+
+	// Both sides took the comment's batch; then A asks, and no event follows.
+	o.round()
+	if err := o.ask(o.bProject, o.aTree, o.root); err != nil {
 		t.Fatal(err)
 	}
-
-	started := o.round()
-	from := len(o.runs.calls) - len(started)
-	b := runsOf(o.runs, e.agentB, from)
-	a := runsOf(o.runs, e.agentA, from)
-	if len(a) != 1 || len(b) != 1 {
-		t.Fatalf("runs = %+v, want one per Super Agent", started)
+	got := o.deliver()
+	if len(got) != 1 || got[0].agent != e.agentB {
+		t.Fatalf("runs = %+v, want one for B carrying the request", got)
 	}
-	mustContain(t, b[0].note,
-		"it asks you to drop "+rootKey,
+	mustContain(t, got[0].note,
+		"none: this batch brings exclusion requests from other Super Agents only",
+		"Exclusion requests from other Super Agents",
+		"asks you to drop "+rootKey+" and its sub-issues",
 		`"A follows this tree"`,
 		"multica router exclude add "+o.bProject.ID+" --issue "+rootKey,
-		"multica router exclude decline "+o.bProject.ID+" --issue "+rootKey,
+		"multica router exclude decline "+o.bProject.ID+" --issue "+rootKey+" --from "+o.aTree.ID,
 	)
-	mustContain(t, a[0].note, "you asked it to drop "+rootKey+", and it has not answered yet")
-
-	// B declines: A is told to drop it itself.
-	if _, err := e.store.DeclineExclusionRequest(e.ctx, o.bProject, o.root); err != nil {
-		t.Fatal(err)
+	// A failed turn hands the request back; it goes out once more.
+	e.setTask(got[0].task, "failed")
+	if again := o.deliver(); len(again) != 1 || !strings.Contains(again[0].note, "asks you to drop "+rootKey) {
+		t.Fatalf("after the failed turn: runs = %+v", again)
+	} else {
+		o.complete(again)
 	}
-	if _, err := e.store.DeclineExclusionRequest(e.ctx, o.bProject, o.child); !errors.Is(err, ErrExclusionRequestNotFound) {
+	if more := o.deliver(); len(more) != 0 {
+		t.Fatalf("a delivered request went out again: %+v", more)
+	}
+
+	// B declines: the decline reaches A's chat on its own, once.
+	if _, err := e.store.DeclineExclusionRequest(e.ctx, o.bProject, o.child, ""); !errors.Is(err, ErrExclusionRequestNotFound) {
 		t.Fatalf("declining a request never made: err = %v", err)
 	}
-	started = o.round()
-	from = len(o.runs.calls) - len(started)
+	if _, err := e.store.DeclineExclusionRequest(e.ctx, o.bProject, o.root, o.aTree.ID); err != nil {
+		t.Fatal(err)
+	}
+	got = o.deliver()
+	if len(got) != 1 || got[0].agent != e.agentA {
+		t.Fatalf("runs = %+v, want one for A carrying the decline", got)
+	}
+	mustContain(t, got[0].note, "declined your request that it drop "+rootKey,
+		"`multica router exclude add "+o.aTree.ID+" --issue "+rootKey+" --reason")
+	o.complete(got)
+	if more := o.deliver(); len(more) != 0 {
+		t.Fatalf("a delivered decline went out again: %+v", more)
+	}
+
+	// Batches on the tree keep showing where the request stands.
+	started := o.round()
+	from := len(o.runs.calls) - len(started)
 	mustContain(t, runsOf(o.runs, e.agentA, from)[0].note,
 		"it declined your request that it drop "+rootKey+", so drop it here: `multica router exclude add "+o.aTree.ID+" --issue "+rootKey+"`")
 	mustContain(t, runsOf(o.runs, e.agentB, from)[0].note, "you declined its request that you drop "+rootKey)
 
 	// Asked again, B drops the tree from its own subscription: the request
 	// is settled and A keeps receiving the tree.
-	if err := ask(o.bProject, o.aTree, o.root); err != nil {
+	if err := o.ask(o.bProject, o.aTree, o.root); err != nil {
 		t.Fatal(err)
 	}
 	e.exclude(o.bProject, o.root)
@@ -471,13 +517,119 @@ func TestOverlapRequestLetsTheOtherSideDropTheTree(t *testing.T) {
 	if err := pool.QueryRow(e.ctx, `SELECT count(*) FROM router_exclusion_request WHERE subscription_id = $1`, o.bProject.ID).Scan(&left); err != nil || left != 0 {
 		t.Fatalf("requests left after B excluded the tree = %d (%v), want 0", left, err)
 	}
+	if more := o.deliver(); len(more) != 0 {
+		t.Fatalf("a settled request was delivered: %+v", more)
+	}
 	started = o.round()
 	from = len(o.runs.calls) - len(started)
 	if len(runsOf(o.runs, e.agentB, from)) != 0 || len(runsOf(o.runs, e.agentA, from)) != 1 {
 		t.Fatalf("runs after B excluded = %+v, want A only", started)
 	}
-	if err := ask(o.bProject, o.aTree, o.root); !errors.Is(err, ErrInvalid) {
+	if err := o.ask(o.bProject, o.aTree, o.root); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("asking after the overlap is settled: err = %v, want ErrInvalid", err)
+	}
+}
+
+// Two Super Agents asking a third about the same tree are kept apart: the
+// third sees both, and declining one answers only that one.
+func TestThreeSuperAgentsAskTheSameSideSeparately(t *testing.T) {
+	o := newOverlapEnv(t)
+	e := o.env
+	e.bindChat(o.cP)
+	rootKey := e.identifier(o.root)
+	o.round()
+	for _, from := range []Subscription{o.aTree, o.bProject} {
+		if err := o.ask(o.cP, from, o.root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := o.deliver()
+	if len(got) != 1 || got[0].agent != o.agentC {
+		t.Fatalf("runs = %+v, want one for C", got)
+	}
+	for _, from := range []Subscription{o.aTree, o.bProject} {
+		mustContain(t, got[0].note, "multica router exclude decline "+o.cP.ID+" --issue "+rootKey+" --from "+from.ID)
+	}
+	o.complete(got)
+
+	answered, err := e.store.DeclineExclusionRequest(e.ctx, o.cP, o.root, o.aTree.ID)
+	if err != nil || len(answered) != 1 || answered[0].FromSubscriptionID != o.aTree.ID {
+		t.Fatalf("declined = %+v (%v), want A's request only", answered, err)
+	}
+	got = o.deliver()
+	if len(got) != 1 || got[0].agent != e.agentA {
+		t.Fatalf("runs = %+v, want the decline for A only", got)
+	}
+	var pending int
+	if err := pool.QueryRow(e.ctx, `SELECT count(*) FROM router_exclusion_request
+		WHERE subscription_id = $1 AND from_subscription_id = $2 AND declined_at IS NULL`, o.cP.ID, o.bProject.ID).Scan(&pending); err != nil || pending != 1 {
+		t.Fatalf("B's request = %d open (%v), want still open", pending, err)
+	}
+}
+
+// A request on a root the asked side can no longer see offers only what it
+// can run on that exact request: declining it by id.
+func TestRequestOnAHiddenRootOffersOnlyTheDecline(t *testing.T) {
+	o := newOverlapEnv(t)
+	e := o.env
+	o.round()
+	if err := o.ask(o.bProject, o.aTree, o.root); err != nil {
+		t.Fatal(err)
+	}
+	e.fx.Exec(t, `UPDATE project SET visibility = 'private' WHERE id = $1`, o.project)
+	got := o.deliver()
+	if len(got) != 1 || got[0].agent != e.agentB {
+		t.Fatalf("runs = %+v, want one for B", got)
+	}
+	mustContain(t, got[0].note, "which you cannot see",
+		"multica router exclude decline "+o.bProject.ID+" --issue "+o.root+" --from "+o.aTree.ID)
+	if strings.Contains(got[0].note, "multica router exclude add "+o.bProject.ID) {
+		t.Fatalf("the batch offers an action on another tree:\n%s", got[0].note)
+	}
+	if _, err := e.store.DeclineExclusionRequest(e.ctx, o.bProject, o.root, o.aTree.ID); err != nil {
+		t.Fatalf("the offered decline fails: %v", err)
+	}
+	// A new request the asked side could not act on is refused.
+	if err := o.ask(o.bProject, o.aTree, o.root); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("asking on a root the other side cannot see: err = %v, want ErrInvalid", err)
+	}
+}
+
+// Shadow holds captured before a tree was excluded stay out of the batch.
+func TestBatchLeavesOutHoldsOnAnExcludedTree(t *testing.T) {
+	e, d, runs := newDispatchEnv(t)
+	d.Chat, d.HoldShadow = true, true
+	root := e.issue("router root")
+	child := e.issue("router child", testutil.Cols{"parent_issue_id": root})
+	sibling := e.issue("router sibling", testutil.Cols{"parent_issue_id": root})
+	sub := e.subscribe(e.agentA, ScopeIssueTree, root)
+	e.bindChat(sub)
+	e.shadowHold()
+	e.writeInbox(inboxWrite{recipient: e.user, issue: child, typ: "mentioned", actorType: "agent", actorID: e.agentB})
+	if len(e.holds()) != 1 {
+		t.Fatalf("holds = %+v, want the child's", e.holds())
+	}
+	e.exclude(sub, child)
+	e.publishComment(e.comment(sibling))
+	e.age(sub.ID)
+	e.tick(d)
+	if len(runs.calls) != 1 || strings.Contains(runs.calls[0].note, "Hold preview") {
+		t.Fatalf("runs = %d, want one batch without the excluded child's hold:\n%v", len(runs.calls), runs.calls)
+	}
+}
+
+// An exclusion whose issue was deleted keeps no name and no reason: who may
+// have seen the issue can no longer be told.
+func TestExclusionOfADeletedIssueHidesItsReason(t *testing.T) {
+	e := newEnv(t)
+	root := e.issue("root")
+	gone := e.issue("gone", testutil.Cols{"parent_issue_id": root})
+	sub := e.subscribe(e.agentA, ScopeIssueTree, root)
+	e.exclude(sub, gone)
+	e.fx.Exec(t, `DELETE FROM issue WHERE id = $1`, gone)
+	list, err := e.store.ListExclusions(e.ctx, e.ws, sub.ID, nil)
+	if err != nil || len(list) != 1 || list[0].IssueID != gone || list[0].Identifier != "" || list[0].Title != "" || list[0].Reason != "" {
+		t.Fatalf("exclusions after the issue was deleted = %+v (%v)", list, err)
 	}
 }
 

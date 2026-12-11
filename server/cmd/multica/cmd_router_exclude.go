@@ -32,7 +32,7 @@ var routerExcludeCmd = &cobra.Command{
 
   # Ask the other Super Agent to drop M-30, and, when asked, decline
   $ multica router exclude request <their-subscription-id> --chat current --issue M-30 --reason "this chat follows M-30"
-  $ multica router exclude decline --chat current --issue M-30
+  $ multica router exclude decline --chat current --issue M-30 --from <their-subscription-id>
 
   # What is excluded, and taking a tree back in
   $ multica router exclude list --chat current
@@ -61,8 +61,8 @@ var routerExcludeRequestCmd = &cobra.Command{
 }
 
 var routerExcludeDeclineCmd = &cobra.Command{
-	Use:   "decline [<subscription-id> | --chat <current|chat-id>] --issue <key>",
-	Short: "Keep an issue tree another Super Agent asked this one to drop; its batches then say so",
+	Use:   "decline [<subscription-id> | --chat <current|chat-id>] --issue <key> [--from <their-subscription-id>]",
+	Short: "Keep an issue tree another Super Agent asked this one to drop; the decline is delivered to its chat",
 	Args:  cobra.MaximumNArgs(1),
 	RunE:  runRouterExcludeDecline,
 }
@@ -90,7 +90,8 @@ func init() {
 	routerExcludeRequestCmd.Flags().String("issue", "", "Root of the shared tree (key or UUID)")
 	routerExcludeRequestCmd.Flags().String("reason", "", "Why the other side should drop it, in one sentence")
 	routerExcludeRequestCmd.Flags().String("from", "", "Your own subscription that keeps the tree (or use --chat)")
-	routerExcludeDeclineCmd.Flags().String("issue", "", "Root of the tree you were asked to drop (key or UUID)")
+	routerExcludeDeclineCmd.Flags().String("issue", "", "Root of the tree you were asked to drop (key, or the UUID the batch gave)")
+	routerExcludeDeclineCmd.Flags().String("from", "", "The asking subscription (default: every request on that tree)")
 }
 
 func routerExclusionsPath(subscriptionID string) string {
@@ -271,7 +272,7 @@ func runRouterExcludeRequest(cmd *cobra.Command, args []string) error {
 		map[string]any{"issue": ref.ID, "from_subscription_id": from, "reason": reason}, &out); err != nil {
 		return fmt.Errorf("ask subscription %s to drop %s: %w", target, issue, err)
 	}
-	fmt.Fprintf(os.Stderr, "Asked subscription %s to drop %s and its sub-issues; its batches show the request\n", target, issue)
+	fmt.Fprintf(os.Stderr, "Asked subscription %s to drop %s and its sub-issues; the request goes to its chat\n", target, issue)
 	if output, _ := cmd.Flags().GetString("output"); output == "json" {
 		return cli.PrintJSON(os.Stdout, out)
 	}
@@ -289,9 +290,17 @@ func runRouterExcludeDecline(cmd *cobra.Command, args []string) error {
 	}
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
-	ref, err := resolveIssueRef(ctx, client, issue)
-	if err != nil {
-		return fmt.Errorf("resolve issue: %w", err)
+	// A root the reader cannot see is named by the UUID the batch gave; it
+	// does not resolve, and the server takes the UUID as is.
+	issueID := issue
+	if ref, err := resolveIssueRef(ctx, client, issue); err == nil {
+		issueID = ref.ID
+	}
+	from, _ := cmd.Flags().GetString("from")
+	if from != "" {
+		if from, err = resolveRouterSubscriptionID(ctx, client, from); err != nil {
+			return err
+		}
 	}
 	ids, err := routerTargets(ctx, cmd, client, args)
 	if err != nil {
@@ -300,7 +309,8 @@ func runRouterExcludeDecline(cmd *cobra.Command, args []string) error {
 	declined := 0
 	for _, id := range ids {
 		var out map[string]any
-		err := client.PostJSON(ctx, routerSubscriptionPath(id)+"/exclusion-requests/decline", map[string]any{"issue": ref.ID}, &out)
+		err := client.PostJSON(ctx, routerSubscriptionPath(id)+"/exclusion-requests/decline",
+			map[string]any{"issue": issueID, "from_subscription_id": from}, &out)
 		var httpErr *cli.HTTPError
 		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound && len(ids) > 1 {
 			continue
@@ -308,7 +318,7 @@ func runRouterExcludeDecline(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("decline the request that subscription %s drop %s: %w", id, issue, err)
 		}
-		fmt.Fprintf(os.Stderr, "Subscription %s keeps %s; the asking Super Agent's batches say so\n", id, issue)
+		fmt.Fprintf(os.Stderr, "Subscription %s keeps %s; the decline goes to the asking Super Agent's chat\n", id, issue)
 		declined++
 	}
 	if declined == 0 {

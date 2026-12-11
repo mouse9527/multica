@@ -345,9 +345,9 @@ Owner 问「订阅父任务能不能收到子任务的事件」时，按上面�
 2. **排除哪棵**：排除重叠部分的根，不要排得比重叠更大。通常就是批次里列出的 issue；如果它的父任务也整棵重叠，就排除父任务。
 3. **执行**：
    - 这边不留：`multica router exclude add --chat current --issue <KEY> --reason "<为什么>"`。
-   - 对方不留：请对方退出，`multica router exclude request <对方的订阅ID> --chat current --issue <KEY> --reason "<为什么>"`。你只能改自己的订阅，请求不改任何范围：对方下一个含这棵树事件的批次会看到它，由对方从自己的订阅里排除，或者拒绝。
-   - 对方请你退出（批次里写着 `it asks you to drop <KEY>`）：同意就执行批次给出的 `multica router exclude add <你的订阅ID> --issue <KEY>`；你确实在跟进、应该留着，就 `multica router exclude decline --chat current --issue <KEY>`，并在对话里交代理由。
-   - 你的请求被拒绝（批次里写着 `it declined your request`）：对方要留着，就在这边排除，不要反复请求。
+   - 对方不留：请对方退出，`multica router exclude request <对方的订阅ID> --chat current --issue <KEY> --reason "<为什么>"`。你只能改自己的订阅，请求不改任何范围。请求会单独送到对方的对话（这棵树没有新事件也会送到，按对方订阅的攒批时间），由对方从自己的订阅里排除，或者拒绝。对方的所有者看不到这个任务时请求会被拒收，这时在这边排除。
+   - 对方请你退出（批次里有「Exclusion requests from other Super Agents」一段，或重叠行写着 `it asks you to drop <KEY>`）：同意就执行批次给出的 `multica router exclude add <你的订阅ID> --issue <KEY>`；你确实在跟进、应该留着，就执行批次给出的 `multica router exclude decline <你的订阅ID> --issue <KEY> --from <对方的订阅ID>`，并在对话里交代理由。几个 Super Agent 都请你退出时，逐个答复。批次说这棵树你看不到时，只能按给出的命令拒绝，并告诉 Owner。
+   - 你的请求被拒绝（拒绝会单独送到你的对话，重叠行也会写 `it declined your request`）：对方要留着，就在这边排除，不要反复请求。
 4. **在对话里交代一行**：排除了什么（或请对方退出、拒绝了对方的请求）、从哪个 Super Agent、为什么，例如「M-30 也在运维 Super Agent 的范围里，它在跟进部署，我已把 M-30 从这边排除（`router exclude add`）。」不需要 Owner 回复的，这一行写在正文里，不进「需要你处理」。
 
 一边排除以后，两边的批次都不再标这个 issue，相关的请求也一起作废；排除错了用 `multica router exclude remove ... --issue <KEY>` 加回来，同样在对话里交代一行。同一个智能体的多条订阅之间不算重叠：事件只进最窄的那条，规则不变。

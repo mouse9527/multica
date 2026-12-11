@@ -45,8 +45,9 @@ type batchOverlap struct {
 
 // overlapRequest is an exclusion request as a batch shows it.
 type overlapRequest struct {
+	RootID string
 	// RootKey is the requested tree's root; "" when the batch's owner cannot
-	// see it, and the batch then names the reported issue instead.
+	// see it, and the batch then offers only what can be run on RootID.
 	RootKey string
 	// Reason is "" when the batch's owner cannot see the tree's root.
 	Reason   string
@@ -74,7 +75,8 @@ func overlapReaderSees(expr string) string {
 // s, the request nearest the issue on its chain from subscription toExpr on
 // behalf of fromExpr.
 func overlapRequestSQL(toExpr, fromExpr string) string {
-	return `SELECT CASE WHEN ` + overlapReaderSees("ri.project_id") + ` THEN rw.issue_prefix || '-' || ri.number ELSE '' END AS root_key,
+	return `SELECT ri.id::text AS root_id,
+	           CASE WHEN ` + overlapReaderSees("ri.project_id") + ` THEN rw.issue_prefix || '-' || ri.number ELSE '' END AS root_key,
 	           CASE WHEN ` + overlapReaderSees("ri.project_id") + ` THEN r.reason ELSE '' END AS reason,
 	           r.declined_at IS NOT NULL AS declined
 	    FROM anc
@@ -122,8 +124,8 @@ func loadBatchOverlaps(ctx context.Context, q Querier, sub dispatchSub, b batch)
 		            ELSE (SELECT p.title FROM project p WHERE p.id = s.scope_id AND `+overlapReaderSees("p.id")+`) END, ''),
 		       ca.chat_session_id::text,
 		       CASE WHEN cs.creator_id = (SELECT user_id FROM reader) THEN COALESCE(cs.title, '') END,
-		       asked.root_key, asked.reason, asked.declined,
-		       mine.root_key, mine.reason, mine.declined
+		       asked.root_id, asked.root_key, asked.reason, asked.declined,
+		       mine.root_id, mine.root_key, mine.reason, mine.declined
 		FROM members m
 		JOIN router_subscription s ON s.id = m.sub_id
 		JOIN router_chat_anchor ca ON ca.subscription_id = s.id
@@ -140,21 +142,21 @@ func loadBatchOverlaps(ctx context.Context, q Querier, sub dispatchSub, b batch)
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (batchOverlap, error) {
 		var o batchOverlap
-		var askedKey, askedReason, mineKey, mineReason *string
+		var askedID, askedKey, askedReason, mineID, mineKey, mineReason *string
 		var askedDeclined, mineDeclined *bool
 		err := r.Scan(&o.IssueKey, &o.SubscriptionID, &o.AgentName, &o.ScopeType, &o.ScopeName, &o.ChatSessionID, &o.ChatTitle,
-			&askedKey, &askedReason, &askedDeclined, &mineKey, &mineReason, &mineDeclined)
-		o.Asked = toOverlapRequest(askedKey, askedReason, askedDeclined)
-		o.Mine = toOverlapRequest(mineKey, mineReason, mineDeclined)
+			&askedID, &askedKey, &askedReason, &askedDeclined, &mineID, &mineKey, &mineReason, &mineDeclined)
+		o.Asked = toOverlapRequest(askedID, askedKey, askedReason, askedDeclined)
+		o.Mine = toOverlapRequest(mineID, mineKey, mineReason, mineDeclined)
 		return o, err
 	})
 }
 
-func toOverlapRequest(key, reason *string, declined *bool) *overlapRequest {
-	if declined == nil {
+func toOverlapRequest(id, key, reason *string, declined *bool) *overlapRequest {
+	if declined == nil || id == nil {
 		return nil
 	}
-	r := &overlapRequest{Declined: *declined}
+	r := &overlapRequest{RootID: *id, Declined: *declined}
 	if key != nil {
 		r.RootKey = *key
 	}
@@ -210,31 +212,37 @@ func overlapLine(ownID string, o batchOverlap) string {
 	}
 	line := fmt.Sprintf("- %s: also %s, subscription %s (%s), %s", o.IssueKey, agent, o.SubscriptionID, scope, chat)
 	if r := o.Asked; r != nil {
-		root := r.RootKey
-		if root == "" {
-			root = o.IssueKey
-		}
-		if r.Declined {
-			line += fmt.Sprintf("; you declined its request that you drop %s", root)
-		} else {
-			line += fmt.Sprintf("; it asks you to drop %s", root)
+		switch {
+		case r.Declined && r.RootKey != "":
+			line += fmt.Sprintf("; you declined its request that you drop %s", r.RootKey)
+		case r.Declined:
+			line += "; you declined its request on a tree you cannot see"
+		case r.RootKey != "":
+			line += fmt.Sprintf("; it asks you to drop %s", r.RootKey)
 			if r.Reason != "" {
 				line += fmt.Sprintf(" (%q)", truncate(r.Reason, maxNoteTitle))
 			}
-			line += fmt.Sprintf(": run `multica router exclude add %s --issue %s`, or `multica router exclude decline %s --issue %s` to keep it",
-				ownID, root, ownID, root)
+			line += fmt.Sprintf(": run `multica router exclude add %s --issue %s`, or `multica router exclude decline %s --issue %s --from %s` to keep it",
+				ownID, r.RootKey, ownID, r.RootKey, o.SubscriptionID)
+		default:
+			// The tree it asks about is not one the reader can name or
+			// exclude: only declining that exact request can be run.
+			line += fmt.Sprintf("; it asks you to drop the tree of issue %s, which you cannot see: "+
+				"decline with `multica router exclude decline %s --issue %s --from %s` and tell the owner",
+				r.RootID, ownID, r.RootID, o.SubscriptionID)
 		}
 	}
 	if r := o.Mine; r != nil {
-		root := r.RootKey
-		if root == "" {
-			root = o.IssueKey
-		}
-		if r.Declined {
+		switch {
+		case r.Declined && r.RootKey != "":
 			line += fmt.Sprintf("; it declined your request that it drop %s, so drop it here: `multica router exclude add %s --issue %s`",
-				root, ownID, root)
-		} else {
-			line += fmt.Sprintf("; you asked it to drop %s, and it has not answered yet", root)
+				r.RootKey, ownID, r.RootKey)
+		case r.Declined:
+			line += "; it declined your request on a tree you can no longer see"
+		case r.RootKey != "":
+			line += fmt.Sprintf("; you asked it to drop %s, and it has not answered yet", r.RootKey)
+		default:
+			line += "; you asked it to drop a tree you can no longer see, and it has not answered yet"
 		}
 	}
 	return line + "\n"

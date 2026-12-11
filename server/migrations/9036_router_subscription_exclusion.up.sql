@@ -12,11 +12,14 @@
 -- same rules (the audit record is an 'update' in router_subscription_change,
 -- whose action list stays as it is).
 --
--- router_exclusion_request: one Super Agent asking another agent's Super
--- Agent to drop a tree both receive. It changes nothing by itself: the asked
--- subscription's batches show it, and that Super Agent excludes the tree from
--- its own subscription (which deletes the request) or declines it
--- (declined_at), which the asking side's batches show in turn.
+-- router_exclusion_request: one Super Agent (from_subscription_id) asking
+-- another agent's Super Agent (subscription_id) to drop a tree both receive.
+-- It changes nothing by itself. Dispatch delivers it to the asked chat in a
+-- batch of its own when no events carry it (delivered_task_id); that Super
+-- Agent excludes the tree from its own subscription, which deletes the
+-- request, or declines it (declined_at), and the decline is delivered back
+-- to the asking chat the same way (answer_task_id). A failed batch hands
+-- both back, like its events.
 --
 -- No foreign keys (repo rule); the primary keys are the only indexes, so
 -- there is no concurrent index file. As in 9014, the DDL runs through EXECUTE
@@ -46,8 +49,10 @@ BEGIN
         created_by_type      TEXT NOT NULL,
         created_by_id        UUID,
         created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+        delivered_task_id    UUID,
         declined_at          TIMESTAMPTZ,
-        PRIMARY KEY (subscription_id, issue_id)
+        answer_task_id       UUID,
+        PRIMARY KEY (subscription_id, issue_id, from_subscription_id)
     )
     $ddl$;
 END

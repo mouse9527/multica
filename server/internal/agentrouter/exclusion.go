@@ -46,19 +46,22 @@ type Exclusion struct {
 }
 
 // ListExclusions returns a subscription's excluded trees, oldest first.
-// hiddenProjects are the projects the reader cannot see: an exclusion of an
-// issue in one of them is listed without its identifier, title and reason.
+// hiddenProjects are the projects the reader cannot see (the nil UUID
+// standing for "no project", as projectaccess.NoProject): an exclusion of
+// an issue in one of them, or of an issue that no longer exists, whose
+// visibility cannot be told, is listed without its identifier, title and
+// reason.
 func (s *Store) ListExclusions(ctx context.Context, workspaceID, subscriptionID string, hiddenProjects []string) ([]Exclusion, error) {
 	if hiddenProjects == nil {
 		hiddenProjects = []string{}
 	}
 	rows, err := s.DB.Query(ctx, `
 		SELECT x.subscription_id::text, x.issue_id::text,
-		       CASE WHEN i.project_id IS NULL OR NOT (i.project_id = ANY($3::uuid[]))
+		       CASE WHEN i.id IS NOT NULL AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[]))
 		            THEN COALESCE(w.issue_prefix || '-' || i.number, '') ELSE '' END,
-		       CASE WHEN i.project_id IS NULL OR NOT (i.project_id = ANY($3::uuid[]))
+		       CASE WHEN i.id IS NOT NULL AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[]))
 		            THEN COALESCE(i.title, '') ELSE '' END,
-		       CASE WHEN i.project_id IS NULL OR NOT (i.project_id = ANY($3::uuid[]))
+		       CASE WHEN i.id IS NOT NULL AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[]))
 		            THEN x.reason ELSE '' END,
 		       x.created_by_type, x.created_by_id::text, x.created_at
 		FROM router_subscription_exclusion x

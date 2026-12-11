@@ -147,7 +147,7 @@ type RequestRouterExclusionRequest struct {
 // RequestRouterExclusion asks subscription {id} to drop a tree it shares
 // with from_subscription_id. The caller needs the right to change the
 // asking subscription, not the asked one: the request changes no scope.
-// The asked Super Agent's batches show it. Answers 201 with the request.
+// Dispatch delivers it to the asked chat. Answers 201 with the request.
 func (h *Handler) RequestRouterExclusion(w http.ResponseWriter, r *http.Request) {
 	target, ok := h.loadRouterSubscription(w, r)
 	if !ok {
@@ -194,13 +194,20 @@ func (h *Handler) RequestRouterExclusion(w http.ResponseWriter, r *http.Request)
 }
 
 type DeclineRouterExclusionRequestRequest struct {
-	// Issue is the root of the tree the subscription was asked to drop.
+	// Issue is the root of the tree the subscription was asked to drop: a
+	// key, or the UUID the batch gave for a root the reader cannot see.
 	Issue string `json:"issue"`
+	// FromSubscriptionID names the asking subscription; empty declines
+	// every request on that tree.
+	FromSubscriptionID string `json:"from_subscription_id"`
 }
 
 // DeclineRouterExclusionRequest records that subscription {id} keeps a tree
-// it was asked to drop; the asking side's batches then say so. Only who may
-// change the subscription can decline for it.
+// it was asked to drop; each decline is delivered back to the asking chat.
+// Only who may change the subscription can decline for it. A UUID names the
+// request's root without reading the issue: declining touches only the
+// subscription's own request rows, and a root the reader cannot see can
+// only be declined. Answers 200 with the requests it answered.
 func (h *Handler) DeclineRouterExclusionRequest(w http.ResponseWriter, r *http.Request) {
 	target, ok := h.loadRouterSubscription(w, r)
 	if !ok {
@@ -216,17 +223,31 @@ func (h *Handler) DeclineRouterExclusionRequest(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "issue is required")
 		return
 	}
+	from := strings.TrimSpace(req.FromSubscriptionID)
+	if from != "" {
+		id, ok := parseUUIDOrBadRequest(w, from, "from_subscription_id")
+		if !ok {
+			return
+		}
+		from = uuidToString(id)
+	}
 	if _, ok := h.canChangeRouterSubscription(w, r, target); !ok {
 		return
 	}
-	issue, ok := h.loadIssueForUser(w, r, ref)
-	if !ok {
-		return
+	var issueID string
+	if id, err := util.ParseUUID(ref); err == nil {
+		issueID = uuidToString(id)
+	} else {
+		issue, ok := h.loadIssueForUser(w, r, ref)
+		if !ok {
+			return
+		}
+		issueID = uuidToString(issue.ID)
 	}
-	out, err := h.routerStore().DeclineExclusionRequest(r.Context(), target, uuidToString(issue.ID))
+	out, err := h.routerStore().DeclineExclusionRequest(r.Context(), target, issueID, from)
 	if err != nil {
 		h.routerExclusionFail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, map[string]any{"requests": out})
 }

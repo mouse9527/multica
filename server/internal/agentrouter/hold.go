@@ -561,7 +561,16 @@ const maxBatchShadowHolds = 30
 // loadShadowHolds reads a subscription's shadow rows no batch has listed yet,
 // oldest first, and how many there are in all.
 func loadShadowHolds(ctx context.Context, q Querier, subscriptionID string) ([]shadowHold, int, error) {
+	// Items on trees the subscription excludes now stay out, even when they
+	// were held before the exclusion (M-802).
 	rows, err := q.Query(ctx, `
+		WITH RECURSIVE excluded AS (
+		    SELECT x.issue_id AS id, 0 AS depth
+		    FROM router_subscription_exclusion x WHERE x.subscription_id = $1::uuid
+		    UNION ALL
+		    SELECT c.id, e.depth + 1 FROM excluded e JOIN issue c ON c.parent_issue_id = e.id
+		    WHERE e.depth < 32
+		)
 		SELECT h.id::text, h.item_type, h.title, COALESCE(w.issue_prefix || '-' || i.number, ''),
 		       h.actor_type, COALESCE(a.name, u.name, ''),
 		       EXISTS (SELECT 1 FROM inbox_item ii WHERE ii.id = h.inbox_item_id), h.created_at,
@@ -572,6 +581,7 @@ func loadShadowHolds(ctx context.Context, q Querier, subscriptionID string) ([]s
 		LEFT JOIN agent a ON h.actor_type = 'agent' AND a.id = h.actor_id
 		LEFT JOIN "user" u ON h.actor_type = 'member' AND u.id = h.actor_id
 		WHERE h.subscription_id = $1::uuid AND h.status = 'shadow' AND h.dispatch_task_id IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM excluded ex WHERE ex.id = h.issue_id)
 		ORDER BY h.created_at, h.id
 		LIMIT $2`, subscriptionID, maxBatchShadowHolds)
 	if err != nil {

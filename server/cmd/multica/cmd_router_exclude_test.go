@@ -32,6 +32,9 @@ func TestRouterExcludeRequestNeedsItsOwnSide(t *testing.T) {
 	if cmd.Flags().Lookup("from") == nil || cmd.Flags().Lookup("reason") == nil {
 		t.Fatal("--from or --reason missing on router exclude request")
 	}
+	if d, _, _ := rootCmd.Find([]string{"router", "exclude", "decline"}); d.Flags().Lookup("from") == nil {
+		t.Fatal("--from missing on router exclude decline")
+	}
 	if err := cmd.Args(cmd, nil); err == nil {
 		t.Fatal("router exclude request without the other side's subscription was accepted")
 	}
