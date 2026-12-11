@@ -3,11 +3,21 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
+	"github.com/multica-ai/multica/server/internal/service"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+// ownerTodoRoundSendTries bounds how many times one hand-over sends what is
+// left of a round after another hand-over's message took part of it
+// (sendOwnerTodoDecisions); the sweep picks up anything still left.
+const ownerTodoRoundSendTries = 3
 
 // ownerTodoDecisionsMessage is the owner's message that hands a round of
 // choices to the agent (agentrouter.Store.OwnerTodoHandOverRound). One choice
@@ -35,4 +45,30 @@ func ownerTodoDecisionsMessage(todos []agentrouter.OwnerTodo) string {
 		b.WriteString(ownerTodoDecisionLine(todo))
 	}
 	return b.String()
+}
+
+// ownerTodoRoundMessage is the message the chat accepted under submission,
+// whatever it held: its id and content. A hand-over reads it when its own
+// message for the round differs from the one already sent (the receipt
+// refuses a second payload under one submission), to mark the cards it holds.
+func (h *Handler) ownerTodoRoundMessage(ctx context.Context, chat db.ChatSession, submission string) (string, string, error) {
+	receipt, err := h.Queries.GetChatSubmissionReceipt(ctx, db.GetChatSubmissionReceiptParams{
+		ChatSessionID: chat.ID, WorkspaceID: chat.WorkspaceID, InitiatorUserID: chat.CreatorID,
+		ActorType: "member", ActorID: chat.CreatorID, SubmissionID: parseUUID(submission),
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("read the round's submission receipt: %w", err)
+	}
+	var accepted service.ChatSubmissionResponse
+	if err := json.Unmarshal(receipt.Response, &accepted); err != nil {
+		return "", "", fmt.Errorf("decode the round's submission receipt: %w", err)
+	}
+	msg, err := h.Queries.GetChatMessage(ctx, parseUUID(accepted.MessageID))
+	if err != nil {
+		return "", "", fmt.Errorf("read the round's decision message: %w", err)
+	}
+	if msg.ChatSessionID != chat.ID || !strings.HasPrefix(msg.Content, agentrouter.OwnerTodoDecisionMessagePrefix) {
+		return "", "", fmt.Errorf("the round's submission names message %s, not a decision message of the chat", accepted.MessageID)
+	}
+	return accepted.MessageID, msg.Content, nil
 }

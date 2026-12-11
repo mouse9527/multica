@@ -5,7 +5,9 @@ package agentrouter
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,27 +18,82 @@ import (
 // one decision message, so the agent starts one turn on them instead of one
 // per choice. The first choice made while none of the chat's choices can be
 // undone starts a round; every choice made while that one can still be
-// undone (OwnerTodoUndoWindow from the first) joins it and takes the round's
-// start as its decided_at. So every choice of a round can be undone until
-// the round's window ends, ten seconds after the first, settles then, and
-// goes out then in one message. A choice undone meanwhile is open again and
-// stays out; one made after the window starts the next round. A round of
-// one choice is the hand-over of a single choice as before.
+// undone (OwnerTodoUndoWindow from the first) joins it. Every choice of a
+// round can be undone until the round's window ends, ten seconds after the
+// first, settles then, and goes out then in one message. A choice undone
+// meanwhile is open again and stays out; one made after the window starts the
+// next round. A round of one choice is the hand-over of a single choice as
+// before.
 //
-// decided_at is what binds a round: no new column, and every check of the
-// undo window (undo, ack, the agent's settling view, the hand-over) reads the
-// round's window from it unchanged.
+// decided_at carries both the choice and its round, with no new column:
+//
+//   - A round starts on a 10 ms boundary: the first choice's decided_at is
+//     now() rounded down to it.
+//   - A choice made q whole milliseconds (0 to 9999) after the round started
+//     is decided at start + q ms + floor(q/10) µs. It stays within a
+//     millisecond of when the owner chose, and its last four microsecond
+//     digits, (q mod 10)·1000 + floor(q/10), give q back, hence the start
+//     (OwnerTodoRoundAt, and ownerTodoRoundOf* in SQL).
+//
+// So each choice keeps its own decided_at, which an undo names, also for a
+// card undone and chosen again (ownerTodoChoiceAt), while every check of the undo window (undo, ack, the agent's
+// settling view, undo_left_ms, the hand-over) reads the round's start.
+// A choice decided before rounds reads as a round of its own, starting up to
+// 10 s before it: a choice still in its window when rounds come in may settle
+// that much sooner.
 
-// ownerTodoRoundStart is the decided_at of a choice the owner makes now on
-// card $4 of chat ($1, $2): the start of the chat's round whose choices can
-// still be undone, or now() when there is none. Callers hold
+// ownerTodoRoundCode* are the last four microsecond digits of a decided_at.
+const (
+	ownerTodoRoundCodeT = `((extract(epoch FROM t.decided_at) * 1000000)::bigint % 10000)`
+	ownerTodoRoundCodeR = `((extract(epoch FROM r.decided_at) * 1000000)::bigint % 10000)`
+	ownerTodoRoundCode3 = `((extract(epoch FROM $3::timestamptz) * 1000000)::bigint % 10000)`
+)
+
+// ownerTodoRoundOf* is the start of the round of a decided_at: of t's, r's,
+// or of parameter $3.
+const (
+	ownerTodoRoundOfT = `(t.decided_at - (((` + ownerTodoRoundCodeT + ` % 1000) * 10 + ` + ownerTodoRoundCodeT + ` / 1000) * 1000 + ` +
+		ownerTodoRoundCodeT + ` % 1000)::float8 * interval '1 microsecond')`
+	ownerTodoRoundOfR = `(r.decided_at - (((` + ownerTodoRoundCodeR + ` % 1000) * 10 + ` + ownerTodoRoundCodeR + ` / 1000) * 1000 + ` +
+		ownerTodoRoundCodeR + ` % 1000)::float8 * interval '1 microsecond')`
+	ownerTodoRoundOf3 = `($3::timestamptz - (((` + ownerTodoRoundCode3 + ` % 1000) * 10 + ` + ownerTodoRoundCode3 + ` / 1000) * 1000 + ` +
+		ownerTodoRoundCode3 + ` % 1000)::float8 * interval '1 microsecond')`
+)
+
+// ownerTodoChoiceAt is the decided_at of a choice the owner makes now on card
+// cur ($4) of chat ($1, $2): in the chat's round whose choices can still be
+// undone, or in a new round starting now when there is none. Callers hold
 // lockOwnerTodoRounds, so two choices made at once never start two rounds.
-const ownerTodoRoundStart = `COALESCE((
-	SELECT min(r.decided_at) FROM router_owner_todo r
-	WHERE r.workspace_id = $1::uuid AND r.chat_session_id = $2::uuid AND r.id <> $4::uuid
-	  AND r.status = 'decided' AND r.decided_at > clock_timestamp() - ` + ownerTodoUndoInterval + `
-	  AND NOT EXISTS (SELECT 1 FROM router_owner_todo_detail rd WHERE rd.todo_id = r.id AND rd.owner_words IS NOT NULL)
-), now())`
+//
+// It is later than cur.updated_at, which an undo leaves at or after the
+// decided_at it took back (UndoOwnerTodoDecision), so a choice undone and made
+// again gets a decided_at of its own however soon after: a late undo of the
+// first never takes the second. Only a card undone and chosen again within
+// the last millisecond of a round's window could share it.
+const ownerTodoChoiceAt = `(
+	SELECT c.s + (c.q * 1000 + c.q / 10)::float8 * interval '1 microsecond'
+	FROM (
+		SELECT o.s, LEAST(9999, GREATEST(0,
+			floor(extract(epoch FROM clock_timestamp() - o.s) * 1000),
+			floor(extract(epoch FROM cur.updated_at - o.s) * 1000) + 1))::bigint AS q
+		FROM (
+			SELECT COALESCE((
+				SELECT min(` + ownerTodoRoundOfR + `) FROM router_owner_todo r
+				WHERE r.workspace_id = $1::uuid AND r.chat_session_id = $2::uuid AND r.id <> $4::uuid
+				  AND r.status = 'decided' AND ` + ownerTodoRoundOfR + ` > clock_timestamp() - ` + ownerTodoUndoInterval + `
+				  AND NOT EXISTS (SELECT 1 FROM router_owner_todo_detail rd WHERE rd.todo_id = r.id AND rd.owner_words IS NOT NULL)
+			), now() - ((extract(epoch FROM now()) * 1000000)::bigint % 10000)::float8 * interval '1 microsecond') AS s
+		) o
+	) c
+)`
+
+// OwnerTodoRoundAt is the start of the round of a choice decided at
+// decidedAt: what ownerTodoRoundOf* reads in SQL.
+func OwnerTodoRoundAt(decidedAt time.Time) time.Time {
+	m := decidedAt.UnixMicro() % 10000
+	q := (m%1000)*10 + m/1000
+	return decidedAt.Add(-time.Duration(q*1000+m%1000) * time.Microsecond)
+}
 
 // lockOwnerTodoRounds serializes, per chat, the choices that join or start a
 // round with the reads of a round to hand over, until tx ends: a choice
@@ -47,14 +104,14 @@ func lockOwnerTodoRounds(ctx context.Context, tx pgx.Tx, chatSessionID string) e
 	return err
 }
 
-// OwnerTodoHandOverRound returns the choices of chat's round started at
-// decidedAt to hand over in one message, as their cards were written, each
-// taken the way SettleOwnerTodoDecision takes one, or how long to wait while
-// the database clock still has the round open. Callers settled one choice of
-// the round first, so the round's window has ended.
+// OwnerTodoHandOverRound returns the choices of chat's round of the choice
+// decided at decidedAt to hand over in one message, as their cards were
+// written, each taken the way SettleOwnerTodoDecision takes one, or how long
+// to wait while the database clock still has the round open. Callers settled
+// one choice of the round first, so the round's window has ended.
 //
-// The round's choices are those made on the chat's cards at decidedAt that
-// are not acknowledged, not recorded by the agent, and not handed over yet:
+// The round's choices are those made on the chat's cards in that round
+// (OwnerTodoRoundAt) that are not acknowledged, not recorded by the agent, and not handed over yet:
 // the card holds no mark, or the claim of a hand-over into this chat that may
 // have stopped before its message (the card's own
 // OwnerTodoHandOverSubmission, as ClaimOwnerTodoHandOver writes it), and no
@@ -71,10 +128,10 @@ func (s *Store) OwnerTodoHandOverRound(ctx context.Context, chat OwnerTodoChat, 
 		return nil, 0, err
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT t.id::text, COALESCE(od.owner_message_id::text, '')
+		SELECT t.id::text, t.decided_at, COALESCE(od.owner_message_id::text, '')
 		FROM router_owner_todo t
 		LEFT JOIN router_owner_todo_detail od ON od.todo_id = t.id
-		WHERE t.workspace_id = $1::uuid AND t.chat_session_id = $2::uuid AND t.status = 'decided' AND t.decided_at = $3
+		WHERE t.workspace_id = $1::uuid AND t.chat_session_id = $2::uuid AND t.status = 'decided' AND `+ownerTodoRoundOfT+` = `+ownerTodoRoundOf3+`
 		  AND od.owner_words IS NULL
 		  AND NOT EXISTS (
 			SELECT 1 FROM chat_session prior
@@ -87,15 +144,20 @@ func (s *Store) OwnerTodoHandOverRound(ctx context.Context, chat OwnerTodoChat, 
 	if err != nil {
 		return nil, 0, err
 	}
-	var ids []string
+	type choice struct {
+		id string
+		at time.Time
+	}
+	var due []choice
 	for rows.Next() {
-		var id, mark string
-		if err := rows.Scan(&id, &mark); err != nil {
+		var c choice
+		var mark string
+		if err := rows.Scan(&c.id, &c.at, &mark); err != nil {
 			rows.Close()
 			return nil, 0, err
 		}
-		if mark == "" || mark == OwnerTodoHandOverSubmission(id, chat.ChatSessionID, decidedAt) {
-			ids = append(ids, id)
+		if mark == "" || mark == OwnerTodoHandOverSubmission(c.id, chat.ChatSessionID, c.at) {
+			due = append(due, c)
 		}
 	}
 	rows.Close()
@@ -105,12 +167,12 @@ func (s *Store) OwnerTodoHandOverRound(ctx context.Context, chat OwnerTodoChat, 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, 0, err
 	}
-	out := make([]OwnerTodo, 0, len(ids))
-	for _, id := range ids {
+	out := make([]OwnerTodo, 0, len(due))
+	for _, c := range due {
 		// Taken one by one as a single choice is: an undo that was running
 		// on the card either committed first, and the card is no longer this
 		// choice, or is refused (SettleOwnerTodoDecision).
-		t, rest, err := s.SettleOwnerTodoDecision(ctx, chat, id, decidedAt)
+		t, rest, err := s.SettleOwnerTodoDecision(ctx, chat, c.id, c.at)
 		switch {
 		case errors.Is(err, ErrTodoUndoClosed):
 			continue
@@ -134,4 +196,15 @@ func (s *Store) OwnerTodoHandOverRound(ctx context.Context, chat OwnerTodoChat, 
 // through the chat's submission receipt.
 func OwnerTodoHandOverRoundSubmission(chatSessionID string, decidedAt time.Time) string {
 	return uuid.NewSHA1(ownerTodoHandOverNamespace, []byte("round/"+chatSessionID+"/"+strconv.FormatInt(decidedAt.UnixMicro(), 10))).String()
+}
+
+// OwnerTodoHandOverRestSubmission is the submission id for the cards todoIDs
+// of a round that the message sent under submission does not hold: a
+// hand-over that claimed them after another hand-over's message for the
+// round went out sends them under it. It names the cards, in any order, so
+// hand-overs left with the same cards share one message.
+func OwnerTodoHandOverRestSubmission(submission string, todoIDs []string) string {
+	ids := slices.Clone(todoIDs)
+	slices.Sort(ids)
+	return uuid.NewSHA1(ownerTodoHandOverNamespace, []byte("rest/"+submission+"/"+strings.Join(ids, ","))).String()
 }

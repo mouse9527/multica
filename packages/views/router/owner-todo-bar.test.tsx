@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   reads: [] as string[],
   decide: vi.fn<(input: DecideInput) => Promise<OwnerTodoDecision>>(),
   deciding: false,
-  undo: vi.fn<(input: { todoId: string; decidedAt: string; optionKey?: string }) => Promise<OwnerTodo>>(),
+  undo: vi.fn<(input: { todoId: string; decidedAt: string }) => Promise<OwnerTodo>>(),
   info: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
@@ -440,7 +440,7 @@ describe("owner to-do bar", () => {
     await act(async () => {
       fireEvent.click(within(chosen).getByRole("button", { name: undoLabel(7) }));
     });
-    expect(state.undo).toHaveBeenCalledWith({ todoId: "t1", decidedAt: DECIDED_AT, optionKey: "B" });
+    expect(state.undo).toHaveBeenCalledWith({ todoId: "t1", decidedAt: DECIDED_AT });
     expect(state.error).not.toHaveBeenCalled();
   });
 

@@ -263,10 +263,6 @@ describe("owner to-do reads", () => {
       url: "https://api.example.test/api/router/chats/chat-1/todos/t1/undo",
       body: JSON.stringify({ decided_at: "2026-12-10T06:50:43.123456Z" }),
     });
-    // M-794: the option tells a choice made again in the same round apart.
-    answer = () => ({ body: { todo: todo() } });
-    await undoOwnerTodo("ws", "chat-1", { todoId: "t1", decidedAt: "2026-12-10T06:50:43.123456Z", optionKey: "B" });
-    expect(calls.at(-1)?.body).toBe(JSON.stringify({ decided_at: "2026-12-10T06:50:43.123456Z", option_key: "B" }));
     answer = () => ({ body: { nope: true } });
     await expect(undoOwnerTodo("ws", "chat-1", { todoId: "t1", decidedAt: "x" })).rejects.toThrow(/unexpected response/);
   });

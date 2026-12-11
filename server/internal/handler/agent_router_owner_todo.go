@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -316,10 +317,6 @@ func (h *Handler) DecideOwnerTodo(w http.ResponseWriter, r *http.Request) {
 // decided_at, as the card they pressed undo on showed it.
 type UndoOwnerTodoDecisionRequest struct {
 	DecidedAt string `json:"decided_at"`
-	// OptionKey, when set, is the option of that choice: choices of one
-	// round share its decided_at (M-794), so it tells a choice made again
-	// within the round from the one the owner pressed undo on.
-	OptionKey string `json:"option_key"`
 }
 
 // UndoOwnerTodoDecision takes back the owner's choice on a card while it
@@ -354,7 +351,7 @@ func (h *Handler) UndoOwnerTodoDecision(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "decided_at of the choice to undo is required")
 		return
 	}
-	todo, err := h.routerStore().UndoOwnerTodoChoice(r.Context(), todoChat, uuidToString(todoID), decidedAt, req.OptionKey)
+	todo, err := h.routerStore().UndoOwnerTodoDecision(r.Context(), todoChat, uuidToString(todoID), decidedAt)
 	if err != nil {
 		h.ownerTodoFail(w, r, err)
 		return
@@ -394,8 +391,7 @@ func (h *Handler) afterOwnerTodoSettles(chat db.ChatSession, todoID string, deci
 
 // handOverOwnerTodoDecision writes the choice made at decidedAt into the chat
 // as the owner's message once it settled, together with the other choices of
-// its round, which share its decided_at (agentrouter.Store.OwnerTodoHandOverRound),
-// and returns how long to wait while the owner can still undo it. Nothing is
+// its round (agentrouter.Store.OwnerTodoHandOverRound), and returns how long to wait while the owner can still undo it. Nothing is
 // sent for a choice undone, made again or acknowledged meanwhile, or while
 // the agent cannot be woken; a failure is logged and the agent reads the
 // decision on its next turn. The hand-over claims the cards first and sends
@@ -421,9 +417,8 @@ func (h *Handler) handOverOwnerTodoDecision(ctx context.Context, chat db.ChatSes
 	if wake := h.ownerTodoWakeBlocked(ctx, current, todo); wake != "" {
 		return 0
 	}
-	// The choice goes out with the others of its round, which share its
-	// decided_at, in one message (agentrouter.Store.OwnerTodoHandOverRound,
-	// M-794).
+	// The choice goes out with the others of its round in one message
+	// (agentrouter.Store.OwnerTodoHandOverRound, M-794).
 	round, rest, err := h.routerStore().OwnerTodoHandOverRound(ctx, todoChatOf(current), decidedAt)
 	switch {
 	case err != nil:
@@ -432,7 +427,7 @@ func (h *Handler) handOverOwnerTodoDecision(ctx context.Context, chat db.ChatSes
 	case rest > 0:
 		return rest
 	case len(round) > 0:
-		h.sendOwnerTodoDecisions(ctx, current, decidedAt, round)
+		h.sendOwnerTodoDecisions(ctx, current, agentrouter.OwnerTodoRoundAt(decidedAt), round)
 	}
 	return 0
 }
@@ -574,7 +569,9 @@ func (h *Handler) ownerTodoWakeBlocked(ctx context.Context, chat db.ChatSession,
 // claims and the send leaves the cards to the sweep, which claims them again;
 // one that stops after the send, before the marks, leaves claims that keep
 // each card to one message even once the chat is iterated and the old chat
-// deleted. Callers check ownerTodoWakeBlocked first.
+// deleted. A hand-over that claimed other cards than the round's message
+// holds marks those it holds with it and sends the rest on their own.
+// Callers check ownerTodoWakeBlocked first.
 func (h *Handler) sendOwnerTodoDecisions(ctx context.Context, chat db.ChatSession, roundAt time.Time, todos []agentrouter.OwnerTodo) string {
 	userID := uuidToString(chat.CreatorID)
 	workspaceID := uuidToString(chat.WorkspaceID)
@@ -604,9 +601,41 @@ func (h *Handler) sendOwnerTodoDecisions(ctx context.Context, chat db.ChatSessio
 	if len(claimed) == 0 {
 		return ownerTodoWakeSkipped
 	}
-	content := ownerTodoDecisionsMessage(claimed)
 	submission := agentrouter.OwnerTodoHandOverRoundSubmission(chatID, roundAt)
-	sent, err := h.TaskService.SendDirectChatMessageWithSubmission(ctx, chat, agent, chat.CreatorID, content, nil, "member", chat.CreatorID, parseUUID(submission))
+	var content string
+	var sent *service.DirectChatSendResult
+	for tries := 0; ; tries++ {
+		content = ownerTodoDecisionsMessage(claimed)
+		sent, err = h.TaskService.SendDirectChatMessageWithSubmission(ctx, chat, agent, chat.CreatorID, content, nil, "member", chat.CreatorID, parseUUID(submission))
+		if !errors.Is(err, service.ErrChatSubmissionConflict) || tries == ownerTodoRoundSendTries {
+			break
+		}
+		// Another hand-over of the round sent its message first, for the
+		// cards it claimed: one that had claimed a card this one found
+		// marked, or a sweep after a server stopped between the send and the
+		// marks. The cards that message holds are marked with it; any left
+		// go in a message of their own (OwnerTodoHandOverRestSubmission).
+		messageID, held, err := h.ownerTodoRoundMessage(ctx, chat, submission)
+		if err != nil {
+			slog.Warn("owner to-do: reading the round's decision message failed; the sweep tries again",
+				"chat_session_id", chatID, "todos", len(claimed), "error", err)
+			return ownerTodoWakeFailed
+		}
+		var rest []agentrouter.OwnerTodo
+		var restClaims, restIDs []string
+		for i, todo := range claimed {
+			if strings.Contains(held, "(to-do "+todo.ID+", revision ") {
+				h.markOwnerTodoHandedOver(ctx, chat, todo, claims[i], messageID)
+				continue
+			}
+			rest, restClaims, restIDs = append(rest, todo), append(restClaims, claims[i]), append(restIDs, todo.ID)
+		}
+		if len(rest) == 0 {
+			return ownerTodoWakeSent
+		}
+		claimed, claims = rest, restClaims
+		submission = agentrouter.OwnerTodoHandOverRestSubmission(submission, restIDs)
+	}
 	if err != nil {
 		slog.Warn("owner to-do: decision message failed; the sweep tries again, or the agent reads the decision on its next turn",
 			"chat_session_id", chatID, "todos", len(claimed), "error", err)
