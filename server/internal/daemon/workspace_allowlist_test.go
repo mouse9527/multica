@@ -243,7 +243,8 @@ func TestLoadConfig_WorkspaceAllowlistPrecedence(t *testing.T) {
 	}
 }
 
-// A set value that names no workspace must fail, not widen to every workspace.
+// A non-empty value that names no workspace must fail, not widen to every
+// workspace.
 func TestLoadConfig_WorkspaceAllowlistSeparatorsOnlyFails(t *testing.T) {
 	stageFakeAgent(t)
 	redirectTestHome(t, t.TempDir())
@@ -253,6 +254,11 @@ func TestLoadConfig_WorkspaceAllowlistSeparatorsOnlyFails(t *testing.T) {
 	t.Setenv(WorkspaceAllowlistEnv, " , ,")
 	if _, err := LoadConfig(base); err == nil || !strings.Contains(err.Error(), WorkspaceAllowlistEnv) {
 		t.Fatalf("LoadConfig with separator-only env: err = %v, want an error naming %s", err, WorkspaceAllowlistEnv)
+	}
+
+	t.Setenv(WorkspaceAllowlistEnv, " ")
+	if _, err := LoadConfig(base); err == nil || !strings.Contains(err.Error(), WorkspaceAllowlistEnv) {
+		t.Fatalf("LoadConfig with whitespace-only env: err = %v, want an error naming %s", err, WorkspaceAllowlistEnv)
 	}
 
 	t.Setenv(WorkspaceAllowlistEnv, "")
@@ -269,7 +275,9 @@ func TestResolveWorkspaceAllowlist(t *testing.T) {
 		wantErr         bool
 	}{
 		{name: "unset", want: nil},
-		{name: "blank env", env: "  ", want: nil},
+		{name: "empty env", env: "", want: nil},
+		{name: "whitespace env", env: "  ", wantErr: true},
+		{name: "whitespace flag", flag: " ", env: "ws-a", wantErr: true},
 		{name: "env", env: "ws-a,ws-b", want: []string{"ws-a", "ws-b"}},
 		{name: "flag wins", flag: "ws-c", env: "ws-a", want: []string{"ws-c"}},
 		{name: "env separators only", env: ",", wantErr: true},

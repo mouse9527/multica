@@ -48,16 +48,16 @@ func ParseWorkspaceAllowlist(raw string) []string {
 }
 
 // resolveWorkspaceAllowlist picks the allowlist from the --workspace-ids
-// value, else MULTICA_DAEMON_WORKSPACE_IDS. A value made only of separators
-// (say "," from a template joining empty IDs) is an error rather than "no
-// allowlist": silently widening to every workspace is the opposite of what
-// setting it asked for.
+// value, else MULTICA_DAEMON_WORKSPACE_IDS. Only an empty value means "no
+// allowlist". A non-empty value that lists no ID — separators or whitespace,
+// say "," or " " from a template joining empty IDs — is an error: silently
+// widening to every workspace is the opposite of what setting it asked for.
 func resolveWorkspaceAllowlist(flagValue string) ([]string, error) {
 	source, raw := "--workspace-ids", flagValue
-	if strings.TrimSpace(raw) == "" {
+	if raw == "" {
 		source, raw = WorkspaceAllowlistEnv, os.Getenv(WorkspaceAllowlistEnv)
 	}
-	if strings.TrimSpace(raw) == "" {
+	if raw == "" {
 		return nil, nil
 	}
 	ids := ParseWorkspaceAllowlist(raw)
