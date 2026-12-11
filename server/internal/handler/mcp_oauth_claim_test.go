@@ -305,7 +305,7 @@ func TestClaimMCPOAuthWithoutOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent.OwnerID = pgtype.UUID{}
-	result := testHandler.applyMCPOAuthServers(context.Background(), &db.AgentTaskQueue{}, agent, json.RawMessage(config), false)
+	result := testHandler.applyMCPOAuthServers(context.Background(), &db.AgentTaskQueue{}, agent, json.RawMessage(config), mcpOAuthDaemon{})
 	if !mcpConfigJSONEqual(t, result.Config, `{"mcpServers":{}}`) {
 		t.Fatalf("mcp_config = %s, want an empty managed config", result.Config)
 	}
@@ -367,13 +367,13 @@ func TestClaimMCPOAuthWithoutADatabase(t *testing.T) {
 	t.Setenv(mcpoauth.SecretKeyEnv, "")
 
 	plain := json.RawMessage(`{"mcpServers":{"own":{"url":"https://own.example","headers":{"Authorization":"Bearer static"}}}}`)
-	if result := h.applyMCPOAuthServers(context.Background(), &db.AgentTaskQueue{}, db.Agent{}, plain, true); string(result.Config) != string(plain) || len(result.Notices) != 0 {
+	if result := h.applyMCPOAuthServers(context.Background(), &db.AgentTaskQueue{}, db.Agent{}, plain, mcpOAuthDaemon{Proxy: true}); string(result.Config) != string(plain) || len(result.Notices) != 0 {
 		t.Fatalf("plain config = %s, notices = %v", result.Config, result.Notices)
 	}
 
 	config := `{"mcpServers":{"own":{"url":"https://own.example"},"gateway":` + oauthEntry("https://mcp.example.com/gateway") + `}}`
 	agent := db.Agent{McpConfig: []byte(config), OwnerID: util.MustParseUUID(testUserIDForUnit)}
-	result := h.applyMCPOAuthServers(context.Background(), &db.AgentTaskQueue{}, agent, json.RawMessage(config), true)
+	result := h.applyMCPOAuthServers(context.Background(), &db.AgentTaskQueue{}, agent, json.RawMessage(config), mcpOAuthDaemon{Proxy: true})
 	if servers := decodeServers(t, result.Config); len(servers) != 1 || servers["own"] == nil {
 		t.Fatalf("servers = %v, want only own", serverNames(servers))
 	}

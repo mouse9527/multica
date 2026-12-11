@@ -3350,7 +3350,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 	// mouse9527/multica fork: the agent's connected OAuth MCP servers
 	// (M-230). Makes no call unless mcp_oauth_v1 is on.
-	mcpOAuth := h.applyMCPOAuthServers(r.Context(), task, agent, mcpConfig, requestHasClientCapability(r, protocol.DaemonCapabilityMCPOAuthProxyV1))
+	mcpOAuth := h.applyMCPOAuthServers(r.Context(), task, agent, mcpConfig, mcpOAuthDaemonOf(r))
 	mcpConfig = mcpOAuth.Config
 	// Layer the per-task overlay (set at enqueue from the initiator
 	// user's active integrations — currently Composio) on top of the

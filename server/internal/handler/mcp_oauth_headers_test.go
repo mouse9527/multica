@@ -97,8 +97,8 @@ func TestClaimSendsFixedHeadersWithTheToken(t *testing.T) {
 	}
 }
 
-// A proxying daemon gets a workspace entry's fixed headers in the proxy list,
-// still with no token anywhere in the claim.
+// A proxying daemon that can send fixed headers gets a workspace entry's
+// fixed headers in the proxy list, still with no token anywhere in the claim.
 func TestClaimForAProxyingDaemonCarriesFixedHeaders(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -114,13 +114,41 @@ func TestClaimForAProxyingDaemonCarriesFixedHeaders(t *testing.T) {
 	bindForTest(t, agentID, serverID)
 	connectForTest(t, store, ref, url, testUserID, "claim-token-fixed-proxy")
 
-	agent := claimTaskAgentForTest(t, runtimeID, protocol.DaemonCapabilityMCPOAuthProxyV1)
+	agent := claimTaskAgentForTest(t, runtimeID, protocol.DaemonCapabilityMCPOAuthProxyV1, protocol.DaemonCapabilityMCPOAuthProxyHeadersV1)
 	if strings.Contains(string(agent.McpConfig), "claim-token-fixed-proxy") {
 		t.Fatalf("mcp_config carries a token: %s", agent.McpConfig)
 	}
 	want := []MCPOAuthProxyServer{{Name: "fixed-proxy", ServerID: mcpoauth.ProxyHandle(ref, url), URL: url, Headers: map[string]string{"X-Tenant": "acme"}}}
 	if !reflect.DeepEqual(agent.MCPOAuthProxy, want) {
 		t.Fatalf("proxy = %+v, want %+v", agent.MCPOAuthProxy, want)
+	}
+}
+
+// A proxying daemon from before fixed headers would call the server without
+// them: an entry with fixed headers is not mounted for it, and the notice asks
+// for a daemon update. An entry without fixed headers is proxied as before.
+func TestClaimForAnOlderProxyingDaemonWithholdsFixedHeaderEntries(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	store := withMCPOAuth(t, true)
+	runtimeID, agentID, _ := mcpOAuthClaimFixture(t, "mcp-oauth-claim-old-proxy", `{"mcpServers":{`+
+		`"tenant":`+oauthEntryWithHeaders("https://mcp.example.com/tenant", `{"X-Tenant":"acme"}`)+`,`+
+		`"gateway":`+oauthEntry("https://mcp.example.com/gateway")+`}}`)
+	connectForTest(t, store, mcpoauth.AgentRef(agentID, "tenant"), "https://mcp.example.com/tenant", testUserID, "claim-token-old-tenant")
+	connectForTest(t, store, mcpoauth.AgentRef(agentID, "gateway"), "https://mcp.example.com/gateway", testUserID, "claim-token-old-gateway")
+
+	agent := claimTaskAgentForTest(t, runtimeID, protocol.DaemonCapabilityMCPOAuthProxyV1)
+	if len(agent.MCPOAuthProxy) != 1 || agent.MCPOAuthProxy[0].Name != "gateway" || agent.MCPOAuthProxy[0].Headers != nil {
+		t.Fatalf("proxy = %+v, want only gateway", agent.MCPOAuthProxy)
+	}
+	if len(agent.MCPOAuthNotices) != 1 || !strings.Contains(agent.MCPOAuthNotices[0], `"tenant" was not mounted`) ||
+		!strings.Contains(agent.MCPOAuthNotices[0], "Update the Multica daemon") {
+		t.Fatalf("notices = %v", agent.MCPOAuthNotices)
+	}
+	// Still withheld from the runtime's own config, as every OAuth name is.
+	if strings.Join(agent.MCPOAuthNames, ",") != "gateway,tenant" || strings.Contains(string(agent.McpConfig), "acme") {
+		t.Fatalf("names = %v, mcp_config = %s", agent.MCPOAuthNames, agent.McpConfig)
 	}
 }
 

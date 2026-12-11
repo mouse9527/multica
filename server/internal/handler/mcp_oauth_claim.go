@@ -12,12 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/mcpoauth"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
@@ -56,6 +58,24 @@ type MCPOAuthProxyServer struct {
 	Headers  map[string]string `json:"headers,omitempty"`
 }
 
+// mcpOAuthDaemon is what the claiming daemon can do with OAuth entries.
+type mcpOAuthDaemon struct {
+	// Proxy: it serves them through a local proxy
+	// (protocol.DaemonCapabilityMCPOAuthProxyV1).
+	Proxy bool
+	// ProxyHeaders: its proxy also sends fixed request headers
+	// (protocol.DaemonCapabilityMCPOAuthProxyHeadersV1).
+	ProxyHeaders bool
+}
+
+// mcpOAuthDaemonOf reads the claiming daemon's advertised capabilities.
+func mcpOAuthDaemonOf(r *http.Request) mcpOAuthDaemon {
+	return mcpOAuthDaemon{
+		Proxy:        requestHasClientCapability(r, protocol.DaemonCapabilityMCPOAuthProxyV1),
+		ProxyHeaders: requestHasClientCapability(r, protocol.DaemonCapabilityMCPOAuthProxyHeadersV1),
+	}
+}
+
 // mcpOAuthClaim is what the OAuth entries contribute to a claim.
 type mcpOAuthClaim struct {
 	// Config is the MCP config with every OAuth entry taken out and, for a
@@ -92,11 +112,15 @@ type mcpOAuthClaim struct {
 // files. Without it, the token is put in the entry's headers, refreshed first
 // when less than mcpOAuthClaimMargin remains. Either way the entry's fixed
 // headers go with every call; they never include Authorization (ParseEntry).
+// A proxying daemon whose proxy cannot send fixed headers does not get an
+// entry that has them: it would call the server without them. The notice
+// asks for a daemon update; entries without fixed headers are unaffected.
 //
 // A config without OAuth entries is returned untouched without touching the
 // database, and so is every config with mcp_oauth_v1 off: the claim behaves
 // as upstream. Nothing here writes to agent_task_queue.
-func (h *Handler) applyMCPOAuthServers(ctx context.Context, task *db.AgentTaskQueue, agent db.Agent, mcpConfig json.RawMessage, proxy bool) mcpOAuthClaim {
+func (h *Handler) applyMCPOAuthServers(ctx context.Context, task *db.AgentTaskQueue, agent db.Agent, mcpConfig json.RawMessage, daemon mcpOAuthDaemon) mcpOAuthClaim {
+	proxy := daemon.Proxy
 	if !featureflags.MCPOAuthV1Enabled(ctx, h.FeatureFlags) {
 		return mcpOAuthClaim{Config: mcpConfig}
 	}
@@ -150,6 +174,9 @@ func (h *Handler) applyMCPOAuthServers(ctx context.Context, task *db.AgentTaskQu
 			continue
 		case source == nil:
 			out.Notices = append(out.Notices, fmt.Sprintf("MCP server %q was not mounted: OAuth MCP is not configured on this Multica server. Ask an administrator.", entry.Name))
+			continue
+		case proxy && !daemon.ProxyHeaders && len(entry.Entry.Headers) > 0:
+			out.Notices = append(out.Notices, fmt.Sprintf("MCP server %q was not mounted: it sends fixed request headers, which this daemon cannot send. Update the Multica daemon on this runtime.", entry.Name))
 			continue
 		}
 		// With the proxy this still runs: it confirms the grant is usable
