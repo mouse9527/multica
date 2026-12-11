@@ -1,15 +1,7 @@
 // @vitest-environment node
 // Added by the mouse9527/multica fork: issue keys on the owner's to-do bar open their issue in any of the owner's workspaces (M-764).
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-const request = vi.hoisted(() => vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>());
-
-vi.mock("../api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../api")>();
-  return { ...actual, api: { request } };
-});
-
-import { ApiError } from "../api";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiClient, ApiError, setApiInstance } from "../api";
 import { getOwnerTodoIssueRef, ownerTodoIssueWorkspaces, pickOwnerTodoIssueRef } from "./owner-todo-issue-ref";
 
 const M = { id: "ws-m", slug: "mouse", issue_prefix: "M" };
@@ -56,30 +48,53 @@ describe("pickOwnerTodoIssueRef", () => {
 });
 
 describe("getOwnerTodoIssueRef", () => {
-  beforeEach(() => request.mockReset());
+  let calls: { url: string; headers: Record<string, string> }[] = [];
+  let answer: () => { status?: number; body: unknown } = () => ({ body: {} });
+
+  beforeEach(() => {
+    setApiInstance(new ApiClient("https://api.example.test"));
+    calls = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        calls.push({ url, headers: (init.headers ?? {}) as Record<string, string> });
+        const { status = 200, body } = answer();
+        return Response.json(body, { status });
+      }),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
   it("reads the key in that workspace, not the one on the page", async () => {
-    request.mockResolvedValue({ id: "issue-406", identifier: "B-406", title: "Apply" });
+    answer = () => ({ body: { id: "issue-406", identifier: "B-406", title: "Apply" } });
     await expect(getOwnerTodoIssueRef(B, "B-406")).resolves.toEqual({ id: "issue-406", identifier: "B-406", slug: "build" });
-    expect(request).toHaveBeenCalledWith("/api/issues/B-406", {
-      headers: { "X-Workspace-Slug": "", "X-Workspace-ID": "ws-b" },
-    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("https://api.example.test/api/issues/B-406");
+    expect(calls[0]!.headers).toMatchObject({ "X-Workspace-Slug": "", "X-Workspace-ID": "ws-b" });
   });
 
   it("is null when the workspace has no such issue or the owner may not see it", async () => {
-    request.mockRejectedValueOnce(new ApiError("issue not found", 404, "Not Found"));
+    answer = () => ({ status: 404, body: { error: "issue not found" } });
     await expect(getOwnerTodoIssueRef(B, "B-999")).resolves.toBeNull();
-    request.mockRejectedValueOnce(new ApiError("forbidden", 403, "Forbidden"));
+    answer = () => ({ status: 403, body: { error: "forbidden" } });
     await expect(getOwnerTodoIssueRef(B, "B-406")).resolves.toBeNull();
   });
 
   it("is null for an answer without an issue", async () => {
-    request.mockResolvedValue({ error: "nope" });
+    answer = () => ({ body: { error: "nope" } });
     await expect(getOwnerTodoIssueRef(B, "B-406")).resolves.toBeNull();
   });
 
   it("lets other failures through, so the read is retried", async () => {
-    request.mockRejectedValue(new ApiError("down", 503, "Service Unavailable"));
-    await expect(getOwnerTodoIssueRef(B, "B-406")).rejects.toBeInstanceOf(ApiError);
+    answer = () => ({ status: 500, body: { error: "down" } });
+    const failure = await getOwnerTodoIssueRef(B, "B-406").then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(failure).toBeInstanceOf(ApiError);
+    expect((failure as ApiError).status).toBe(500);
   });
 });
