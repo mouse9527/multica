@@ -427,7 +427,8 @@ MULTICA_DAEMON_WORKSPACE_IDS=<workspace-id> multica daemon start
 The flag takes precedence over the environment variable. Workspace IDs are listed by `multica workspace list`; slugs are not accepted.
 
 - Workspaces outside the list are ignored: no runtime registration, no heartbeats, no repository fetches. The daemon logs one info line with the number of workspaces it skipped, and again only when that number changes.
-- A listed ID the account is not a member of is logged as a warning and ignored. If no listed workspace is left, the daemon refuses to start with an error naming the setting.
+- A listed ID the account is not a member of is logged as a warning and ignored. If no listed workspace is left, the daemon refuses to start with an error naming the setting; a running daemon that loses its last listed workspace stops with the same error.
+- A value that lists no ID at all (for example just `,`) is an error, not "every workspace". To serve every workspace, leave the setting unset.
 - Setting the list does not remove runtimes the daemon registered in other workspaces earlier. The daemon stops sending their heartbeats, so they go offline; delete them from the workspace's Runtimes page, or with `multica runtime delete <runtime-id> --workspace-id <workspace-id>` (add `--cascade` if agents are still bound to them).
 
 #### Workspace garbage collection

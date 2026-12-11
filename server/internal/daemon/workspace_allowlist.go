@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -46,6 +47,26 @@ func ParseWorkspaceAllowlist(raw string) []string {
 	return out
 }
 
+// resolveWorkspaceAllowlist picks the allowlist from the --workspace-ids
+// value, else MULTICA_DAEMON_WORKSPACE_IDS. A value made only of separators
+// (say "," from a template joining empty IDs) is an error rather than "no
+// allowlist": silently widening to every workspace is the opposite of what
+// setting it asked for.
+func resolveWorkspaceAllowlist(flagValue string) ([]string, error) {
+	source, raw := "--workspace-ids", flagValue
+	if strings.TrimSpace(raw) == "" {
+		source, raw = WorkspaceAllowlistEnv, os.Getenv(WorkspaceAllowlistEnv)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	ids := ParseWorkspaceAllowlist(raw)
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%s is set to %q but lists no workspace ID; unset it to serve every workspace", source, raw)
+	}
+	return ids, nil
+}
+
 // workspaceAllowlist restricts the workspaces a daemon registers runtimes in.
 // A nil *workspaceAllowlist means no restriction.
 type workspaceAllowlist struct {
@@ -56,6 +77,9 @@ type workspaceAllowlist struct {
 	// lastReport is the outcome last written to the log, so the periodic sync
 	// logs the skipped count and unknown IDs once per change, not every round.
 	lastReport string
+	// exitErr is set when a sync finds no allowlisted workspace left; Run
+	// returns it so the daemon exits with that error instead of idling.
+	exitErr error
 }
 
 // newWorkspaceAllowlist returns nil for an empty list so callers can treat
@@ -121,4 +145,33 @@ func (a *workspaceAllowlist) logOnChange(logger *slog.Logger, skipped, kept int,
 	}
 	logger.Info("workspace allowlist active: skipping workspaces outside the allowlist",
 		"skipped", skipped, "kept", kept)
+}
+
+// stopDaemon records err as the reason the daemon must exit and cancels the
+// daemon's run context. Called when a sync leaves no allowlisted workspace,
+// so a daemon that loses its last listed workspace while running exits the
+// same way a daemon that starts with none does.
+func (a *workspaceAllowlist) stopDaemon(err error, cancel func()) error {
+	if a == nil || err == nil {
+		return err
+	}
+	a.mu.Lock()
+	if a.exitErr == nil {
+		a.exitErr = err
+	}
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return err
+}
+
+// runExitErr returns the error recorded by stopDaemon, if any.
+func (a *workspaceAllowlist) runExitErr() error {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.exitErr
 }

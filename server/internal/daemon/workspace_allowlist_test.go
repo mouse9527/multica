@@ -165,19 +165,47 @@ func TestWorkspaceAllowlist_EmptyAfterFilterFails(t *testing.T) {
 	}
 }
 
-// A listed workspace the account later leaves is released even though the
-// sync then reports that nothing is left.
-func TestWorkspaceAllowlist_EmptyAfterFilterReleasesWatchedWorkspace(t *testing.T) {
+// A running daemon whose account leaves its last listed workspace releases
+// that workspace and then stops: the sync cancels the run context and records
+// the error Run returns, the same failure a daemon starting with no listed
+// workspace gets.
+func TestWorkspaceAllowlist_LosingLastListedWorkspaceStopsDaemon(t *testing.T) {
 	fx, _ := newAllowlistFixture(t, []string{"ws-1"})
+	var cancels int
+	fx.daemon.cancelFunc = func() { cancels++ }
+
 	if err := fx.daemon.syncWorkspacesFromAPI(context.Background(), false); err != nil {
 		t.Fatalf("first sync: %v", err)
 	}
+	if cancels != 0 || fx.daemon.workspaceAllowlist.runExitErr() != nil {
+		t.Fatalf("a sync with a listed workspace stopped the daemon (cancels=%d, exitErr=%v)",
+			cancels, fx.daemon.workspaceAllowlist.runExitErr())
+	}
+
 	fx.setWorkspaces(WorkspaceInfo{ID: "ws-2", Name: "two"})
 	if err := fx.daemon.syncWorkspacesFromAPI(context.Background(), false); !errors.Is(err, errNoAllowlistedWorkspaces) {
 		t.Fatalf("second sync err = %v, want errNoAllowlistedWorkspaces", err)
 	}
 	if got := trackedWorkspaceIDs(fx.daemon); len(got) != 0 {
 		t.Errorf("tracked = %v, want none", got)
+	}
+	if cancels != 1 {
+		t.Errorf("run context cancels = %d, want 1", cancels)
+	}
+	if err := fx.daemon.workspaceAllowlist.runExitErr(); !errors.Is(err, errNoAllowlistedWorkspaces) {
+		t.Errorf("runExitErr = %v, want errNoAllowlistedWorkspaces", err)
+	}
+}
+
+// Without an allowlist nothing is ever recorded or cancelled.
+func TestWorkspaceAllowlist_NilStopDaemonIsNoop(t *testing.T) {
+	var a *workspaceAllowlist
+	called := false
+	if err := a.stopDaemon(nil, func() { called = true }); err != nil || called {
+		t.Fatalf("stopDaemon(nil) = %v, cancel called = %v", err, called)
+	}
+	if err := a.runExitErr(); err != nil {
+		t.Fatalf("runExitErr = %v, want nil", err)
 	}
 }
 
@@ -212,5 +240,51 @@ func TestLoadConfig_WorkspaceAllowlistPrecedence(t *testing.T) {
 	}
 	if want := []string{"ws-c"}; !reflect.DeepEqual(cfg.WorkspaceAllowlist, want) {
 		t.Fatalf("override WorkspaceAllowlist = %v, want %v", cfg.WorkspaceAllowlist, want)
+	}
+}
+
+// A set value that names no workspace must fail, not widen to every workspace.
+func TestLoadConfig_WorkspaceAllowlistSeparatorsOnlyFails(t *testing.T) {
+	stageFakeAgent(t)
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+	base := Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: t.TempDir()}
+
+	t.Setenv(WorkspaceAllowlistEnv, " , ,")
+	if _, err := LoadConfig(base); err == nil || !strings.Contains(err.Error(), WorkspaceAllowlistEnv) {
+		t.Fatalf("LoadConfig with separator-only env: err = %v, want an error naming %s", err, WorkspaceAllowlistEnv)
+	}
+
+	t.Setenv(WorkspaceAllowlistEnv, "")
+	base.WorkspaceIDs = ","
+	if _, err := LoadConfig(base); err == nil || !strings.Contains(err.Error(), "--workspace-ids") {
+		t.Fatalf("LoadConfig with separator-only flag: err = %v, want an error naming --workspace-ids", err)
+	}
+}
+
+func TestResolveWorkspaceAllowlist(t *testing.T) {
+	cases := []struct {
+		name, flag, env string
+		want            []string
+		wantErr         bool
+	}{
+		{name: "unset", want: nil},
+		{name: "blank env", env: "  ", want: nil},
+		{name: "env", env: "ws-a,ws-b", want: []string{"ws-a", "ws-b"}},
+		{name: "flag wins", flag: "ws-c", env: "ws-a", want: []string{"ws-c"}},
+		{name: "env separators only", env: ",", wantErr: true},
+		{name: "flag separators only", flag: ", ,", env: "ws-a", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(WorkspaceAllowlistEnv, tc.env)
+			got, err := resolveWorkspaceAllowlist(tc.flag)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+		})
 	}
 }

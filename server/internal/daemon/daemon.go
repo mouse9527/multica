@@ -2294,6 +2294,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	d.ready.Store(true)
 	d.logger.Debug("background loops launched (workspace-sync, terminal-report-replay, task-wakeup, heartbeat, gc, auto-update, token-renewal); health now reporting ready")
 	err = d.pollLoop(ctx, taskWakeups)
+	if exitErr := d.workspaceAllowlist.runExitErr(); exitErr != nil { // mouse9527/multica fork (M-822)
+		err = exitErr
+	}
 	d.logger.Debug("daemon main loop returning", "error", err)
 	return err
 }
@@ -4659,7 +4662,7 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 	d.publishTrackedCoAuthoredByState()
 
 	if allowlistErr != nil {
-		return allowlistErr
+		return d.workspaceAllowlist.stopDaemon(allowlistErr, d.cancelFunc)
 	}
 	if len(d.allRuntimeIDs()) == 0 && registered == 0 && len(workspaces) > 0 {
 		return fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))

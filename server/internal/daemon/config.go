@@ -654,10 +654,9 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 
-	// mouse9527/multica fork (M-822): flag > env > unset (every workspace).
-	workspaceAllowlist := ParseWorkspaceAllowlist(os.Getenv(WorkspaceAllowlistEnv))
-	if overrides.WorkspaceIDs != "" {
-		workspaceAllowlist = ParseWorkspaceAllowlist(overrides.WorkspaceIDs)
+	workspaceAllowlist, err := resolveWorkspaceAllowlist(overrides.WorkspaceIDs) // mouse9527/multica fork (M-822)
+	if err != nil {
+		return Config{}, err
 	}
 
 	return Config{
