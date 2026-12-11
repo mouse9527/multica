@@ -91,12 +91,14 @@ const stop = (e: SyntheticEvent) => e.stopPropagation();
 
 /**
  * An issue of the chat's workspace as a chat message shows it: the issue chip
- * with its preview card. label names it until the issue loads.
+ * with its preview card. identifier, the key the bar already has, names it
+ * and addresses its link until the chip's own read of the issue returns, so
+ * a press before then opens the key's address, not the id's.
  */
-export function OwnerTodoIssueMention({ issueId, label }: { issueId: string; label: string }) {
+export function OwnerTodoIssueMention({ issueId, identifier }: { issueId: string; identifier: string }) {
   return (
-    <span className="inline align-middle" onClick={stop} onAuxClick={stop} data-owner-todo-issue={label}>
-      <IssueMentionCard issueId={issueId} fallbackLabel={label} />
+    <span className="inline align-middle" onClick={stop} onAuxClick={stop} data-owner-todo-issue={identifier}>
+      <IssueMentionCard issueId={issueId} fallbackLabel={identifier} identifier={identifier} />
     </span>
   );
 }
@@ -105,7 +107,7 @@ function IssueKey({ identifier }: { identifier: string }) {
   const issue = useOwnerTodoIssueRef(identifier);
   const slug = useWorkspaceSlug();
   if (!issue) return <>{identifier}</>;
-  if (issue.slug === slug) return <OwnerTodoIssueMention issueId={issue.id} label={identifier} />;
+  if (issue.slug === slug) return <OwnerTodoIssueMention issueId={issue.id} identifier={issue.identifier} />;
   return (
     <AppLink
       href={paths.workspace(issue.slug).issueDetail(issueRouteRef(issue))}

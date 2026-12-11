@@ -250,7 +250,7 @@ function TodoPanel({
 /** The card's own issue, as a chat message shows it. */
 function IssueLink({ todo }: { todo: OwnerTodo }) {
   if (!todo.issue_id || !todo.issue_identifier) return null;
-  return <OwnerTodoIssueMention issueId={todo.issue_id} label={todo.issue_identifier} />;
+  return <OwnerTodoIssueMention issueId={todo.issue_id} identifier={todo.issue_identifier} />;
 }
 
 function Detail({ label, text }: { label: string; text: string }) {

@@ -729,6 +729,25 @@ describe("issue keys on the bar", () => {
     ]);
   });
 
+  // M-772 review R1: the chip's own read of the issue may not have returned
+  // on first open; a press then still opens the key's address, not the id's.
+  it("addresses each chip by the key the bar knows before the chip has read its issue", () => {
+    state.chips = {};
+    state.book = { ...state.book!, todos: [keyed()] };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const lone = card("Apply on B-406?");
+    expect(keyLinks(lone).filter(([, , kind]) => kind === "chip")).toEqual([
+      ["M-700", "/acme/issues/M-700", "chip"],
+      ["M-701", "/acme/issues/M-701", "chip"],
+      ["M-702", "/acme/issues/M-702", "chip"],
+      ["M-700", "/acme/issues/M-700", "chip"],
+    ]);
+    fireEvent.click(within(lone.querySelector("[data-owner-todo-footer]") as HTMLElement).getByTestId("issue-chip"));
+    fireEvent.click(within(screen.getByRole("button", { name: /A: Apply B-406/ })).getByTestId("issue-chip"));
+    expect(state.pushed).toEqual(["/acme/issues/M-700", "/acme/issues/M-701"]);
+    expect(state.decide).not.toHaveBeenCalled();
+  });
+
   it("leaves a key no workspace of the owner's has as plain text", () => {
     state.issues = {};
     state.book = { ...state.book!, todos: [keyed()] };

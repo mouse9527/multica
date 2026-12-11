@@ -1,5 +1,7 @@
 "use client";
 
+// Modified for the mouse9527/multica fork (M-772): a caller that already knows the issue's key passes it, so the link uses it before the issue loads.
+
 import { AppLink } from "../../navigation";
 import { yieldsToTextMenu } from "../../common/point-menu";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
@@ -28,6 +30,8 @@ interface IssueMentionCardProps {
   issueId: string;
   /** Fallback text when issue is not in store (e.g. "MUL-7") */
   fallbackLabel?: string;
+  /** The issue's key, when the caller already knows it: the link uses it before the issue loads (mouse9527/multica fork, M-772). */
+  identifier?: string;
 }
 
 function CurrentIssueChipContent({ identifier }: { identifier: string }) {
@@ -66,17 +70,17 @@ function CurrentIssueChipContent({ identifier }: { identifier: string }) {
  * loaded. Its provider sits outside the hover card, so the open menu does not
  * count as hovering the chip.
  */
-export function IssueMentionCard({ issueId, fallbackLabel }: IssueMentionCardProps) {
+export function IssueMentionCard({ issueId, fallbackLabel, identifier }: IssueMentionCardProps) {
   return (
     <IssueContextMenuProvider variant="sidebar">
       <IssueHoverCard issueId={issueId} fallbackLabel={fallbackLabel}>
-        <IssueMentionLink issueId={issueId} fallbackLabel={fallbackLabel} />
+        <IssueMentionLink issueId={issueId} fallbackLabel={fallbackLabel} identifier={identifier} />
       </IssueHoverCard>
     </IssueContextMenuProvider>
   );
 }
 
-function IssueMentionLink({ issueId, fallbackLabel }: IssueMentionCardProps) {
+function IssueMentionLink({ issueId, fallbackLabel, identifier }: IssueMentionCardProps) {
   const p = useWorkspacePaths();
   const currentIssue = useCurrentIssueRenderContext();
   const peek = useIssuePeekActions();
@@ -89,7 +93,7 @@ function IssueMentionLink({ issueId, fallbackLabel }: IssueMentionCardProps) {
       : null;
   return (
     <AppLink
-      href={p.issueDetail(issueRouteRef({ id: issueId, identifier: issue?.identifier }))}
+      href={p.issueDetail(issueRouteRef({ id: issueId, identifier: issue?.identifier ?? identifier }))}
       newTabTitle={fallbackLabel}
       className="issue-mention align-middle"
       data-peeked={peeked ? "" : undefined}
