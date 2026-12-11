@@ -36,7 +36,8 @@ docker image inspect ghcr.io/<owner>/multica-runtime:<tag> --format '{{json .Con
 
 **已发布的镜像 tag 不会重建，也不会被覆盖。** 构建前先用 `docker/runtime/published-digest.sh` 查这次要推送的 tag（发版 tag，或 `main` 的 `sha-<commit>`）在 GHCR 上是否已经存在：
 
-- 已存在（比如重跑一次已推送过的构建，或对已发布的提交手动运行）：不解析版本、不构建、不推送，沿用已发布的 digest；发版 tag 的 `latest` 也指向这个 digest。所以同一个 tag 的内容（连同 npm 依赖）永远是第一次推送的那份。
+- 已存在，且是用同一个提交构建的（按 digest 读镜像的 `org.opencontainers.image.revision` label 核对；比如重跑一次已推送过的构建，或对已发布的提交手动运行）：不解析版本、不构建、不推送，沿用已发布的 digest；发版 tag 的 `latest` 也指向这个 digest。所以同一个 tag 的内容（连同 npm 依赖）永远是第一次推送的那份。
+- 已存在，但是用另一个提交构建的（发版 tag 被删掉后重打到别的提交，见 `docs/fork-release.md`）：构建失败，已发布的镜像和 `latest` 都不动。运行时镜像 tag 一旦发布就不会被替换，新提交要用新的版本号（`-mouse.N` 加一）发版。
 - 查询 GHCR 出错（不是「不存在」）：构建直接失败，不会把「查不到」当成「还没发布」去覆盖。
 - 同一个 tag 的运行按 tag 串行（job 级 `concurrency`，组名是要推送的 tag）：两次运行不会同时看到「还没发布」再各推一次，后面那次会看到已发布并沿用。不同提交的运行不在同一组，互不排队。
 

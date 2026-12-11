@@ -137,10 +137,12 @@ jobs:
       - name: Test the version scripts
         run: bash docker/runtime/resolve-cli-versions.test.sh
 
-      # The tag this run would publish. When it is already in GHCR, nothing is
-      # built or pushed: the published digest stays as it is (and is what
-      # `latest` moves to for a release), so an image tag never changes
-      # contents, its npm dependencies included.
+      # The tag this run would publish. When it is already in GHCR, built from
+      # this commit, nothing is built or pushed: the published digest stays
+      # as it is (and is what `latest` moves to for a release), so an image
+      # tag never changes contents, its npm dependencies included. Published
+      # from another commit (a release tag recreated elsewhere), the run
+      # fails and leaves that image and `latest` alone.
       - name: Check whether the image tag is published
         id: published
         if: env.PUBLISH == 'true'
@@ -150,7 +152,7 @@ jobs:
         run: |
           set -eu
           if [ "$IS_TAG" = "true" ]; then ref="$IMAGE:$REF_NAME"; else ref="$IMAGE:sha-$GITHUB_SHA"; fi
-          digest="$(bash docker/runtime/published-digest.sh "$ref")"
+          digest="$(bash docker/runtime/published-digest.sh "$ref" "$GITHUB_SHA")"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           if [ -n "$digest" ]; then
             echo "::notice::$ref is already published ($digest); reusing it, not rebuilding"

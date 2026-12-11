@@ -21,7 +21,16 @@ esac
 FAKE
 cat >"$TEST_DIR/docker" <<'FAKE'
 #!/usr/bin/env bash
-[ "$1 $2 $3 $#" = "buildx imagetools inspect 4" ] || { echo "unexpected docker call: $*" >&2; exit 2; }
+[ "$1 $2 $3" = "buildx imagetools inspect" ] || { echo "unexpected docker call: $*" >&2; exit 2; }
+# The image config, read by digest: FAKE_CONFIG is "index" for an index,
+# anything else a single manifest; FAKE_REVISION is the revision label.
+if [ "$#" = 6 ] && [ "$5 $6" = "--format {{json .Image}}" ]; then
+  [ "$4" = "ghcr.io/acme/multica-runtime@$FAKE_REGISTRY" ] || { echo "config read by '$4', not by digest" >&2; exit 2; }
+  config="{\"architecture\":\"amd64\",\"config\":{\"Labels\":{\"org.opencontainers.image.revision\":\"$FAKE_REVISION\"}}}"
+  if [ "${FAKE_CONFIG:-}" = index ]; then printf '{"linux/amd64":%s}' "$config"; else printf '%s' "$config"; fi
+  exit 0
+fi
+[ "$#" = 4 ] || { echo "unexpected docker call: $*" >&2; exit 2; }
 case "${FAKE_REGISTRY:-}" in
   missing) echo "ERROR: $4: not found" >&2; exit 1 ;;
   unknown) echo 'ERROR: {"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}' >&2; exit 1 ;;
@@ -64,15 +73,24 @@ FAKE_NPM_FAIL=1 check_fails "npm error" resolve-cli-versions.sh
 FAKE_CLAUDE='2.1.400; rm -rf /' check_fails "not a version" resolve-cli-versions.sh
 FAKE_CLAUDE='' check_fails "empty version" resolve-cli-versions.sh
 
-# published-digest.sh: digest when published, nothing when not, failure otherwise.
+# published-digest.sh: the digest when published from this commit, nothing
+# when not published, a failure otherwise.
 ref=ghcr.io/acme/multica-runtime:v0.14.1-mouse.15
 digest=sha256:2c698a0190c6254dc3070536f660decee98f56c4c67ca3a650727634ff04872f
-FAKE_REGISTRY=$digest check "published" "$digest" published-digest.sh "$ref"
-FAKE_REGISTRY=missing check "not found" "" published-digest.sh "$ref"
-FAKE_REGISTRY=unknown check "manifest unknown" "" published-digest.sh "$ref"
-FAKE_REGISTRY=denied check_fails "registry error" published-digest.sh "$ref"
-FAKE_REGISTRY=nodigest check_fails "no digest" published-digest.sh "$ref"
-FAKE_REGISTRY=sha256:abc check_fails "malformed digest" published-digest.sh "$ref"
+sha=d055e51c9ccb422ba4da553382eecd758b08b81d
+other=4c0ea79dab7d4e0c99fe88d2037588f8cc0bdea0
+export FAKE_REVISION=$sha
+FAKE_REGISTRY=$digest check "published from this commit" "$digest" published-digest.sh "$ref" "$sha"
+FAKE_REGISTRY=$digest FAKE_CONFIG=index check "published index from this commit" "$digest" published-digest.sh "$ref" "$sha"
+FAKE_REGISTRY=missing check "not found" "" published-digest.sh "$ref" "$sha"
+FAKE_REGISTRY=unknown check "manifest unknown" "" published-digest.sh "$ref" "$sha"
+# A release tag recreated on another commit: never reused, never replaced.
+FAKE_REGISTRY=$digest FAKE_REVISION=$other check_fails "published from another commit" published-digest.sh "$ref" "$sha"
+FAKE_REGISTRY=$digest FAKE_REVISION='' check_fails "published without a revision" published-digest.sh "$ref" "$sha"
+FAKE_REGISTRY=denied check_fails "registry error" published-digest.sh "$ref" "$sha"
+FAKE_REGISTRY=nodigest check_fails "no digest" published-digest.sh "$ref" "$sha"
+FAKE_REGISTRY=sha256:abc check_fails "malformed digest" published-digest.sh "$ref" "$sha"
+check_fails "no commit" published-digest.sh "$ref"
 check_fails "no reference" published-digest.sh
 
 if [ "$failures" -ne 0 ]; then
