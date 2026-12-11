@@ -1,7 +1,7 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), issue
 // coverage and overlaps (M-194), and the Super Agent chat's working panel
 // (M-356).
-// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363, M-366), a chat's pending events (M-659), and the owner's to-do book (M-700).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363, M-366), a chat's pending events (M-659), the owner's to-do book (M-700), and the issues its keys open (M-764).
 
 export * from "./types";
 export {
@@ -113,6 +113,14 @@ export {
   useOwnerTodoSend,
 } from "./owner-todo-view";
 export type { OwnerTodoReport, OwnerTodoReportCard, OwnerTodoSend, OwnerTodoViewCard } from "./owner-todo-view";
+export {
+  getOwnerTodoIssueRef,
+  ownerTodoIssueRefOptions,
+  ownerTodoIssueWorkspaces,
+  pickOwnerTodoIssueRef,
+  useOwnerTodoIssueRef,
+} from "./owner-todo-issue-ref";
+export type { OwnerTodoIssueRef } from "./owner-todo-issue-ref";
 export { OWNER_TODO_DECISION_PREFIX, parseOwnerTodoDecisionMessage } from "./owner-todo-message";
 export type { OwnerTodoDecisionMessage } from "./owner-todo-message";
 export type { RouterWorkingAction, RouterWorkingContext, RouterWorkingEvent } from "./working";

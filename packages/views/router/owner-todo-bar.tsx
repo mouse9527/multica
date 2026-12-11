@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741), open cards numbered by their place (M-746).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764).
 //
 // Above the chat's input, in the same column as it (RouterChatDock): how many
 // decisions the chat's agent is waiting on and, open by default while any
@@ -36,6 +36,11 @@
 // chat with owner_todo_all off shows no numbers. On an archived chat
 // the cards are shown but offer no choice, as the server refuses one.
 // Nothing for chats without the book, or while `owner_todo_v1` is off.
+//
+// Every issue key in a card's text (title, why, recommendation, options,
+// scope, the choice shown while it can be undone, the owner's recorded words)
+// opens its issue, in the one workspace of the owner's that has it
+// (IssueKeyText); pressing one neither folds the card nor chooses an option.
 
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -62,6 +67,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { CollapsibleSlot } from "../chat/components/collapsible-slot";
 import { useT } from "../i18n";
 import { AppLink } from "../navigation";
+import { IssueKeyText } from "./owner-todo-issue-text";
 
 /**
  * The bar for the open chat. While `owner_todo_v1` is off it touches no query
@@ -260,7 +266,7 @@ function Detail({ label, text }: { label: string; text: string }) {
     <p className="whitespace-pre-wrap break-words">
       <span className="font-medium text-foreground">{label}</span>
       <span aria-hidden>: </span>
-      {text}
+      <IssueKeyText text={text} />
     </p>
   );
 }
@@ -285,7 +291,9 @@ function CardHeading({ todo, number }: { todo: OwnerTodo; number: number | null 
         </span>
       ) : null}
       <KindLabel todo={todo} />
-      <span className="min-w-0 break-words font-medium text-foreground">{todo.title}</span>
+      <span className="min-w-0 break-words font-medium text-foreground">
+        <IssueKeyText text={todo.title} />
+      </span>
     </>
   );
 }
@@ -305,7 +313,7 @@ function CardFooter({ todo }: { todo: OwnerTodo }) {
         <span key={key} className="break-words">
           {label}
           <span aria-hidden>: </span>
-          {text}
+          <IssueKeyText text={text} />
         </span>,
       );
     }
@@ -390,12 +398,14 @@ function Options({
     <>
       <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-medium">
         <span className="min-w-0 break-words">
-          {o.key}: {o.label}
+          {o.key}: <IssueKeyText text={o.label} />
         </span>
         {o.key === recommended ? <RecommendedBadge /> : null}
       </span>
       {whole && o.consequence ? (
-        <span className="whitespace-pre-wrap break-words text-muted-foreground">{o.consequence}</span>
+        <span className="whitespace-pre-wrap break-words text-muted-foreground">
+          <IssueKeyText text={o.consequence} />
+        </span>
       ) : null}
     </>
   );
@@ -574,7 +584,7 @@ function SettlingCard({
         <CardHeading todo={todo} number={number} />
       </div>
       <span role="status" className="min-w-0 break-words font-medium text-foreground">
-        {t(($) => $.owner_todo.undo_state, { key: todo.chosen_key ?? "", label })}
+        <IssueKeyText text={t(($) => $.owner_todo.undo_state, { key: todo.chosen_key ?? "", label })} />
       </span>
       <Button
         type="button"
@@ -601,7 +611,9 @@ function DecidedRow({ todo, agentName }: { todo: OwnerTodo; agentName: string | 
   return (
     <li className="flex min-w-0 items-center gap-1 px-1 py-1" data-owner-todo-status={todo.status}>
       <span className="min-w-0 truncate" title={todo.title}>
-        <span className="font-medium text-foreground">{todo.title}</span>
+        <span className="font-medium text-foreground">
+          <IssueKeyText text={todo.title} />
+        </span>
         <span aria-hidden> · </span>
         {state}
         <RecordedMark todo={todo} />
@@ -616,7 +628,7 @@ function RecordedMark({ todo }: { todo: OwnerTodo }) {
   return (
     <span data-owner-todo-recorded>
       <span aria-hidden> · </span>
-      {t(($) => $.owner_todo.recorded, { words: todo.owner_words })}
+      <IssueKeyText text={t(($) => $.owner_todo.recorded, { words: todo.owner_words })} />
     </span>
   );
 }
@@ -630,8 +642,18 @@ function ClosedRow({ todo }: { todo: OwnerTodo }) {
     <li className="flex min-w-0 items-center gap-1 px-1 py-1" data-owner-todo-status={todo.status}>
       <IssueLink todo={todo} />
       <span className="min-w-0 truncate">
-        {todo.title}
-        {todo.chosen_key ? ` → ${todo.chosen_key}${chosen ? `: ${chosen.label}` : ""}` : ""}
+        <IssueKeyText text={todo.title} />
+        {todo.chosen_key ? (
+          <>
+            {` → ${todo.chosen_key}`}
+            {chosen ? (
+              <>
+                {": "}
+                <IssueKeyText text={chosen.label} />
+              </>
+            ) : null}
+          </>
+        ) : null}
         <span aria-hidden> · </span>
         {state}
         <RecordedMark todo={todo} />

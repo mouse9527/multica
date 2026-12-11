@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place, the bar gone with nothing to decide (M-741), open cards numbered by their place (M-746).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place, the bar gone with nothing to decide (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { ApiError } from "@multica/core/api";
@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   info: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
+  issues: {} as Record<string, { id: string; identifier: string; slug: string }>,
+  pushed: [] as string[],
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -28,10 +30,20 @@ vi.mock("@multica/core/config", () => ({
 vi.mock("@multica/core/paths", () => ({
   issueRouteRef: (issue: { id: string; identifier: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({ issueDetail: (ref: string) => `/acme/issues/${ref}` }),
+  paths: { workspace: (slug: string) => ({ issueDetail: (ref: string) => `/${slug}/issues/${ref}` }) },
 }));
+// Navigates in place, as AppLink does on a plain press: after the caller's onClick.
 vi.mock("../navigation", () => ({
-  AppLink: ({ children, href, className }: { children: React.ReactNode; href: string; className?: string }) => (
-    <a href={href} className={className}>
+  AppLink: ({ children, href, onClick, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => (
+    <a
+      {...rest}
+      href={href}
+      onClick={(e) => {
+        onClick?.(e);
+        e.preventDefault();
+        state.pushed.push(href);
+      }}
+    >
       {children}
     </a>
   ),
@@ -56,6 +68,7 @@ vi.mock("@multica/core/router", async (importOriginal) => {
     },
     useDecideOwnerTodo: () => ({ mutateAsync: state.decide, isPending: state.deciding }),
     useUndoOwnerTodo: () => ({ mutateAsync: state.undo, isPending: false }),
+    useOwnerTodoIssueRef: (key: string) => state.issues[key] ?? null,
   };
 });
 
@@ -138,6 +151,8 @@ beforeEach(() => {
   state.info.mockReset();
   state.warning.mockReset();
   state.error.mockReset();
+  state.issues = {};
+  state.pushed = [];
 });
 
 /** Opens or folds the bar by hand. */
@@ -559,5 +574,146 @@ describe("owner to-do bar", () => {
     rerender(<OwnerTodoBar sessionId="chat-1" />);
     expect(screen.queryByRole("button", { name: /A: Merge now/ })).not.toBeInTheDocument();
     expect(state.decide).not.toHaveBeenCalled();
+  });
+});
+
+// M-764: every issue key on a card opens its issue, in whichever of the
+// owner's workspaces has it; pressing one neither folds the card nor chooses.
+describe("issue keys on the bar", () => {
+  const keyed = (over: Partial<OwnerTodo> = {}) =>
+    todo({
+      title: "Apply on B-406?",
+      why: "B-397 and B-403 were sent back",
+      recommendation: "A: see M-700",
+      options: [
+        { key: "A", label: "Apply B-406", consequence: "Undo on B-379" },
+        { key: "B", label: "Leave it", consequence: "Cancel B-395" },
+      ],
+      scope: "B-406 only",
+      ...over,
+    });
+
+  beforeEach(() => {
+    for (const [key, slug] of [
+      ["B-406", "build"],
+      ["B-397", "build"],
+      ["B-403", "build"],
+      ["B-379", "build"],
+      ["B-395", "build"],
+      ["M-700", "acme"],
+    ] as const) {
+      state.issues[key] = { id: `id-${key}`, identifier: key, slug };
+    }
+  });
+
+  const keyLinks = (root: HTMLElement) =>
+    Array.from(root.querySelectorAll<HTMLAnchorElement>("a[data-owner-todo-issue]")).map((a) => [
+      a.textContent,
+      a.getAttribute("href"),
+    ]);
+
+  it("links each key of a whole card to its issue, in its own workspace", () => {
+    state.book = { ...state.book!, todos: [keyed()] };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const lone = card("Apply on B-406?");
+    expect(keyLinks(lone)).toEqual([
+      ["B-406", "/build/issues/B-406"],
+      ["B-397", "/build/issues/B-397"],
+      ["B-403", "/build/issues/B-403"],
+      ["M-700", "/acme/issues/M-700"],
+      ["B-406", "/build/issues/B-406"],
+      ["B-379", "/build/issues/B-379"],
+      ["B-395", "/build/issues/B-395"],
+      ["B-406", "/build/issues/B-406"],
+    ]);
+    // The card's own issue on the small line opens too.
+    const footer = lone.querySelector("[data-owner-todo-footer]") as HTMLElement;
+    expect(within(footer).getByRole("link", { name: "M-700" })).toHaveAttribute("href", "/acme/issues/M-700");
+  });
+
+  it("opens the issue without choosing the option the key sits in", () => {
+    state.book = { ...state.book!, todos: [keyed()] };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const apply = screen.getByRole("button", { name: /A: Apply B-406/ });
+    fireEvent.click(within(apply).getByRole("link", { name: "B-406" }));
+    fireEvent.click(within(apply).getByRole("link", { name: "B-379" }));
+    expect(state.pushed).toEqual(["/build/issues/B-406", "/build/issues/B-379"]);
+    expect(state.decide).not.toHaveBeenCalled();
+  });
+
+  it("links the keys of a folded row, and pressing one neither opens nor folds the card", () => {
+    state.book = { ...twoOpen(), todos: [todo(), keyed({ id: "t4" })] };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const row = card("Apply on B-406?");
+    expect(row).toHaveAttribute("data-owner-todo-layout", "row");
+    const title = screen.getByRole("button", { name: en.owner_todo.details.replace("{{title}}", "Apply on B-406?") });
+    fireEvent.click(within(title).getByRole("link", { name: "B-406" }));
+    expect(state.pushed).toEqual(["/build/issues/B-406"]);
+    expect(row).toHaveAttribute("data-owner-todo-layout", "row");
+    // The option on the row: opens the issue, chooses nothing.
+    fireEvent.click(within(screen.getByRole("button", { name: /A: Apply B-406/ })).getByRole("link", { name: "B-406" }));
+    expect(state.decide).not.toHaveBeenCalled();
+
+    toggleCard("Apply on B-406?");
+    expect(row).toHaveAttribute("data-owner-todo-layout", "whole");
+    fireEvent.click(within(title).getByRole("link", { name: "B-406" }));
+    expect(row).toHaveAttribute("data-owner-todo-layout", "whole");
+    expect(within(row).getByRole("link", { name: "B-397" })).toHaveAttribute("href", "/build/issues/B-397");
+  });
+
+  it("links the keys of a decided line and of the history", () => {
+    state.book = {
+      ...state.book!,
+      todos: [
+        todo(),
+        keyed({ id: "t2", status: "decided", chosen_key: "B" }),
+        keyed({ id: "t3", title: "Old B-395 question", status: "acked", chosen_key: "A" }),
+      ],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(decidedRow()).getByRole("link", { name: "B-406" })).toHaveAttribute("href", "/build/issues/B-406");
+    fireEvent.click(screen.getByRole("button", { name: n(en.owner_todo.history, 1) }));
+    const closed = document.querySelector('[data-owner-todo-status="acked"]') as HTMLElement;
+    expect(closed).toHaveTextContent("Old B-395 question → A: Apply B-406");
+    expect(keyLinks(closed)).toEqual([
+      ["B-395", "/build/issues/B-395"],
+      ["B-406", "/build/issues/B-406"],
+    ]);
+  });
+
+  it("leaves a key no workspace of the owner's has as plain text", () => {
+    state.issues = {};
+    state.book = { ...state.book!, todos: [keyed()] };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const lone = card("Apply on B-406?");
+    expect(lone.querySelector("a[data-owner-todo-issue]")).toBeNull();
+    expect(lone).toHaveTextContent("Apply on B-406?");
+    expect(lone).toHaveTextContent("B-397 and B-403 were sent back");
+  });
+
+  // M-764 review R1: the choice shown while it can be undone, and the owner's
+  // recorded words, link their keys like the rest of the card.
+  it("links the keys of a choice that can still be undone, and of the owner's recorded words", () => {
+    state.book = {
+      ...state.book!,
+      todos: [
+        keyed({ status: "decided", chosen_key: "A", decided_via: "owner", decided_at: DECIDED_AT, undo_left_ms: 10_000, undo_until: Date.now() + 10_000 }),
+        keyed({ id: "t2", title: "Rename?", status: "decided", chosen_key: "B", decided_via: "agent", owner_words: "B，见 B-397" }),
+      ],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const settling = screen.getByRole("status");
+    expect(settling).toHaveTextContent("Apply B-406");
+    expect(within(settling).getByRole("link", { name: "B-406" })).toHaveAttribute("href", "/build/issues/B-406");
+    const recorded = document.querySelector("[data-owner-todo-recorded]") as HTMLElement;
+    expect(within(recorded).getByRole("link", { name: "B-397" })).toHaveAttribute("href", "/build/issues/B-397");
+  });
+
+  // M-764 review R1: the server allows a prefix to start with a digit.
+  it("links a key whose prefix starts with a digit", () => {
+    state.issues["2B-406"] = { id: "id-2B-406", identifier: "2B-406", slug: "two" };
+    state.book = { ...state.book!, todos: [keyed({ title: "Apply on 2B-406?" })] };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(card("Apply on 2B-406?")).getByRole("link", { name: "2B-406" })).toHaveAttribute("href", "/two/issues/2B-406");
   });
 });
