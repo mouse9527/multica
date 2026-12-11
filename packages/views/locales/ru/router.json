@@ -98,7 +98,11 @@
     "released": "Super Agent отключён",
     "failed": "Не удалось обновить Super Agent: {{error}}",
     "scope_taken": "{{scope}} уже входит в Super Agent другого чата. Сначала отключите тот Super Agent или удалите там эту область.",
-    "deleted": "Подписка удалена"
+    "deleted": "Подписка удалена",
+    "excluded": "{{issue}} и её подзадачи исключены",
+    "included": "{{issue}} снова в области",
+    "exclude_not_in_scope": "{{issue}} не входит в области этого Super Agent",
+    "exclude_failed": "Не удалось исключить {{issue}}: {{error}}"
   },
   "list": {
     "tab": "Super Agent",
@@ -131,7 +135,10 @@
   "covering": {
     "label": "Super Agent",
     "none": "Нет",
-    "superseded": "События получает более узкая область этого агента"
+    "superseded": "События получает более узкая область этого агента",
+    "overlap": "Пересечение",
+    "excluded": "Исключено ({{issue}})",
+    "excluded_plain": "Исключено"
   },
   "iterate": {
     "menu": "Продолжить в новом чате",
@@ -225,5 +232,12 @@
     "decided_state_own": "свой ответ «{{answer}}», ждёт {{agent}}",
     "message_own": "{{title}}: свой ответ «{{answer}}»",
     "message_round": "Решено дел за раз: {{n}}"
+  },
+  "exclusions": {
+    "title": "Исключённые деревья задач",
+    "empty": "Ничего не исключено.",
+    "placeholder": "Ключ задачи, например MUL-12",
+    "add": "Исключить",
+    "remove": "Вернуть {{issue}}"
   }
 }

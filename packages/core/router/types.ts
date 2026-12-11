@@ -1,6 +1,7 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
 // chat list's Router marker (M-108), and the Super Agent chat's working panel
 // (M-356).
+// Modified for the mouse9527/multica fork: excluded trees and overlaps in issue coverage (M-802).
 //
 // A Router is a chat session plus the subscriptions bound to it
 // (`anchor_chat_session_id`); its agent is the chat's agent. The server only
@@ -149,6 +150,11 @@ export interface RouterCovering {
   effective: boolean;
   /** The agent's narrower subscription that delivers them instead. */
   superseded_by: string | null;
+  /** The root of the tree this subscription excludes the issue with (M-802), and its key. */
+  excluded_issue_id: string | null;
+  excluded_issue: string | null;
+  /** Delivering, while another agent's Super Agent also receives the issue (M-802). */
+  overlap: boolean;
 }
 
 /** Another agent's subscription that already receives events from a scope being added. */

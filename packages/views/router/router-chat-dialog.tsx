@@ -1,5 +1,6 @@
 // Added by the mouse9527/multica fork: Router page settings (M-105), the
-// overlap refusal on subscribe (M-194), and per-field batching (M-692).
+// overlap refusal on subscribe (M-194), per-field batching (M-692), and
+// excluded issue trees (M-802).
 //
 // "Set as Router" / "Router settings" for one chat. A Router is the chat plus
 // the subscriptions bound to it; its agent is the chat's agent. Every write
@@ -68,6 +69,7 @@ import {
 } from "./router-form";
 import { BoardLink, RouterStatusBadge, ScopeLabel, ScopePausedBadge } from "./router-labels";
 import { overlapsOf, RouterOverlapWarning } from "./router-overlap-warning";
+import { RouterExclusions } from "./router-exclusions";
 import { RouterScopePicker } from "./router-scope-picker";
 import { RouterSettingsFields } from "./router-settings-fields";
 
@@ -352,6 +354,7 @@ function RouterSettingsBody({
             action={t(($) => $.actions.save)}
           />
         </section>
+        <RouterExclusions subs={subs} disabled={busy} />
         <RouterSettingsFields
           value={settings}
           onChange={setSettings}

@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S1 (M-85), and Router v6 slice 2 (M-97).
+// Modified for the mouse9527/multica fork: Router MVP, slice S1 (M-85), Router v6 slice 2 (M-97), and issue trees left out of a subscription (M-802).
 
 package agentrouter
 
@@ -16,6 +16,9 @@ type scopeSub struct {
 	ScopeID    string
 	EventTypes []string
 	CreatedAt  time.Time
+	// Excluded are the roots of issue trees left out of the scope (M-802):
+	// the subscription covers none of their issues.
+	Excluded []string
 }
 
 func (s scopeSub) wants(kind string) bool {
@@ -73,8 +76,32 @@ func chainDepths(chain []string) map[string]int {
 }
 
 // scopeRank is how narrowly s covers an issue: the depth of its root in the
-// issue's chain, projectRank for its project, or -1 when s does not cover it.
+// issue's chain, projectRank for its project, or -1 when s does not cover it,
+// which includes an issue in one of its excluded trees.
 func scopeRank(s scopeSub, depth map[string]int, projectID string) int {
+	rank := scopeReach(s, depth, projectID)
+	if rank >= 0 && s.excludedRoot(depth) != "" {
+		return -1
+	}
+	return rank
+}
+
+// excludedRoot returns the root of the excluded tree an issue is in, given
+// its chain's depths, or "" when none of s's excluded trees holds it. With
+// nested excluded trees it is the one nearest the issue.
+func (s scopeSub) excludedRoot(depth map[string]int) string {
+	root, best := "", -1
+	for _, id := range s.Excluded {
+		if d, ok := depth[id]; ok && (best < 0 || d < best) {
+			root, best = id, d
+		}
+	}
+	return root
+}
+
+// scopeReach is scopeRank without the excluded trees: how narrowly s's
+// project or tree holds the issue.
+func scopeReach(s scopeSub, depth map[string]int, projectID string) int {
 	switch s.ScopeType {
 	case ScopeIssueTree:
 		if d, ok := depth[s.ScopeID]; ok {

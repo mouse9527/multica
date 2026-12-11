@@ -98,7 +98,11 @@
     "released": "Super Agent quitado",
     "failed": "No se pudo actualizar el Super Agent: {{error}}",
     "scope_taken": "{{scope}} ya pertenece al Super Agent de otro chat. Quita primero ese Super Agent o quita allí este ámbito.",
-    "deleted": "Suscripción eliminada"
+    "deleted": "Suscripción eliminada",
+    "excluded": "{{issue}} y sus sub-issues quedan excluidos",
+    "included": "{{issue}} vuelve al ámbito",
+    "exclude_not_in_scope": "{{issue}} no está en los ámbitos de este Super Agent",
+    "exclude_failed": "No se pudo excluir {{issue}}: {{error}}"
   },
   "list": {
     "tab": "Super Agents",
@@ -131,7 +135,10 @@
   "covering": {
     "label": "Super Agent",
     "none": "Ninguno",
-    "superseded": "Un ámbito más estrecho de este agente recibe los eventos"
+    "superseded": "Un ámbito más estrecho de este agente recibe los eventos",
+    "overlap": "Solapamiento",
+    "excluded": "Excluida con {{issue}}",
+    "excluded_plain": "Excluida"
   },
   "iterate": {
     "menu": "Continuar en un chat nuevo",
@@ -225,5 +232,12 @@
     "decided_state_own": "escribiste «{{answer}}», esperando a {{agent}}",
     "message_own": "{{title}}: escribiste «{{answer}}»",
     "message_round": "Decidiste {{n}} tareas pendientes a la vez"
+  },
+  "exclusions": {
+    "title": "Árboles de issues excluidos",
+    "empty": "No hay nada excluido.",
+    "placeholder": "Clave del issue, p. ej. MUL-12",
+    "add": "Excluir",
+    "remove": "Volver a incluir {{issue}}"
   }
 }

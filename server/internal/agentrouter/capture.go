@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slice S1 (M-85), own actions by run (M-193), and a chat's pending events (M-659).
+// Modified for the mouse9527/multica fork: Router MVP, slice S1 (M-85), own actions by run (M-193), a chat's pending events (M-659), and issue trees left out of a subscription (M-802).
 
 package agentrouter
 
@@ -181,9 +181,10 @@ func (c *Capturer) subscriptions(ctx context.Context, workspaceID string) []scop
 
 func (c *Capturer) loadSubscriptions(ctx context.Context) (map[string][]scopeSub, error) {
 	rows, err := c.Store.DB.Query(ctx, `
-		SELECT id::text, workspace_id::text, agent_id::text, scope_type, scope_id::text, event_types, created_at
-		FROM router_subscription
-		WHERE enabled`)
+		SELECT s.id::text, s.workspace_id::text, s.agent_id::text, s.scope_type, s.scope_id::text, s.event_types, s.created_at,
+		       `+excludedRootsSQL+`
+		FROM router_subscription s
+		WHERE s.enabled`)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +193,7 @@ func (c *Capturer) loadSubscriptions(ctx context.Context) (map[string][]scopeSub
 	for rows.Next() {
 		var s scopeSub
 		var ws string
-		if err := rows.Scan(&s.ID, &ws, &s.AgentID, &s.ScopeType, &s.ScopeID, &s.EventTypes, &s.CreatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &ws, &s.AgentID, &s.ScopeType, &s.ScopeID, &s.EventTypes, &s.CreatedAt, &s.Excluded); err != nil {
 			return nil, err
 		}
 		out[ws] = append(out[ws], s)

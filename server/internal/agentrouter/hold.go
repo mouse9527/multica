@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router v6, slice 2 (M-97), Router inbox S3b (M-133), and own actions by run (M-193, M-233).
+// Modified for the mouse9527/multica fork: Router v6, slice 2 (M-97), Router inbox S3b (M-133), own actions by run (M-193, M-233), and issue trees left out of a subscription (M-802).
 
 package agentrouter
 
@@ -322,7 +322,7 @@ func (h *HoldShadow) subscriptions(ctx context.Context) *holdSnapshot {
 func (h *HoldShadow) loadSubscriptions(ctx context.Context) (map[[2]string][]holdSub, error) {
 	rows, err := h.Store.DB.Query(ctx, `
 		SELECT s.id::text, s.workspace_id::text, s.agent_id::text, s.scope_type, s.scope_id::text,
-		       s.event_types, s.created_at, COALESCE(`+subscriptionOwnerSQL+`::text, '')
+		       s.event_types, s.created_at, COALESCE(`+subscriptionOwnerSQL+`::text, ''), `+excludedRootsSQL+`
 		FROM router_subscription s
 		JOIN router_chat_anchor ca ON ca.subscription_id = s.id
 		JOIN chat_session cs ON cs.id = ca.chat_session_id
@@ -336,7 +336,7 @@ func (h *HoldShadow) loadSubscriptions(ctx context.Context) (map[[2]string][]hol
 	for rows.Next() {
 		var s holdSub
 		var ws string
-		if err := rows.Scan(&s.ID, &ws, &s.AgentID, &s.ScopeType, &s.ScopeID, &s.EventTypes, &s.CreatedAt, &s.OwnerUserID); err != nil {
+		if err := rows.Scan(&s.ID, &ws, &s.AgentID, &s.ScopeType, &s.ScopeID, &s.EventTypes, &s.CreatedAt, &s.OwnerUserID, &s.Excluded); err != nil {
 			return nil, err
 		}
 		if s.OwnerUserID == "" {
@@ -561,7 +561,16 @@ const maxBatchShadowHolds = 30
 // loadShadowHolds reads a subscription's shadow rows no batch has listed yet,
 // oldest first, and how many there are in all.
 func loadShadowHolds(ctx context.Context, q Querier, subscriptionID string) ([]shadowHold, int, error) {
+	// Items on trees the subscription excludes now stay out, even when they
+	// were held before the exclusion (M-802).
 	rows, err := q.Query(ctx, `
+		WITH RECURSIVE excluded AS (
+		    SELECT x.issue_id AS id, 0 AS depth
+		    FROM router_subscription_exclusion x WHERE x.subscription_id = $1::uuid
+		    UNION ALL
+		    SELECT c.id, e.depth + 1 FROM excluded e JOIN issue c ON c.parent_issue_id = e.id
+		    WHERE e.depth < 32
+		)
 		SELECT h.id::text, h.item_type, h.title, COALESCE(w.issue_prefix || '-' || i.number, ''),
 		       h.actor_type, COALESCE(a.name, u.name, ''),
 		       EXISTS (SELECT 1 FROM inbox_item ii WHERE ii.id = h.inbox_item_id), h.created_at,
@@ -572,6 +581,7 @@ func loadShadowHolds(ctx context.Context, q Querier, subscriptionID string) ([]s
 		LEFT JOIN agent a ON h.actor_type = 'agent' AND a.id = h.actor_id
 		LEFT JOIN "user" u ON h.actor_type = 'member' AND u.id = h.actor_id
 		WHERE h.subscription_id = $1::uuid AND h.status = 'shadow' AND h.dispatch_task_id IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM excluded ex WHERE ex.id = h.issue_id)
 		ORDER BY h.created_at, h.id
 		LIMIT $2`, subscriptionID, maxBatchShadowHolds)
 	if err != nil {
