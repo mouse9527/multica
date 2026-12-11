@@ -223,6 +223,7 @@
     "own_state": "Escreveu: “{{answer}}”",
     "note_state": "Observação: {{note}}",
     "decided_state_own": "escreveu “{{answer}}”, aguardando {{agent}}",
-    "message_own": "{{title}}: escreveu “{{answer}}”"
+    "message_own": "{{title}}: escreveu “{{answer}}”",
+    "message_round": "Decidiu {{n}} pendências de uma vez"
   }
 }

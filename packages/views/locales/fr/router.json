@@ -223,6 +223,7 @@
     "own_state": "Réponse écrite : « {{answer}} »",
     "note_state": "Note : {{note}}",
     "decided_state_own": "réponse écrite « {{answer}} », en attente de {{agent}}",
-    "message_own": "{{title}} : réponse écrite « {{answer}} »"
+    "message_own": "{{title}} : réponse écrite « {{answer}} »",
+    "message_round": "{{n}} tâches décidées en une fois"
   }
 }

@@ -223,6 +223,7 @@
     "own_state": "自己写了\"{{answer}}\"",
     "note_state": "补充：{{note}}",
     "decided_state_own": "自己写了\"{{answer}}\"，等 {{agent}} 处理",
-    "message_own": "{{title}}：自己写了\"{{answer}}\""
+    "message_own": "{{title}}：自己写了\"{{answer}}\"",
+    "message_round": "你一次决定了 {{n}} 条待办"
   }
 }

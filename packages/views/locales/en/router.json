@@ -223,6 +223,7 @@
     "own_state": "Wrote: “{{answer}}”",
     "note_state": "Note: {{note}}",
     "decided_state_own": "wrote “{{answer}}”, waiting for {{agent}}",
-    "message_own": "{{title}}: wrote “{{answer}}”"
+    "message_own": "{{title}}: wrote “{{answer}}”",
+    "message_round": "Decided {{n}} to-dos at once"
   }
 }

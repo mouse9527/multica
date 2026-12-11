@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), undoing a choice on the card within a few seconds (M-741), the owner's own words with a choice (M-795).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), undoing a choice on the card within a few seconds (M-741), the owner's own words with a choice (M-795), choices made together in one message (M-794).
 
 package agentrouter
 
@@ -263,17 +263,18 @@ const ownerTodoColumns = `
 		WHERE o.workspace_id = t.workspace_id AND o.chat_session_id = t.chat_session_id
 		  AND (o.status = 'open' OR o.id = t.id) AND (o.created_at, o.id) <= (t.created_at, t.id))::int ELSE 0 END,
 	CASE WHEN ` + ownerTodoUndoable + `
-		THEN GREATEST(0, ceil(extract(epoch FROM t.decided_at + ` + ownerTodoUndoInterval + ` - clock_timestamp()) * 1000))::bigint
+		THEN GREATEST(0, ceil(extract(epoch FROM ` + ownerTodoRoundOfT + ` + ` + ownerTodoUndoInterval + ` - clock_timestamp()) * 1000))::bigint
 		ELSE 0 END,
 	CASE WHEN t.decided_at IS NOT NULL THEN (SELECT n.note FROM router_owner_todo_note n WHERE n.todo_id = t.id) END`
 
 // ownerTodoUndoable holds for an item of alias t the owner chose on the card
-// less than OwnerTodoUndoWindow ago: decided, not acknowledged, and not
+// in a round that started less than OwnerTodoUndoWindow ago (ownerTodoRoundOfT,
+// M-794): decided, not acknowledged, and not
 // recorded by the agent from the owner's words. It reads the database's
 // clock as it runs (clock_timestamp, not the transaction's start), so an
 // undo that waited on a lock is judged when it runs, after the hand-over
 // that settled the choice (SettleOwnerTodoDecision).
-const ownerTodoUndoable = `(t.status = 'decided' AND t.decided_at > clock_timestamp() - ` + ownerTodoUndoInterval + `
+const ownerTodoUndoable = `(t.status = 'decided' AND ` + ownerTodoRoundOfT + ` > clock_timestamp() - ` + ownerTodoUndoInterval + `
 	AND NOT EXISTS (SELECT 1 FROM router_owner_todo_detail d WHERE d.todo_id = t.id AND d.owner_words IS NOT NULL))`
 
 func scanOwnerTodo(row pgx.Row) (OwnerTodo, error) {
@@ -540,6 +541,11 @@ func (s *Store) WithdrawOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, r
 // to act on it. The chat row is held FOR SHARE until the choice commits, so
 // an archive (or a chat iteration) that runs at the same time either waits
 // for the choice or goes first and the choice is refused.
+//
+// A choice made while another of the chat's choices can still be undone
+// joins that round (joinOwnerTodoRound, M-794): it can be undone, and is
+// handed over, until the round's window ends, with the round's other choices
+// in one message.
 func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key string, revision int) (OwnerTodo, error) {
 	return s.DecideOwnerTodoWithNote(ctx, chat, id, key, revision, "")
 }
@@ -583,15 +589,23 @@ func (s *Store) DecideOwnerTodoWithNote(ctx context.Context, chat OwnerTodoChat,
 	if status != "active" {
 		return OwnerTodo{}, ErrTodoChatInactive
 	}
+	// The choice joins the chat's open round, if any (M-794).
+	if err := lockOwnerTodoRounds(ctx, tx, chat.ChatSessionID); err != nil {
+		return OwnerTodo{}, err
+	}
+	decidedAt, err := joinOwnerTodoRound(ctx, tx, chat, id)
+	if err != nil {
+		return OwnerTodo{}, err
+	}
 	var decided string
 	err = tx.QueryRow(ctx, `
 		UPDATE router_owner_todo SET status = 'decided', chosen_key = $5, chosen_revision = revision,
-			decided_by = $3::uuid, decided_at = now(), updated_at = now()
+			decided_by = $3::uuid, decided_at = $8, updated_at = now()
 		WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND owner_user_id = $3::uuid AND id = $4::uuid
 		  AND status = 'open' AND revision = $6
 		  AND ($5::text = $7::text OR options @> jsonb_build_array(jsonb_build_object('key', $5::text)))
 		RETURNING id::text`,
-		chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID, id, key, revision, OwnerTodoOtherKey).Scan(&decided)
+		chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID, id, key, revision, OwnerTodoOtherKey, decidedAt).Scan(&decided)
 	if err == nil {
 		if err := writeOwnerTodoNote(ctx, tx, chat.WorkspaceID, decided, note); err != nil {
 			return OwnerTodo{}, err
@@ -723,7 +737,7 @@ func (s *Store) SettleOwnerTodoDecision(ctx context.Context, chat OwnerTodoChat,
 			UPDATE router_owner_todo t SET status = t.status
 			WHERE t.workspace_id = $1::uuid AND t.chat_session_id = $2::uuid AND t.id = $3::uuid
 			  AND t.status = 'decided' AND t.decided_at = $4
-			  AND t.decided_at <= clock_timestamp() - `+ownerTodoUndoInterval+`
+			  AND `+ownerTodoRoundOfT+` <= clock_timestamp() - `+ownerTodoUndoInterval+`
 			  AND NOT EXISTS (SELECT 1 FROM router_owner_todo_detail d WHERE d.todo_id = t.id AND d.owner_words IS NOT NULL)
 			RETURNING *
 		)
@@ -805,7 +819,7 @@ func (s *Store) ListOwnerTodoHandOvers(ctx context.Context, q OwnerTodoHandOverQ
 		LEFT JOIN router_owner_todo_detail d ON d.todo_id = t.id
 		WHERE t.status = 'decided'
 		  AND ($6::text = '' OR t.workspace_id = NULLIF($6::text, '')::uuid)
-		  AND t.decided_at <= clock_timestamp() - `+ownerTodoUndoInterval+`
+		  AND `+ownerTodoRoundOfT+` <= clock_timestamp() - `+ownerTodoUndoInterval+`
 		  AND t.decided_at > clock_timestamp() - make_interval(secs => $1::float8)
 		  AND (t.decided_at, t.id) > ($4::timestamptz, $5::uuid)
 		  AND d.owner_words IS NULL
@@ -1517,7 +1531,7 @@ func OwnerTodoTurnNote(open, decided, settling int, record bool) string {
 	}
 	if settling > 0 {
 		fmt.Fprintf(&b, " %d more choice(s) the owner just made can still be undone for a few seconds (status `settling`): "+
-			"do not act on them; each comes into the chat as the owner's message once it settles.", settling)
+			"do not act on them; they come into the chat as the owner's message once they settle, choices made together in one message.", settling)
 	}
 	if record {
 		b.WriteString(" A plain choice the owner types in the chat instead (\"2B\": the card's place on their to-do bar while they wrote, and the option) goes on its card with `multica todo record`.")

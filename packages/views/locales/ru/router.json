@@ -223,6 +223,7 @@
     "own_state": "Свой ответ: «{{answer}}»",
     "note_state": "Примечание: {{note}}",
     "decided_state_own": "свой ответ «{{answer}}», ждёт {{agent}}",
-    "message_own": "{{title}}: свой ответ «{{answer}}»"
+    "message_own": "{{title}}: свой ответ «{{answer}}»",
+    "message_round": "Решено дел за раз: {{n}}"
   }
 }

@@ -223,6 +223,7 @@
     "own_state": "Escribiste: «{{answer}}»",
     "note_state": "Nota: {{note}}",
     "decided_state_own": "escribiste «{{answer}}», esperando a {{agent}}",
-    "message_own": "{{title}}: escribiste «{{answer}}»"
+    "message_own": "{{title}}: escribiste «{{answer}}»",
+    "message_round": "Decidiste {{n}} tareas pendientes a la vez"
   }
 }

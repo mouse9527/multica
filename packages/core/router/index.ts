@@ -123,7 +123,7 @@ export {
   useOwnerTodoIssueRef,
 } from "./owner-todo-issue-ref";
 export type { OwnerTodoIssueRef } from "./owner-todo-issue-ref";
-export { OWNER_TODO_DECISION_PREFIX, parseOwnerTodoDecisionMessage } from "./owner-todo-message";
+export { OWNER_TODO_DECISION_PREFIX, parseOwnerTodoDecisionMessage, parseOwnerTodoDecisionsMessage } from "./owner-todo-message";
 export type { OwnerTodoDecisionMessage } from "./owner-todo-message";
 export type { RouterWorkingAction, RouterWorkingContext, RouterWorkingEvent } from "./working";
 export type { AddRouterScopesInput, AddRouterScopesResult, RouterReleaseMode } from "./mutations";

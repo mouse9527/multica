@@ -223,6 +223,7 @@
     "own_state": "自分で回答：「{{answer}}」",
     "note_state": "補足：{{note}}",
     "decided_state_own": "自分で回答「{{answer}}」、{{agent}} の対応待ち",
-    "message_own": "{{title}}：自分で回答「{{answer}}」"
+    "message_own": "{{title}}：自分で回答「{{answer}}」",
+    "message_round": "{{n}} 件の To-do をまとめて決定"
   }
 }

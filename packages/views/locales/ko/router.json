@@ -223,6 +223,7 @@
     "own_state": "직접 작성: “{{answer}}”",
     "note_state": "추가: {{note}}",
     "decided_state_own": "직접 답함 “{{answer}}”, {{agent}} 처리 대기",
-    "message_own": "{{title}}: 직접 작성 “{{answer}}”"
+    "message_own": "{{title}}: 직접 작성 “{{answer}}”",
+    "message_round": "할 일 {{n}}건을 한 번에 결정"
   }
 }
