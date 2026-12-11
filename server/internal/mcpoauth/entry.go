@@ -255,10 +255,36 @@ func ParseEntry(raw json.RawMessage) (Entry, error) {
 // set it as a fixed header.
 const oauthHeaderName = "Authorization"
 
+// connectionManagedHeaders cannot be fixed headers: the HTTP transport writes
+// them from the request itself (Host, Content-Length, the hop-by-hop
+// headers), or the runtime's MCP client sets them per call (content
+// negotiation, the MCP session and protocol version), so a configured value
+// would be dropped or would break the session. Keys are lower case.
+var connectionManagedHeaders = map[string]string{
+	"host": "Host", "content-length": "Content-Length", "transfer-encoding": "Transfer-Encoding",
+	"trailer": "Trailer", "te": "TE", "connection": "Connection", "keep-alive": "Keep-Alive",
+	"proxy-connection": "Proxy-Connection", "upgrade": "Upgrade",
+	"proxy-authorization": "Proxy-Authorization", "proxy-authenticate": "Proxy-Authenticate",
+	"content-type": "Content-Type", "accept": "Accept",
+	"mcp-session-id": "Mcp-Session-Id", "mcp-protocol-version": "Mcp-Protocol-Version", "last-event-id": "Last-Event-ID",
+}
+
+// ReservedFixedHeader reports whether name cannot be a fixed header of an
+// OAuth entry, and the spelling to name it by: Authorization (the token's)
+// or a header the connection manages.
+func ReservedFixedHeader(name string) (string, bool) {
+	folded := strings.ToLower(strings.TrimSpace(name))
+	if folded == strings.ToLower(oauthHeaderName) {
+		return oauthHeaderName, true
+	}
+	reserved, ok := connectionManagedHeaders[folded]
+	return reserved, ok
+}
+
 // parseFixedHeaders reads an OAuth entry's "headers": an object of string
-// values whose names are valid HTTP field names, none of them Authorization,
-// and no two the same name in different letter case. An empty object is no
-// headers. Errors name the field, never a value.
+// values whose names are valid HTTP field names, none of them reserved
+// (ReservedFixedHeader), and no two the same name in different letter case.
+// An empty object is no headers. Errors name the field, never a value.
 func parseFixedHeaders(raw json.RawMessage) (map[string]string, error) {
 	var headers map[string]string
 	if err := json.Unmarshal(raw, &headers); err != nil {
@@ -272,8 +298,11 @@ func parseFixedHeaders(raw json.RawMessage) (map[string]string, error) {
 		if !validHeaderName(name) {
 			return nil, fmt.Errorf("%w: headers: a header name is not a valid HTTP header name", ErrInvalidInput)
 		}
-		if strings.EqualFold(name, oauthHeaderName) {
-			return nil, fmt.Errorf("%w: headers: %s is set by OAuth and cannot be a fixed header", ErrInvalidInput, oauthHeaderName)
+		if reserved, ok := ReservedFixedHeader(name); ok {
+			if reserved == oauthHeaderName {
+				return nil, fmt.Errorf("%w: headers: %s is set by OAuth and cannot be a fixed header", ErrInvalidInput, oauthHeaderName)
+			}
+			return nil, fmt.Errorf("%w: headers: %s is managed by the HTTP connection and cannot be a fixed header", ErrInvalidInput, reserved)
 		}
 		folded := strings.ToLower(name)
 		if seen[folded] {

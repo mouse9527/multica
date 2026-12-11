@@ -183,17 +183,18 @@ func TestMCPOAuthProxyForwardsWithTheFetchedToken(t *testing.T) {
 	}
 }
 
-// The entry's fixed headers go with every call, the retry after a 401
-// included, over the runtime's own headers of the same name; the token's
-// Authorization wins over a fixed one, and the runtime config carries
-// neither.
+// The entry's fixed headers reach the MCP server as configured on every call,
+// the retry after a 401 included, over the runtime's own headers of the same
+// name (User-Agent too, which the transport would otherwise fill in, and
+// Cookie, which the runtime's own is dropped); the token's Authorization wins
+// over a fixed one.
 func TestMCPOAuthProxySendsFixedHeaders(t *testing.T) {
 	upstream := newUpstreamMCP(t, "tok-2", nil)
 	fetcher := &countingFetcher{tokens: []string{"tok-1", "tok-2"}, ttl: time.Hour}
 	proxyURL, _ := startTestProxyWithHeaders(t, upstream, fetcher.fetch,
-		map[string]string{"X-Tenant": "acme", "x-region": "eu", "authorization": "Bearer fixed"})
+		map[string]string{"X-Tenant": "acme", "x-region": "eu", "authorization": "Bearer fixed", "User-Agent": "tenant-gateway/1", "Cookie": "route=eu"})
 
-	resp := postMCP(t, proxyURL, `{}`, http.Header{"X-Tenant": {"runtime"}, "Mcp-Session-Id": {"session-1"}})
+	resp := postMCP(t, proxyURL, `{}`, http.Header{"X-Tenant": {"runtime"}, "Mcp-Session-Id": {"session-1"}, "User-Agent": {"runtime-client"}})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
@@ -203,7 +204,8 @@ func TestMCPOAuthProxySendsFixedHeaders(t *testing.T) {
 	}
 	for i, r := range seen {
 		if tenant := r.Header.Values("X-Tenant"); len(tenant) != 1 || tenant[0] != "acme" || r.Header.Get("X-Region") != "eu" ||
-			len(r.Header.Values("Authorization")) != 1 || r.Header.Get("Mcp-Session-Id") != "session-1" {
+			len(r.Header.Values("Authorization")) != 1 || r.Header.Get("Mcp-Session-Id") != "session-1" ||
+			r.UserAgent() != "tenant-gateway/1" || r.Header.Get("Cookie") != "route=eu" {
 			t.Fatalf("upstream request %d: %v", i, r.Header)
 		}
 	}

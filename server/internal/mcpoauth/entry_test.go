@@ -93,6 +93,33 @@ func TestParseEntryDoesNotEchoValues(t *testing.T) {
 	}
 }
 
+// Headers the HTTP transport or the runtime's MCP client sets per call cannot
+// be fixed: a configured value would be dropped or would break the session.
+// The error names the header, so the form and the CLI can say which one.
+func TestParseEntryRefusesConnectionManagedHeaders(t *testing.T) {
+	for _, name := range []string{
+		"Host", "content-length", "Transfer-Encoding", "Trailer", "TE", "Connection", "Keep-Alive",
+		"Proxy-Connection", "Upgrade", "Proxy-Authorization", "Proxy-Authenticate",
+		"Content-Type", "ACCEPT", "Mcp-Session-Id", "mcp-protocol-version", "Last-Event-ID",
+	} {
+		_, err := ParseEntry(json.RawMessage(`{"url":"https://mcp.example.com/mcp","headers":{"` + name + `":"v"},"auth":{"type":"oauth"}}`))
+		if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "managed by the HTTP connection") {
+			t.Errorf("%s: err = %v, want it refused as connection-managed", name, err)
+		}
+		if reserved, ok := ReservedFixedHeader(name); !ok || !strings.EqualFold(reserved, name) {
+			t.Errorf("ReservedFixedHeader(%q) = %q, %v", name, reserved, ok)
+		}
+	}
+	for _, name := range []string{"User-Agent", "Cookie", "X-Tenant", "Accept-Language"} {
+		if _, err := ParseEntry(json.RawMessage(`{"url":"https://mcp.example.com/mcp","headers":{"` + name + `":"v"},"auth":{"type":"oauth"}}`)); err != nil {
+			t.Errorf("%s: %v, want it accepted", name, err)
+		}
+	}
+	if reserved, ok := ReservedFixedHeader(" authorization "); !ok || reserved != "Authorization" {
+		t.Fatalf("ReservedFixedHeader(authorization) = %q, %v", reserved, ok)
+	}
+}
+
 // Detection is looser than parsing, so an entry that only nearly asks for
 // OAuth is still withheld rather than mounted without a token.
 func TestIsOAuthEntry(t *testing.T) {
