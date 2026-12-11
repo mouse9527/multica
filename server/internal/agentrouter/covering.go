@@ -29,6 +29,10 @@ type coverSub struct {
 	ChatSessionID *string
 	ChatTitle     string
 	ChatCreatorID string
+	// Dispatching: a Super Agent whose batches dispatch sends now (enabled,
+	// not paused, with an anchor issue, bound to an active chat with its
+	// agent), the only kind an overlap is between (M-802).
+	Dispatching bool
 	// ScopeProjectID is the project the scope lives in: the project itself,
 	// or the project of an issue tree's root. ScopeFound is false when the
 	// project or root issue no longer exists.
@@ -44,6 +48,8 @@ func (s *Store) loadCoverSubs(ctx context.Context, workspaceID, agentID string) 
 		SELECT s.id::text, s.agent_id::text, s.scope_type, s.scope_id::text, s.event_types, s.created_at,
 		       s.enabled, s.paused_reason, `+subscriptionOwnerSQL+`::text, COALESCE(a.name, ''),
 		       ca.chat_session_id::text, COALESCE(cs.title, ''), COALESCE(cs.creator_id::text, ''),
+		       COALESCE(s.enabled AND s.paused_reason IS NULL AND s.anchor_issue_id IS NOT NULL
+		                AND cs.status = 'active' AND cs.agent_id = s.agent_id, false),
 		       COALESCE(p.id, i.project_id)::text,
 		       COALESCE(p.title, w.issue_prefix || '-' || i.number, ''),
 		       (p.id IS NOT NULL OR i.id IS NOT NULL), `+excludedRootsSQL+`
@@ -65,7 +71,7 @@ func (s *Store) loadCoverSubs(ctx context.Context, workspaceID, agentID string) 
 		var c coverSub
 		if err := rows.Scan(&c.ID, &c.AgentID, &c.ScopeType, &c.ScopeID, &c.EventTypes, &c.CreatedAt,
 			&c.Enabled, &c.PausedReason, &c.OwnerUserID, &c.AgentName,
-			&c.ChatSessionID, &c.ChatTitle, &c.ChatCreatorID,
+			&c.ChatSessionID, &c.ChatTitle, &c.ChatCreatorID, &c.Dispatching,
 			&c.ScopeProjectID, &c.ScopeName, &c.ScopeFound, &c.Excluded); err != nil {
 			return nil, err
 		}
@@ -144,9 +150,10 @@ type Covering struct {
 	ExcludedIssueID *string `json:"excluded_issue_id"`
 	ExcludedIssue   *string `json:"excluded_issue"`
 	// Overlap is whether the issue's events also go to another agent's
-	// Super Agent (M-802): this subscription is bound to a chat and delivers
-	// them, and so does a chat-bound subscription of a different agent. A
-	// subscription without a chat is not a Super Agent and overlaps nothing.
+	// Super Agent (M-802): this subscription is a dispatching Super Agent
+	// (coverSub.Dispatching) and delivers them, and so does one of a
+	// different agent. A subscription without a chat, or a paused one,
+	// overlaps nothing.
 	Overlap bool `json:"overlap"`
 }
 
@@ -164,11 +171,11 @@ func (s *Store) Covering(ctx context.Context, workspaceID, issueID, readerUserID
 	}
 	owners := place.owners(subs)
 	depth := chainDepths(place.chain)
-	// Agents whose delivering subscription is bound to a Super Agent chat:
+	// Agents whose delivering subscription is a dispatching Super Agent:
 	// only between two of them is there an overlap to settle (M-802).
 	chatAgents := 0
 	for _, c := range subs {
-		if owners[c.AgentID] == c.ID && c.ChatSessionID != nil {
+		if owners[c.AgentID] == c.ID && c.Dispatching {
 			chatAgents++
 		}
 	}
@@ -207,7 +214,7 @@ func (s *Store) Covering(ctx context.Context, workspaceID, issueID, readerUserID
 		} else if owner, ok := owners[c.AgentID]; ok && c.Enabled && owner != c.ID {
 			cov.SupersededBy = &owner
 		}
-		cov.Overlap = cov.Effective && c.ChatSessionID != nil && chatAgents > 1
+		cov.Overlap = cov.Effective && c.Dispatching && chatAgents > 1
 		found = append(found, ranked{Covering: cov, rank: rank, createdAt: c.CreatedAt})
 	}
 	var roots []string

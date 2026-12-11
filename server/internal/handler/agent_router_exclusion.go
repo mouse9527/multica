@@ -15,15 +15,32 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
-// mountRouterExclusions registers the excluded trees of a subscription. They
-// are changed under the subscription's own rules
-// (canChangeRouterSubscription): a Super Agent excludes from its own
-// subscription; another agent's only on the authority of the member who
-// started its run.
+// mountRouterExclusions registers the excluded trees of a subscription.
+// Members change them under the subscription's own rules
+// (canChangeRouterSubscription); an agent only on its own subscriptions
+// (canChangeRouterExclusions).
 func (h *Handler) mountRouterExclusions(r chi.Router) {
 	r.Get("/subscriptions/{id}/exclusions", h.ListRouterExclusions)
 	r.Post("/subscriptions/{id}/exclusions", h.AddRouterExclusion)
 	r.Delete("/subscriptions/{id}/exclusions/{issue}", h.RemoveRouterExclusion)
+}
+
+// canChangeRouterExclusions is canChangeRouterSubscription, except that an
+// agent changes the excluded trees of its own subscriptions only, even in a
+// run whose member could change the other agent's: two Super Agents settle
+// an overlap by each applying the same rule to its own side, and neither
+// changes the other's scope.
+func (h *Handler) canChangeRouterExclusions(w http.ResponseWriter, r *http.Request, sub agentrouter.Subscription) (agentrouter.Change, bool) {
+	change, ok := h.canChangeRouterSubscription(w, r, sub)
+	if !ok {
+		return change, false
+	}
+	if change.ActorType == "agent" && change.ActorID != sub.AgentID {
+		writeError(w, http.StatusForbidden, "an agent can exclude issues only from its own subscriptions; "+
+			"when the overlap rule says the other side drops an issue, that side excludes it in its own batch")
+		return change, false
+	}
+	return change, true
 }
 
 func (h *Handler) routerExclusionFail(w http.ResponseWriter, r *http.Request, err error) {
@@ -74,7 +91,7 @@ func (h *Handler) AddRouterExclusion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "issue is required")
 		return
 	}
-	change, ok := h.canChangeRouterSubscription(w, r, sub)
+	change, ok := h.canChangeRouterExclusions(w, r, sub)
 	if !ok {
 		return
 	}
@@ -109,7 +126,7 @@ func (h *Handler) RemoveRouterExclusion(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	change, ok := h.canChangeRouterSubscription(w, r, sub)
+	change, ok := h.canChangeRouterExclusions(w, r, sub)
 	if !ok {
 		return
 	}

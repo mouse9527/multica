@@ -71,8 +71,9 @@ func TestRouterExclusions(t *testing.T) {
 	routerCall(t, newRequest("DELETE", path+"/"+f.root, nil)).Want(http.StatusNoContent)
 }
 
-// A Super Agent's run excludes only from its own agent's subscriptions:
-// another agent's subscription takes a member's authority.
+// A Super Agent's run excludes only from its own agent's subscriptions, even
+// when the member who started it could change the other agent's: only a
+// member changes those, outside a run.
 func TestRouterExclusionInARunIsOwnSideOnly(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -80,15 +81,32 @@ func TestRouterExclusionInARunIsOwnSideOnly(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.RouterV1, true)
 	f := newRouterFixture(t)
 	cleanupRouterS2(t, f)
-	var b map[string]any
+	var a, b map[string]any
 	routerCall(t, newRequest("POST", "/api/router/subscriptions", map[string]any{
-		"agent_id": f.agentB, "scope_type": "issue_tree", "scope_id": f.root,
+		"agent_id": f.agentA, "scope_type": "issue_tree", "scope_id": f.root,
+	})).Want(http.StatusCreated).JSON(&a)
+	routerCall(t, newRequest("POST", "/api/router/subscriptions", map[string]any{
+		"agent_id": f.agentB, "scope_type": "issue_tree", "scope_id": f.root, "allow_overlap": true,
 	})).Want(http.StatusCreated).JSON(&b)
 	t.Cleanup(func() {
-		dbfx.Exec(t, `DELETE FROM router_subscription_exclusion WHERE subscription_id = $1`, b["id"])
+		dbfx.Exec(t, `DELETE FROM router_subscription_exclusion WHERE subscription_id IN ($1, $2)`, a["id"], b["id"])
 	})
-	routerCall(t, asAgent(newRequest("POST", "/api/router/subscriptions/"+b["id"].(string)+"/exclusions",
-		map[string]any{"issue": f.child}), f.agentA, f.taskA)).Want(http.StatusForbidden)
+	theirs := "/api/router/subscriptions/" + b["id"].(string) + "/exclusions"
+	own := "/api/router/subscriptions/" + a["id"].(string) + "/exclusions"
+
+	// A run without a member, and one a workspace owner started: neither
+	// adds to nor removes from B's exclusions.
+	ownerRun := routerRun(t, f, f.agentA, testUserID, "running")
+	for _, task := range []string{f.taskA, ownerRun} {
+		routerCall(t, asAgent(newRequest("POST", theirs, map[string]any{"issue": f.child}), f.agentA, task)).Want(http.StatusForbidden)
+	}
+	routerCall(t, newRequest("POST", theirs, map[string]any{"issue": f.child})).Want(http.StatusCreated)
+	routerCall(t, asAgent(newRequest("DELETE", theirs+"/"+f.child, nil), f.agentA, ownerRun)).Want(http.StatusForbidden)
+	routerCall(t, newRequest("DELETE", theirs+"/"+f.child, nil)).Want(http.StatusNoContent)
+
+	// The same run changes A's own exclusions.
+	routerCall(t, asAgent(newRequest("POST", own, map[string]any{"issue": f.child}), f.agentA, ownerRun)).Want(http.StatusCreated)
+	routerCall(t, asAgent(newRequest("DELETE", own+"/"+f.child, nil), f.agentA, ownerRun)).Want(http.StatusNoContent)
 }
 
 func TestRouterSubscribeAnywayListsTheOverlaps(t *testing.T) {

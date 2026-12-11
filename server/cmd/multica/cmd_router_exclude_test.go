@@ -92,6 +92,8 @@ func TestRouterGuideExplainsOverlaps(t *testing.T) {
 		"不用先问 Owner",
 		"范围更宽的一方退出",
 		"后创建的一方退出",
+		"退出会让子任务没人接时，不退出",
+		"暂停了就不算重叠",
 		"只排除自己这边",
 		"multica router exclude add --chat current --issue <KEY>",
 		"在对话里交代一行",

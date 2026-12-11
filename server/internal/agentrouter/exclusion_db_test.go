@@ -446,6 +446,53 @@ func TestOverlapRuleNamesTheLaterOfTwoEqualScopes(t *testing.T) {
 	}
 }
 
+// The narrower side excluded a sub-issue: the wider side, which the rule
+// would have drop the parent, keeps it, as excluding the parent would leave
+// that sub-issue with no Super Agent.
+func TestOverlapRuleKeepsWhatOnlyTheWiderSideReceives(t *testing.T) {
+	o := newOverlapEnv(t)
+	e := o.env
+	e.exclude(o.aTree, o.child)
+	from := len(o.runs.calls)
+	e.publishComment(e.comment(o.root))
+	for _, sub := range []Subscription{o.aTree, o.bProject, o.cP} {
+		e.age(sub.ID)
+	}
+	e.tick(o.d)
+	rootKey, childKey := e.identifier(o.root), e.identifier(o.child)
+	a, b := runsOf(o.runs, e.agentA, from), runsOf(o.runs, e.agentB, from)
+	if len(a) != 1 || len(b) != 1 {
+		t.Fatalf("runs = %+v, want one per Super Agent", o.runs.calls[from:])
+	}
+	mustContain(t, b[0].note, "- "+rootKey+": also ",
+		"your scope is wider, but excluding "+rootKey+" would also take out "+childKey+", which no other Super Agent would receive, so you keep it and exclude nothing")
+	if strings.Contains(b[0].note, "so you drop it") {
+		t.Fatalf("B is told to drop the tree with the sub-issue only it receives:\n%s", b[0].note)
+	}
+	mustContain(t, a[0].note, "its scope is wider, but dropping it would leave one of its sub-issues with no Super Agent, so it keeps it too and you keep it")
+}
+
+// A Super Agent whose dispatch is paused receives nothing, so it neither
+// keeps an issue for the rule nor marks an overlap.
+func TestOverlapLeavesOutAPausedSuperAgent(t *testing.T) {
+	o := newOverlapEnv(t)
+	e := o.env
+	e.fx.Exec(t, `UPDATE router_subscription SET paused_reason = $2 WHERE id = $1`, o.aTree.ID, PausedAgentUnavailable)
+	for _, c := range e.covering(o.child, e.user) {
+		if c.Overlap {
+			t.Fatalf("covering with A paused = %+v, want no overlap", c)
+		}
+	}
+	o.round()
+	b := runsOf(o.runs, e.agentB, 0)
+	if len(b) != 1 || strings.Contains(b[0].note, "Overlap with other Super Agents") {
+		t.Fatalf("B's runs with A paused = %+v, want one without an overlap section", b)
+	}
+	if len(runsOf(o.runs, e.agentA, 0)) != 0 {
+		t.Fatal("the paused Super Agent dispatched")
+	}
+}
+
 // Shadow holds captured before a tree was excluded stay out of the batch.
 func TestBatchLeavesOutHoldsOnAnExcludedTree(t *testing.T) {
 	e, d, runs := newDispatchEnv(t)
