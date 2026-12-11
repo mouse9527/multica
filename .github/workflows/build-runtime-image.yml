@@ -3,6 +3,14 @@
 # it, and only then pushes it to ghcr.io/<owner>/multica-runtime.
 # See docs/runtime-image.md.
 #
+# Every fork CLI release (the vX.Y.Z-mouse.N tag that release-fork.yml
+# publishes the runner binaries for) builds a runtime image with that daemon
+# version and the newest claude/codex/pi/dsh on npm at build time; main
+# pushes and pull requests do the same (docker/runtime/resolve-cli-versions.sh).
+# A published image tag is never rebuilt or overwritten: a run whose tag is
+# already in GHCR (a re-run, or a manual run of a published commit) skips the
+# build and push and reuses the published digest. No scheduled rebuilds.
+#
 # Tags, the same rules as build-image.yml:
 #   - main:              `sha-<full commit SHA>`; `latest` is never moved.
 #   - vX.Y.Z-mouse.N:    the version tag, then `latest` is moved to the same
@@ -34,12 +42,22 @@ permissions: {}
 
 # No workflow-level concurrency, for the reason given in build-image.yml: a
 # pending main run must never be displaced, and only the newest release tag
-# moves `latest`.
+# moves `latest`. The job is serialized per image tag instead (below).
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # One run at a time per image tag it publishes (the release tag, or
+    # sha-<commit> on main), so two runs for the same tag cannot both find it
+    # unpublished and both push; the later one finds the tag and reuses it.
+    # Runs for different commits never share a group, so no pending main run
+    # is displaced by another commit's. Runs that publish nothing (pull
+    # requests, other branches) get a group of their own. Same condition as
+    # PUBLISH below; env is not available here.
+    concurrency:
+      group: build-runtime-image-${{ (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) && (startsWith(github.ref, 'refs/tags/') && github.ref_name || format('sha-{0}', github.sha)) || format('run-{0}', github.run_id) }}
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
@@ -99,6 +117,54 @@ jobs:
             echo "date=$(git show -s --format=%cI HEAD)"
           } | tee -a "$GITHUB_OUTPUT"
 
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          # The plain-HTTP local registry of the tagging rehearsal below.
+          buildkitd-config-inline: |
+            [registry."localhost:5000"]
+              http = true
+              insecure = true
+
+      - name: Login to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Test the version scripts
+        run: bash docker/runtime/resolve-cli-versions.test.sh
+
+      # The tag this run would publish. When it is already in GHCR, built from
+      # this commit, nothing is built or pushed: the published digest stays
+      # as it is (and is what `latest` moves to for a release), so an image
+      # tag never changes contents, its npm dependencies included. Published
+      # from another commit (a release tag recreated elsewhere), the run
+      # fails and leaves that image and `latest` alone.
+      - name: Check whether the image tag is published
+        id: published
+        if: env.PUBLISH == 'true'
+        env:
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if [ "$IS_TAG" = "true" ]; then ref="$IMAGE:$REF_NAME"; else ref="$IMAGE:sha-$GITHUB_SHA"; fi
+          digest="$(bash docker/runtime/published-digest.sh "$ref" "$GITHUB_SHA")"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          if [ -n "$digest" ]; then
+            echo "::notice::$ref is already published ($digest); reusing it, not rebuilding"
+            echo "$ref is already published as \`$digest\`; this run reuses it and builds nothing." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # npm `latest` of each CLI, for a new image tag.
+      - name: Resolve CLI versions
+        id: cli
+        if: steps.published.outputs.digest == ''
+        run: bash docker/runtime/resolve-cli-versions.sh | tee -a "$GITHUB_OUTPUT"
+
       - name: Compute image tags
         id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
@@ -113,17 +179,9 @@ jobs:
             org.opencontainers.image.title=Multica Runtime
             org.opencontainers.image.description=Multica daemon with the claude, codex, pi and dsh coding-agent CLIs
 
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-        with:
-          # The plain-HTTP local registry of the tagging rehearsal below.
-          buildkitd-config-inline: |
-            [registry."localhost:5000"]
-              http = true
-              insecure = true
-
       # Built into the local daemon first; pushed only after the smoke test.
       - name: Build
+        if: steps.published.outputs.digest == ''
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -137,10 +195,15 @@ jobs:
             VERSION=${{ steps.version.outputs.version }}
             COMMIT=${{ steps.version.outputs.commit }}
             DATE=${{ steps.version.outputs.date }}
+            CLAUDE_VERSION=${{ steps.cli.outputs.claude }}
+            CODEX_VERSION=${{ steps.cli.outputs.codex }}
+            PI_VERSION=${{ steps.cli.outputs.pi }}
+            DSH_VERSION=${{ steps.cli.outputs.dsh }}
           cache-from: type=gha,scope=build-runtime-image
           cache-to: type=gha,mode=max,scope=build-runtime-image
 
       - name: Smoke test
+        if: steps.published.outputs.digest == ''
         env:
           VERSION: ${{ steps.version.outputs.version }}
           COMMIT: ${{ steps.version.outputs.commit }}
@@ -149,6 +212,7 @@ jobs:
       # The same push and retag as a release, against a throwaway local
       # registry, so the digest handling is tested on every run.
       - name: Rehearse tagging against a local registry
+        if: steps.published.outputs.digest == ''
         env:
           REGISTRY_IMAGE: registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5
         run: |
@@ -164,26 +228,19 @@ jobs:
           docker rm -f rehearsal-registry >/dev/null
 
       - name: Versions and size
+        if: steps.published.outputs.digest == ''
         run: |
           {
-            echo '### Installed'
+            echo "### Installed (claude/codex/pi/dsh: npm latest at build time)"
             echo '```'
             docker run --rm --entrypoint cat "$SMOKE_TAG" /opt/multica-runtime/VERSIONS
             echo '```'
             echo "uncompressed: $(docker image inspect "$SMOKE_TAG" --format '{{.Size}}') bytes"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Login to GHCR
-        if: env.PUBLISH == 'true'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Push
         id: push
-        if: env.PUBLISH == 'true'
+        if: env.PUBLISH == 'true' && steps.published.outputs.digest == ''
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
@@ -213,7 +270,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          DIGEST: ${{ steps.push.outputs.digest }}
+          # This run's push, or the already-published image it reused.
+          DIGEST: ${{ steps.push.outputs.digest || steps.published.outputs.digest }}
         run: |
           bash scripts/fork-release-is-newest.test.sh
           newest="$(bash scripts/fork-release-is-newest.sh "$TAG")"

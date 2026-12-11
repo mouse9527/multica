@@ -43,7 +43,7 @@
 
 `verify` job 的 token 只有 `contents: read`、`actions: read`。
 
-闸门失败后：等检查跑完再在 Actions 里重跑这次 Release (fork) 运行；提交不对就删掉 tag，在正确的提交上按规则重新打。Build Image 的 tag 运行不经过这个闸门，闸门失败时镜像可能已经推了 `<tag>`（是最新的还会移动 `latest`），要么修好后重跑 Release (fork)，要么把 `latest` 镜像移回。
+闸门失败后：等检查跑完再在 Actions 里重跑这次 Release (fork) 运行；提交不对就删掉 tag，在正确的提交上按规则重新打。Build Image 的 tag 运行不经过这个闸门，闸门失败时镜像可能已经推了 `<tag>`（是最新的还会移动 `latest`），要么修好后重跑 Release (fork)，要么把 `latest` 镜像移回。Build Runtime Image（运行时镜像，见 `docs/runtime-image.md`）的 tag 运行也不经过闸门，而且它推送过的 `<tag>` 不会被替换：在另一个提交上重打同名 tag 时，运行时镜像构建会失败，旧镜像和 `latest` 都不动，所以重打到别的提交时要改用新的 `-mouse.N`。
 
 ### `latest` 的规则
 

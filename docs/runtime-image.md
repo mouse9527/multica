@@ -9,7 +9,8 @@
 | 组件 | 版本来源 | 校验 |
 |---|---|---|
 | `multica`（CLI + daemon） | 用同一次提交的 `server/` 源码在镜像里编译 | 发版构建报告 tag 版本 |
-| claude（`@anthropic-ai/claude-code`）、codex（`@openai/codex`）、pi（`@earendil-works/pi-coding-agent`）、dsh（`@deepseek-ai/dsh`），以及 dsh 安装插件要用的 pnpm | `Dockerfile.runtime` 里的 `*_VERSION` 固定版本 | npm 校验 registry 完整性 |
+| claude（`@anthropic-ai/claude-code`）、codex（`@openai/codex`）、pi（`@earendil-works/pi-coding-agent`）、dsh（`@deepseek-ai/dsh`） | CI 构建时取 npm 上各自 `latest` 指向的版本（见「CLI 版本怎么定」） | npm 校验 registry 完整性 |
+| dsh 安装插件要用的 pnpm | `Dockerfile.runtime` 里的 `PNPM_VERSION` 固定版本 | npm 校验 registry 完整性 |
 | Node.js（LTS）、gh | 固定版本 | tarball 校验 sha256 |
 | 基础镜像 `debian:bookworm-slim`、编译用 `golang` | 固定 digest | — |
 | git、ripgrep、fd、jq、Python 3（含 venv）、openssh-client、tini | Debian bookworm 软件源 | apt |
@@ -23,6 +24,29 @@ docker image inspect ghcr.io/<owner>/multica-runtime:<tag> --format '{{json .Con
 
 `multica` 的版本：发版构建是 tag 去掉 `v`（如 `0.14.1-mouse.15`），和 `release-fork.yml` 发布的 runner 二进制一致；`main` 和 PR 构建是 `git describe` 结果（如 `0.14.1-mouse.14-3-gabcdef0`）。两种都能通过服务端的最低 CLI 版本检查。
 
+## 什么时候构建
+
+- **fork 每次发 CLI 新版本**（推送 `vX.Y.Z-mouse.N` tag，`release-fork.yml` 为同一个 tag 发布 runner 二进制）：自动构建一次运行时镜像，镜像 tag 就是这个版本号，里面的 `multica` daemon 就是这个版本，四个 code agent CLI 是构建当时 npm 上的最新版。
+- `main` 每次 push、改到镜像构建输入的 PR：同样构建，CLI 同样取最新版。
+- 没有定时重建。想要更新的 CLI，就等下一次发版（或 `main` 的下一次 push）。
+
+### CLI 版本怎么定
+
+`docker/runtime/resolve-cli-versions.sh` 在构建前取 npm 上 claude / codex / pi / dsh 各自 `latest` dist-tag 当时指向的版本（只接受形如 `1.2.3` / `1.2.3-rc.4` 的版本号），作为构建参数传给 `Dockerfile.runtime`。
+
+**已发布的镜像 tag 不会重建，也不会被覆盖。** 构建前先用 `docker/runtime/published-digest.sh` 查这次要推送的 tag（发版 tag，或 `main` 的 `sha-<commit>`）在 GHCR 上是否已经存在：
+
+- 已存在，且是用同一个提交构建的（按 digest 读镜像的 `org.opencontainers.image.revision` label 核对；比如重跑一次已推送过的构建，或对已发布的提交手动运行）：不解析版本、不构建、不推送，沿用已发布的 digest；发版 tag 的 `latest` 也指向这个 digest。所以同一个 tag 的内容（连同 npm 依赖）永远是第一次推送的那份。
+- 已存在，但是用另一个提交构建的（发版 tag 被删掉后重打到别的提交，见 `docs/fork-release.md`）：构建失败，已发布的镜像和 `latest` 都不动。运行时镜像 tag 一旦发布就不会被替换，新提交要用新的版本号（`-mouse.N` 加一）发版。
+- 查询 GHCR 出错（不是「不存在」）：构建直接失败，不会把「查不到」当成「还没发布」去覆盖。
+- 同一个 tag 的运行按 tag 串行（job 级 `concurrency`，组名是要推送的 tag）：两次运行不会同时看到「还没发布」再各推一次，后面那次会看到已发布并沿用。不同提交的运行不在同一组，互不排队。
+
+PR 构建不推送，总是取最新版，所以 PR 的 smoke test 测的就是下一次发版会装的那组 CLI。上游 CLI 出了坏版本时，PR、`main` 和发版的 smoke test 会失败，镜像不推送。
+
+实际装上的版本从二进制读回来，写进镜像的 `/opt/multica-runtime/VERSIONS` 和 label `multica-runtime.{claude,codex,pi,dsh}`（见上文「内容」），构建摘要里也有一份。所以任何一个镜像 tag 都能查到当时装的是哪组版本。npm 的完整解析结果（含依赖）在镜像的 `/opt/multica-runtime/cli/package-lock.json`。
+
+要用某一组指定版本重建（比如复现旧镜像），在本地构建时把这组版本作为 `--build-arg` 传进去（见「构建与 smoke test」）。
+
 ## 标签与回滚
 
 规则和 `build-image.yml` 一样：
@@ -32,7 +56,7 @@ docker image inspect ghcr.io/<owner>/multica-runtime:<tag> --format '{{json .Con
 - PR 只构建、跑 smoke test、在本地临时 registry 上演练打标签，不推送到 GHCR。PR 在改到镜像的构建输入时触发：`Dockerfile.runtime`、`.dockerignore`、`docker/runtime/`、`server/`、`LICENSE`、`NOTICE`、本 workflow、`scripts/fork-release-is-newest.sh`；`main` 的每次 push 都会构建。
 - 移动 `latest` 用 `docker/runtime/point-tag.sh`：保留原 manifest，不包成新的 index（`--prefer-index=false`），并核对 `latest` 和发版 tag 解析到同一个 digest。
 
-**回滚**：把部署里的镜像改回之前的 tag（上一个 `vX.Y.Z-mouse.N`，或某个 `sha-<commit>`），重启 Pod。旧 tag 一直保留在 GHCR 上。家目录卷不用动：登录状态和各 CLI 的配置都在卷里。用 `latest` 的部署回滚时要改成固定 tag，否则下次拉取又回到 `latest`。
+**回滚**：把部署里的镜像改回之前的 tag（上一个 `vX.Y.Z-mouse.N`，或某个 `sha-<commit>`），重启 Pod。CLI 版本跟着镜像走，回滚到旧 tag 也就回到了那时的 CLI 版本（用上面的命令查 `VERSIONS` 确认）。旧 tag 一直保留在 GHCR 上。家目录卷不用动：登录状态和各 CLI 的配置都在卷里。用 `latest` 的部署回滚时要改成固定 tag，否则下次拉取又回到 `latest`。
 
 ## 运行方式
 
@@ -131,7 +155,7 @@ profile 装在家目录卷里，换镜像不用重装；但升级 dsh 版本后�
 
 ## 构建与 smoke test
 
-`.github/workflows/build-runtime-image.yml`：构建 → `docker/runtime/smoke.sh` → 通过才推送。smoke test 用只读根文件系统、`/tmp` tmpfs、家目录卷、去掉所有 capability、非 root 的方式运行镜像，检查：
+`.github/workflows/build-runtime-image.yml`：跑版本脚本的测试（`resolve-cli-versions.test.sh`）→ 查这次的 tag 是否已发布（已发布就到此为止，见「CLI 版本怎么定」）→ 决定 CLI 版本（`resolve-cli-versions.sh`）→ 构建 → `docker/runtime/smoke.sh` → 通过才推送。smoke test 用只读根文件系统、`/tmp` tmpfs、家目录卷、去掉所有 capability、非 root 的方式运行镜像，检查：
 
 1. 以 10001:10001 运行；家目录可写，CLI 目录不可写。
 2. `multica version` 的版本和提交与这次构建一致，并和 label 一致。
@@ -144,13 +168,18 @@ smoke test 之后，workflow 在一个本地临时 registry 上用发版同样�
 
 本地构建（需要 Docker）：
 
+不传 CLI 版本时用 `Dockerfile.runtime` 里的默认值；要和 CI 一样取最新版，或复现某个镜像，就传 `CLAUDE_VERSION` / `CODEX_VERSION` / `PI_VERSION` / `DSH_VERSION`：
+
 ```bash
 docker build -f Dockerfile.runtime \
   --build-arg VERSION="$(git describe --tags --match 'v[0-9]*-mouse.*' --always | sed 's/^v//')" \
-  --build-arg COMMIT="$(git rev-parse HEAD)" -t multica-runtime:dev .
+  --build-arg COMMIT="$(git rev-parse HEAD)" \
+  --build-arg CLAUDE_VERSION=<版本> --build-arg CODEX_VERSION=<版本> \
+  --build-arg PI_VERSION=<版本> --build-arg DSH_VERSION=<版本> \
+  -t multica-runtime:dev .
 bash docker/runtime/smoke.sh multica-runtime:dev "<同上 VERSION>" "$(git rev-parse HEAD)"
 ```
 
 ### 升级 CLI
 
-改 `Dockerfile.runtime` 里的 `CLAUDE_VERSION` / `CODEX_VERSION` / `PI_VERSION` / `DSH_VERSION`（Node、gh 还要改 sha256），走正常 PR。版本固定在仓库里，所以同一个 `sha-<commit>` 永远是同一组 CLI。
+claude / codex / pi / dsh 不用改仓库：下一次发版（或 `main` 的下一次 push）自动装上当时的最新版。Node、gh、pnpm 和基础镜像仍固定在 `Dockerfile.runtime` 里，升级要改版本号（Node、gh 还要改 sha256），走正常 PR。
