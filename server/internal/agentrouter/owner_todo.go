@@ -74,12 +74,15 @@ const (
 
 // OwnerTodoOtherKey is the choice the owner makes when no option fits:
 // "other, I write it myself" on the to-do bar, after every card's options.
-// The owner's words (OwnerTodo.OwnerNote) are then the answer itself. No card
-// has an option with this key: normalizeTodoOptions refuses it.
-const OwnerTodoOtherKey = "_other"
+// The owner's words (OwnerTodo.OwnerNote) are then the answer itself. It is
+// longer than any option key can be (maxTodoKeyLen, enforced on every card
+// since M-700), so it never names an option a card has, written before or
+// after it existed.
+const OwnerTodoOtherKey = "_owner_own_answer"
 
 // MaxOwnerTodoNoteLen caps, in characters, what the owner writes with a
-// choice on the to-do bar.
+// choice on the to-do bar. The words are kept as written, leading and
+// trailing spaces and line breaks included.
 const MaxOwnerTodoNoteLen = 2000
 
 // Limits on what an agent writes into a to-do.
@@ -544,12 +547,15 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 // DecideOwnerTodoWithNote is DecideOwnerTodo with what the owner wrote on the
 // to-do bar along with the choice (M-795): a note to the option, kept with
 // the choice (OwnerTodo.OwnerNote), or, with key OwnerTodoOtherKey, their own
-// answer instead of an option, which needs words. The note is written in the
+// answer instead of an option, which needs words. The note is kept as the
+// owner wrote it; only blank words count as none. It is written in the
 // choice's transaction and goes with it: an undo deletes it, a later choice
 // replaces it.
 func (s *Store) DecideOwnerTodoWithNote(ctx context.Context, chat OwnerTodoChat, id, key string, revision int, note string) (OwnerTodo, error) {
 	key = strings.TrimSpace(key)
-	note = strings.TrimSpace(note)
+	if strings.TrimSpace(note) == "" {
+		note = ""
+	}
 	switch {
 	case key == "" || revision <= 0:
 		return OwnerTodo{}, fmt.Errorf("%w: an option key and the revision you saw are required", ErrTodoInvalid)
@@ -1613,8 +1619,6 @@ func normalizeTodoOptions(options []OwnerTodoOption) ([]OwnerTodoOption, error) 
 		switch {
 		case o.Key == "" || utf8.RuneCountInString(o.Key) > maxTodoKeyLen:
 			return nil, fmt.Errorf("%w: every option needs a key of 1-%d characters", ErrTodoInvalid, maxTodoKeyLen)
-		case strings.EqualFold(o.Key, OwnerTodoOtherKey):
-			return nil, fmt.Errorf("%w: option key %q is kept for the owner's own answer; use another key", ErrTodoInvalid, o.Key)
 		case seen[o.Key]:
 			return nil, fmt.Errorf("%w: option key %q appears twice", ErrTodoInvalid, o.Key)
 		case o.Label == "":

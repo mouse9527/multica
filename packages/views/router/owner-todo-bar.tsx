@@ -48,8 +48,11 @@
 // ("补充说明（可选）"), and after the options there is one more, "其他，我自己写",
 // for an answer of their own, which needs words (M-795). What they wrote goes
 // with the choice they press, is shown with it while it can be undone and
-// while the agent handles it, and goes back with an undo. The words stay in
-// the field while the bar is open: an undo shows them again to edit.
+// while the agent handles it, and goes back with an undo. They go as written,
+// spaces and line breaks included. The words belong to the card's revision:
+// an undo shows them again to edit, while a card the agent changed starts
+// with an empty field, so words written for an earlier revision never go
+// with a choice on the new one.
 
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -167,30 +170,33 @@ function useClockUntil(until: number): number {
  */
 type NoteDraft = { text: string; missing: number };
 
+/** Drafts are kept per card revision (draftKey). */
 type NoteDrafts = {
-  draft: (todoId: string) => NoteDraft;
-  setText: (todoId: string, text: string) => void;
-  setMissing: (todoId: string) => void;
+  draft: (todo: OwnerTodo) => NoteDraft;
+  setText: (todo: OwnerTodo, text: string) => void;
+  setMissing: (todo: OwnerTodo) => void;
 };
+
+const draftKey = (todo: OwnerTodo) => `${todo.id}:${todo.revision}`;
 
 const EMPTY_DRAFT: NoteDraft = { text: "", missing: 0 };
 
 const NoteDraftsContext = createContext<NoteDrafts>({ draft: () => EMPTY_DRAFT, setText: () => {}, setMissing: () => {} });
 
 /**
- * The words the owner is writing on each card, kept by the panel: a card that
- * moves between a row and a whole card, or comes back open after an undo,
- * keeps them.
+ * The words the owner is writing on each card revision, kept by the panel: a
+ * card that moves between a row and a whole card, or comes back open at the
+ * same revision after an undo, keeps them; a new revision starts empty.
  */
 function useNoteDraftsState(): NoteDrafts {
   const [drafts, setDrafts] = useState<Record<string, NoteDraft>>({});
   return {
-    draft: (todoId) => drafts[todoId] ?? EMPTY_DRAFT,
-    setText: (todoId, text) => setDrafts((d) => ({ ...d, [todoId]: { text, missing: 0 } })),
-    setMissing: (todoId) =>
+    draft: (todo) => drafts[draftKey(todo)] ?? EMPTY_DRAFT,
+    setText: (todo, text) => setDrafts((d) => ({ ...d, [draftKey(todo)]: { text, missing: 0 } })),
+    setMissing: (todo) =>
       setDrafts((d) => {
-        const draft = d[todoId] ?? EMPTY_DRAFT;
-        return { ...d, [todoId]: { ...draft, missing: draft.missing + 1 } };
+        const draft = d[draftKey(todo)] ?? EMPTY_DRAFT;
+        return { ...d, [draftKey(todo)]: { ...draft, missing: draft.missing + 1 } };
       }),
   };
 }
@@ -390,7 +396,8 @@ function useDecideFeedback(chatId: string) {
   const wsId = useWorkspaceId();
   const decide = useDecideOwnerTodo(wsId, chatId);
   const decideOn = (todo: OwnerTodo, optionKey: string, note = "") => {
-    const words = note.trim();
+    // As written; blank words are none.
+    const words = note.trim() ? note : "";
     void decide.mutateAsync({ todoId: todo.id, optionKey, revision: todo.revision, ...(words ? { note: words } : {}) }).then(
       (res) => {
         if (res.wake === "failed") {
@@ -436,11 +443,11 @@ function Options({
   const recommended = recommendedOptionKey(todo);
   const { decideOn, pending } = useDecideFeedback(chatId);
   const drafts = useContext(NoteDraftsContext);
-  const { text } = drafts.draft(todo.id);
+  const { text } = drafts.draft(todo);
   // "Other" is the owner's own answer: without words there is nothing to send.
   const chooseOther = () => {
     if (text.trim()) decideOn(todo, OWNER_TODO_OTHER_KEY, text);
-    else drafts.setMissing(todo.id);
+    else drafts.setMissing(todo);
   };
   const body = (o: OwnerTodo["options"][number]) => (
     <>
@@ -511,7 +518,7 @@ function Options({
 function NoteField({ todo, readOnly }: { todo: OwnerTodo; readOnly: boolean }) {
   const { t } = useT("router");
   const drafts = useContext(NoteDraftsContext);
-  const { text, missing } = drafts.draft(todo.id);
+  const { text, missing } = drafts.draft(todo);
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -532,7 +539,7 @@ function NoteField({ todo, readOnly }: { todo: OwnerTodo; readOnly: boolean }) {
         placeholder={t(($) => $.owner_todo.note_placeholder)}
         aria-invalid={missing > 0 || undefined}
         aria-describedby={missing > 0 ? `${id}-missing` : undefined}
-        onChange={(e) => drafts.setText(todo.id, e.target.value)}
+        onChange={(e) => drafts.setText(todo, e.target.value)}
         className="min-h-11 bg-background text-body text-foreground md:text-body"
       />
       {missing > 0 ? (

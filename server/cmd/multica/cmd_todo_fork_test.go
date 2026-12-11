@@ -135,7 +135,7 @@ func TestTodoRowsNumberCardsAndMarkRecordedChoices(t *testing.T) {
 func TestRouterGuideExplainsTheOwnersWords(t *testing.T) {
 	guide := runRouterGuide(t)
 	book := guide[strings.Index(guide, "## Owner 待办账本"):]
-	for _, want := range []string{"**Owner 写的话**", "`owner_note`", "补充说明", "其他，我自己写", "`_other`", "原样", "先在 chat 里问 Owner", `note "<原话>"`, `own answer "<原话>"`} {
+	for _, want := range []string{"**Owner 写的话**", "`owner_note`", "补充说明", "其他，我自己写", "`_owner_own_answer`", "原样", "先在 chat 里问 Owner", `note "<原话>"`, `own answer "<原话>"`} {
 		if !strings.Contains(book, want) {
 			t.Errorf("owner to-do section lacks %q", want)
 		}
@@ -151,7 +151,7 @@ func TestRouterGuideExplainsTheOwnersWords(t *testing.T) {
 func TestTodoRowsShowTheOwnersWords(t *testing.T) {
 	rows := todoRows([]map[string]any{
 		{"id": "a", "status": "decided", "revision": 1, "chosen_key": "A", "decided_via": "owner", "owner_note": "选 A，但周末再做"},
-		{"id": "b", "status": "decided", "revision": 2, "chosen_key": "_other", "decided_via": "owner", "owner_note": "先只发 staging"},
+		{"id": "b", "status": "decided", "revision": 2, "chosen_key": "_owner_own_answer", "decided_via": "owner", "owner_note": "先只发 staging"},
 		{"id": "c", "status": "decided", "revision": 1, "chosen_key": "B", "decided_via": "owner"},
 	})
 	chosen, note := -1, -1

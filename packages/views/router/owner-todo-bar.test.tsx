@@ -799,11 +799,37 @@ describe("the owner's own words with a choice", () => {
     state.decide.mockResolvedValue({ todo: justDecided(10_000), wake: "scheduled" });
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     const lone = card("Merge the release PR?");
-    fireEvent.change(noteField(lone), { target: { value: "  B, but ping me first  " } });
+    // As written: the indent and the closing line break go too.
+    fireEvent.change(noteField(lone), { target: { value: "    B, but ping me first\n" } });
     await act(async () => {
       fireEvent.click(within(lone).getByRole("button", { name: /B: Wait/ }));
     });
-    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "B", revision: 3, note: "B, but ping me first" });
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "B", revision: 3, note: "    B, but ping me first\n" });
+  });
+
+  // Review R1: words written for one revision never go with a choice on the
+  // next; an undo at the same revision brings them back to edit.
+  it("keeps the words to the card's revision", async () => {
+    state.decide.mockResolvedValue({ todo: justDecided(10_000), wake: "scheduled" });
+    const { rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    fireEvent.change(noteField(card("Merge the release PR?")), { target: { value: "approve the old HEAD only" } });
+    // The agent changes the card: revision 4.
+    state.book = { ...state.book!, todos: [todo({ revision: 4 }), ...state.book!.todos.slice(1)] };
+    rerender(<OwnerTodoBar sessionId="chat-1" />);
+    expect(noteField(card("Merge the release PR?"))).toHaveValue("");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /A: Merge now/ }));
+    });
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "A", revision: 4 });
+
+    // Written on revision 4, chosen, then undone: the card is open at
+    // revision 4 again and the words are back.
+    fireEvent.change(noteField(card("Merge the release PR?")), { target: { value: "ping me first" } });
+    state.book = { ...state.book!, todos: [justDecided(10_000, { revision: 4 }), ...state.book!.todos.slice(1)] };
+    rerender(<OwnerTodoBar sessionId="chat-1" />);
+    state.book = { ...state.book!, todos: [todo({ revision: 4 }), ...state.book!.todos.slice(1)] };
+    rerender(<OwnerTodoBar sessionId="chat-1" />);
+    expect(noteField(card("Merge the release PR?"))).toHaveValue("ping me first");
   });
 
   it("sends no note when nothing, or only spaces, was written", async () => {
@@ -817,11 +843,11 @@ describe("the owner's own words with a choice", () => {
   });
 
   it("offers other after the options, and sends nothing for it until an answer is written", async () => {
-    state.decide.mockResolvedValue({ todo: justDecided(10_000, { chosen_key: "_other", owner_note: "Ship to staging only" }), wake: "scheduled" });
+    state.decide.mockResolvedValue({ todo: justDecided(10_000, { chosen_key: "_owner_own_answer", owner_note: "Ship to staging only" }), wake: "scheduled" });
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     const lone = card("Merge the release PR?");
     const buttons = within(lone).getAllByRole("button").filter((b) => b.hasAttribute("data-owner-todo-option"));
-    expect(buttons.map((b) => b.getAttribute("data-owner-todo-option"))).toEqual(["A", "B", "_other"]);
+    expect(buttons.map((b) => b.getAttribute("data-owner-todo-option"))).toEqual(["A", "B", "_owner_own_answer"]);
 
     await act(async () => {
       fireEvent.click(other(lone));
@@ -836,7 +862,7 @@ describe("the owner's own words with a choice", () => {
     await act(async () => {
       fireEvent.click(other(lone));
     });
-    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "_other", revision: 3, note: "Ship to staging only" });
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "_owner_own_answer", revision: 3, note: "Ship to staging only" });
   });
 
   it("gives every row its own note, kept when the row opens whole", async () => {
@@ -858,7 +884,7 @@ describe("the owner's own words with a choice", () => {
       ...state.book!,
       todos: [
         justDecided(10_000, { id: "t1", title: "Noted", owner_note: "ping me first" }),
-        justDecided(10_000, { id: "t5", title: "Own", chosen_key: "_other", owner_note: "Ship to staging only" }),
+        justDecided(10_000, { id: "t5", title: "Own", chosen_key: "_owner_own_answer", owner_note: "Ship to staging only" }),
       ],
     };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
@@ -867,13 +893,13 @@ describe("the owner's own words with a choice", () => {
     );
     const own = within(card("Own")).getByRole("status");
     expect(own).toHaveTextContent(en.owner_todo.own_state.replace("{{answer}}", "Ship to staging only"));
-    expect(own).not.toHaveTextContent("_other");
+    expect(own).not.toHaveTextContent("_owner_own_answer");
   });
 
   it("shows the owner's words on a decided card waiting for the agent", () => {
     state.book = {
       ...state.book!,
-      todos: [todo({ id: "t2", title: "Own", status: "decided", chosen_key: "_other", owner_note: "Ship to staging only", decided_at: DECIDED_AT })],
+      todos: [todo({ id: "t2", title: "Own", status: "decided", chosen_key: "_owner_own_answer", owner_note: "Ship to staging only", decided_at: DECIDED_AT })],
     };
     const { rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" agentName="Mika" />);
     // Nothing open and nothing to undo: the bar is gone, as before.
@@ -882,7 +908,7 @@ describe("the owner's own words with a choice", () => {
       ...state.book!,
       todos: [
         todo({ id: "t0", title: "First" }),
-        todo({ id: "t2", title: "Own", status: "decided", chosen_key: "_other", owner_note: "Ship to staging only", decided_at: DECIDED_AT }),
+        todo({ id: "t2", title: "Own", status: "decided", chosen_key: "_owner_own_answer", owner_note: "Ship to staging only", decided_at: DECIDED_AT }),
         todo({ id: "t3", title: "Noted", status: "decided", chosen_key: "A", owner_note: "ping me first", decided_at: DECIDED_AT }),
       ],
     };

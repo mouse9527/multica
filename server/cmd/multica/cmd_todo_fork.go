@@ -122,7 +122,7 @@ var todoHeaders = []string{"NO", "ID", "STATUS", "REV", "KIND", "TITLE", "OPTION
 
 // todoOtherKey is the chosen_key of the owner's own answer instead of an
 // option (agentrouter.OwnerTodoOtherKey); the answer is in owner_note.
-const todoOtherKey = "_other"
+const todoOtherKey = "_owner_own_answer"
 
 // todoRows renders to-dos as a table. NO is an open card's place among the
 // chat's open cards, as the owner's to-do bar shows it now; it moves as cards

@@ -520,6 +520,14 @@ func TestOwnerTodoDecisionMessageCarriesTheOwnersWords(t *testing.T) {
 		t.Errorf("own answer: message = %q\nwant      %q", got, want)
 	}
 
+	// The owner's words go as written: an indented first line and a closing
+	// line break stay.
+	indented := "    replicas: 2\n"
+	todo.ChosenKey, todo.OwnerNote = &key, &indented
+	if got := ownerTodoDecisionMessage(todo); !strings.Contains(got, `, note "    replicas: 2\n" (to-do `) {
+		t.Errorf("indented note: message = %q", got)
+	}
+
 	// An empty note is no note: the message is as before.
 	empty := "  "
 	todo.ChosenKey, todo.OwnerNote = &key, &empty

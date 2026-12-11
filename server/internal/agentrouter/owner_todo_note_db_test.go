@@ -28,12 +28,13 @@ func TestOwnerTodoNoteGoesWithTheChoice(t *testing.T) {
 	chat := e.todoChat(e.agentA)
 	todo := e.addTodo(chat, "Merge the release PR?")
 
+	// Kept as written: leading spaces and the closing line break too.
 	chosen, err := e.store.DecideOwnerTodoWithNote(e.ctx, chat, todo.ID, "A", 1, "  选 A，但周末再做 \n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chosen.OwnerNote == nil || *chosen.OwnerNote != "选 A，但周末再做" || chosen.ChoseOther() {
-		t.Fatalf("decided = %+v, want the trimmed note on option A", chosen)
+	if chosen.OwnerNote == nil || *chosen.OwnerNote != "  选 A，但周末再做 \n" || chosen.ChoseOther() {
+		t.Fatalf("decided = %+v, want the note on option A as written", chosen)
 	}
 	if seen := chosen.ForAgent(); seen.Status != TodoSettling || seen.OwnerNote != nil {
 		t.Fatalf("agent's view while settling = %+v, want no note", seen)
@@ -99,6 +100,9 @@ func TestOwnerTodoOtherIsTheOwnersOwnAnswer(t *testing.T) {
 			t.Fatalf("other with %q: %v, want ErrTodoInvalid", empty, err)
 		}
 	}
+	if len(OwnerTodoOtherKey) <= maxTodoKeyLen {
+		t.Fatalf("the own answer's key %q fits an option key", OwnerTodoOtherKey)
+	}
 	if _, err := e.store.DecideOwnerTodoWithNote(e.ctx, chat, todo.ID, "A", 1, strings.Repeat("长", MaxOwnerTodoNoteLen+1)); !errors.Is(err, ErrTodoInvalid) {
 		t.Fatalf("a note over the limit: %v, want ErrTodoInvalid", err)
 	}
@@ -130,13 +134,36 @@ func TestOwnerTodoOtherIsTheOwnersOwnAnswer(t *testing.T) {
 		t.Fatalf("agent's view of the own answer = %+v (%v)", got.ForAgent(), err)
 	}
 
-	// No card offers the key itself, in any case.
-	for _, key := range []string{OwnerTodoOtherKey, "_OTHER"} {
-		in := sampleTodo("Uses the reserved key")
-		in.Options = append(in.Options, OwnerTodoOption{Key: key, Label: "Something else"})
-		if _, err := e.store.AddOwnerTodo(e.ctx, chat, "", in); !errors.Is(err, ErrTodoInvalid) {
-			t.Fatalf("a card with option %q: %v, want ErrTodoInvalid", key, err)
-		}
+	// No card can have an option keyed like the owner's own answer: it is
+	// longer than any option key.
+	in := sampleTodo("Uses the own answer's key")
+	in.Options = append(in.Options, OwnerTodoOption{Key: OwnerTodoOtherKey, Label: "Something else"})
+	if _, err := e.store.AddOwnerTodo(e.ctx, chat, "", in); !errors.Is(err, ErrTodoInvalid) {
+		t.Fatalf("a card with option %q: %v, want ErrTodoInvalid", OwnerTodoOtherKey, err)
+	}
+}
+
+// A card whose agent named an option "_other", or "other", keeps it as an
+// ordinary option: chosen without words, it is that option, never the
+// owner's own answer.
+func TestOwnerTodoOptionsNamedOtherStayOptions(t *testing.T) {
+	e := newEnv(t)
+	chat := e.todoChat(e.agentA)
+	in := sampleTodo("Which way?")
+	in.Options = append(in.Options, OwnerTodoOption{Key: "_other", Label: "Something else"}, OwnerTodoOption{Key: "other", Label: "Anything"})
+	todo, err := e.store.AddOwnerTodo(e.ctx, chat, "", in)
+	if err != nil {
+		t.Fatalf("a card with options _other and other: %v", err)
+	}
+	chosen, err := e.store.DecideOwnerTodo(e.ctx, chat, todo.ID, "_other", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chosen.ChoseOther() || chosen.OwnerNote != nil {
+		t.Fatalf("decided = %+v, want the option _other, not an own answer", chosen)
+	}
+	if option, ok := chosen.Chosen(); !ok || option.Label != "Something else" {
+		t.Fatalf("chosen = %+v, %v", option, ok)
 	}
 }
 
@@ -170,7 +197,7 @@ func TestOwnerTodoNoteMovesWithTheBook(t *testing.T) {
 func TestTurnNoteExplainsTheOwnersWords(t *testing.T) {
 	scopes := []chatTurnScope{{SubscriptionID: "sub-1", Label: "issue tree M-45", Enabled: true}}
 	book := buildChatTurnNote(scopes, true)
-	for _, want := range []string{"`owner_note`", "`_other`", "ask them in the chat before acting, never guess", "with the owner's words word for word"} {
+	for _, want := range []string{"`owner_note`", "`_owner_own_answer`", "ask them in the chat before acting, never guess", "with the owner's words word for word"} {
 		if !strings.Contains(book, want) {
 			t.Errorf("turn note with the book lacks %q", want)
 		}

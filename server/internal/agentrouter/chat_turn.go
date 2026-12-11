@@ -154,7 +154,7 @@ const (
 		"This holds for every card, merge and deploy approvals and cards you changed included: the choice is recorded at the card's current version, " +
 		"the one their to-do bar showed while they wrote, and nothing asks them to confirm it again. " +
 		"A choice on the to-do bar may carry the owner's own words (`owner_note`, quoted in the decision message): a note to the option, which you follow too, " +
-		"or, with `chosen_key` `_other`, their own answer instead of an option; when either is unclear or goes beyond the card, ask them in the chat before acting, never guess. " +
+		"or, with `chosen_key` `_owner_own_answer`, their own answer instead of an option; when either is unclear or goes beyond the card, ask them in the chat before acting, never guess. " +
 		"Act on each decision, write it into the issue's 「## 已定决定」 when the card names an issue, with the owner's words word for word, then `multica todo ack <id>`.\n"
 
 	turnReplyFormatBook = "Reply in the owner's language. Do not end a reply with a 「需要你处理」 (\"Needs you\") section or any numbered list of open items: " +

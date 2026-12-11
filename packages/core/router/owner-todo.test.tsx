@@ -12,6 +12,7 @@ import {
   getOwnerTodoBook,
   isChatStatusChangeFor,
   isOwnerTodoFor,
+  OWNER_TODO_OTHER_KEY,
   ownerTodoKey,
   ownerTodoUndoDeadline,
   recommendedOptionKey,
@@ -229,13 +230,15 @@ describe("owner to-do reads", () => {
     );
   });
 
-  // M-795: what the owner wrote goes with the choice, trimmed; "other" is
-  // a choice like any, its words the answer. The card reads them back.
-  it("posts what the owner wrote with the choice, and reads it back on the card", async () => {
-    answer = () => ({ body: { todo: todo({ status: "decided", chosen_key: "_other", owner_note: "先只发 staging" }), wake: "scheduled" } });
-    const res = await decideOwnerTodo("ws", "chat-1", { todoId: "t1", optionKey: "_other", revision: 3, note: "  先只发 staging \n" });
-    expect(calls.at(-1)?.body).toBe(JSON.stringify({ option_key: "_other", revision: 3, note: "先只发 staging" }));
-    expect(res.todo).toMatchObject({ chosen_key: "_other", owner_note: "先只发 staging" });
+  // M-795: what the owner wrote goes with the choice as written, spaces and
+  // line breaks included; "other" is a choice like any, its words the
+  // answer. The card reads them back.
+  it("posts what the owner wrote with the choice, as written, and reads it back on the card", async () => {
+    const words = "    replicas: 2\n";
+    answer = () => ({ body: { todo: todo({ status: "decided", chosen_key: OWNER_TODO_OTHER_KEY, owner_note: words }), wake: "scheduled" } });
+    const res = await decideOwnerTodo("ws", "chat-1", { todoId: "t1", optionKey: OWNER_TODO_OTHER_KEY, revision: 3, note: words });
+    expect(calls.at(-1)?.body).toBe(JSON.stringify({ option_key: OWNER_TODO_OTHER_KEY, revision: 3, note: words }));
+    expect(res.todo).toMatchObject({ chosen_key: OWNER_TODO_OTHER_KEY, owner_note: words });
     await decideOwnerTodo("ws", "chat-1", { todoId: "t1", optionKey: "A", revision: 3, note: "   " });
     expect(calls.at(-1)?.body).toBe(JSON.stringify({ option_key: "A", revision: 3 }));
     // A server without notes sends none: the card reads null.

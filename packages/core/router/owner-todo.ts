@@ -19,10 +19,10 @@ export const OWNER_TODO_FLAG = "owner_todo_v1";
 
 /**
  * The choice "other, I write it myself" (M-795): the owner's own answer
- * instead of one of the card's options, in owner_note. No card offers it as
- * an option of its own (agentrouter.OwnerTodoOtherKey).
+ * instead of one of the card's options, in owner_note. Longer than any option
+ * key can be, so no card has an option with it (agentrouter.OwnerTodoOtherKey).
  */
-export const OWNER_TODO_OTHER_KEY = "_other";
+export const OWNER_TODO_OTHER_KEY = "_owner_own_answer";
 
 /** The most characters the owner can write with a choice (agentrouter.MaxOwnerTodoNoteLen). */
 export const OWNER_TODO_NOTE_MAX = 2000;
@@ -187,10 +187,11 @@ export type OwnerTodoDecideInput = { todoId: string; optionKey: string; revision
 /**
  * The owner's choice on the revision of the card they saw, with what they
  * wrote along with it (M-795): a note to the option, or, with
- * OWNER_TODO_OTHER_KEY, their own answer. A blank note is not sent.
+ * OWNER_TODO_OTHER_KEY, their own answer. The words go as written, spaces and
+ * line breaks included; blank words are not sent.
  */
 export async function decideOwnerTodo(wsId: string, chatId: string, input: OwnerTodoDecideInput): Promise<OwnerTodoDecision> {
-  const note = input.note?.trim() ?? "";
+  const note = input.note?.trim() ? input.note : "";
   const raw = await api.request(
     `/api/router/chats/${encodeURIComponent(chatId)}/todos/${encodeURIComponent(input.todoId)}/decide`,
     scoped(wsId, {

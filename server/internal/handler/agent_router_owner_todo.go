@@ -511,9 +511,10 @@ func (h *Handler) handOverOwnerTodoDue(ctx context.Context, d agentrouter.OwnerT
 // chat shows the message as one line instead, read from this exact form by
 // packages/core/router/owner-todo-message.ts: keep the two in step.
 func ownerTodoDecisionMessage(todo agentrouter.OwnerTodo) string {
+	// The owner's words go as they wrote them; blank words are none.
 	note := ""
-	if todo.OwnerNote != nil {
-		note = strings.TrimSpace(*todo.OwnerNote)
+	if todo.OwnerNote != nil && strings.TrimSpace(*todo.OwnerNote) != "" {
+		note = *todo.OwnerNote
 	}
 	var choice, act string
 	switch {
