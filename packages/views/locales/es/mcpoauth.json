@@ -35,7 +35,8 @@
     "https_required": "OAuth necesita una URL HTTPS.",
     "headers_label": "Encabezados de solicitud fijos",
     "headers_hint": "Se envían en cada llamada junto con el token de OAuth.",
-    "headers_authorization": "OAuth establece Authorization. Elimina este encabezado."
+    "headers_authorization": "OAuth establece Authorization. Elimina este encabezado.",
+    "headers_reserved": "La conexión MCP establece {{name}}. Elimina este encabezado."
   },
   "client": {
     "label": "Cliente",

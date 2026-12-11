@@ -35,7 +35,8 @@
     "https_required": "Для OAuth нужен URL с HTTPS.",
     "headers_label": "Фиксированные заголовки запроса",
     "headers_hint": "Отправляются при каждом вызове вместе с токеном OAuth.",
-    "headers_authorization": "Authorization задаёт OAuth. Удалите этот заголовок."
+    "headers_authorization": "Authorization задаёт OAuth. Удалите этот заголовок.",
+    "headers_reserved": "{{name}} задаёт подключение MCP. Удалите этот заголовок."
   },
   "client": {
     "label": "Клиент",

@@ -35,7 +35,8 @@
     "https_required": "O OAuth precisa de uma URL HTTPS.",
     "headers_label": "Cabeçalhos de requisição fixos",
     "headers_hint": "Enviados em toda chamada junto com o token OAuth.",
-    "headers_authorization": "Authorization é definido pelo OAuth. Remova este cabeçalho."
+    "headers_authorization": "Authorization é definido pelo OAuth. Remova este cabeçalho.",
+    "headers_reserved": "{{name}} é definido pela conexão MCP. Remova este cabeçalho."
   },
   "client": {
     "label": "Cliente",

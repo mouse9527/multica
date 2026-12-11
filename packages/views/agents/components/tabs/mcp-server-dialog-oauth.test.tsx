@@ -206,6 +206,22 @@ describe("McpServerDialog authentication", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it("refuses a header the connection sets as a fixed header of an OAuth entry", async () => {
+    const user = userEvent.setup();
+    const { onSave } = renderDialog({ server: httpServer(OAUTH_ENTRY), hideNameWhenEditing: true, oauthAvailable: true });
+
+    await user.click(screen.getByRole("button", { name: "Add header" }));
+    await user.type(screen.getByLabelText("Fixed request headers: Header name 1"), "X-Tenant");
+    await user.click(screen.getByRole("button", { name: "Add header" }));
+    await user.type(screen.getByLabelText("Fixed request headers: Header name 2"), "host");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Host is set by the MCP connection. Remove this header.")).toBeTruthy();
+    expect(screen.getByLabelText("Fixed request headers: Header name 1")).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByLabelText("Fixed request headers: Header name 2")).toHaveAttribute("aria-invalid", "true");
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it("does not offer authentication for a command", () => {
     renderDialog({ oauthAvailable: true });
     expect(screen.queryByRole("button", { name: "OAuth 2.1" })).toBeNull();

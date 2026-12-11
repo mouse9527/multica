@@ -483,10 +483,14 @@ export function McpServerDialog({
         : mode === "form" && visibleFormError === "url_https"
           ? tOAuth(($) => $.auth.https_required)
           : "";
+  const reservedHeader =
+    mode === "form" && visibleFormError === "oauth_header" ? firstOAuthReservedHeader(form.headers) : null;
   const headersErrorMessage =
-    mode === "form" && visibleFormError === "oauth_header"
-      ? tOAuth(($) => $.auth.headers_authorization)
-      : "";
+    reservedHeader === null
+      ? ""
+      : reservedHeader === "Authorization"
+        ? tOAuth(($) => $.auth.headers_authorization)
+        : tOAuth(($) => $.auth.headers_reserved, { name: reservedHeader });
   const jsonErrorMessage =
     mode === "json" && visibleJsonError?.error === "not_object"
       ? t(($) => $.tab_body.mcp_config.dialog_json_object)
@@ -1096,14 +1100,49 @@ function KeyValueEditor({
 }
 
 /**
- * mouse9527/multica fork (M-820): Authorization is the OAuth token's header,
- * so an OAuth entry cannot set it as a fixed header (the server refuses it
- * too).
+ * mouse9527/multica fork (M-820): headers an OAuth entry cannot fix, keyed by
+ * lower-case name — Authorization (the token's) and the ones the HTTP
+ * connection or the MCP client sets per call. Mirrors the server's
+ * ReservedFixedHeader, which refuses them on save too.
  */
+const OAUTH_RESERVED_HEADERS: Record<string, string> = Object.fromEntries(
+  [
+    "Authorization",
+    "Host",
+    "Content-Length",
+    "Transfer-Encoding",
+    "Trailer",
+    "TE",
+    "Connection",
+    "Keep-Alive",
+    "Proxy-Connection",
+    "Upgrade",
+    "Proxy-Authorization",
+    "Proxy-Authenticate",
+    "Content-Type",
+    "Accept",
+    "Mcp-Session-Id",
+    "Mcp-Protocol-Version",
+    "Last-Event-ID",
+  ].map((name) => [name.toLowerCase(), name]),
+);
+
+function oauthReservedHeader(name: string): string | null {
+  return OAUTH_RESERVED_HEADERS[name.trim().toLowerCase()] ?? null;
+}
+
 function isOAuthReservedHeader(name: string): boolean {
-  return name.trim().toLowerCase() === "authorization";
+  return oauthReservedHeader(name) !== null;
 }
 
 function hasOAuthReservedHeader(rows: KeyValue[]): boolean {
   return rows.some((row) => isOAuthReservedHeader(row.key));
+}
+
+function firstOAuthReservedHeader(rows: KeyValue[]): string | null {
+  for (const row of rows) {
+    const reserved = oauthReservedHeader(row.key);
+    if (reserved) return reserved;
+  }
+  return null;
 }

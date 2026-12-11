@@ -35,7 +35,8 @@
     "https_required": "OAuth 需要 HTTPS 地址。",
     "headers_label": "固定请求头",
     "headers_hint": "每次调用都会随 OAuth 令牌一起发送。",
-    "headers_authorization": "Authorization 由 OAuth 设置，请删除这一行。"
+    "headers_authorization": "Authorization 由 OAuth 设置，请删除这一行。",
+    "headers_reserved": "{{name}} 由 MCP 连接自动设置，请删除这一行。"
   },
   "client": {
     "label": "客户端",

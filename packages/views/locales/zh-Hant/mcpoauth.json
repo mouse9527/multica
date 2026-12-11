@@ -35,7 +35,8 @@
     "https_required": "OAuth 需要 HTTPS 網址。",
     "headers_label": "固定請求標頭",
     "headers_hint": "每次呼叫都會隨 OAuth 權杖一起送出。",
-    "headers_authorization": "Authorization 由 OAuth 設定，請刪除這一列。"
+    "headers_authorization": "Authorization 由 OAuth 設定，請刪除這一列。",
+    "headers_reserved": "{{name}} 由 MCP 連線自動設定，請刪除這一列。"
   },
   "client": {
     "label": "用戶端",
