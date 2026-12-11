@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: issue keys on the owner's to-do bar open their issue (M-764).
+// Added by the mouse9527/multica fork: issue keys on the owner's to-do bar open their issue (M-764), shown as the chat shows them (M-772).
 //
 // A card's title, why, recommendation and options name issues by key. Each
 // key is found by the comment autolink's rules (preprocessIssueIdentifiers:
@@ -12,12 +12,19 @@
 // shaped like a key that no workspace's prefix matches (1-2) costs no read
 // and stays text.
 //
+// A key whose issue lives in the chat's own workspace is shown the way a chat
+// message shows it (IssueMentionCard): the issue chip (status, key, title),
+// its preview card on hover, Shift+Click and Preview opening the chat's peek.
+// The chip and its card read the current workspace, so a key from another of
+// the owner's workspaces keeps a plain link into that workspace.
+//
 // Keys sit inside the card's buttons (a row's title opens the card, an option
 // decides it), so a key's press stops there: it opens the issue and neither
-// folds the card nor chooses the option.
+// folds the card nor chooses the option. The preview card is part of the same
+// React tree, so a press inside it stops there too.
 
 import { Fragment, type SyntheticEvent } from "react";
-import { issueRouteRef, paths } from "@multica/core/paths";
+import { issueRouteRef, paths, useWorkspaceSlug } from "@multica/core/paths";
 import { useOwnerTodoIssueRef } from "@multica/core/router";
 import {
   detectLinks,
@@ -27,6 +34,7 @@ import {
   isInsideCode,
   rangesOverlap,
 } from "@multica/ui/markdown/linkify";
+import { IssueMentionCard } from "../issues/components/issue-mention-card";
 import { AppLink } from "../navigation";
 
 /** A run of text, or an issue key in it. */
@@ -81,9 +89,23 @@ export function IssueKeyText({ text }: { text: string }) {
 
 const stop = (e: SyntheticEvent) => e.stopPropagation();
 
+/**
+ * An issue of the chat's workspace as a chat message shows it: the issue chip
+ * with its preview card. label names it until the issue loads.
+ */
+export function OwnerTodoIssueMention({ issueId, label }: { issueId: string; label: string }) {
+  return (
+    <span className="inline align-middle" onClick={stop} onAuxClick={stop} data-owner-todo-issue={label}>
+      <IssueMentionCard issueId={issueId} fallbackLabel={label} />
+    </span>
+  );
+}
+
 function IssueKey({ identifier }: { identifier: string }) {
   const issue = useOwnerTodoIssueRef(identifier);
+  const slug = useWorkspaceSlug();
   if (!issue) return <>{identifier}</>;
+  if (issue.slug === slug) return <OwnerTodoIssueMention issueId={issue.id} label={identifier} />;
   return (
     <AppLink
       href={paths.workspace(issue.slug).issueDetail(issueRouteRef(issue))}

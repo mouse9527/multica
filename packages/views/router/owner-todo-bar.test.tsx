@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place, the bar gone with nothing to decide (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place, the bar gone with nothing to decide (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { ApiError } from "@multica/core/api";
@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   warning: vi.fn(),
   error: vi.fn(),
   issues: {} as Record<string, { id: string; identifier: string; slug: string }>,
+  chips: {} as Record<string, string>,
   pushed: [] as string[],
 }));
 
@@ -31,10 +32,17 @@ vi.mock("@multica/core/paths", () => ({
   issueRouteRef: (issue: { id: string; identifier: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({ issueDetail: (ref: string) => `/acme/issues/${ref}` }),
   paths: { workspace: (slug: string) => ({ issueDetail: (ref: string) => `/${slug}/issues/${ref}` }) },
+  useWorkspaceSlug: () => "acme",
 }));
 // Navigates in place, as AppLink does on a plain press: after the caller's onClick.
 vi.mock("../navigation", () => ({
-  AppLink: ({ children, href, onClick, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => (
+  AppLink: ({
+    children,
+    href,
+    onClick,
+    newTabTitle: _newTabTitle,
+    ...rest
+  }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; newTabTitle?: string }) => (
     <a
       {...rest}
       href={href}
@@ -46,6 +54,17 @@ vi.mock("../navigation", () => ({
     >
       {children}
     </a>
+  ),
+}));
+// The chat's issue mention (IssueMentionCard, its hover card and link) is real;
+// only the chip's look and its issue read are stubbed: the chip shows the key,
+// and the issue it reads (id → key) gives the link its key-shaped address.
+vi.mock("../issues/components/issue-chip", () => ({
+  useChipIssue: (issueId: string) => (state.chips[issueId] ? { id: issueId, identifier: state.chips[issueId] } : undefined),
+  IssueChip: ({ issueId, fallbackLabel }: { issueId: string; fallbackLabel?: string }) => (
+    <span data-testid="issue-chip" data-issue-id={issueId}>
+      {fallbackLabel}
+    </span>
   ),
 }));
 vi.mock("../chat/components/collapsible-slot", () => ({
@@ -152,6 +171,7 @@ beforeEach(() => {
   state.warning.mockReset();
   state.error.mockReset();
   state.issues = {};
+  state.chips = { "issue-700": "M-700" };
   state.pushed = [];
 });
 
@@ -338,8 +358,12 @@ describe("owner to-do bar", () => {
     expect(within(merge).getByText(en.owner_todo.recommended_badge)).toBeInTheDocument();
     expect(within(within(lone).getByRole("button", { name: /B: Wait/ })).queryByText(en.owner_todo.recommended_badge)).toBeNull();
     // Issue, scope and what it does not cover share one small line.
+    // The card's own issue is the chat's issue chip, with its preview card.
     const footer = lone.querySelector("[data-owner-todo-footer]") as HTMLElement;
-    expect(within(footer).getByRole("link", { name: "M-700" })).toHaveAttribute("href", "/acme/issues/M-700");
+    const issue = within(footer).getByRole("link", { name: "M-700" });
+    expect(issue).toHaveAttribute("href", "/acme/issues/M-700");
+    expect(within(issue).getByTestId("issue-chip")).toHaveAttribute("data-issue-id", "issue-700");
+    expect(issue.closest('[data-trigger="hover-card"]')).not.toBeNull();
     expect(footer).toHaveTextContent("HEAD abc123");
     expect(footer).toHaveTextContent("Deploying");
   });
@@ -579,6 +603,8 @@ describe("owner to-do bar", () => {
 
 // M-764: every issue key on a card opens its issue, in whichever of the
 // owner's workspaces has it; pressing one neither folds the card nor chooses.
+// M-772: a key of the chat's own workspace (acme) is the chat's issue chip
+// with its preview card; a key of another workspace (build) stays a link.
 describe("issue keys on the bar", () => {
   const keyed = (over: Partial<OwnerTodo> = {}) =>
     todo({
@@ -586,8 +612,8 @@ describe("issue keys on the bar", () => {
       why: "B-397 and B-403 were sent back",
       recommendation: "A: see M-700",
       options: [
-        { key: "A", label: "Apply B-406", consequence: "Undo on B-379" },
-        { key: "B", label: "Leave it", consequence: "Cancel B-395" },
+        { key: "A", label: "Apply B-406", consequence: "Undo on M-701" },
+        { key: "B", label: "Leave M-702", consequence: "Cancel B-395" },
       ],
       scope: "B-406 only",
       ...over,
@@ -598,37 +624,41 @@ describe("issue keys on the bar", () => {
       ["B-406", "build"],
       ["B-397", "build"],
       ["B-403", "build"],
-      ["B-379", "build"],
       ["B-395", "build"],
       ["M-700", "acme"],
+      ["M-701", "acme"],
+      ["M-702", "acme"],
     ] as const) {
       state.issues[key] = { id: `id-${key}`, identifier: key, slug };
+      if (slug === "acme") state.chips[`id-${key}`] = key;
     }
   });
 
+  /** Each key shown as an issue: its key, where it leads, and whether it is the chat's chip (with a preview card) or a plain link. */
   const keyLinks = (root: HTMLElement) =>
-    Array.from(root.querySelectorAll<HTMLAnchorElement>("a[data-owner-todo-issue]")).map((a) => [
-      a.textContent,
-      a.getAttribute("href"),
-    ]);
+    Array.from(root.querySelectorAll<HTMLElement>("[data-owner-todo-issue]")).map((el) => {
+      const a = el instanceof HTMLAnchorElement ? el : el.querySelector("a");
+      const chip = el.querySelector('[data-testid="issue-chip"]') !== null && a?.closest('[data-trigger="hover-card"]') != null;
+      return [el.getAttribute("data-owner-todo-issue"), a?.getAttribute("href") ?? null, chip ? "chip" : "link"];
+    });
 
-  it("links each key of a whole card to its issue, in its own workspace", () => {
+  it("shows each key of a whole card as its issue: the chat's chip in this workspace, a link into another", () => {
     state.book = { ...state.book!, todos: [keyed()] };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     const lone = card("Apply on B-406?");
     expect(keyLinks(lone)).toEqual([
-      ["B-406", "/build/issues/B-406"],
-      ["B-397", "/build/issues/B-397"],
-      ["B-403", "/build/issues/B-403"],
-      ["M-700", "/acme/issues/M-700"],
-      ["B-406", "/build/issues/B-406"],
-      ["B-379", "/build/issues/B-379"],
-      ["B-395", "/build/issues/B-395"],
-      ["B-406", "/build/issues/B-406"],
+      ["B-406", "/build/issues/B-406", "link"],
+      ["B-397", "/build/issues/B-397", "link"],
+      ["B-403", "/build/issues/B-403", "link"],
+      ["M-700", "/acme/issues/M-700", "chip"],
+      ["B-406", "/build/issues/B-406", "link"],
+      ["M-701", "/acme/issues/M-701", "chip"],
+      ["M-702", "/acme/issues/M-702", "chip"],
+      ["B-395", "/build/issues/B-395", "link"],
+      // The small line: the card's own issue, then the scope.
+      ["M-700", "/acme/issues/M-700", "chip"],
+      ["B-406", "/build/issues/B-406", "link"],
     ]);
-    // The card's own issue on the small line opens too.
-    const footer = lone.querySelector("[data-owner-todo-footer]") as HTMLElement;
-    expect(within(footer).getByRole("link", { name: "M-700" })).toHaveAttribute("href", "/acme/issues/M-700");
   });
 
   it("opens the issue without choosing the option the key sits in", () => {
@@ -636,48 +666,66 @@ describe("issue keys on the bar", () => {
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     const apply = screen.getByRole("button", { name: /A: Apply B-406/ });
     fireEvent.click(within(apply).getByRole("link", { name: "B-406" }));
-    fireEvent.click(within(apply).getByRole("link", { name: "B-379" }));
-    expect(state.pushed).toEqual(["/build/issues/B-406", "/build/issues/B-379"]);
+    fireEvent.click(within(apply).getByTestId("issue-chip"));
+    const leave = screen.getByRole("button", { name: /B: Leave M-702/ });
+    fireEvent.click(within(leave).getByTestId("issue-chip"));
+    fireEvent.click(within(leave).getByRole("link", { name: "B-395" }));
+    expect(state.pushed).toEqual([
+      "/build/issues/B-406",
+      "/acme/issues/M-701",
+      "/acme/issues/M-702",
+      "/build/issues/B-395",
+    ]);
     expect(state.decide).not.toHaveBeenCalled();
   });
 
-  it("links the keys of a folded row, and pressing one neither opens nor folds the card", () => {
-    state.book = { ...twoOpen(), todos: [todo(), keyed({ id: "t4" })] };
+  it("shows the keys of a folded row, and pressing one neither opens nor folds the card", () => {
+    const title = "Apply B-406 on M-701?";
+    state.book = { ...twoOpen(), todos: [todo(), keyed({ id: "t4", title })] };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
-    const row = card("Apply on B-406?");
+    const row = card(title);
     expect(row).toHaveAttribute("data-owner-todo-layout", "row");
-    const title = screen.getByRole("button", { name: en.owner_todo.details.replace("{{title}}", "Apply on B-406?") });
-    fireEvent.click(within(title).getByRole("link", { name: "B-406" }));
-    expect(state.pushed).toEqual(["/build/issues/B-406"]);
+    const heading = screen.getByRole("button", { name: en.owner_todo.details.replace("{{title}}", title) });
+    expect(keyLinks(heading)).toEqual([
+      ["B-406", "/build/issues/B-406", "link"],
+      ["M-701", "/acme/issues/M-701", "chip"],
+    ]);
+    fireEvent.click(within(heading).getByRole("link", { name: "B-406" }));
+    fireEvent.click(within(heading).getByTestId("issue-chip"));
+    expect(state.pushed).toEqual(["/build/issues/B-406", "/acme/issues/M-701"]);
     expect(row).toHaveAttribute("data-owner-todo-layout", "row");
-    // The option on the row: opens the issue, chooses nothing.
+    // The options on the row: open the issue, choose nothing.
     fireEvent.click(within(screen.getByRole("button", { name: /A: Apply B-406/ })).getByRole("link", { name: "B-406" }));
+    fireEvent.click(within(screen.getByRole("button", { name: /B: Leave M-702/ })).getByTestId("issue-chip"));
     expect(state.decide).not.toHaveBeenCalled();
 
-    toggleCard("Apply on B-406?");
+    toggleCard(title);
     expect(row).toHaveAttribute("data-owner-todo-layout", "whole");
-    fireEvent.click(within(title).getByRole("link", { name: "B-406" }));
+    fireEvent.click(within(heading).getByTestId("issue-chip"));
+    fireEvent.click(within(heading).getByRole("link", { name: "B-406" }));
     expect(row).toHaveAttribute("data-owner-todo-layout", "whole");
     expect(within(row).getByRole("link", { name: "B-397" })).toHaveAttribute("href", "/build/issues/B-397");
   });
 
-  it("links the keys of a decided line and of the history", () => {
+  it("shows the keys of a decided line and of the history", () => {
     state.book = {
       ...state.book!,
       todos: [
         todo(),
-        keyed({ id: "t2", status: "decided", chosen_key: "B" }),
-        keyed({ id: "t3", title: "Old B-395 question", status: "acked", chosen_key: "A" }),
+        keyed({ id: "t2", title: "Apply M-701?", status: "decided", chosen_key: "B" }),
+        keyed({ id: "t3", title: "Old B-395 question", status: "acked", chosen_key: "B" }),
       ],
     };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
-    expect(within(decidedRow()).getByRole("link", { name: "B-406" })).toHaveAttribute("href", "/build/issues/B-406");
+    expect(keyLinks(decidedRow())).toEqual([["M-701", "/acme/issues/M-701", "chip"]]);
     fireEvent.click(screen.getByRole("button", { name: n(en.owner_todo.history, 1) }));
     const closed = document.querySelector('[data-owner-todo-status="acked"]') as HTMLElement;
-    expect(closed).toHaveTextContent("Old B-395 question → A: Apply B-406");
+    expect(closed).toHaveTextContent("Old B-395 question → B: Leave M-702");
     expect(keyLinks(closed)).toEqual([
-      ["B-395", "/build/issues/B-395"],
-      ["B-406", "/build/issues/B-406"],
+      // The card's own issue leads the line.
+      ["M-700", "/acme/issues/M-700", "chip"],
+      ["B-395", "/build/issues/B-395", "link"],
+      ["M-702", "/acme/issues/M-702", "chip"],
     ]);
   });
 
@@ -686,7 +734,8 @@ describe("issue keys on the bar", () => {
     state.book = { ...state.book!, todos: [keyed()] };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     const lone = card("Apply on B-406?");
-    expect(lone.querySelector("a[data-owner-todo-issue]")).toBeNull();
+    // Only the card's own issue, which the card names by id, is shown as one.
+    expect(keyLinks(lone)).toEqual([["M-700", "/acme/issues/M-700", "chip"]]);
     expect(lone).toHaveTextContent("Apply on B-406?");
     expect(lone).toHaveTextContent("B-397 and B-403 were sent back");
   });
