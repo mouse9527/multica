@@ -1,0 +1,199 @@
+# Fork-only workflow (not present upstream). Builds the Multica runtime image
+# (Dockerfile.runtime: multica daemon + claude/codex/pi/dsh CLIs), smoke-tests
+# it, and only then pushes it to ghcr.io/<owner>/multica-runtime.
+# See docs/runtime-image.md.
+#
+# Tags, the same rules as build-image.yml:
+#   - main:              `sha-<full commit SHA>`; `latest` is never moved.
+#   - vX.Y.Z-mouse.N:    the version tag, then `latest` is moved to the same
+#                        digest only if this is the newest -mouse.N tag.
+# Pull requests build and smoke-test but never push. Only linux/amd64.
+name: Build Runtime Image
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*.*.*-mouse.*"
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile.runtime
+      - docker/runtime/**
+      - .github/workflows/build-runtime-image.yml
+  workflow_dispatch:
+
+permissions: {}
+
+# No workflow-level concurrency, for the reason given in build-image.yml: a
+# pending main run must never be displaced, and only the newest release tag
+# moves `latest`.
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/multica-runtime
+      SMOKE_TAG: multica-runtime:smoke
+      # Reviewed code only: main and release tags publish; pull requests and
+      # manual runs on other branches only build and test.
+      PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # `git describe` needs the history and tags.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Same gate as build-image.yml: only a vX.Y.Z-mouse.N tag on main.
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-mouse\.[0-9]+$ ]]; then
+            echo "::error::Release tags must look like vX.Y.Z-mouse.N; got '$TAG'."
+            exit 1
+          fi
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)"
+          if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
+            echo "::error::$TAG points at $GITHUB_SHA, which is not on main ($status)."
+            exit 1
+          fi
+
+      # A release reports its tag without the "v", exactly like the runner
+      # binaries release-fork.yml publishes for it (GoReleaser's .Version).
+      # Any other build reports `git describe`, e.g.
+      # 0.14.1-mouse.14-3-gabcdef0, which the server's minimum-CLI-version
+      # check still accepts; "dev" would not parse.
+      - name: Compute version
+        id: version
+        env:
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if [ "$IS_TAG" = "true" ]; then
+            version="${REF_NAME#v}"
+          else
+            version="$(git describe --tags --match 'v[0-9]*-mouse.*' --always)"
+            version="${version#v}"
+          fi
+          commit="$(git rev-parse HEAD)"
+          {
+            echo "version=$version"
+            echo "commit=$commit"
+            echo "date=$(git show -s --format=%cI HEAD)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Compute image tags
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: |
+            latest=false
+          tags: |
+            type=sha,format=long,prefix=sha-,enable=${{ github.ref == 'refs/heads/main' }}
+            type=ref,event=tag
+          labels: |
+            org.opencontainers.image.title=Multica Runtime
+            org.opencontainers.image.description=Multica daemon with the claude, codex, pi and dsh coding-agent CLIs
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      # Built into the local daemon first; pushed only after the smoke test.
+      - name: Build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Dockerfile.runtime
+          pull: true
+          load: true
+          platforms: linux/amd64
+          tags: ${{ env.SMOKE_TAG }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            COMMIT=${{ steps.version.outputs.commit }}
+            DATE=${{ steps.version.outputs.date }}
+          cache-from: type=gha,scope=build-runtime-image
+          cache-to: type=gha,mode=max,scope=build-runtime-image
+
+      - name: Smoke test
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          COMMIT: ${{ steps.version.outputs.commit }}
+        run: bash docker/runtime/smoke.sh "$SMOKE_TAG" "$VERSION" "$COMMIT"
+
+      - name: Versions and size
+        run: |
+          {
+            echo '### Installed'
+            echo '```'
+            docker run --rm --entrypoint cat "$SMOKE_TAG" /opt/multica-runtime/VERSIONS
+            echo '```'
+            echo "uncompressed: $(docker image inspect "$SMOKE_TAG" --format '{{.Size}}') bytes"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Login to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push
+        id: push
+        if: env.PUBLISH == 'true'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -eu
+          [ -n "$TAGS" ] || { echo "::error::no image tags computed"; exit 1; }
+          for tag in $TAGS; do
+            docker tag "$SMOKE_TAG" "$tag"
+            docker push "$tag"
+          done
+          digest="$(docker image inspect "$SMOKE_TAG" --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+            | grep -F "$IMAGE@" | head -1 | cut -d@ -f2)"
+          [ -n "$digest" ] || { echo "::error::pushed digest not found"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "Digest: \`$digest\`"
+            echo
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Only the newest release moves latest; see scripts/fork-release-is-newest.sh,
+      # which fails (and so fails this step) when the tag list cannot be read.
+      - name: Move latest to this build if it is the newest release
+        if: env.PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          bash scripts/fork-release-is-newest.test.sh
+          newest="$(bash scripts/fork-release-is-newest.sh "$TAG")"
+          if [ "$newest" != "true" ]; then
+            echo "::notice::$TAG is not the newest release; latest left unchanged"
+            exit 0
+          fi
+          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"
+          got="$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Manifest}}' | jq -r .digest)"
+          if [ "$got" != "$DIGEST" ]; then
+            echo "::error::latest points to $got, expected $DIGEST"
+            exit 1
+          fi

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Fork-only file (not present upstream). Part of the Multica runtime image
+# (Dockerfile.runtime, docs/runtime-image.md).
+#
+# Container start: wait for a `multica login`, then run the daemon in the
+# foreground (tini is PID 1). The image carries no agent or provider
+# configuration; the deployment mounts each CLI's config files into the home
+# volume (see docs/runtime-image.md).
+set -euo pipefail
+
+log() { echo "multica-runtime: $*" >&2; }
+die() { log "$*"; exit 1; }
+
+[ $# -eq 0 ] || die "unknown arguments: $*"
+[ -d "$HOME" ] && [ -w "$HOME" ] || die "HOME ($HOME) must be a writable volume owned by UID $(id -u)"
+
+# The daemon authenticates only with the token stored by `multica login`
+# (never MULTICA_TOKEN), so a configured token is a non-empty "token" in the
+# default profile's config file.
+config="$HOME/.multica/config.json"
+logged_in() { [ -s "$config" ] && [ -n "$(jq -r '.token // empty' "$config" 2>/dev/null)" ]; }
+
+# Optional unattended login from a mounted token file; otherwise log in once
+# with `multica login --token=` inside the container. Either way the token is
+# stored in ~/.multica on the home volume and survives restarts.
+if ! logged_in && [ -n "${MULTICA_TOKEN_FILE:-}" ]; then
+  [ -r "$MULTICA_TOKEN_FILE" ] || die "MULTICA_TOKEN_FILE ($MULTICA_TOKEN_FILE) is not readable"
+  multica login --token= < "$MULTICA_TOKEN_FILE" >/dev/null || die "multica login with MULTICA_TOKEN_FILE failed"
+fi
+# Waiting instead of exiting keeps the container up so someone can log in.
+while ! logged_in; do
+  log "not logged in; run 'multica login --token=' in this container (server: MULTICA_SERVER_URL or 'multica config set server_url <url>')"
+  sleep "${MULTICA_RUNTIME_LOGIN_POLL_SECONDS:-30}"
+done
+
+log "starting the multica daemon $(multica version --output json | jq -r .version)"
+exec multica daemon start --foreground

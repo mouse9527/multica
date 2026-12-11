@@ -1,0 +1,153 @@
+# Fork-only file (not present upstream). The Multica runtime image: a `multica`
+# daemon plus the claude, codex, pi and dsh coding-agent CLIs, gh, git, ripgrep,
+# Node LTS and Python 3, run as a non-root user with its home on a volume.
+# The image carries no model-provider configuration and no credentials: the
+# deployment mounts each CLI's config files into the home volume. Built,
+# smoke-tested and pushed by .github/workflows/build-runtime-image.yml. See
+# docs/runtime-image.md.
+#
+# Pinned: both base images (digest), Node and gh (sha256), and the CLI
+# versions below (npm verifies registry integrity). Bumping a CLI is a reviewed
+# change to this file. CI builds linux/amd64; the arm64 sums exist only for
+# local builds.
+
+# --- multica CLI/daemon, built from this checkout ---
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS multica
+
+RUN apk add --no-cache git
+
+WORKDIR /src
+COPY server/go.mod server/go.sum ./server/
+RUN cd server && go mod download
+COPY server/ ./server/
+
+# Same -X variables as .goreleaser.fork.yml, so `multica version` reports what
+# a released runner binary of the same commit would. No defaults: a build
+# without them fails instead of reporting "dev", which the server cannot
+# compare against its minimum CLI version.
+ARG VERSION
+ARG COMMIT
+ARG DATE=unknown
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    set -eu; \
+    test -n "$VERSION" && test -n "$COMMIT" || { echo "VERSION and COMMIT build args are required" >&2; exit 1; }; \
+    short="$(printf '%s' "$COMMIT" | cut -c1-7)"; \
+    cd server && CGO_ENABLED=0 go build -trimpath \
+      -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${short} -X main.buildCommit=${COMMIT} -X main.date=${DATE}" \
+      -o /out/multica ./cmd/multica
+
+# --- runtime ---
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+
+ARG DEBIAN_FRONTEND=noninteractive
+# pi downloads `fd` at first start when it is missing; ship Debian's instead
+# (the binary is called fdfind there).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash ca-certificates curl fd-find git jq less openssh-client procps python3 python3-venv \
+      ripgrep tini xz-utils \
+ && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log
+
+ARG NODE_VERSION=26.15.0
+ARG NODE_SHA256_AMD64=8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6
+ARG NODE_SHA256_ARM64=9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af
+ARG GH_VERSION=2.107.0
+ARG GH_SHA256_AMD64=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+ARG GH_SHA256_ARM64=2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+RUN set -eu; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) node=x64; gh=amd64; node_sha=$NODE_SHA256_AMD64; gh_sha=$GH_SHA256_AMD64 ;; \
+      arm64) node=arm64; gh=arm64; node_sha=$NODE_SHA256_ARM64; gh_sha=$GH_SHA256_ARM64 ;; \
+      *) echo "unsupported architecture" >&2; exit 1 ;; \
+    esac; \
+    cd /tmp; \
+    curl -fsSLo node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node}.tar.xz"; \
+    echo "${node_sha}  node.tar.xz" | sha256sum -c -; \
+    mkdir -p /usr/local/lib/nodejs; \
+    tar -xJf node.tar.xz -C /usr/local/lib/nodejs --strip-components=1 --no-same-owner; \
+    for b in node npm npx; do ln -s /usr/local/lib/nodejs/bin/$b /usr/local/bin/$b; done; \
+    curl -fsSLo gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${gh}.tar.gz"; \
+    echo "${gh_sha}  gh.tar.gz" | sha256sum -c -; \
+    tar -xzf gh.tar.gz --strip-components=2 --no-same-owner -C /usr/local/bin "gh_${GH_VERSION}_linux_${gh}/bin/gh"; \
+    chmod 0755 /usr/local/bin/gh; \
+    rm -f /tmp/node.tar.xz /tmp/gh.tar.gz
+
+# Coding-agent CLIs, root-owned under /opt so the runtime user cannot update
+# or replace them.
+ARG CLAUDE_VERSION=2.1.341
+ARG CODEX_VERSION=0.177.1
+ARG PI_VERSION=1.9.1
+ARG DSH_VERSION=0.2.2-rc.5
+RUN set -eu; \
+    mkdir -p /opt/multica-runtime/cli; cd /opt/multica-runtime/cli; \
+    echo '{"name":"multica-runtime-cli","private":true}' > package.json; \
+    npm install --omit=dev --no-audit --no-fund --save-exact \
+      "@anthropic-ai/claude-code@${CLAUDE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
+      "@earendil-works/pi-coding-agent@${PI_VERSION}" "@deepseek-ai/dsh@${DSH_VERSION}"; \
+    for b in claude codex pi dsh; do ln -s /opt/multica-runtime/cli/node_modules/.bin/$b /usr/local/bin/$b; done; \
+    rm -rf /root/.npm /root/.cache /tmp/*
+
+COPY --from=multica /out/multica /usr/local/bin/multica
+COPY docker/runtime/multica-runtime-entrypoint /opt/multica-runtime/bin/
+COPY LICENSE NOTICE /opt/multica-runtime/
+RUN chmod 0755 /usr/local/bin/multica /opt/multica-runtime/bin/* \
+ && groupadd -g 10001 agent \
+ && useradd -u 10001 -g 10001 -d /home/agent -M -s /bin/bash agent \
+ && usermod -p '*' agent \
+ && install -d -o 10001 -g 10001 -m 0700 /home/agent
+
+# Self-update off: claude (DISABLE_AUTOUPDATER), pi (PI_SKIP_VERSION_CHECK),
+# gh (GH_NO_UPDATE_NOTIFIER), npm, and the multica daemon
+# (MULTICA_DAEMON_AUTO_UPDATE; auto-reload has nothing to reload in an image).
+# dsh has no self-updater. codex's startup update check has no environment
+# switch; it runs only in the interactive TUI, not in the `codex app-server`
+# the daemon drives, and docs/runtime-image.md covers the config key. The CLIs
+# are root-owned, so no update can be written anyway.
+ENV HOME=/home/agent \
+    USER=agent \
+    LANG=C.UTF-8 \
+    PATH=/opt/multica-runtime/bin:/usr/local/bin:/usr/bin:/bin \
+    DISABLE_AUTOUPDATER=1 \
+    PI_SKIP_VERSION_CHECK=1 \
+    GH_NO_UPDATE_NOTIFIER=1 \
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
+    MULTICA_DAEMON_AUTO_UPDATE=false \
+    MULTICA_DAEMON_AUTO_RELOAD=false \
+    PYTHONDONTWRITEBYTECODE=1
+
+# What is actually installed, read back from the binaries rather than the
+# build args. The CLIs write state into $HOME when run, so they get a
+# throwaway one: /home/agent must stay empty in the image.
+ARG VERSION
+RUN set -eu; export HOME=/tmp/versions-home; { \
+      echo "multica: $(multica version --output json | jq -r .version)"; \
+      echo "claude: $(claude --version)"; \
+      echo "codex: $(codex --version)"; \
+      echo "pi: $(pi --version 2>&1)"; \
+      echo "dsh: $(dsh --version)"; \
+      echo "gh: $(gh --version | head -1)"; \
+      echo "node: $(node --version)"; \
+      echo "python: $(python3 --version)"; \
+      echo "debian: $(cat /etc/debian_version)"; \
+    } > /opt/multica-runtime/VERSIONS; cat /opt/multica-runtime/VERSIONS; \
+    grep -qxF "multica: ${VERSION}" /opt/multica-runtime/VERSIONS; \
+    grep -qF "claude: ${CLAUDE_VERSION}" /opt/multica-runtime/VERSIONS; \
+    grep -qF "${CODEX_VERSION}" /opt/multica-runtime/VERSIONS; \
+    grep -qF "pi: ${PI_VERSION}" /opt/multica-runtime/VERSIONS; \
+    grep -qF "dsh: ${DSH_VERSION}" /opt/multica-runtime/VERSIONS; \
+    rm -rf /tmp/versions-home; \
+    test -z "$(ls -A /home/agent)"
+
+LABEL multica-runtime.multica="${VERSION}" \
+      multica-runtime.claude="${CLAUDE_VERSION}" \
+      multica-runtime.codex="${CODEX_VERSION}" \
+      multica-runtime.pi="${PI_VERSION}" \
+      multica-runtime.dsh="${DSH_VERSION}" \
+      multica-runtime.node="${NODE_VERSION}" \
+      multica-runtime.gh="${GH_VERSION}"
+
+USER 10001:10001
+WORKDIR /home/agent
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["/opt/multica-runtime/bin/multica-runtime-entrypoint"]
