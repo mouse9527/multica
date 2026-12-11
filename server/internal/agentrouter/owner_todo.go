@@ -513,6 +513,11 @@ func (s *Store) WithdrawOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, r
 // to act on it. The chat row is held FOR SHARE until the choice commits, so
 // an archive (or a chat iteration) that runs at the same time either waits
 // for the choice or goes first and the choice is refused.
+//
+// A choice made while another of the chat's choices can still be undone
+// joins that round and takes its start as decided_at (ownerTodoRoundStart,
+// M-794): it can be undone, and is handed over, until the round's window
+// ends, with the round's other choices in one message.
 func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key string, revision int) (OwnerTodo, error) {
 	key = strings.TrimSpace(key)
 	if key == "" || revision <= 0 {
@@ -537,10 +542,14 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 	if status != "active" {
 		return OwnerTodo{}, ErrTodoChatInactive
 	}
+	// The choice joins the chat's open round, if any (M-794).
+	if err := lockOwnerTodoRounds(ctx, tx, chat.ChatSessionID); err != nil {
+		return OwnerTodo{}, err
+	}
 	t, err := scanOwnerTodo(tx.QueryRow(ctx, `
 		WITH t AS (
 			UPDATE router_owner_todo SET status = 'decided', chosen_key = $5, chosen_revision = revision,
-				decided_by = $3::uuid, decided_at = now(), updated_at = now()
+				decided_by = $3::uuid, decided_at = `+ownerTodoRoundStart+`, updated_at = now()
 			WHERE workspace_id = $1::uuid AND chat_session_id = $2::uuid AND owner_user_id = $3::uuid AND id = $4::uuid
 			  AND status = 'open' AND revision = $6
 			  AND options @> jsonb_build_array(jsonb_build_object('key', $5::text))
@@ -589,6 +598,16 @@ func (s *Store) DecideOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, key
 // undo sent from a tab that still showed an earlier choice, since undone and
 // made again, does not take the new one (ErrTodoStale).
 func (s *Store) UndoOwnerTodoDecision(ctx context.Context, chat OwnerTodoChat, id string, decidedAt time.Time) (OwnerTodo, error) {
+	return s.UndoOwnerTodoChoice(ctx, chat, id, decidedAt, "")
+}
+
+// UndoOwnerTodoChoice is UndoOwnerTodoDecision for the choice of option key
+// made at decidedAt; "" names no option. Choices of one round share its
+// start as decided_at (M-794), so a choice undone and made again within the
+// round has the same decided_at as before: the option keeps a late undo of
+// the first from taking a second that chose another option.
+func (s *Store) UndoOwnerTodoChoice(ctx context.Context, chat OwnerTodoChat, id string, decidedAt time.Time, key string) (OwnerTodo, error) {
+	key = strings.TrimSpace(key)
 	tx, err := s.Tx.Begin(ctx)
 	if err != nil {
 		return OwnerTodo{}, err
@@ -616,9 +635,9 @@ func (s *Store) UndoOwnerTodoDecision(ctx context.Context, chat OwnerTodoChat, i
 		UPDATE router_owner_todo t SET status = 'open', chosen_key = NULL, chosen_revision = NULL,
 			decided_by = NULL, decided_at = NULL, updated_at = now()
 		WHERE t.workspace_id = $1::uuid AND t.chat_session_id = $2::uuid AND t.owner_user_id = $3::uuid AND t.id = $4::uuid
-		  AND t.decided_at = $5 AND `+ownerTodoUndoable+`
+		  AND t.decided_at = $5 AND ($6::text = '' OR t.chosen_key = $6::text) AND `+ownerTodoUndoable+`
 		RETURNING t.id::text`,
-		chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID, id, decidedAt).Scan(&undone)
+		chat.WorkspaceID, chat.ChatSessionID, chat.OwnerUserID, id, decidedAt, key).Scan(&undone)
 	if err == nil {
 		t, err := readOwnerTodo(ctx, tx, undone)
 		if err != nil {
@@ -641,7 +660,8 @@ func (s *Store) UndoOwnerTodoDecision(ctx context.Context, chat OwnerTodoChat, i
 		return OwnerTodo{}, getErr
 	case current.OwnerUserID != chat.OwnerUserID:
 		return OwnerTodo{}, ErrTodoNotFound
-	case current.Settling() && (current.DecidedAt == nil || !current.DecidedAt.Equal(decidedAt)):
+	case current.Settling() && (current.DecidedAt == nil || !current.DecidedAt.Equal(decidedAt) ||
+		(key != "" && (current.ChosenKey == nil || *current.ChosenKey != key))):
 		return OwnerTodo{}, ErrTodoStale
 	}
 	return OwnerTodo{}, ErrTodoUndoClosed

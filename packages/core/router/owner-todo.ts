@@ -184,19 +184,26 @@ export async function decideOwnerTodo(
   return { ...parsed.data, todo: stampOwnerTodoUndo(parsed.data.todo, receivedAt) };
 }
 
+/** The choice an undo takes back. */
+export type OwnerTodoUndoInput = { todoId: string; decidedAt: string; optionKey?: string };
+
 /**
  * Takes back the owner's choice on the card while it can still be undone.
- * decidedAt names the choice (the card's decided_at as shown): the server
- * refuses the undo when the card holds another one by now.
+ * decidedAt and optionKey name the choice (the card's decided_at and
+ * chosen_key as shown): the server refuses the undo when the card holds
+ * another one by now. A choice made again within the same round shares the
+ * round's decided_at (M-794), so the option tells the two apart.
  */
 export async function undoOwnerTodo(
   wsId: string,
   chatId: string,
-  input: { todoId: string; decidedAt: string },
+  input: OwnerTodoUndoInput,
 ): Promise<OwnerTodo> {
+  const body: Record<string, string> = { decided_at: input.decidedAt };
+  if (input.optionKey) body.option_key = input.optionKey;
   const raw = await api.request(
     `/api/router/chats/${encodeURIComponent(chatId)}/todos/${encodeURIComponent(input.todoId)}/undo`,
-    scoped(wsId, { method: "POST", body: JSON.stringify({ decided_at: input.decidedAt }) }),
+    scoped(wsId, { method: "POST", body: JSON.stringify(body) }),
   );
   const receivedAt = Date.now();
   const parsed = OwnerTodoUndoSchema.safeParse(raw);
@@ -337,7 +344,7 @@ export function useDecideOwnerTodo(wsId: string, chatId: string) {
  */
 export function useUndoOwnerTodo(wsId: string, chatId: string) {
   const qc = useQueryClient();
-  return useMutation<OwnerTodo, Error, { todoId: string; decidedAt: string }>({
+  return useMutation<OwnerTodo, Error, OwnerTodoUndoInput>({
     mutationFn: (input) => undoOwnerTodo(wsId, chatId, input),
     onSuccess: (todo) => {
       qc.setQueryData<OwnerTodoBook>(ownerTodoKey(wsId, chatId), (book) =>

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -37,13 +38,6 @@ func TestOwnerTodoDecisionsMessage(t *testing.T) {
 	}
 }
 
-// moveOwnerTodoChoiceBack moves the owner's choice on the card back by d, as
-// if d had passed since it was made.
-func moveOwnerTodoChoiceBack(t *testing.T, todoID string, d time.Duration) {
-	t.Helper()
-	dbfx.Exec(t, `UPDATE router_owner_todo SET decided_at = decided_at - make_interval(secs => $2::float8) WHERE id = $1`, todoID, d.Seconds())
-}
-
 // ownerTodoChatRow loads the chat as the hand-over reads it.
 func ownerTodoChatRow(t *testing.T, chatID string) db.ChatSession {
 	t.Helper()
@@ -66,106 +60,147 @@ func ownerTodoDecidedAt(t *testing.T, todoID string) time.Time {
 	return at
 }
 
-// The owner chooses on several cards within ten seconds of the first: once
-// the last of them can no longer be undone, they reach the agent in one
-// message, which starts one turn and names every to-do with its option,
-// revision and ack command. A choice undone meanwhile stays out; one made
-// after the round goes out on its own, as a single choice always did. The
-// timers of every choice of the round, and the sweep, write nothing more.
-func TestOwnerTodoChoicesMadeTogetherReachTheAgentInOneMessage(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("database not available")
-	}
+// settleOwnerTodoRound moves every choice of the chat's round started at at
+// back past the undo window together, as if the round's window had passed,
+// and returns the round's new start.
+func settleOwnerTodoRound(t *testing.T, chatID string, at time.Time) time.Time {
+	t.Helper()
+	dbfx.Exec(t, `UPDATE router_owner_todo SET decided_at = decided_at - interval '11 seconds' WHERE chat_session_id = $1 AND decided_at = $2`, chatID, at)
+	return at.Add(-11 * time.Second)
+}
+
+// ownerTodoRoundFixture is a Super Agent chat with the book, a run of it and
+// the owner's choices on its cards through the API.
+type ownerTodoRoundFixture struct {
+	t    *testing.T
+	f    routerFixture
+	chat string
+	run  string
+	held *heldHandOvers
+}
+
+func newOwnerTodoRoundFixture(t *testing.T) *ownerTodoRoundFixture {
 	f := newRouterFixture(t)
 	withOwnerTodoFlags(t, true)
 	held := holdOwnerTodoHandOvers(t)
 	chat, _ := superAgentChat(t, f.agentA)
 	pilotOwnerTodos(t, chat)
 	cleanupOwnerTodos(t, chat)
-	run := chatRun(t, f, chat, testUserID)
+	return &ownerTodoRoundFixture{t: t, f: f, chat: chat, run: chatRun(t, f, chat, testUserID), held: held}
+}
+
+func (x *ownerTodoRoundFixture) add(title string) agentrouter.OwnerTodo {
+	x.t.Helper()
+	var todo agentrouter.OwnerTodo
+	routerCall(x.t, asAgent(newRequest("POST", "/api/router/todos", todoBody(title)), x.f.agentA, x.run)).Want(http.StatusCreated).JSON(&todo)
+	return todo
+}
+
+func (x *ownerTodoRoundFixture) decide(todo agentrouter.OwnerTodo, key string) agentrouter.OwnerTodo {
+	x.t.Helper()
+	var res ownerTodoDecideResponse
+	routerCall(x.t, newRequest("POST", "/api/router/chats/"+x.chat+"/todos/"+todo.ID+"/decide",
+		map[string]any{"option_key": key, "revision": todo.Revision})).Want(http.StatusOK).JSON(&res)
+	if res.Wake != ownerTodoWakeScheduled || res.Todo.DecidedAt == nil {
+		x.t.Fatalf("decide %q = %+v", todo.Title, res)
+	}
+	return res.Todo
+}
+
+func (x *ownerTodoRoundFixture) undo(choice agentrouter.OwnerTodo, key string) *testutil.Response {
+	x.t.Helper()
+	body := undoBody(choice)
+	if key != "" {
+		body["option_key"] = key
+	}
+	return routerCall(x.t, newRequest("POST", "/api/router/chats/"+x.chat+"/todos/"+choice.ID+"/undo", body))
+}
+
+// messages are the decision messages of the chat bound to a turn, oldest first.
+func (x *ownerTodoRoundFixture) messages() []string {
+	x.t.Helper()
+	rows, err := testPool.Query(context.Background(), `
+		SELECT content FROM chat_message WHERE chat_session_id = $1 AND content LIKE $2 AND task_id IS NOT NULL ORDER BY created_at`,
+		x.chat, agentrouter.OwnerTodoDecisionMessagePrefix+"%")
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var content string
+		if err := rows.Scan(&content); err != nil {
+			x.t.Fatal(err)
+		}
+		out = append(out, content)
+	}
+	return out
+}
+
+func (x *ownerTodoRoundFixture) tasks() int {
+	x.t.Helper()
+	var n int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1`, x.chat).Scan(&n); err != nil {
+		x.t.Fatal(err)
+	}
+	return n
+}
+
+// The owner chooses on several cards within ten seconds of the first. Each
+// later choice joins the first's round: it shares its decided_at, so it can
+// be undone only until ten seconds after the first, and the round reaches the
+// agent then, in one message that starts one turn and names every to-do with
+// its option, revision and ack command. A choice undone meanwhile stays out.
+// A choice made after the round's window starts the next round: when both
+// rounds are due at once (the server restarted, the sweep runs late), each
+// still goes in its own message. The timers of the round's choices, and the
+// sweep, write nothing more.
+func TestOwnerTodoChoicesMadeTogetherReachTheAgentInOneMessage(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	x := newOwnerTodoRoundFixture(t)
 	ctx := context.Background()
-	add := func(title string) agentrouter.OwnerTodo {
-		t.Helper()
-		var todo agentrouter.OwnerTodo
-		routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody(title)), f.agentA, run)).Want(http.StatusCreated).JSON(&todo)
-		return todo
-	}
-	decide := func(todo agentrouter.OwnerTodo, key string) {
-		t.Helper()
-		var res ownerTodoDecideResponse
-		routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/decide",
-			map[string]any{"option_key": key, "revision": todo.Revision})).Want(http.StatusOK).JSON(&res)
-		if res.Wake != ownerTodoWakeScheduled {
-			t.Fatalf("decide %q = %+v", todo.Title, res)
+
+	merge, rename, undone, later := x.add("Merge the release PR?"), x.add("Rename the flag?"), x.add("Drop the old table?"), x.add("Bump the version?")
+	first := x.decide(merge, "A")
+	second := x.decide(rename, "B")
+	third := x.decide(undone, "A")
+	roundAt := *first.DecidedAt
+	for _, joined := range []agentrouter.OwnerTodo{second, third} {
+		if !joined.DecidedAt.Equal(roundAt) {
+			t.Fatalf("%q decided at %v, want the round's start %v", joined.Title, joined.DecidedAt, roundAt)
+		}
+		// Its undo ends with the round's window, not ten seconds after it.
+		if !joined.Settling() || joined.UndoLeftMs > first.UndoLeftMs {
+			t.Fatalf("%q can be undone for %d ms, the round's first for %d ms", joined.Title, joined.UndoLeftMs, first.UndoLeftMs)
 		}
 	}
-	decisionMessages := func() []string {
-		t.Helper()
-		rows, err := testPool.Query(ctx, `
-			SELECT content FROM chat_message WHERE chat_session_id = $1 AND content LIKE $2 AND task_id IS NOT NULL ORDER BY created_at`,
-			chat, agentrouter.OwnerTodoDecisionMessagePrefix+"%")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
-		var out []string
-		for rows.Next() {
-			var content string
-			if err := rows.Scan(&content); err != nil {
-				t.Fatal(err)
-			}
-			out = append(out, content)
-		}
-		return out
-	}
-	tasks := func() int {
-		t.Helper()
-		var n int
-		if err := testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1`, chat).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
+	x.undo(third, "A").Want(http.StatusOK)
 
-	merge, rename, undone, later := add("Merge the release PR?"), add("Rename the flag?"), add("Drop the old table?"), add("Bump the version?")
-	decide(merge, "A")
-	decide(rename, "B")
-	decide(undone, "A")
-	decide(later, "A")
-	// The server's own timers ran with the choices' first times; the test
-	// moves the choices instead and runs the hand-overs itself.
-	held.funcs, held.waits = nil, nil
-
-	// The first choice settled; the second was made 6 seconds after it and
-	// can still be undone for 5 seconds; the third, 8 seconds after the
-	// first, is undone; the fourth came 11 seconds after the first, after the
-	// round.
-	moveOwnerTodoChoiceBack(t, merge.ID, 11*time.Second)
-	moveOwnerTodoChoiceBack(t, rename.ID, 5*time.Second)
-	moveOwnerTodoChoiceBack(t, undone.ID, 3*time.Second)
-	routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+undone.ID+"/undo",
-		map[string]any{"decided_at": ownerTodoDecidedAt(t, undone.ID).Format(time.RFC3339Nano)})).Want(http.StatusOK)
-
-	// The first choice's hand-over waits for the second instead of sending
-	// the first alone.
-	handOver := holdOwnerTodoHandOvers(t)
-	testHandler.afterOwnerTodoSettles(ownerTodoChatRow(t, chat), merge.ID, ownerTodoDecidedAt(t, merge.ID), 0)
-	if n := handOver.runAll(); n != 1 || handOver.pending() != 1 {
-		t.Fatalf("ran %d hand-over(s), %d pending after; want 1 and 1 waiting for the second choice", n, handOver.pending())
+	// The timers the choices scheduled run early: the round is still open,
+	// nothing is sent, and the two still chosen wait for the rest.
+	if n := x.held.runAll(); n != 3 || x.held.pending() != 2 {
+		t.Fatalf("ran %d hand-over(s), %d pending after; want 3 and 2", n, x.held.pending())
 	}
-	if got := decisionMessages(); len(got) != 0 {
-		t.Fatalf("decision messages while a choice of the round can be undone = %q, want none", got)
+	if got := x.messages(); len(got) != 0 {
+		t.Fatalf("decision messages while the round is open = %q, want none", got)
 	}
-	if handOver.waits[0] <= 0 || handOver.waits[0] > 5*time.Second {
-		t.Fatalf("the hand-over waits %v, want the rest of the second choice's window", handOver.waits[0])
-	}
+	x.held.funcs, x.held.waits = nil, nil
 
-	// The second choice settles: the round goes out as one message.
-	moveOwnerTodoChoiceBack(t, rename.ID, 6*time.Second)
-	before := tasks()
-	handOver.funcs, handOver.waits = nil, nil
-	handOverOwnerTodo(t, chat, merge.ID)
-	got := decisionMessages()
+	// The round's window ends. A choice made now starts the next round.
+	roundAt = settleOwnerTodoRound(t, x.chat, roundAt)
+	next := x.decide(later, "A")
+	if next.DecidedAt.Equal(roundAt) || next.UndoLeftMs <= 0 {
+		t.Fatalf("the choice after the round = %+v, want a round of its own", next)
+	}
+	// Both rounds are due when the hand-over runs.
+	settleOwnerTodoRound(t, x.chat, *next.DecidedAt)
+	x.held.funcs, x.held.waits = nil, nil
+
+	before := x.tasks()
+	handOverOwnerTodo(t, x.chat, rename.ID)
+	got := x.messages()
 	if len(got) != 1 {
 		t.Fatalf("decision messages once the round settled = %q, want one", got)
 	}
@@ -184,41 +219,107 @@ func TestOwnerTodoChoicesMadeTogetherReachTheAgentInOneMessage(t *testing.T) {
 		}
 	}
 	if strings.Contains(round, undone.ID) || strings.Contains(round, later.ID) {
-		t.Errorf("round message names the undone choice or the later one:\n%s", round)
+		t.Errorf("round message names the undone choice or the next round's:\n%s", round)
 	}
-	if after := tasks(); after-before > 1 {
+	if after := x.tasks(); after-before > 1 {
 		t.Fatalf("the round started %d turns, want at most one", after-before)
 	}
 
-	// Every other hand-over of the round's choices writes nothing more, and
-	// the sweep no longer lists them.
-	handOverOwnerTodo(t, chat, rename.ID)
-	handOverOwnerTodo(t, chat, merge.ID)
-	if sweepOwnerTodo(t, merge.ID) || sweepOwnerTodo(t, rename.ID) {
-		t.Fatal("the sweep lists a choice handed over in the round")
-	}
-	if got := decisionMessages(); len(got) != 1 {
-		t.Fatalf("decision messages after the round was handed over again = %d, want 1", len(got))
-	}
-
-	// The choice made after the round goes out on its own, worded as a
-	// single choice always was.
-	moveOwnerTodoChoiceBack(t, later.ID, 11*time.Second)
-	handOverOwnerTodo(t, chat, later.ID)
-	got = decisionMessages()
-	if len(got) != 2 || !strings.HasPrefix(got[1], agentrouter.OwnerTodoDecisionMessagePrefix+`to-do "Bump the version?" → option "A"`) ||
+	// Every other hand-over of the round writes nothing more; the sweep
+	// sends the next round alone, worded as a single choice always was.
+	handOverOwnerTodo(t, x.chat, merge.ID)
+	testHandler.sweepOwnerTodoHandOvers(ctx, testWorkspaceID)
+	testHandler.sweepOwnerTodoHandOvers(ctx, testWorkspaceID)
+	got = x.messages()
+	if len(got) != 2 || got[0] != round || !strings.HasPrefix(got[1], agentrouter.OwnerTodoDecisionMessagePrefix+`to-do "Bump the version?" → option "A"`) ||
 		!strings.Contains(got[1], "(to-do "+later.ID+", revision 1)") {
-		t.Fatalf("decision messages after the later choice settled = %q", got)
+		t.Fatalf("decision messages after the sweep = %q", got)
 	}
 
-	// The agent acknowledges each to-do of the round on its own; the undone
-	// one is open again.
+	// The agent acknowledges each to-do on its own; the undone one is open.
 	for _, todo := range []agentrouter.OwnerTodo{merge, rename, later} {
-		routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+todo.ID+"/ack", nil), f.agentA, run)).Want(http.StatusOK)
+		routerCall(t, asAgent(newRequest("POST", "/api/router/todos/"+todo.ID+"/ack", nil), x.f.agentA, x.run)).Want(http.StatusOK)
 	}
-	if got, err := testHandler.routerStore().GetOwnerTodo(ctx, testWorkspaceID, chat, undone.ID); err != nil || got.Status != agentrouter.TodoOpen {
+	if got, err := testHandler.routerStore().GetOwnerTodo(ctx, testWorkspaceID, x.chat, undone.ID); err != nil || got.Status != agentrouter.TodoOpen {
 		t.Fatalf("the undone card = %+v (%v), want open", got, err)
 	}
+}
+
+// Two hand-overs of one round both read its two choices. The first sends
+// them and marks only the first card before it stops; the second then finds
+// the first card marked and claims only the second. It sends under the
+// round's submission, not one of its own, so no second message is written,
+// and the second card is marked with the round's message.
+func TestOwnerTodoRoundHandedOverTwiceAtOnceSendsOneMessage(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	x := newOwnerTodoRoundFixture(t)
+	ctx := context.Background()
+	a, b := x.add("Merge the release PR?"), x.add("Rename the flag?")
+	roundAt := *x.decide(a, "A").DecidedAt
+	x.decide(b, "B")
+	x.held.funcs, x.held.waits = nil, nil
+	roundAt = settleOwnerTodoRound(t, x.chat, roundAt)
+	read := func(id string) agentrouter.OwnerTodo {
+		t.Helper()
+		todo, err := testHandler.routerStore().GetOwnerTodo(ctx, testWorkspaceID, x.chat, id)
+		if err != nil || todo.DecidedAt == nil || !todo.DecidedAt.Equal(roundAt) {
+			t.Fatalf("card = %+v (%v), want decided at the round's start", todo, err)
+		}
+		return todo
+	}
+	both := []agentrouter.OwnerTodo{read(a.ID), read(b.ID)}
+
+	orig := ownerTodoMarkHandedOver
+	t.Cleanup(func() { ownerTodoMarkHandedOver = orig })
+	ownerTodoMarkHandedOver = func(s *agentrouter.Store, ctx context.Context, workspaceID, id, claim, messageID string) error {
+		if id == b.ID {
+			return context.DeadlineExceeded
+		}
+		return orig(s, ctx, workspaceID, id, claim, messageID)
+	}
+	if wake := testHandler.sendOwnerTodoDecisions(ctx, ownerTodoChatRow(t, x.chat), roundAt, both); wake != ownerTodoWakeSent {
+		t.Fatalf("first hand-over = %s", wake)
+	}
+	ownerTodoMarkHandedOver = orig
+	sent := ownerTodoMark(t, a.ID)
+	if got := x.messages(); len(got) != 1 || sent == "" || ownerTodoMark(t, b.ID) != agentrouter.OwnerTodoHandOverSubmission(b.ID, x.chat, roundAt) {
+		t.Fatalf("after the first hand-over: messages %q, marks %q and %q", got, sent, ownerTodoMark(t, b.ID))
+	}
+
+	// The second hand-over, with what it read before the first sent.
+	testHandler.sendOwnerTodoDecisions(ctx, ownerTodoChatRow(t, x.chat), roundAt, both)
+	if got := x.messages(); len(got) != 1 {
+		t.Fatalf("decision messages after the second hand-over = %q, want one", got)
+	}
+	if mark := ownerTodoMark(t, b.ID); mark != sent {
+		t.Fatalf("second card marked %q, want the round's message %s", mark, sent)
+	}
+}
+
+// A choice of a round undone and made again within the round shares the
+// round's decided_at with the first; an undo from a tab that still shows the
+// first choice names its option and leaves the second alone.
+func TestOwnerTodoRoundChoiceMadeAgain(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	x := newOwnerTodoRoundFixture(t)
+	a, b := x.add("Merge the release PR?"), x.add("Rename the flag?")
+	x.decide(a, "A")
+	firstB := x.decide(b, "A")
+	x.undo(firstB, "A").Want(http.StatusOK)
+	againB := x.decide(b, "B")
+	if !againB.DecidedAt.Equal(*firstB.DecidedAt) {
+		t.Fatalf("the choice made again decided at %v, want the round's start %v", againB.DecidedAt, firstB.DecidedAt)
+	}
+	x.undo(firstB, "A").Want(http.StatusConflict)
+	if got, err := testHandler.routerStore().GetOwnerTodo(context.Background(), testWorkspaceID, x.chat, b.ID); err != nil ||
+		got.ChosenKey == nil || *got.ChosenKey != "B" || !got.Settling() {
+		t.Fatalf("card after a late undo of the first choice = %+v (%v), want B still settling", got, err)
+	}
+	x.undo(againB, "B").Want(http.StatusOK)
 }
 
 // Every choice of a round undone: nothing reaches the agent.
@@ -226,30 +327,16 @@ func TestOwnerTodoRoundAllUndoneSendsNothing(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	f := newRouterFixture(t)
-	withOwnerTodoFlags(t, true)
-	held := holdOwnerTodoHandOvers(t)
-	chat, _ := superAgentChat(t, f.agentA)
-	pilotOwnerTodos(t, chat)
-	cleanupOwnerTodos(t, chat)
-	run := chatRun(t, f, chat, testUserID)
-	var todos []agentrouter.OwnerTodo
-	for _, title := range []string{"Merge the release PR?", "Rename the flag?"} {
-		var todo agentrouter.OwnerTodo
-		routerCall(t, asAgent(newRequest("POST", "/api/router/todos", todoBody(title)), f.agentA, run)).Want(http.StatusCreated).JSON(&todo)
-		var res ownerTodoDecideResponse
-		routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/decide",
-			map[string]any{"option_key": "A", "revision": todo.Revision})).Want(http.StatusOK).JSON(&res)
-		todos = append(todos, res.Todo)
+	x := newOwnerTodoRoundFixture(t)
+	a, b := x.add("Merge the release PR?"), x.add("Rename the flag?")
+	for _, choice := range []agentrouter.OwnerTodo{x.decide(a, "A"), x.decide(b, "A")} {
+		x.undo(choice, "A").Want(http.StatusOK)
 	}
-	for _, todo := range todos {
-		routerCall(t, newRequest("POST", "/api/router/chats/"+chat+"/todos/"+todo.ID+"/undo", undoBody(todo))).Want(http.StatusOK)
-	}
-	// The timers the choices scheduled run, as they would once their window
+	// The timers the choices scheduled run, as they would once the window
 	// ended, and so does the sweep.
-	held.runAll()
+	x.held.runAll()
 	testHandler.sweepOwnerTodoHandOvers(context.Background(), testWorkspaceID)
-	if n := ownerTodoDecisionMessages(t, chat); n != 0 {
+	if n := ownerTodoDecisionMessages(t, x.chat); n != 0 {
 		t.Fatalf("%d decision message(s) with every choice of the round undone, want none", n)
 	}
 }

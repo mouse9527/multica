@@ -538,7 +538,7 @@ function useUndoFeedback(chatId: string) {
   const wsId = useWorkspaceId();
   const undo = useUndoOwnerTodo(wsId, chatId);
   const undoOn = (todo: OwnerTodo) => {
-    void undo.mutateAsync({ todoId: todo.id, decidedAt: todo.decided_at ?? "" }).then(undefined, (e: unknown) => {
+    void undo.mutateAsync({ todoId: todo.id, decidedAt: todo.decided_at ?? "", optionKey: todo.chosen_key ?? undefined }).then(undefined, (e: unknown) => {
       if (e instanceof ApiError && e.status === 409) {
         toast.error(t(($) => $.owner_todo.toast_undo_closed));
       } else if (e instanceof ApiError && e.status === 404) {

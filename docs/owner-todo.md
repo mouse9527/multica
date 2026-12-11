@@ -160,17 +160,20 @@ Owner 在卡上点选后 10 秒内可以撤销（`agentrouter.OwnerTodoUndoWindo
 
 Owner 连着在待办条上选了几条待办时，不再一条决定发一条消息、叫醒智能体好几次，而是合成一条消息，智能体只起一轮。
 
-- **一轮**：从这个 chat 里最早一条已过撤销窗口、还没交给智能体的选择算起，在它之后 10 秒内选的待办都算这一轮；之后再选的算下一轮。每条选择仍有自己完整的 10 秒撤销窗口，所以这一轮要等最后一条也过了窗口才发出，最晚是第一条选完后 20 秒。一轮只有一条时，发送时间和消息都和以前完全一样。
-- **撤销**：这一轮里撤销的那条回到未结，不发；其余照发。全部撤销时什么都不发。撤销后又重新选的，按新的选择时间算轮次。
-- **消息格式**：一条时和以前逐字一样。多条时第一行是 `Decided in the to-do book: N to-dos at once.`，下面每条一行，以 `- ` 开头，后面和单条消息去掉前缀后的写法一样（`to-do "<标题>" → option "<键>": "<选项文案>" (to-do <id>, revision <r>). Act on it, then run \`multica todo ack <id>\`.`），按选择的先后排。智能体逐条核对、执行、`ack`。网页和桌面端在对话里显示成 Owner 一侧的一个气泡：「你一次决定了 N 条待办」，下面每条一行「<标题>：选了 A（批准）」（`parseOwnerTodoDecisionsMessage`，只认这个格式：条数对不上、某一行格式不对、同一条出现两次，都不当作决定消息）。手机端没有待办条，原样显示消息文字。
-- **怎么做到不重发、不漏发**：聚合在服务端做（`agentrouter.Store.OwnerTodoHandOverRound`，`server/internal/agentrouter/owner_todo_round.go`），所以网页、桌面端、手机和多个窗口、多台设备的选择都按同一个账本合并。每条选择的定时器到点后，先照旧确认这条已过窗口（`SettleOwnerTodoDecision`），再读这个 chat 里所有待交出的选择：这一轮还有能撤销的，就等到它过窗口再来；否则把这一轮逐条确认、逐条占用（还是每张卡自己的占用，`ClaimOwnerTodoHandOver`），合成一条消息发出，再逐条标记。消息用的 `submission_id` 由这一轮的所有选择算出（`OwnerTodoHandOverRoundSubmission`，与顺序无关；一条时就是这条自己的占用），所以这一轮每条选择的定时器、补发扫描和别的服务端同时交出，算出的是同一个 id，按发送回执只写一条消息。补发扫描照旧按卡列出、按卡交出，交出时同样合成这一轮。服务端在占用和发送之间停了，扫描重新合成同一轮、用同一个 id 补发；已经发出、还没标记的，消息里有每条的「(to-do <id>, revision 」，扫描和合轮都不再列出这几条。
-- **没有迁移、没有新开关**：用的还是迁移 9033 的列，和 `owner_todo_v1` 一起生效。Super Agent 订阅的攒批时间、最长等待、每小时提醒阈值都不变。
+- **一轮**：这个 chat 里没有能撤销的选择时，Owner 选的那条开始一轮；在它选完后 10 秒内又选的待办都加入这一轮。加入的选择把 `decided_at` 记成这一轮的开始时间（也就是第一条的选择时间，`ownerTodoRoundStart`），所以撤销窗口、智能体看到的 `settling`、`ack` 的拒绝、交出时间，都按第一条选完后的 10 秒算：第 0 秒选了 A、第 9 秒选了 B，B 只能撤销到第 10 秒，第 10 秒两条一起发出（审查 R1 第 1 点）。待办条上的撤销倒计时照旧按服务端给的 `undo_left_ms`，加入的那条显示的是这一轮剩下的秒数。10 秒过后再选的开始下一轮。一轮只有一条时，发送时间、消息和以前完全一样。没有新列、没有迁移：一轮就是这个 chat 里 `decided_at` 相同的那些选择。
+- **撤销**：这一轮里撤销的那条回到未结，不发；其余照发。全部撤销时什么都不发。撤销后在这一轮里又重新选，仍加入这一轮，`decided_at` 和撤销前一样；所以撤销请求除了 `decided_at` 还带上选的选项（`option_key`，可选）：另一个标签页迟到的「撤销第一次」写的是第一次的选项，第二次选了别的选项时被拒绝（409），不会撤掉第二次。不带 `option_key` 的旧客户端照旧只按 `decided_at` 认。
+- **消息格式**：一条时和以前逐字一样。多条时第一行是 `Decided in the to-do book: N to-dos at once.`，下面每条一行，以 `- ` 开头，后面和单条消息去掉前缀后的写法一样（`to-do "<标题>" → option "<键>": "<选项文案>" (to-do <id>, revision <r>). Act on it, then run \`multica todo ack <id>\`.`），按待办写出的先后排。智能体逐条核对、执行、`ack`。网页和桌面端在对话里显示成 Owner 一侧的一个气泡：「你一次决定了 N 条待办」，下面每条一行「<标题>：选了 A（批准）」（`parseOwnerTodoDecisionsMessage`，只认这个格式：条数对不上、某一行格式不对、同一条出现两次，都不当作决定消息）。手机端没有待办条，原样显示消息文字。
+- **怎么做到不重发、不漏发**（`server/internal/agentrouter/owner_todo_round.go`）：
+  - 点选和读一轮都在这个 chat 的同一把事务级 advisory lock 下：点选只在这一轮还能撤销时加入，交出只在这一轮的窗口结束后读，所以两个同时的点选不会各开一轮，交出也不会漏掉刚加入的那条。
+  - 每条选择的定时器到点后，先照旧确认这条已过窗口（`SettleOwnerTodoDecision`），再读这一轮（`Store.OwnerTodoHandOverRound`：同一个 chat、同一个 `decided_at`，还没交出的），逐条确认、逐条占用（还是每张卡自己的占用，`ClaimOwnerTodoHandOver`），合成一条消息发出，再逐条标记。补发扫描照旧按卡列出、按卡交出，交出时同样只读这张卡那一轮，所以服务端重启后两轮同时到期，也是一轮一条消息（审查 R1 第 2 点）。
+  - 消息的 `submission_id` 只由 chat 和这一轮的开始时间算出（`OwnerTodoHandOverRoundSubmission`），和这次交出占到了哪几张卡无关。两路交出都读到 A、B，第一路发出后只标记了 A 就停了，第二路占不到 A、只占到 B，用的仍是同一个 id，按发送回执不再写消息，只把 B 标记成那条消息（审查 R1 第 3 点）。定时器、补发扫描、别的服务端同理。已经发出、还没标记的，消息里有每条的「(to-do <id>, revision 」，扫描和读一轮都不再列出这几条。
+- **没有迁移、没有新开关**：用的还是已有的列，和 `owner_todo_v1` 一起生效。Super Agent 订阅的攒批时间、最长等待、每小时提醒阈值都不变。
 
 ## 部署顺序
 
 M-714：先跑迁移 9033，再换新的服务端（读卡的查询会读 `router_owner_todo_detail`，表不在时所有账本接口都会失败，开关关着也一样）；网页和桌面端跟服务端一起换（发消息前报告待办条，没有报告的消息不能代记）；再发布带 `multica todo record`、`--kind`/`--head` 和新 guide 的 CLI，升级各台机器的 daemon；最后设 `FF_OWNER_TODO_ALL=true` 并重启服务端。回滚：先关 `FF_OWNER_TODO_ALL`；回滚服务端前不要回滚迁移 9033。
 
-M-794：没有迁移。服务端和网页、桌面端一起换。只换了服务端、旧网页还在时：一起选的几条合成的消息在旧网页上不认，原样显示英文消息；单条照旧。只换了网页时：旧服务端一条一条发，新网页照旧显示。CLI 随后发布（guide 写着合成消息的格式和逐条 `ack`）；在那之前回合说明里那一句已经提醒智能体一起选的会合成一条消息。回滚：回滚服务端和网页即可，已经写下的合成消息在旧网页上原样显示，不影响智能体读决定。
+M-794：没有迁移。服务端和网页、桌面端一起换。只换了服务端、旧网页还在时：一起选的几条合成的消息在旧网页上不认，原样显示英文消息；单条照旧。只换了网页时：旧服务端一条一条发，新网页照旧显示；新网页撤销时多带的 `option_key` 旧服务端不读。CLI 随后发布（guide 写着合成消息的格式和逐条 `ack`）；在那之前回合说明里那一句已经提醒智能体一起选的会合成一条消息。回滚：回滚服务端和网页即可，已经写下的合成消息在旧网页上原样显示，不影响智能体读决定；回滚时还在窗口里的同一轮选择共用 `decided_at`，旧服务端照样逐条交出。
 
 M-741：没有迁移。服务端和网页、桌面端一起换。只换了服务端、旧网页还在时：旧网页仍弹确认框，确认后的决定照样在 10 秒后才交给智能体，旧网页没有撤销按钮；`wake` 是 `scheduled`，旧网页不提示。只换了网页、旧服务端还在时：选项点一下就提交，旧服务端立即叫醒智能体，响应里没有 `undo_left_ms`，网页不显示撤销按钮。补发扫描只认点选之后没有决定消息的卡；上线前点选、当时已经立即发过消息的卡，扫描不会再发。CLI 不用跟着发：`multica router guide` 的新说明随下一次 CLI 发布生效，在那之前回合说明里那一句已经提醒智能体不要处理 `settling` 的卡。回滚：回滚服务端和网页即可，窗口内的卡回滚后就是普通的已决定卡。
 
@@ -210,6 +213,6 @@ M-746：`server/internal/handler/agent_router_owner_todo_test.go`（点选消息
 
 M-733：`server/internal/handler/chat_owner_todo_badge_fork_test.go`（三张卡时列表带 3；选定一张、撤回一张各减一，已决定未确认的不算；归档的对话仍带卡数；`owner_todo_all` 关闭、没有未结卡时不带字段）、`packages/core/chat/owner-todo-badge.test.ts`（红标数字和圆点、正在看的对话、归档、总数，没有未结卡时和 `countUnreadChatMessages` 一致；字段格式不对时丢掉字段不丢行）、`packages/views/chat/components/chat-thread-list.test.tsx`（正在看的对话仍显示卡数、别的对话显示卡数而不是未读数、没有卡时照旧清掉）、`packages/views/chat/components/chat-bar.test.tsx`（智能体在跑时标签上仍有卡数；只有未结卡的对话也有标签）、`packages/core/realtime/use-realtime-sync-ws-instance.test.tsx`（`chat:owner_todo` 让对话列表重新读取；别的标签页恢复归档后，这一行直接带着卡数显示，不重新读列表）。
 
-M-794：`server/internal/agentrouter/owner_todo_round_test.go`（一轮怎么取：只有一条时单独发、这一轮的都过了窗口一起发、这一轮还有能撤销的就等它、这一轮之后选的不等、本 chat 的占用照常交出而别的 chat 的占用和已发出的不交；一轮的 `submission_id` 与顺序无关，一条时就是这条自己的，换一条选择、重新选、换 chat 都不同）、`server/internal/handler/agent_router_owner_todo_round_test.go`（多条消息的格式；四条待办：第一条过了窗口、第二条 6 秒后选还能撤销时第一条的交出等它、不发；第三条撤销；第四条在这一轮之后；第二条过了窗口后发出一条消息，含前两条的 id、选项、版本和 `ack` 命令，不含撤销的和之后的，最多起一轮；再交出、扫描都不多发；之后那条单独发、格式和以前一样；三条各自 `ack` 成功，撤销的那条仍未结；一轮全部撤销时什么都不发）、`server/internal/agentrouter/owner_todo_test.go`（回合说明写着一起选的合成一条消息）、`server/cmd/multica/cmd_todo_fork_test.go`（guide 写着合成消息的第一行和逐条 `ack`）、`packages/core/router/owner-todo-message.test.ts`（合成消息按先后读出每条，单条读成一条，合成消息不会被当成单条，条数不对、行格式不对、重复、多余文字都不认）、`packages/views/router/owner-todo-message.test.tsx`（一个气泡：「你一次决定了 2 条待办」和每条一行，不显示英文指令）。
+M-794：`server/internal/agentrouter/owner_todo_round_test.go`（一轮的 `submission_id` 只看 chat 和开始时间，与时区无关，换一轮、换 chat 都不同，也不同于单张卡的占用）、`server/internal/handler/agent_router_owner_todo_round_test.go`（多条消息的格式；连着选三条，后两条的 `decided_at` 等于第一条、能撤销的时间不超过第一条；撤销其中一条；窗口内定时器提前跑不发消息；窗口结束后再选的开始下一轮；两轮都到期时交出第一轮只发一条消息，含前两条的 id、选项、版本和 `ack` 命令，不含撤销的和下一轮的，最多起一轮；再交出不多发，扫描把下一轮单独发出、格式和以前一样；三条各自 `ack`，撤销的那条仍未结；两路并发交出、第一路只标记了一张卡时，第二路不再写消息，另一张卡标记成同一条消息；撤销后在这一轮里重选别的选项，迟到的撤销第一次被拒，撤销第二次成功；一轮全部撤销时什么都不发）、`server/internal/agentrouter/owner_todo_test.go`（回合说明写着一起选的合成一条消息）、`server/cmd/multica/cmd_todo_fork_test.go`（guide 写着合成消息的第一行和逐条 `ack`）、`packages/core/router/owner-todo-message.test.ts`（合成消息按先后读出每条，单条读成一条，合成消息不会被当成单条，条数不对、行格式不对、重复、多余文字都不认）、`packages/core/router/owner-todo.test.tsx`（撤销请求带上选项）、`packages/views/router/owner-todo-message.test.tsx`（一个气泡：「你一次决定了 2 条待办」和每条一行，不显示英文指令）、`packages/views/router/owner-todo-bar.test.tsx`（撤销带上卡上选的选项）。
 
 端到端（真实 chat 里点选、叫醒、迭代后在新 chat 看到待办条、打字回复后代记）要部署并打开开关后观察。
