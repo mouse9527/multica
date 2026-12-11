@@ -283,6 +283,10 @@ function configFromForm(form: McpFormState, oauthAvailable = false): Record<stri
       // connection's, added when a run starts, and a client secret is saved
       // on its own (onSaveOAuthClientSecret).
       config.auth = oauthAuthFromForm(form.oauth);
+      // mouse9527/multica fork (M-820): fixed headers sent next to the token,
+      // stored as plain settings.
+      const headers = recordFromPairs(form.headers, shape.present.headers && sameTransport);
+      if (headers) config.headers = headers;
     } else {
       const headers =
         !oauthAvailable || form.auth === "headers"
@@ -454,7 +458,9 @@ export function McpServerDialog({
           ? "url_https"
           : oauthAvailable && form.auth === "oauth" && oauthFormError(form.oauth)
             ? "oauth"
-            : null;
+            : oauthAvailable && form.auth === "oauth" && hasOAuthReservedHeader(form.headers)
+              ? "oauth_header"
+              : null;
   const visibleNameError = saveAttempted ? nameError : null;
   const visibleFormError = saveAttempted ? formError : null;
   const visibleOAuthError =
@@ -477,6 +483,10 @@ export function McpServerDialog({
         : mode === "form" && visibleFormError === "url_https"
           ? tOAuth(($) => $.auth.https_required)
           : "";
+  const headersErrorMessage =
+    mode === "form" && visibleFormError === "oauth_header"
+      ? tOAuth(($) => $.auth.headers_authorization)
+      : "";
   const jsonErrorMessage =
     mode === "json" && visibleJsonError?.error === "not_object"
       ? t(($) => $.tab_body.mcp_config.dialog_json_object)
@@ -802,6 +812,22 @@ export function McpServerDialog({
                               }
                             />
                           ) : null}
+                          {oauthAvailable && form.auth === "oauth" ? (
+                            // mouse9527/multica fork (M-820): fixed headers of an OAuth entry.
+                            <KeyValueEditor
+                              label={tOAuth(($) => $.auth.headers_label)}
+                              description={tOAuth(($) => $.auth.headers_hint)}
+                              addLabel={t(($) => $.tab_body.mcp_config.dialog_add_header)}
+                              removeLabel={t(($) => $.tab_body.mcp_config.dialog_remove_header)}
+                              keyLabel={t(($) => $.tab_body.mcp_config.dialog_header_key)}
+                              valueLabel={t(($) => $.tab_body.mcp_config.dialog_value)}
+                              rows={form.headers}
+                              error={headersErrorMessage}
+                              onChange={(headers) =>
+                                setForm((current) => ({ ...current, headers }))
+                              }
+                            />
+                          ) : null}
                           {!oauthAvailable || form.auth === "headers" ? (
                             <KeyValueEditor
                               label={t(($) => $.tab_body.mcp_config.dialog_headers_label)}
@@ -971,6 +997,7 @@ function KeyValueEditor({
   keyLabel,
   valueLabel,
   rows,
+  error = "",
   onChange,
 }: {
   label: string;
@@ -980,9 +1007,12 @@ function KeyValueEditor({
   keyLabel: string;
   valueLabel: string;
   rows: KeyValue[];
+  /** mouse9527/multica fork (M-820): shown under the rows once saving was tried. */
+  error?: string;
   onChange: (rows: KeyValue[]) => void;
 }) {
   const labelId = useId();
+  const errorId = `${labelId}-error`;
   return (
     <div role="group" aria-labelledby={labelId} className="space-y-3">
       <div className="flex items-start justify-between gap-4">
@@ -1013,6 +1043,9 @@ function KeyValueEditor({
                   name={`mcp-pair-key-${index}`}
                   autoComplete="off"
                   spellCheck={false}
+                  aria-invalid={error && isOAuthReservedHeader(row.key) ? true : undefined}
+                  aria-describedby={error && isOAuthReservedHeader(row.key) ? errorId : undefined}
+                  className="aria-invalid:border-input aria-invalid:ring-0"
                   value={row.key}
                   onChange={(event) =>
                     onChange(rows.map((item, itemIndex) =>
@@ -1053,6 +1086,24 @@ function KeyValueEditor({
           ))}
         </div>
       ) : null}
+      {error ? (
+        <FieldError id={errorId} className="text-caption">
+          {error}
+        </FieldError>
+      ) : null}
     </div>
   );
+}
+
+/**
+ * mouse9527/multica fork (M-820): Authorization is the OAuth token's header,
+ * so an OAuth entry cannot set it as a fixed header (the server refuses it
+ * too).
+ */
+function isOAuthReservedHeader(name: string): boolean {
+  return name.trim().toLowerCase() === "authorization";
+}
+
+function hasOAuthReservedHeader(rows: KeyValue[]): boolean {
+  return rows.some((row) => isOAuthReservedHeader(row.key));
 }

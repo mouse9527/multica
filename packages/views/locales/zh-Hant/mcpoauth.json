@@ -32,7 +32,10 @@
     "oauth": "OAuth 2.1",
     "scope_label": "Scope（選填）",
     "oauth_hint": "儲存後，在伺服器清單中連線。",
-    "https_required": "OAuth 需要 HTTPS 網址。"
+    "https_required": "OAuth 需要 HTTPS 網址。",
+    "headers_label": "固定請求標頭",
+    "headers_hint": "每次呼叫都會隨 OAuth 權杖一起送出。",
+    "headers_authorization": "Authorization 由 OAuth 設定，請刪除這一列。"
   },
   "client": {
     "label": "用戶端",

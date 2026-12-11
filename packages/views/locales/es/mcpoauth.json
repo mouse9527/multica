@@ -32,7 +32,10 @@
     "oauth": "OAuth 2.1",
     "scope_label": "Scope (opcional)",
     "oauth_hint": "Después de guardar, conéctalo desde la lista de servidores.",
-    "https_required": "OAuth necesita una URL HTTPS."
+    "https_required": "OAuth necesita una URL HTTPS.",
+    "headers_label": "Encabezados de solicitud fijos",
+    "headers_hint": "Se envían en cada llamada junto con el token de OAuth.",
+    "headers_authorization": "OAuth establece Authorization. Elimina este encabezado."
   },
   "client": {
     "label": "Cliente",

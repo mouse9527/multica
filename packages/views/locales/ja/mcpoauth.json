@@ -32,7 +32,10 @@
     "oauth": "OAuth 2.1",
     "scope_label": "スコープ（任意）",
     "oauth_hint": "保存後、サーバー一覧から接続してください。",
-    "https_required": "OAuth には HTTPS の URL が必要です。"
+    "https_required": "OAuth には HTTPS の URL が必要です。",
+    "headers_label": "固定リクエストヘッダー",
+    "headers_hint": "呼び出しのたびに OAuth トークンと一緒に送信されます。",
+    "headers_authorization": "Authorization は OAuth が設定します。このヘッダーを削除してください。"
   },
   "client": {
     "label": "クライアント",
