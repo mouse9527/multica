@@ -3,14 +3,18 @@
 // A card's text names issues by key (B-406, M-700). The key's prefix says
 // which workspace it belongs to; the bar's chat may live in another one. So a
 // key is looked up in every workspace of the owner's whose issue prefix it
-// carries, the chat's own workspace first, with the same exact point read the
-// comment autolink uses (GET /api/issues/<key>), scoped to that workspace.
-// A key no such workspace has, or one the owner may not see, stays text.
+// carries, with the same exact point read the comment autolink uses
+// (GET /api/issues/<key>), scoped to that workspace.
+//
+// Prefixes are not unique across workspaces, and the key carries nothing else
+// to tell them apart. So a key opens an issue only once every such workspace
+// has answered and exactly one has it; until then, or when two or more do, it
+// stays text. A key no such workspace has, or one the owner may not see,
+// stays text too.
 
 import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { api, ApiError } from "../api";
-import { useCurrentWorkspace } from "../paths";
 import { workspaceListOptions } from "../workspace/queries";
 import type { Workspace } from "../types";
 
@@ -19,20 +23,27 @@ export type OwnerTodoIssueRef = { id: string; identifier: string; slug: string }
 
 const IssueRefSchema = z.object({ id: z.string().min(1), identifier: z.string().min(1) });
 
-/**
- * The workspaces a key may belong to: those whose issue prefix it carries
- * (case-insensitively), the current one first.
- */
-export function ownerTodoIssueWorkspaces(
+/** The workspaces a key may belong to: those whose issue prefix it carries (case-insensitively). */
+export function ownerTodoIssueWorkspaces<W extends Pick<Workspace, "issue_prefix">>(
   identifier: string,
-  workspaces: readonly Pick<Workspace, "id" | "slug" | "issue_prefix">[],
-  currentId: string | null,
-): Pick<Workspace, "id" | "slug" | "issue_prefix">[] {
+  workspaces: readonly W[],
+): W[] {
   const dash = identifier.lastIndexOf("-");
   if (dash <= 0) return [];
   const prefix = identifier.slice(0, dash).toUpperCase();
-  const matching = workspaces.filter((w) => (w.issue_prefix ?? "").toUpperCase() === prefix);
-  return [...matching.filter((w) => w.id === currentId), ...matching.filter((w) => w.id !== currentId)];
+  return workspaces.filter((w) => (w.issue_prefix ?? "").toUpperCase() === prefix);
+}
+
+/**
+ * The issue a key opens, from each candidate workspace's answer (undefined:
+ * not answered yet): the one issue found once all have answered, else null.
+ */
+export function pickOwnerTodoIssueRef(
+  answers: readonly (OwnerTodoIssueRef | null | undefined)[],
+): OwnerTodoIssueRef | null {
+  if (answers.some((a) => a === undefined)) return null;
+  const found = answers.filter((a): a is OwnerTodoIssueRef => a != null);
+  return found.length === 1 ? (found[0] ?? null) : null;
 }
 
 /**
@@ -65,16 +76,12 @@ export function ownerTodoIssueRefOptions(workspace: Pick<Workspace, "id" | "slug
   });
 }
 
-/** The issue a key on the bar opens, or null while unknown or when there is none. */
+/** The issue a key on the bar opens, or null while unknown, when there is none, or when it is ambiguous. */
 export function useOwnerTodoIssueRef(identifier: string): OwnerTodoIssueRef | null {
-  const current = useCurrentWorkspace();
   const { data: workspaces } = useQuery(workspaceListOptions());
-  const candidates = ownerTodoIssueWorkspaces(identifier, workspaces ?? [], current?.id ?? null);
+  const candidates = ownerTodoIssueWorkspaces(identifier, workspaces ?? []);
   const results = useQueries({
     queries: candidates.map((w) => ownerTodoIssueRefOptions(w, identifier)),
   });
-  for (const r of results) {
-    if (r.data) return r.data;
-  }
-  return null;
+  return pickOwnerTodoIssueRef(results.map((r) => r.data));
 }

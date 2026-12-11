@@ -10,23 +10,48 @@ vi.mock("../api", async (importOriginal) => {
 });
 
 import { ApiError } from "../api";
-import { getOwnerTodoIssueRef, ownerTodoIssueWorkspaces } from "./owner-todo-issue-ref";
+import { getOwnerTodoIssueRef, ownerTodoIssueWorkspaces, pickOwnerTodoIssueRef } from "./owner-todo-issue-ref";
 
 const M = { id: "ws-m", slug: "mouse", issue_prefix: "M" };
 const B = { id: "ws-b", slug: "build", issue_prefix: "B" };
 const B2 = { id: "ws-b2", slug: "build-two", issue_prefix: "b" };
+const D = { id: "ws-d", slug: "digits", issue_prefix: "2B" };
 
 describe("ownerTodoIssueWorkspaces", () => {
-  it("names the workspaces whose prefix the key carries, the current one first", () => {
-    expect(ownerTodoIssueWorkspaces("B-406", [M, B, B2], "ws-m")).toEqual([B, B2]);
-    expect(ownerTodoIssueWorkspaces("B-406", [M, B, B2], "ws-b2")).toEqual([B2, B]);
-    expect(ownerTodoIssueWorkspaces("M-700", [M, B], "ws-b")).toEqual([M]);
+  it("names every workspace whose prefix the key carries", () => {
+    expect(ownerTodoIssueWorkspaces("B-406", [M, B, B2])).toEqual([B, B2]);
+    expect(ownerTodoIssueWorkspaces("M-700", [M, B])).toEqual([M]);
+    expect(ownerTodoIssueWorkspaces("2B-406", [M, B, D])).toEqual([D]);
   });
 
   it("names none for a key no workspace carries, or no key at all", () => {
-    expect(ownerTodoIssueWorkspaces("X-1", [M, B], "ws-m")).toEqual([]);
-    expect(ownerTodoIssueWorkspaces("406", [M, B], "ws-m")).toEqual([]);
-    expect(ownerTodoIssueWorkspaces("-406", [M, B], "ws-m")).toEqual([]);
+    expect(ownerTodoIssueWorkspaces("X-1", [M, B])).toEqual([]);
+    expect(ownerTodoIssueWorkspaces("1-2", [M, B, D])).toEqual([]);
+    expect(ownerTodoIssueWorkspaces("406", [M, B])).toEqual([]);
+    expect(ownerTodoIssueWorkspaces("-406", [M, B])).toEqual([]);
+  });
+});
+
+describe("pickOwnerTodoIssueRef", () => {
+  const inB = { id: "issue-b", identifier: "B-406", slug: "build" };
+  const inB2 = { id: "issue-b2", identifier: "B-406", slug: "build-two" };
+
+  it("opens the one issue found once every workspace has answered", () => {
+    expect(pickOwnerTodoIssueRef([inB])).toBe(inB);
+    expect(pickOwnerTodoIssueRef([null, inB2])).toBe(inB2);
+  });
+
+  // M-764 review R1: two workspaces share the prefix; which one the key means
+  // cannot be told, and an answer arriving later must not swap the target.
+  it("opens nothing while a workspace has not answered, or when two have the key", () => {
+    expect(pickOwnerTodoIssueRef([inB, undefined])).toBeNull();
+    expect(pickOwnerTodoIssueRef([undefined, inB2])).toBeNull();
+    expect(pickOwnerTodoIssueRef([inB, inB2])).toBeNull();
+  });
+
+  it("opens nothing when no workspace has the key, or there is none to ask", () => {
+    expect(pickOwnerTodoIssueRef([null, null])).toBeNull();
+    expect(pickOwnerTodoIssueRef([])).toBeNull();
   });
 });
 

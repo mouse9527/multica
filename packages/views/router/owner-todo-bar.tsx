@@ -38,7 +38,8 @@
 // Nothing for chats without the book, or while `owner_todo_v1` is off.
 //
 // Every issue key in a card's text (title, why, recommendation, options,
-// scope) opens its issue, in whichever of the owner's workspaces has it
+// scope, the choice shown while it can be undone, the owner's recorded words)
+// opens its issue, in the one workspace of the owner's that has it
 // (IssueKeyText); pressing one neither folds the card nor chooses an option.
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -583,7 +584,7 @@ function SettlingCard({
         <CardHeading todo={todo} number={number} />
       </div>
       <span role="status" className="min-w-0 break-words font-medium text-foreground">
-        {t(($) => $.owner_todo.undo_state, { key: todo.chosen_key ?? "", label })}
+        <IssueKeyText text={t(($) => $.owner_todo.undo_state, { key: todo.chosen_key ?? "", label })} />
       </span>
       <Button
         type="button"
@@ -627,7 +628,7 @@ function RecordedMark({ todo }: { todo: OwnerTodo }) {
   return (
     <span data-owner-todo-recorded>
       <span aria-hidden> · </span>
-      {t(($) => $.owner_todo.recorded, { words: todo.owner_words })}
+      <IssueKeyText text={t(($) => $.owner_todo.recorded, { words: todo.owner_words })} />
     </span>
   );
 }

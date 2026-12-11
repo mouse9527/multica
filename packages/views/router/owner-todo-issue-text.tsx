@@ -1,9 +1,16 @@
 // Added by the mouse9527/multica fork: issue keys on the owner's to-do bar open their issue (M-764).
 //
 // A card's title, why, recommendation and options name issues by key. Each
-// key is found the way comments find them (preprocessIssueIdentifiers: not in
-// code, URLs or paths) and opens its issue in whichever of the owner's
-// workspaces has it. A key that resolves to nothing stays text.
+// key is found by the comment autolink's rules (preprocessIssueIdentifiers:
+// not in code, links, HTML, URLs, file names or paths), reusing its shared
+// helpers, and opens its issue when exactly one of the owner's workspaces has
+// it. A key that resolves to nothing, or to more than one issue, stays text.
+//
+// The one difference from the comment autolink: a key's prefix follows the
+// server's rule for issue prefixes, 1-10 uppercase letters or digits, so a
+// workspace whose prefix starts with a digit (2B-406) is linked too. A token
+// shaped like a key that no workspace's prefix matches (1-2) costs no read
+// and stays text.
 //
 // Keys sit inside the card's buttons (a row's title opens the card, an option
 // decides it), so a key's press stops there: it opens the issue and neither
@@ -12,29 +19,52 @@
 import { Fragment, type SyntheticEvent } from "react";
 import { issueRouteRef, paths } from "@multica/core/paths";
 import { useOwnerTodoIssueRef } from "@multica/core/router";
-import { preprocessIssueIdentifiers } from "@multica/ui/markdown/issue-identifiers";
+import {
+  detectLinks,
+  findCodeRanges,
+  findHtmlTagRanges,
+  findMarkdownLinkRanges,
+  isInsideCode,
+  rangesOverlap,
+} from "@multica/ui/markdown/linkify";
 import { AppLink } from "../navigation";
 
 /** A run of text, or an issue key in it. */
 export type IssueKeyPart = string | { key: string };
 
-// The link preprocessIssueIdentifiers writes around each key it finds.
-const KEY_LINK = /\[([A-Z][A-Z0-9]*-\d+)\]\(mention:\/\/issue\/\1\)/g;
+// A standalone key: the server's prefix rule (^[A-Z0-9]{1,10}$), a dash, a number.
+const KEY = /(?<![A-Za-z0-9_-])([A-Z0-9]{1,10}-\d+)(?![A-Za-z0-9_-])/g;
 
 /** text split into runs of text and the issue keys in it. */
 export function splitIssueKeys(text: string): IssueKeyPart[] {
-  const marked = preprocessIssueIdentifiers(text);
-  if (marked === text) return text ? [text] : [];
+  if (!/[A-Z0-9]-\d/.test(text)) return text ? [text] : [];
+  const codeRanges = findCodeRanges(text);
+  const linkRanges = findMarkdownLinkRanges(text);
+  const htmlRanges = findHtmlTagRanges(text, codeRanges);
+  const detectedLinks = detectLinks(text);
   const parts: IssueKeyPart[] = [];
-  const re = new RegExp(KEY_LINK);
+  const re = new RegExp(KEY);
   let last = 0;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(marked)) !== null) {
-    if (m.index > last) parts.push(marked.slice(last, m.index));
-    parts.push({ key: m[1] ?? "" });
-    last = m.index + m[0].length;
+  while ((m = re.exec(text)) !== null) {
+    const key = m[1] ?? "";
+    const start = m.index;
+    const end = start + key.length;
+    const range = { start, end };
+    // The same contexts preprocessIssueIdentifiers skips.
+    if (isInsideCode(start, codeRanges)) continue;
+    if (linkRanges.some((r) => rangesOverlap(range, r))) continue;
+    if (htmlRanges.some((r) => rangesOverlap(range, r))) continue;
+    if (detectedLinks.some((l) => rangesOverlap(range, l))) continue;
+    const after = text[end];
+    if (after === "." && /[A-Za-z0-9]/.test(text[end + 1] ?? "")) continue;
+    if (after === "/" || text[start - 1] === "/" || text[start - 1] === ".") continue;
+    if (start > last) parts.push(text.slice(last, start));
+    parts.push({ key });
+    last = end;
   }
-  if (last < marked.length) parts.push(marked.slice(last));
+  if (last === 0) return text ? [text] : [];
+  if (last < text.length) parts.push(text.slice(last));
   return parts;
 }
 

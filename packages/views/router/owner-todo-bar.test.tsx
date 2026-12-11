@@ -690,4 +690,30 @@ describe("issue keys on the bar", () => {
     expect(lone).toHaveTextContent("Apply on B-406?");
     expect(lone).toHaveTextContent("B-397 and B-403 were sent back");
   });
+
+  // M-764 review R1: the choice shown while it can be undone, and the owner's
+  // recorded words, link their keys like the rest of the card.
+  it("links the keys of a choice that can still be undone, and of the owner's recorded words", () => {
+    state.book = {
+      ...state.book!,
+      todos: [
+        keyed({ status: "decided", chosen_key: "A", decided_via: "owner", decided_at: DECIDED_AT, undo_left_ms: 10_000, undo_until: Date.now() + 10_000 }),
+        keyed({ id: "t2", title: "Rename?", status: "decided", chosen_key: "B", decided_via: "agent", owner_words: "B，见 B-397" }),
+      ],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const settling = screen.getByRole("status");
+    expect(settling).toHaveTextContent("Apply B-406");
+    expect(within(settling).getByRole("link", { name: "B-406" })).toHaveAttribute("href", "/build/issues/B-406");
+    const recorded = document.querySelector("[data-owner-todo-recorded]") as HTMLElement;
+    expect(within(recorded).getByRole("link", { name: "B-397" })).toHaveAttribute("href", "/build/issues/B-397");
+  });
+
+  // M-764 review R1: the server allows a prefix to start with a digit.
+  it("links a key whose prefix starts with a digit", () => {
+    state.issues["2B-406"] = { id: "id-2B-406", identifier: "2B-406", slug: "two" };
+    state.book = { ...state.book!, todos: [keyed({ title: "Apply on 2B-406?" })] };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(card("Apply on 2B-406?")).getByRole("link", { name: "2B-406" })).toHaveAttribute("href", "/two/issues/2B-406");
+  });
 });
