@@ -542,6 +542,7 @@ func DeleteWorkspaceData(ctx context.Context, q Querier, workspaceID any) error 
 		"router_event", "router_issue_seen", "router_reconcile_cursor", "router_subscription",
 		"router_dispatch", "router_subscription_change", "owner_notice", "router_chat_anchor",
 		"router_hold", "router_owner_todo", "router_owner_todo_pilot", "router_owner_todo_detail", "router_owner_todo_view",
+		"router_owner_todo_note",
 	} {
 		if _, err := q.Exec(ctx, `DELETE FROM `+table+` WHERE workspace_id = $1`, workspaceID); err != nil {
 			return fmt.Errorf("delete %s: %w", table, err)

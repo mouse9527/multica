@@ -129,6 +129,54 @@ func TestTodoRowsNumberCardsAndMarkRecordedChoices(t *testing.T) {
 	}
 }
 
+// The guide says how to handle what the owner wrote with a choice (M-795):
+// keep it word for word in the decision record, and ask before acting on an
+// unclear answer of their own.
+func TestRouterGuideExplainsTheOwnersWords(t *testing.T) {
+	guide := runRouterGuide(t)
+	book := guide[strings.Index(guide, "## Owner 待办账本"):]
+	for _, want := range []string{"**Owner 写的话**", "`owner_note`", "补充说明", "其他，我自己写", "`_other`", "原样", "先在 chat 里问 Owner", `note "<原话>"`, `own answer "<原话>"`} {
+		if !strings.Contains(book, want) {
+			t.Errorf("owner to-do section lacks %q", want)
+		}
+	}
+	intro := guide[strings.Index(guide, "## 有待办账本的 chat"):strings.Index(guide, "## Super Agent 的边界")]
+	if !strings.Contains(intro, "owner_note") {
+		t.Error("the section on chats with the book does not mention the owner's words")
+	}
+}
+
+// The table shows what the owner wrote with a choice on the to-do bar
+// (M-795): a note to the option, or their own answer, marked in CHOSEN.
+func TestTodoRowsShowTheOwnersWords(t *testing.T) {
+	rows := todoRows([]map[string]any{
+		{"id": "a", "status": "decided", "revision": 1, "chosen_key": "A", "decided_via": "owner", "owner_note": "选 A，但周末再做"},
+		{"id": "b", "status": "decided", "revision": 2, "chosen_key": "_other", "decided_via": "owner", "owner_note": "先只发 staging"},
+		{"id": "c", "status": "decided", "revision": 1, "chosen_key": "B", "decided_via": "owner"},
+	})
+	chosen, note := -1, -1
+	for i, h := range todoHeaders {
+		switch h {
+		case "CHOSEN":
+			chosen = i
+		case "OWNER NOTE":
+			note = i
+		}
+	}
+	if chosen < 0 || note < 0 {
+		t.Fatalf("headers = %v", todoHeaders)
+	}
+	if rows[0][chosen] != "A" || rows[0][note] != "选 A，但周末再做" {
+		t.Errorf("a note to the option: chosen %q, note %q", rows[0][chosen], rows[0][note])
+	}
+	if rows[1][chosen] != "other (own answer)" || rows[1][note] != "先只发 staging" {
+		t.Errorf("the owner's own answer: chosen %q, note %q", rows[1][chosen], rows[1][note])
+	}
+	if rows[2][note] != "" {
+		t.Errorf("no words: note %q", rows[2][note])
+	}
+}
+
 // The guide's book section covers approvals and recording the owner's words,
 // and its opening section says which rules a chat with the book drops.
 func TestRouterGuideExplainsTheBookForEverySuperAgentChat(t *testing.T) {
