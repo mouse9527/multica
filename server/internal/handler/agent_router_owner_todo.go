@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), in every Super Agent chat, with approval cards and choices the agent records for the owner (M-714), a choice the owner can undo before it reaches the agent (M-741).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), in every Super Agent chat, with approval cards and choices the agent records for the owner (M-714), a choice the owner can undo before it reaches the agent (M-741), the owner's own words with a choice (M-795).
 
 package handler
 
@@ -274,6 +274,10 @@ type DecideOwnerTodoRequest struct {
 	OptionKey string `json:"option_key"`
 	// Revision is the revision of the card the owner chose on.
 	Revision int `json:"revision"`
+	// Note is what the owner wrote with the choice (M-795): a note to the
+	// option, or, with option_key agentrouter.OwnerTodoOtherKey, their own
+	// answer, which then cannot be empty. Optional otherwise.
+	Note string `json:"note"`
 }
 
 // DecideOwnerTodo records the owner's choice and, once the owner can no
@@ -303,7 +307,7 @@ func (h *Handler) DecideOwnerTodo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	todo, err := h.routerStore().DecideOwnerTodo(r.Context(), todoChat, uuidToString(todoID), req.OptionKey, req.Revision)
+	todo, err := h.routerStore().DecideOwnerTodoWithNote(r.Context(), todoChat, uuidToString(todoID), req.OptionKey, req.Revision, req.Note)
 	if err != nil {
 		h.ownerTodoFail(w, r, err)
 		return
@@ -502,11 +506,22 @@ func (h *Handler) handOverOwnerTodoDue(ctx context.Context, d agentrouter.OwnerT
 //
 //	Decided in the to-do book: to-do "Merge?" → option "B": "No, wait" (to-do <id>, revision 3). Act on it, then run `multica todo ack <id>`.
 //
+// What the owner wrote with the choice on the to-do bar (M-795) comes with
+// it, word for word, and the instruction asks the agent to keep it in the
+// decision it records: a note to the option,
+//
+//	… → option "B": "No, wait", note "until Friday" (to-do <id>, revision 3). Act on it and keep the owner's note word for word in the decision you record, then run `multica todo ack <id>`.
+//
+// or their own answer instead of an option, which the agent asks about
+// before acting when it is unclear:
+//
+//	… → own answer "Ship B to staging only" (to-do <id>, revision 3). Act on what the owner wrote, asking them in the chat first if it is unclear, and keep their answer word for word in the decision you record, then run `multica todo ack <id>`.
+//
 // It carries no number from the to-do bar: the owner reads to-dos by what
 // they decide, and an agent echoing a number back tells them nothing (M-746).
-// The title, key and label are JSON strings, so a " → " or a quote inside
-// them never blurs where one ends (M-732). The owner's chat shows the message
-// as one line instead, read from this exact form by
+// The title, key, label and the owner's words are JSON strings, so a " → "
+// or a quote inside them never blurs where one ends (M-732). The owner's
+// chat shows the message as one line instead, read from this exact form by
 // packages/core/router/owner-todo-message.ts: keep the two in step. Choices
 // made together go out in one message (ownerTodoDecisionsMessage).
 func ownerTodoDecisionMessage(todo agentrouter.OwnerTodo) string {
@@ -516,15 +531,40 @@ func ownerTodoDecisionMessage(todo agentrouter.OwnerTodo) string {
 // ownerTodoDecisionLine is one decision as the decision message words it,
 // after the prefix.
 func ownerTodoDecisionLine(todo agentrouter.OwnerTodo) string {
-	option, _ := todo.Chosen()
-	choice := "option " + ownerTodoQuote(option.Key)
-	if option.Label != "" {
-		choice += ": " + ownerTodoQuote(option.Label)
+	// The owner's words go as they wrote them; blank words are none.
+	note := ""
+	if todo.OwnerNote != nil && strings.TrimSpace(*todo.OwnerNote) != "" {
+		note = *todo.OwnerNote
+	}
+	var choice, act string
+	switch {
+	case todo.ChoseOther():
+		choice, act = "own answer "+ownerTodoQuote(note), ownerTodoActOther
+	default:
+		option, _ := todo.Chosen()
+		choice, act = "option "+ownerTodoQuote(option.Key), ownerTodoActPlain
+		if option.Label != "" {
+			choice += ": " + ownerTodoQuote(option.Label)
+		}
+		if note != "" {
+			choice += ", note " + ownerTodoQuote(note)
+			act = ownerTodoActNote
+		}
 	}
 	return fmt.Sprintf("to-do %s → %s (to-do %s, revision %d). "+
-		"Act on it, then run `multica todo ack %s`.",
-		ownerTodoQuote(strings.TrimSpace(todo.Title)), choice, todo.ID, todo.Revision, todo.ID)
+		"%s, then run `multica todo ack %s`.",
+		ownerTodoQuote(strings.TrimSpace(todo.Title)), choice, todo.ID, todo.Revision, act, todo.ID)
 }
+
+// What a decision message asks of the agent: act on the option; act on it
+// and keep the owner's note; or act on the owner's own answer (M-795).
+// packages/core/router/owner-todo-message.ts reads these exact phrases.
+const (
+	ownerTodoActPlain = "Act on it"
+	ownerTodoActNote  = "Act on it and keep the owner's note word for word in the decision you record"
+	ownerTodoActOther = "Act on what the owner wrote, asking them in the chat first if it is unclear, " +
+		"and keep their answer word for word in the decision you record"
+)
 
 // ownerTodoQuote writes s as a JSON string, keeping non-ASCII text and
 // <, >, & as they are.

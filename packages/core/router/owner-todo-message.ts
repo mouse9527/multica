@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's choice on a to-do, as their chat shows it (M-732, M-746, M-794).
+// Added by the mouse9527/multica fork: the owner's choice on a to-do, as their chat shows it (M-732, M-746), with the owner's own words (M-795), choices made together in one message (M-794).
 //
 // A choice on a to-do writes a message into the chat as the owner's, worded
 // for the agent: the to-do's title, the option, the to-do id and revision, and
@@ -8,6 +8,15 @@
 // typed themselves is never taken for one:
 //
 //   Decided in the to-do book: to-do "<title>" → option "<key>": "<label>" (to-do <id>, revision <r>). Act on it, then run `multica todo ack <id>`.
+//
+// What the owner wrote with the choice (M-795) comes after the option, and
+// the instruction to the agent says to keep it:
+//
+//   … → option "<key>": "<label>", note "<note>" (to-do <id>, revision <r>). Act on it and keep the owner's note word for word in the decision you record, then run `multica todo ack <id>`.
+//
+// or replaces the option, when the owner wrote their own answer:
+//
+//   … → own answer "<answer>" (to-do <id>, revision <r>). Act on what the owner wrote, asking them in the chat first if it is unclear, and keep their answer word for word in the decision you record, then run `multica todo ack <id>`.
 //
 // Messages written before M-746 start with `card 3 "<title>"` or
 // `card "<title>"` instead; they are read the same way and shown by title too:
@@ -20,7 +29,7 @@
 //
 // Choices the owner made together reach the agent as one message (M-794): a
 // line that counts them, then a line per choice worded as above after the
-// prefix (handler.ownerTodoDecisionsMessage):
+// prefix, with a note or an own answer as above (handler.ownerTodoDecisionsMessage):
 //
 //   Decided in the to-do book: 2 to-dos at once.
 //   - to-do "<title>" → option "<key>": "<label>" (to-do <id>, revision <r>). Act on it, then run `multica todo ack <id>`.
@@ -37,6 +46,16 @@ export type OwnerTodoDecisionMessage =
       title: string;
       key: string;
       label: string;
+      /** What the owner wrote with the option; "" for none. */
+      note: string;
+      revision: number;
+    }
+  | {
+      /** The owner's own answer instead of an option ("other, I write it myself"). */
+      form: "own";
+      todoId: string;
+      title: string;
+      answer: string;
       revision: number;
     }
   | {
@@ -49,11 +68,24 @@ export type OwnerTodoDecisionMessage =
 
 const UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const JSON_STRING = String.raw`"(?:[^"\\]|\\.)*"`;
-const TAIL = String.raw` \(to-do (${UUID}), revision (\d+)\)\. Act on it, then run ` + "`multica todo ack (" + UUID + ")`" + String.raw`\.$`;
+/** What the message asks of the agent: the server's exact phrases (handler.ownerTodoAct*). */
+const ACTS = [
+  "Act on it",
+  "Act on it and keep the owner's note word for word in the decision you record",
+  "Act on what the owner wrote, asking them in the chat first if it is unclear, and keep their answer word for word in the decision you record",
+].map((act) => act.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+const TAIL =
+  String.raw` \(to-do (${UUID}), revision (\d+)\)\. (?:${ACTS.join("|")}), then run ` +
+  "`multica todo ack (" +
+  UUID +
+  ")`" +
+  String.raw`\.$`;
 
 const FIELDS_RE = new RegExp(
-  String.raw`^(?:to-do|card(?: \d+)?) (${JSON_STRING}) → option (${JSON_STRING})(?:: (${JSON_STRING}))?` + TAIL,
+  String.raw`^(?:to-do|card(?: \d+)?) (${JSON_STRING}) → option (${JSON_STRING})(?:: (${JSON_STRING}))?(?:, note (${JSON_STRING}))?` +
+    TAIL,
 );
+const OWN_RE = new RegExp(String.raw`^to-do (${JSON_STRING}) → own answer (${JSON_STRING})` + TAIL);
 const TEXT_RE = new RegExp(String.raw`^([\s\S]+?)` + TAIL);
 /** The first line of a message for several choices made together. */
 const ROUND_HEAD_RE = /^(\d+) to-dos at once\.$/;
@@ -75,8 +107,8 @@ export function parseOwnerTodoDecisionMessage(content: string): OwnerTodoDecisio
   // The last line of a message for several choices ends like a single
   // choice's message; never read it as one.
   if (ROUND_HEAD_RE.test(body.split("\n", 1)[0] ?? "")) return null;
-  const fields = readFields(body);
-  if (fields) return fields;
+  const quoted = readQuoted(body);
+  if (quoted) return quoted;
   const text = TEXT_RE.exec(body);
   if (!text) return null;
   const [, middle = "", todoId = "", revision = "", ackId = ""] = text;
@@ -102,7 +134,7 @@ export function parseOwnerTodoDecisionsMessage(content: string): OwnerTodoDecisi
   const seen = new Set<string>();
   for (const line of lines) {
     if (!line.startsWith("- ")) return null;
-    const decision = readFields(line.slice(2));
+    const decision = readQuoted(line.slice(2));
     if (!decision || seen.has(decision.todoId)) return null;
     seen.add(decision.todoId);
     decisions.push(decision);
@@ -110,22 +142,38 @@ export function parseOwnerTodoDecisionsMessage(content: string): OwnerTodoDecisi
   return decisions;
 }
 
-/** One choice in the quoted form, after the prefix; null when it is not. */
-function readFields(body: string): OwnerTodoDecisionMessage | null {
+/**
+ * One choice in the quoted form, after the prefix: an option, with the
+ * owner's note if any, or the owner's own answer; null when it is neither.
+ */
+function readQuoted(body: string): OwnerTodoDecisionMessage | null {
   const fields = FIELDS_RE.exec(body);
-  if (!fields) return null;
-  const [, titleToken, keyToken, labelToken, todoId = "", revision = "", ackId = ""] = fields;
-  const title = jsonString(titleToken);
-  const key = jsonString(keyToken);
-  const label = labelToken === undefined ? "" : jsonString(labelToken);
-  if (title === null || key === null || label === null) return null;
-  if (todoId.toLowerCase() !== ackId.toLowerCase()) return null;
-  return {
-    form: "fields",
-    todoId: todoId.toLowerCase(),
-    title,
-    key,
-    label,
-    revision: Number(revision),
-  };
+  if (fields) {
+    const [, titleToken, keyToken, labelToken, noteToken, todoId = "", revision = "", ackId = ""] = fields;
+    const title = jsonString(titleToken);
+    const key = jsonString(keyToken);
+    const label = labelToken === undefined ? "" : jsonString(labelToken);
+    const note = noteToken === undefined ? "" : jsonString(noteToken);
+    if (title === null || key === null || label === null || note === null) return null;
+    if (todoId.toLowerCase() !== ackId.toLowerCase()) return null;
+    return {
+      form: "fields",
+      todoId: todoId.toLowerCase(),
+      title,
+      key,
+      label,
+      note,
+      revision: Number(revision),
+    };
+  }
+  const own = OWN_RE.exec(body);
+  if (own) {
+    const [, titleToken, answerToken, todoId = "", revision = "", ackId = ""] = own;
+    const title = jsonString(titleToken);
+    const answer = jsonString(answerToken);
+    if (title === null || answer === null) return null;
+    if (todoId.toLowerCase() !== ackId.toLowerCase()) return null;
+    return { form: "own", todoId: todoId.toLowerCase(), title, answer, revision: Number(revision) };
+  }
+  return null;
 }

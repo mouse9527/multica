@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recorded choices (M-714); typed choices on every card, approvals included, with no second confirmation (M-732); undoing a choice (M-741); open cards numbered by their place, read against every bar seen while writing (M-746).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and recorded choices (M-714); typed choices on every card, approvals included, with no second confirmation (M-732); undoing a choice (M-741); open cards numbered by their place, read against every bar seen while writing (M-746); the owner's own words with a choice (M-795).
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -12,6 +12,7 @@ import {
   getOwnerTodoBook,
   isChatStatusChangeFor,
   isOwnerTodoFor,
+  OWNER_TODO_OTHER_KEY,
   ownerTodoKey,
   ownerTodoUndoDeadline,
   recommendedOptionKey,
@@ -97,6 +98,7 @@ function todo(over: Partial<OwnerTodo> = {}): OwnerTodo {
     decided_at: null,
     decided_via: null,
     owner_words: null,
+    owner_note: null,
     acked_at: null,
     withdrawn_reason: null,
     created_at: "",
@@ -226,6 +228,22 @@ describe("owner to-do reads", () => {
     await expect(decideOwnerTodo("ws", "chat-1", { todoId: "t1", optionKey: "B", revision: 3 })).rejects.toThrow(
       /unexpected response/,
     );
+  });
+
+  // M-795: what the owner wrote goes with the choice as written, spaces and
+  // line breaks included; "other" is a choice like any, its words the
+  // answer. The card reads them back.
+  it("posts what the owner wrote with the choice, as written, and reads it back on the card", async () => {
+    const words = "    replicas: 2\n";
+    answer = () => ({ body: { todo: todo({ status: "decided", chosen_key: OWNER_TODO_OTHER_KEY, owner_note: words }), wake: "scheduled" } });
+    const res = await decideOwnerTodo("ws", "chat-1", { todoId: "t1", optionKey: OWNER_TODO_OTHER_KEY, revision: 3, note: words });
+    expect(calls.at(-1)?.body).toBe(JSON.stringify({ option_key: OWNER_TODO_OTHER_KEY, revision: 3, note: words }));
+    expect(res.todo).toMatchObject({ chosen_key: OWNER_TODO_OTHER_KEY, owner_note: words });
+    await decideOwnerTodo("ws", "chat-1", { todoId: "t1", optionKey: "A", revision: 3, note: "   " });
+    expect(calls.at(-1)?.body).toBe(JSON.stringify({ option_key: "A", revision: 3 }));
+    // A server without notes sends none: the card reads null.
+    answer = () => ({ body: { enabled: true, todos: [{ id: "t1", status: "decided", chosen_key: "A" }] } });
+    expect((await getOwnerTodoBook("ws", "chat-1")).todos[0]!.owner_note).toBeNull();
   });
 
   it("reads how long a choice can still be undone and dates it on arrival; an unreadable value as none", async () => {

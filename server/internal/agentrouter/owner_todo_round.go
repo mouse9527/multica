@@ -27,7 +27,7 @@ import (
 //
 // Each choice keeps its own decided_at, the time it was made, which an undo
 // names; the start of its round is kept apart, in router_owner_todo_round
-// (migration 9034), with the decided_at it belongs to. Every check of the
+// (migration 9035), with the decided_at it belongs to. Every check of the
 // undo window (undo, ack, the agent's settling view, undo_left_ms, the
 // hand-over) reads the round's start (ownerTodoRoundOf*). A choice without
 // a row there (made before rounds, or by a server without them) is a round

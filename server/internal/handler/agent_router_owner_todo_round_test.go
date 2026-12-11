@@ -36,6 +36,19 @@ func TestOwnerTodoDecisionsMessage(t *testing.T) {
 	if got := ownerTodoDecisionsMessage([]agentrouter.OwnerTodo{merge, deploy}); got != want {
 		t.Fatalf("two choices = %q\nwant         %q", got, want)
 	}
+	// The owner's words (M-795) go in the choice's own line, worded as for a
+	// single choice; a line break in them is escaped, so every choice stays
+	// on one line.
+	note, other, answer := "周末再做\n第二行", agentrouter.OwnerTodoOtherKey, "先只发 staging"
+	merge.OwnerNote = &note
+	deploy.ChosenKey, deploy.OwnerNote = &other, &answer
+	got := ownerTodoDecisionsMessage([]agentrouter.OwnerTodo{merge, deploy})
+	lines := strings.Split(got, "\n")
+	if len(lines) != 3 || lines[1] != "- "+strings.TrimPrefix(ownerTodoDecisionMessage(merge), agentrouter.OwnerTodoDecisionMessagePrefix) ||
+		lines[2] != "- "+strings.TrimPrefix(ownerTodoDecisionMessage(deploy), agentrouter.OwnerTodoDecisionMessagePrefix) ||
+		!strings.Contains(lines[1], `, note "周末再做\n第二行" (to-do `) || !strings.Contains(lines[2], `→ own answer "先只发 staging" (to-do `) {
+		t.Fatalf("choices with the owner's words = %q", got)
+	}
 }
 
 // ownerTodoChatRow loads the chat as the hand-over reads it.

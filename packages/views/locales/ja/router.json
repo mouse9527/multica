@@ -216,6 +216,14 @@
     "message": "{{title}}：{{key}} を選択",
     "message_labelled": "{{title}}：{{key}}（{{label}}）を選択",
     "message_text": "To-do で選択：{{text}}",
+    "other_option": "その他（自分で書く）",
+    "note_label": "補足（任意）",
+    "note_placeholder": "例：A、ただし週末に",
+    "other_needs_words": "先にここに回答を書いてから「その他」を選んでください。",
+    "own_state": "自分で回答：「{{answer}}」",
+    "note_state": "補足：{{note}}",
+    "decided_state_own": "自分で回答「{{answer}}」、{{agent}} の対応待ち",
+    "message_own": "{{title}}：自分で回答「{{answer}}」",
     "message_round": "{{n}} 件の To-do をまとめて決定"
   }
 }

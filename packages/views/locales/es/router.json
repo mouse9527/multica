@@ -216,6 +216,14 @@
     "message": "{{title}}: elegiste {{key}}",
     "message_labelled": "{{title}}: elegiste {{key}} ({{label}})",
     "message_text": "Elegiste en las tareas pendientes: {{text}}",
+    "other_option": "Otra: la escribo yo",
+    "note_label": "Nota (opcional)",
+    "note_placeholder": "p. ej. A, pero no antes del fin de semana",
+    "other_needs_words": "Escribe primero tu respuesta aquí y luego elige Otra.",
+    "own_state": "Escribiste: «{{answer}}»",
+    "note_state": "Nota: {{note}}",
+    "decided_state_own": "escribiste «{{answer}}», esperando a {{agent}}",
+    "message_own": "{{title}}: escribiste «{{answer}}»",
     "message_round": "Decidiste {{n}} tareas pendientes a la vez"
   }
 }

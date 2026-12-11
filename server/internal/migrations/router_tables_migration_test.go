@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), and Router v6 slices 1 (M-96) and 2 (M-97), and the owner's to-do book (M-700, M-714, M-794).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), and Router v6 slices 1 (M-96) and 2 (M-97), and the owner's to-do book (M-700, M-714, M-795, M-794).
 
 package migrations
 
@@ -14,6 +14,7 @@ var routerTables = []string{
 	"router_subscription", "router_event", "router_issue_seen", "router_reconcile_cursor",
 	"router_dispatch", "router_subscription_change", "owner_notice", "router_chat_anchor",
 	"router_hold", "router_owner_todo", "router_owner_todo_pilot", "router_owner_todo_detail", "router_owner_todo_view",
+	"router_owner_todo_note",
 	"router_owner_todo_round",
 }
 
@@ -49,11 +50,13 @@ var routerUpMigrations = []string{
 	"9031_router_owner_todo.up.sql",
 	"9032_router_owner_todo_chat_idx.up.sql",
 	"9033_router_owner_todo_detail.up.sql",
-	"9034_router_owner_todo_round.up.sql",
+	"9034_router_owner_todo_note.up.sql",
+	"9035_router_owner_todo_round.up.sql",
 }
 
 var routerDownMigrations = []string{
-	"9034_router_owner_todo_round.down.sql",
+	"9035_router_owner_todo_round.down.sql",
+	"9034_router_owner_todo_note.down.sql",
 	"9033_router_owner_todo_detail.down.sql",
 	"9032_router_owner_todo_chat_idx.down.sql",
 	"9031_router_owner_todo.down.sql",
