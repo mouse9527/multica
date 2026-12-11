@@ -1447,7 +1447,7 @@ func OwnerTodoTurnNote(open, decided, settling int, record bool) string {
 	}
 	if settling > 0 {
 		fmt.Fprintf(&b, " %d more choice(s) the owner just made can still be undone for a few seconds (status `settling`): "+
-			"do not act on them; each comes into the chat as the owner's message once it settles.", settling)
+			"do not act on them; they come into the chat as the owner's message once they settle, choices made together in one message.", settling)
 	}
 	if record {
 		b.WriteString(" A plain choice the owner types in the chat instead (\"2B\": the card's place on their to-do bar while they wrote, and the option) goes on its card with `multica todo record`.")

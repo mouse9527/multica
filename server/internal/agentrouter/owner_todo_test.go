@@ -23,7 +23,7 @@ func TestOwnerTodoTurnNote(t *testing.T) {
 		}
 	}
 	settling := OwnerTodoTurnNote(1, 0, 2, true)
-	for _, want := range []string{"1 open item(s) and 0 new decision(s)", "2 more choice(s)", "`settling`", "do not act on them"} {
+	for _, want := range []string{"1 open item(s) and 0 new decision(s)", "2 more choice(s)", "`settling`", "do not act on them", "choices made together in one message"} {
 		if !strings.Contains(settling, want) {
 			t.Errorf("note with settling choices lacks %q: %q", want, settling)
 		}

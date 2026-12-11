@@ -215,6 +215,7 @@
     "decided_state": "elegiste {{key}}, esperando a {{agent}}",
     "message": "{{title}}: elegiste {{key}}",
     "message_labelled": "{{title}}: elegiste {{key}} ({{label}})",
-    "message_text": "Elegiste en las tareas pendientes: {{text}}"
+    "message_text": "Elegiste en las tareas pendientes: {{text}}",
+    "message_round": "Decidiste {{n}} tareas pendientes a la vez"
   }
 }

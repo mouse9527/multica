@@ -1,9 +1,9 @@
-// Added by the mouse9527/multica fork: the owner's choice on a to-do shown as one line in their chat (M-732, M-746).
+// Added by the mouse9527/multica fork: the owner's choice on a to-do shown as one line in their chat (M-732, M-746, M-794).
 import { describe, expect, it } from "vitest";
 import { screen } from "@testing-library/react";
 import type { ChatMessage } from "@multica/core/types";
 import { renderWithI18n } from "../test/i18n";
-import { OwnerTodoDecisionBubble, ownerTodoDecisionOf } from "./owner-todo-message";
+import { OwnerTodoDecisionBubble, ownerTodoDecisionsOf } from "./owner-todo-message";
 
 const ID = "0190f0aa-0000-7000-8000-000000000001";
 const ACK = `Act on it, then run \`multica todo ack ${ID}\`.`;
@@ -13,9 +13,9 @@ function message(content: string, role: ChatMessage["role"] = "user"): ChatMessa
 }
 
 function bubble(content: string, locale: "en" | "zh-Hans" = "zh-Hans") {
-  const decision = ownerTodoDecisionOf(message(content));
-  if (!decision) throw new Error("not a decision message");
-  return renderWithI18n(<OwnerTodoDecisionBubble decision={decision} />, { locale });
+  const decisions = ownerTodoDecisionsOf(message(content));
+  if (!decisions) throw new Error("not a decision message");
+  return renderWithI18n(<OwnerTodoDecisionBubble decisions={decisions} />, { locale });
 }
 
 describe("the owner's choice on a to-do in their chat", () => {
@@ -52,11 +52,29 @@ describe("the owner's choice on a to-do in their chat", () => {
     expect(container).toHaveTextContent(/^在待办里选了：发布 → 生产 → A: 从预发 → 生产$/);
   });
 
+  // M-794: choices made together arrive as one message, shown as one bubble
+  // with a line per to-do.
+  it("shows choices made together as one bubble, a line per to-do", () => {
+    const OTHER = "0190f0aa-0000-7000-8000-000000000002";
+    const { container } = bubble(
+      [
+        "Decided in the to-do book: 2 to-dos at once.",
+        `- to-do "prod 换镜像" → option "A": "批准" (to-do ${ID}, revision 2). ${ACK}`,
+        `- to-do "Merge?" → option "B" (to-do ${OTHER}, revision 1). Act on it, then run \`multica todo ack ${OTHER}\`.`,
+      ].join("\n"),
+    );
+    expect(screen.getByText("你一次决定了 2 条待办")).toBeInTheDocument();
+    const lines = screen.getAllByRole("listitem").map((li) => li.textContent);
+    expect(lines).toEqual(["prod 换镜像：选了 A（批准）", "Merge?：选了 B"]);
+    expect(container).not.toHaveTextContent(/multica todo ack|to-do book/);
+    expect(container.querySelector("[data-owner-todo-decision]")?.getAttribute("data-owner-todo-decision")).toBe(`${ID} ${OTHER}`);
+  });
+
   it("leaves every other message alone: typed text, the agent's, or a near miss", () => {
-    expect(ownerTodoDecisionOf(message("3A"))).toBeNull();
+    expect(ownerTodoDecisionsOf(message("3A"))).toBeNull();
     expect(
-      ownerTodoDecisionOf(message(`Decided in the to-do book: card 3 "Merge?" → option "B" (to-do ${ID}, revision 1). ${ACK}`, "assistant")),
+      ownerTodoDecisionsOf(message(`Decided in the to-do book: card 3 "Merge?" → option "B" (to-do ${ID}, revision 1). ${ACK}`, "assistant")),
     ).toBeNull();
-    expect(ownerTodoDecisionOf(message(`Decided in the to-do book: card 3 "Merge?" → option "B" (to-do ${ID}, revision 1).`))).toBeNull();
+    expect(ownerTodoDecisionsOf(message(`Decided in the to-do book: card 3 "Merge?" → option "B" (to-do ${ID}, revision 1).`))).toBeNull();
   });
 });

@@ -215,6 +215,7 @@
     "decided_state": "выбрано {{key}}, ждёт {{agent}}",
     "message": "{{title}}: выбрано {{key}}",
     "message_labelled": "{{title}}: выбрано {{key}} ({{label}})",
-    "message_text": "Выбрано в списке дел: {{text}}"
+    "message_text": "Выбрано в списке дел: {{text}}",
+    "message_round": "Решено дел за раз: {{n}}"
   }
 }

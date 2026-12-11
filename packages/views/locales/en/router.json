@@ -215,6 +215,7 @@
     "decided_state": "chose {{key}}, waiting for {{agent}}",
     "message": "{{title}}: chose {{key}}",
     "message_labelled": "{{title}}: chose {{key}} ({{label}})",
-    "message_text": "Chose on the to-do bar: {{text}}"
+    "message_text": "Chose on the to-do bar: {{text}}",
+    "message_round": "Decided {{n}} to-dos at once"
   }
 }

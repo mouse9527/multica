@@ -215,6 +215,7 @@
     "decided_state": "escolheu {{key}}, aguardando {{agent}}",
     "message": "{{title}}: escolheu {{key}}",
     "message_labelled": "{{title}}: escolheu {{key}} ({{label}})",
-    "message_text": "Escolheu nas pendências: {{text}}"
+    "message_text": "Escolheu nas pendências: {{text}}",
+    "message_round": "Decidiu {{n}} pendências de uma vez"
   }
 }

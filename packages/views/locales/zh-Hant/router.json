@@ -215,6 +215,7 @@
     "decided_state": "已選 {{key}}，等 {{agent}} 處理",
     "message": "{{title}}：選了 {{key}}",
     "message_labelled": "{{title}}：選了 {{key}}（{{label}}）",
-    "message_text": "在待辦裡選了：{{text}}"
+    "message_text": "在待辦裡選了：{{text}}",
+    "message_round": "你一次決定了 {{n}} 條待辦"
   }
 }

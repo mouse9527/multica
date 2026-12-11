@@ -1,41 +1,55 @@
-// Added by the mouse9527/multica fork: the owner's choice on a to-do shown as one line in their chat (M-732, M-746).
+// Added by the mouse9527/multica fork: the owner's choice on a to-do shown as one line in their chat (M-732, M-746, M-794).
 //
 // A choice on a to-do writes a message into the chat as the owner's, worded
 // for the agent (to-do id, revision, the `multica todo ack` command). The
 // agent still gets all of it; the owner's side of the chat shows only what
-// they did, named by the to-do's title: "<标题>：选了 A（批准）".
+// they did, named by the to-do's title: "<标题>：选了 A（批准）". Choices made
+// together arrive as one message and show as one bubble, a line per to-do
+// under a line that counts them.
 
-import { parseOwnerTodoDecisionMessage, type OwnerTodoDecisionMessage } from "@multica/core/router/owner-todo-message";
+import { parseOwnerTodoDecisionsMessage, type OwnerTodoDecisionMessage } from "@multica/core/router/owner-todo-message";
 import type { ChatMessage } from "@multica/core/types";
 import { useT } from "../i18n";
 
-/** The parsed choice when message is the owner's message a choice on a to-do wrote. */
-export function ownerTodoDecisionOf(message: ChatMessage): OwnerTodoDecisionMessage | null {
+/** The parsed choices when message is the owner's message choices on to-dos wrote. */
+export function ownerTodoDecisionsOf(message: ChatMessage): OwnerTodoDecisionMessage[] | null {
   if (message.role !== "user") return null;
-  return parseOwnerTodoDecisionMessage(message.content);
+  return parseOwnerTodoDecisionsMessage(message.content);
 }
 
-/** The owner's bubble for a choice on a to-do: one line, in their language. */
-export function OwnerTodoDecisionBubble({ decision }: { decision: OwnerTodoDecisionMessage }) {
+/** The owner's bubble for their choices on to-dos, in their language. */
+export function OwnerTodoDecisionBubble({ decisions }: { decisions: OwnerTodoDecisionMessage[] }) {
   const { t } = useT("router");
-  let line: string;
-  if (decision.form === "text") {
-    // A message from before the fields were quoted: to-do and option as one
-    // text, which cannot be split safely, so it is shown whole.
-    line = t(($) => $.owner_todo.message_text, { text: decision.text });
-  } else {
-    line = decision.label
+  const lineOf = (decision: OwnerTodoDecisionMessage) => {
+    if (decision.form === "text") {
+      // A message from before the fields were quoted: to-do and option as one
+      // text, which cannot be split safely, so it is shown whole.
+      return t(($) => $.owner_todo.message_text, { text: decision.text });
+    }
+    return decision.label
       ? t(($) => $.owner_todo.message_labelled, { title: decision.title, key: decision.key, label: decision.label })
       : t(($) => $.owner_todo.message, { title: decision.title, key: decision.key });
-  }
+  };
+  const [only] = decisions;
   return (
     <div className="flex justify-end">
       <div
         data-mc="chat-bubble"
-        data-owner-todo-decision={decision.todoId}
+        data-owner-todo-decision={decisions.map((d) => d.todoId).join(" ")}
         className="max-w-[80%] break-words rounded-2xl bg-muted px-3.5 py-2 text-body"
       >
-        {line}
+        {decisions.length === 1 && only ? (
+          lineOf(only)
+        ) : (
+          <>
+            <p>{t(($) => $.owner_todo.message_round, { n: decisions.length })}</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              {decisions.map((decision) => (
+                <li key={decision.todoId}>{lineOf(decision)}</li>
+              ))}
+            </ul>
+          </>
+        )}
       </div>
     </div>
   );

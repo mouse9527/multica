@@ -215,6 +215,7 @@
     "decided_state": "choix {{key}}, en attente de {{agent}}",
     "message": "{{title}} : choix {{key}}",
     "message_labelled": "{{title}} : choix {{key}} ({{label}})",
-    "message_text": "Choix dans les tâches à décider : {{text}}"
+    "message_text": "Choix dans les tâches à décider : {{text}}",
+    "message_round": "{{n}} tâches décidées en une fois"
   }
 }

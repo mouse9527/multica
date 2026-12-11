@@ -215,6 +215,7 @@
     "decided_state": "{{key}} を選択、{{agent}} の対応待ち",
     "message": "{{title}}：{{key}} を選択",
     "message_labelled": "{{title}}：{{key}}（{{label}}）を選択",
-    "message_text": "To-do で選択：{{text}}"
+    "message_text": "To-do で選択：{{text}}",
+    "message_round": "{{n}} 件の To-do をまとめて決定"
   }
 }
