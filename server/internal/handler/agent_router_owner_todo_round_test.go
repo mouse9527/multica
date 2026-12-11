@@ -50,45 +50,46 @@ func ownerTodoChatRow(t *testing.T, chatID string) db.ChatSession {
 	return chat
 }
 
-// ownerTodoDecidedAt reads the time of the owner's choice on the card.
-func ownerTodoDecidedAt(t *testing.T, todoID string) time.Time {
+// ownerTodoRoundAt reads the start of the round of the choice the card
+// holds: its row in router_owner_todo_round, or its own decided_at.
+func ownerTodoRoundAt(t *testing.T, todoID string) time.Time {
 	t.Helper()
 	var at time.Time
-	if err := testPool.QueryRow(context.Background(), `SELECT decided_at FROM router_owner_todo WHERE id = $1`, todoID).Scan(&at); err != nil {
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT COALESCE((SELECT ro.round_at FROM router_owner_todo_round ro WHERE ro.todo_id = t.id AND ro.decided_at = t.decided_at), t.decided_at)
+		FROM router_owner_todo t WHERE t.id = $1 AND t.decided_at IS NOT NULL`, todoID).Scan(&at); err != nil {
 		t.Fatal(err)
 	}
 	return at
 }
 
-// settleOwnerTodoRound moves every choice of the chat's round started at at
-// back past the undo window together, as if the round's window had passed,
-// and returns the round's new start. A shift of whole 10 ms keeps each
-// choice in its round (agentrouter.OwnerTodoRoundAt).
-func settleOwnerTodoRound(t *testing.T, chatID string, at time.Time) time.Time {
+// shiftOwnerTodoRound moves every choice of the chat's round started at at,
+// and the round's start, back by d together, and returns the round's new
+// start.
+func shiftOwnerTodoRound(t *testing.T, chatID string, at time.Time, d time.Duration) time.Time {
 	t.Helper()
-	rows, err := testPool.Query(context.Background(), `SELECT id::text, decided_at FROM router_owner_todo WHERE chat_session_id = $1 AND status = 'decided'`, chatID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		var decidedAt time.Time
-		if err := rows.Scan(&id, &decidedAt); err != nil {
-			t.Fatal(err)
-		}
-		if agentrouter.OwnerTodoRoundAt(decidedAt).Equal(at) {
-			ids = append(ids, id)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil || len(ids) == 0 {
+	tag, err := testPool.Exec(context.Background(), `
+		WITH due AS (
+			SELECT t.id, t.decided_at FROM router_owner_todo t
+			WHERE t.chat_session_id = $1 AND t.status = 'decided'
+			  AND COALESCE((SELECT ro.round_at FROM router_owner_todo_round ro WHERE ro.todo_id = t.id AND ro.decided_at = t.decided_at), t.decided_at) = $2
+		), rounds AS (
+			UPDATE router_owner_todo_round ro SET decided_at = ro.decided_at - $3 * interval '1 microsecond', round_at = ro.round_at - $3 * interval '1 microsecond'
+			FROM due WHERE ro.todo_id = due.id AND ro.decided_at = due.decided_at
+		)
+		UPDATE router_owner_todo t SET decided_at = t.decided_at - $3 * interval '1 microsecond' FROM due WHERE t.id = due.id`,
+		chatID, at, d.Microseconds())
+	if err != nil || tag.RowsAffected() == 0 {
 		t.Fatalf("no choice of the round started at %v (%v)", at, err)
 	}
-	for _, id := range ids {
-		dbfx.Exec(t, `UPDATE router_owner_todo SET decided_at = decided_at - interval '11 seconds' WHERE id = $1`, id)
-	}
-	return at.Add(-11 * time.Second)
+	return at.Add(-d)
+}
+
+// settleOwnerTodoRound moves the chat's round started at at back past the
+// undo window, as if the window had passed, and returns its new start.
+func settleOwnerTodoRound(t *testing.T, chatID string, at time.Time) time.Time {
+	t.Helper()
+	return shiftOwnerTodoRound(t, chatID, at, 11*time.Second)
 }
 
 // ownerTodoRoundFixture is a Super Agent chat with the book, a run of it and
@@ -175,8 +176,8 @@ func (x *ownerTodoRoundFixture) tasks() int {
 }
 
 // The owner chooses on several cards within ten seconds of the first. Each
-// later choice joins the first's round: it keeps a decided_at of its own that
-// reads as the round's start, so it can be undone only until ten seconds
+// later choice joins the first's round: it keeps a decided_at of its own and
+// the round's start next to it, so it can be undone only until ten seconds
 // after the first, and the round reaches the
 // agent then, in one message that starts one turn and names every to-do with
 // its option, revision and ack command. A choice undone meanwhile stays out.
@@ -195,12 +196,12 @@ func TestOwnerTodoChoicesMadeTogetherReachTheAgentInOneMessage(t *testing.T) {
 	first := x.decide(merge, "A")
 	second := x.decide(rename, "B")
 	third := x.decide(undone, "A")
-	roundAt := agentrouter.OwnerTodoRoundAt(*first.DecidedAt)
-	if !first.DecidedAt.Equal(roundAt) {
-		t.Fatalf("the round's first choice decided at %v, its round read as starting at %v", first.DecidedAt, roundAt)
+	roundAt := *first.DecidedAt
+	if got := ownerTodoRoundAt(t, merge.ID); !got.Equal(roundAt) {
+		t.Fatalf("the round's first choice decided at %v, its round starts at %v", roundAt, got)
 	}
 	for _, joined := range []agentrouter.OwnerTodo{second, third} {
-		if joined.DecidedAt.Equal(roundAt) || !agentrouter.OwnerTodoRoundAt(*joined.DecidedAt).Equal(roundAt) {
+		if joined.DecidedAt.Equal(roundAt) || !ownerTodoRoundAt(t, joined.ID).Equal(roundAt) {
 			t.Fatalf("%q decided at %v, want its own time in the round started at %v", joined.Title, joined.DecidedAt, roundAt)
 		}
 		// Its undo ends with the round's window, not ten seconds after it.
@@ -223,11 +224,11 @@ func TestOwnerTodoChoicesMadeTogetherReachTheAgentInOneMessage(t *testing.T) {
 	// The round's window ends. A choice made now starts the next round.
 	roundAt = settleOwnerTodoRound(t, x.chat, roundAt)
 	next := x.decide(later, "A")
-	if agentrouter.OwnerTodoRoundAt(*next.DecidedAt).Equal(roundAt) || next.UndoLeftMs <= 0 {
+	if !ownerTodoRoundAt(t, later.ID).Equal(*next.DecidedAt) || next.UndoLeftMs <= 0 {
 		t.Fatalf("the choice after the round = %+v, want a round of its own", next)
 	}
 	// Both rounds are due when the hand-over runs.
-	settleOwnerTodoRound(t, x.chat, agentrouter.OwnerTodoRoundAt(*next.DecidedAt))
+	settleOwnerTodoRound(t, x.chat, *next.DecidedAt)
 	x.held.funcs, x.held.waits = nil, nil
 
 	before := x.tasks()
@@ -290,7 +291,7 @@ func TestOwnerTodoRoundHandedOverTwiceAtOnceSendsOneMessage(t *testing.T) {
 	x := newOwnerTodoRoundFixture(t)
 	ctx := context.Background()
 	a, b := x.add("Merge the release PR?"), x.add("Rename the flag?")
-	roundAt := agentrouter.OwnerTodoRoundAt(*x.decide(a, "A").DecidedAt)
+	roundAt := *x.decide(a, "A").DecidedAt
 	x.decide(b, "B")
 	x.held.funcs, x.held.waits = nil, nil
 	roundAt = settleOwnerTodoRound(t, x.chat, roundAt)
@@ -336,7 +337,7 @@ func TestOwnerTodoRoundCardLeftOutGoesAloneOnce(t *testing.T) {
 	x := newOwnerTodoRoundFixture(t)
 	ctx := context.Background()
 	a, b := x.add("Merge the release PR?"), x.add("Rename the flag?")
-	roundAt := agentrouter.OwnerTodoRoundAt(*x.decide(a, "A").DecidedAt)
+	roundAt := *x.decide(a, "A").DecidedAt
 	x.decide(b, "B")
 	x.held.funcs, x.held.waits = nil, nil
 	roundAt = settleOwnerTodoRound(t, x.chat, roundAt)
@@ -377,12 +378,12 @@ func TestOwnerTodoRoundChoiceMadeAgain(t *testing.T) {
 	}
 	x := newOwnerTodoRoundFixture(t)
 	a, b := x.add("Merge the release PR?"), x.add("Rename the flag?")
-	roundAt := agentrouter.OwnerTodoRoundAt(*x.decide(a, "A").DecidedAt)
+	roundAt := *x.decide(a, "A").DecidedAt
 	firstB := x.decide(b, "A")
 	x.undo(firstB).Want(http.StatusOK)
 	for _, key := range []string{"A", "B"} {
 		again := x.decide(x.read(b.ID), key)
-		if again.DecidedAt.Equal(*firstB.DecidedAt) || !agentrouter.OwnerTodoRoundAt(*again.DecidedAt).Equal(roundAt) {
+		if again.DecidedAt.Equal(*firstB.DecidedAt) || !ownerTodoRoundAt(t, b.ID).Equal(roundAt) {
 			t.Fatalf("option %s chosen again decided at %v, the first at %v, want its own time in the round started at %v",
 				key, again.DecidedAt, firstB.DecidedAt, roundAt)
 		}
@@ -393,6 +394,68 @@ func TestOwnerTodoRoundChoiceMadeAgain(t *testing.T) {
 		x.undo(again).Want(http.StatusOK)
 		firstB = again
 	}
+}
+
+// A card undone in the last moment of its round and chosen again once the
+// round is over starts the next round: a late undo of the first choice is
+// refused and leaves the new one alone, and the first round goes out without
+// the card.
+func TestOwnerTodoRoundChoiceMadeAgainAtTheWindowsEnd(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	x := newOwnerTodoRoundFixture(t)
+	a, b := x.add("Merge the release PR?"), x.add("Rename the flag?")
+	// The round has 1.5 s left.
+	roundAt := shiftOwnerTodoRound(t, x.chat, *x.decide(a, "A").DecidedAt, 8500*time.Millisecond)
+	firstB := x.decide(b, "A")
+	if !ownerTodoRoundAt(t, b.ID).Equal(roundAt) || firstB.UndoLeftMs > 1500 {
+		t.Fatalf("the choice in the round's last moment = %+v, want it in the round, with at most 1.5 s to undo", firstB)
+	}
+	x.undo(firstB).Want(http.StatusOK)
+	time.Sleep(1600 * time.Millisecond)
+	again := x.decide(x.read(b.ID), "A")
+	if again.DecidedAt.Equal(*firstB.DecidedAt) || !ownerTodoRoundAt(t, b.ID).Equal(*again.DecidedAt) || again.UndoLeftMs <= 9000 {
+		t.Fatalf("the choice made again after the round = %+v, want a round of its own", again)
+	}
+	x.undo(firstB).Want(http.StatusConflict)
+	if got := x.read(b.ID); got.ChosenKey == nil || *got.ChosenKey != "A" || !got.Settling() || !got.DecidedAt.Equal(*again.DecidedAt) {
+		t.Fatalf("card after a late undo of the first choice = %+v, want the new choice settling", got)
+	}
+	x.held.funcs, x.held.waits = nil, nil
+	handOverOwnerTodo(t, x.chat, a.ID)
+	if got := x.messages(); len(got) != 1 || !strings.Contains(got[0], "(to-do "+a.ID+", revision ") || strings.Contains(got[0], b.ID) {
+		t.Fatalf("decision messages once the first round settled = %q, want the first card alone", got)
+	}
+}
+
+// A choice made before rounds came in (no round recorded for it) is a round
+// of its own that started when it was made, whatever its decided_at reads:
+// its undo window is as long as it was. A choice made while it can still be
+// undone joins it.
+func TestOwnerTodoChoiceFromBeforeRoundsKeepsItsWindow(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	x := newOwnerTodoRoundFixture(t)
+	a, b := x.add("Merge the release PR?"), x.add("Rename the flag?")
+	x.decide(a, "A")
+	// As an older server wrote it: 2 to 3 s ago, with no round, ending in
+	// 9999 microseconds.
+	dbfx.Exec(t, `DELETE FROM router_owner_todo_round WHERE todo_id = $1`, a.ID)
+	dbfx.Exec(t, `UPDATE router_owner_todo SET decided_at = date_trunc('second', clock_timestamp()) - interval '2 seconds' + interval '9999 microseconds' WHERE id = $1`, a.ID)
+	old := x.read(a.ID)
+	if !old.Settling() || old.UndoLeftMs <= 6000 || old.UndoLeftMs > 8100 {
+		t.Fatalf("the older choice can be undone for %d ms, want its own 7 to 8 s", old.UndoLeftMs)
+	}
+	joined := x.decide(b, "B")
+	if !ownerTodoRoundAt(t, b.ID).Equal(*old.DecidedAt) || joined.UndoLeftMs > old.UndoLeftMs {
+		t.Fatalf("the choice made meanwhile = %+v, want it in the older choice's round", joined)
+	}
+	if n := x.held.runAll(); n != 2 || len(x.messages()) != 0 {
+		t.Fatalf("ran %d hand-over(s), messages %q; want the round still open", n, x.messages())
+	}
+	x.undo(old).Want(http.StatusOK)
 }
 
 // Every choice of a round undone: nothing reaches the agent.

@@ -419,7 +419,7 @@ func (h *Handler) handOverOwnerTodoDecision(ctx context.Context, chat db.ChatSes
 	}
 	// The choice goes out with the others of its round in one message
 	// (agentrouter.Store.OwnerTodoHandOverRound, M-794).
-	round, rest, err := h.routerStore().OwnerTodoHandOverRound(ctx, todoChatOf(current), decidedAt)
+	round, roundAt, rest, err := h.routerStore().OwnerTodoHandOverRound(ctx, todoChatOf(current), todoID, decidedAt)
 	switch {
 	case err != nil:
 		slog.Warn("owner to-do: reading the decisions to hand over failed; the sweep tries again", "todo_id", todoID, "error", err)
@@ -427,7 +427,7 @@ func (h *Handler) handOverOwnerTodoDecision(ctx context.Context, chat db.ChatSes
 	case rest > 0:
 		return rest
 	case len(round) > 0:
-		h.sendOwnerTodoDecisions(ctx, current, agentrouter.OwnerTodoRoundAt(decidedAt), round)
+		h.sendOwnerTodoDecisions(ctx, current, roundAt, round)
 	}
 	return 0
 }
