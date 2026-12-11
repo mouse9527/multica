@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place, the bar gone with nothing to decide (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place, the bar gone with nothing to decide (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772), the owner's own words with a choice (M-795).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { ApiError } from "@multica/core/api";
@@ -7,7 +7,7 @@ import { renderWithI18n } from "../test/i18n";
 import en from "../locales/en/router.json";
 import { OwnerTodoBar } from "./owner-todo-bar";
 
-type DecideInput = { todoId: string; optionKey: string; revision: number };
+type DecideInput = { todoId: string; optionKey: string; revision: number; note?: string };
 
 const state = vi.hoisted(() => ({
   flag: true,
@@ -76,6 +76,8 @@ vi.mock("@multica/core/router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/router")>();
   return {
     OWNER_TODO_FLAG: "owner_todo_v1",
+    OWNER_TODO_OTHER_KEY: actual.OWNER_TODO_OTHER_KEY,
+    OWNER_TODO_NOTE_MAX: actual.OWNER_TODO_NOTE_MAX,
     splitOwnerTodos: actual.splitOwnerTodos,
     ownerTodoNumbers: actual.ownerTodoNumbers,
     compareOwnerTodosByWriting: actual.compareOwnerTodosByWriting,
@@ -115,6 +117,7 @@ function todo(over: Partial<OwnerTodo> = {}): OwnerTodo {
     decided_at: null,
     decided_via: null,
     owner_words: null,
+    owner_note: null,
     acked_at: null,
     withdrawn_reason: null,
     created_at: "",
@@ -783,5 +786,117 @@ describe("issue keys on the bar", () => {
     state.book = { ...state.book!, todos: [keyed({ title: "Apply on 2B-406?" })] };
     renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
     expect(within(card("Apply on 2B-406?")).getByRole("link", { name: "2B-406" })).toHaveAttribute("href", "/two/issues/2B-406");
+  });
+});
+
+// M-795: under every card's options the owner can write a note with the
+// choice, or press "other" to send an answer of their own, which needs words.
+describe("the owner's own words with a choice", () => {
+  const noteField = (within_: HTMLElement) => within(within_).getByRole("textbox", { name: en.owner_todo.note_label });
+  const other = (within_: HTMLElement) => within(within_).getByRole("button", { name: en.owner_todo.other_option });
+
+  it("sends the note written under a whole card with the option pressed", async () => {
+    state.decide.mockResolvedValue({ todo: justDecided(10_000), wake: "scheduled" });
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const lone = card("Merge the release PR?");
+    fireEvent.change(noteField(lone), { target: { value: "  B, but ping me first  " } });
+    await act(async () => {
+      fireEvent.click(within(lone).getByRole("button", { name: /B: Wait/ }));
+    });
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "B", revision: 3, note: "B, but ping me first" });
+  });
+
+  it("sends no note when nothing, or only spaces, was written", async () => {
+    state.decide.mockResolvedValue({ todo: justDecided(10_000), wake: "scheduled" });
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    fireEvent.change(noteField(card("Merge the release PR?")), { target: { value: "   " } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /A: Merge now/ }));
+    });
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "A", revision: 3 });
+  });
+
+  it("offers other after the options, and sends nothing for it until an answer is written", async () => {
+    state.decide.mockResolvedValue({ todo: justDecided(10_000, { chosen_key: "_other", owner_note: "Ship to staging only" }), wake: "scheduled" });
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const lone = card("Merge the release PR?");
+    const buttons = within(lone).getAllByRole("button").filter((b) => b.hasAttribute("data-owner-todo-option"));
+    expect(buttons.map((b) => b.getAttribute("data-owner-todo-option"))).toEqual(["A", "B", "_other"]);
+
+    await act(async () => {
+      fireEvent.click(other(lone));
+    });
+    expect(state.decide).not.toHaveBeenCalled();
+    expect(within(lone).getByRole("alert")).toHaveTextContent(en.owner_todo.other_needs_words);
+    expect(noteField(lone)).toHaveAttribute("aria-invalid", "true");
+    expect(noteField(lone)).toHaveFocus();
+
+    fireEvent.change(noteField(lone), { target: { value: "Ship to staging only" } });
+    expect(within(lone).queryByRole("alert")).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(other(lone));
+    });
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t1", optionKey: "_other", revision: 3, note: "Ship to staging only" });
+  });
+
+  it("gives every row its own note, kept when the row opens whole", async () => {
+    state.book = twoOpen();
+    state.decide.mockResolvedValue({ todo: justDecided(10_000, { id: "t4" }), wake: "scheduled" });
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    fireEvent.change(noteField(card("Deploy M-700?")), { target: { value: "after the backup" } });
+    expect(noteField(card("Merge the release PR?"))).toHaveValue("");
+    toggleCard("Deploy M-700?");
+    expect(noteField(card("Deploy M-700?"))).toHaveValue("after the backup");
+    await act(async () => {
+      fireEvent.click(within(card("Deploy M-700?")).getByRole("button", { name: /A: Merge now/ }));
+    });
+    expect(state.decide).toHaveBeenCalledWith({ todoId: "t4", optionKey: "A", revision: 3, note: "after the backup" });
+  });
+
+  it("shows the note with a choice that can still be undone, and an own answer as the choice", () => {
+    state.book = {
+      ...state.book!,
+      todos: [
+        justDecided(10_000, { id: "t1", title: "Noted", owner_note: "ping me first" }),
+        justDecided(10_000, { id: "t5", title: "Own", chosen_key: "_other", owner_note: "Ship to staging only" }),
+      ],
+    };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    expect(within(card("Noted")).getByRole("status")).toHaveTextContent(
+      `${en.owner_todo.undo_state.replace("{{key}}", "B").replace("{{label}}", "Wait")} · ${en.owner_todo.note_state.replace("{{note}}", "ping me first")}`,
+    );
+    const own = within(card("Own")).getByRole("status");
+    expect(own).toHaveTextContent(en.owner_todo.own_state.replace("{{answer}}", "Ship to staging only"));
+    expect(own).not.toHaveTextContent("_other");
+  });
+
+  it("shows the owner's words on a decided card waiting for the agent", () => {
+    state.book = {
+      ...state.book!,
+      todos: [todo({ id: "t2", title: "Own", status: "decided", chosen_key: "_other", owner_note: "Ship to staging only", decided_at: DECIDED_AT })],
+    };
+    const { rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" agentName="Mika" />);
+    // Nothing open and nothing to undo: the bar is gone, as before.
+    expect(document.querySelector('[data-owner-todo-status="decided"]')).toBeNull();
+    state.book = {
+      ...state.book!,
+      todos: [
+        todo({ id: "t0", title: "First" }),
+        todo({ id: "t2", title: "Own", status: "decided", chosen_key: "_other", owner_note: "Ship to staging only", decided_at: DECIDED_AT }),
+        todo({ id: "t3", title: "Noted", status: "decided", chosen_key: "A", owner_note: "ping me first", decided_at: DECIDED_AT }),
+      ],
+    };
+    rerender(<OwnerTodoBar sessionId="chat-1" agentName="Mika" />);
+    const rows = [...document.querySelectorAll('[data-owner-todo-status="decided"]')] as HTMLElement[];
+    expect(rows[0]).toHaveTextContent(`Own · ${en.owner_todo.decided_state_own.replace("{{agent}}", "Mika")}`);
+    expect(rows[1]).toHaveTextContent(en.owner_todo.note_state.replace("{{note}}", "ping me first"));
+  });
+
+  it("offers neither a note nor other on an archived chat", () => {
+    state.book = { ...state.book!, chat_active: false };
+    renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+    const lone = card("Merge the release PR?");
+    expect(within(lone).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(within(lone).queryByRole("button", { name: en.owner_todo.other_option })).not.toBeInTheDocument();
   });
 });

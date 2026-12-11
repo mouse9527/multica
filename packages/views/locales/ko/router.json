@@ -215,6 +215,14 @@
     "decided_state": "{{key}} 선택, {{agent}} 처리 대기",
     "message": "{{title}}: {{key}} 선택",
     "message_labelled": "{{title}}: {{key}}({{label}}) 선택",
-    "message_text": "할 일에서 선택: {{text}}"
+    "message_text": "할 일에서 선택: {{text}}",
+    "other_option": "기타 (직접 작성)",
+    "note_label": "추가 설명 (선택)",
+    "note_placeholder": "예: A, 단 주말에",
+    "other_needs_words": "먼저 여기에 답을 쓴 뒤 「기타」를 선택하세요.",
+    "own_state": "직접 작성: “{{answer}}”",
+    "note_state": "추가: {{note}}",
+    "decided_state_own": "직접 답함, {{agent}} 처리 대기",
+    "message_own": "{{title}}: 직접 작성 “{{answer}}”"
   }
 }

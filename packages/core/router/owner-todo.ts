@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), open cards on the chat's badge (M-733), undoing a choice before it reaches the agent (M-741).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), open cards on the chat's badge (M-733), undoing a choice before it reaches the agent (M-741), the owner's own words with a choice (M-795).
 //
 // The decisions the chat's agent asks of the owner. The book is read once and
 // then follows the WebSocket: the server announces chat:owner_todo to the
@@ -16,6 +16,16 @@ import { chatKeys } from "../chat/queries";
 
 /** Frontend flag: the owner's to-do bar; on only while router_chat is. */
 export const OWNER_TODO_FLAG = "owner_todo_v1";
+
+/**
+ * The choice "other, I write it myself" (M-795): the owner's own answer
+ * instead of one of the card's options, in owner_note. No card offers it as
+ * an option of its own (agentrouter.OwnerTodoOtherKey).
+ */
+export const OWNER_TODO_OTHER_KEY = "_other";
+
+/** The most characters the owner can write with a choice (agentrouter.MaxOwnerTodoNoteLen). */
+export const OWNER_TODO_NOTE_MAX = 2000;
 
 const nullableString = z.string().nullable().optional().transform((v) => v ?? null);
 
@@ -78,6 +88,12 @@ export const OwnerTodoSchema = z.object({
   decided_via: OwnerTodoDecidedViaSchema,
   /** The owner's words the agent recorded the choice from. */
   owner_words: nullableString,
+  /**
+   * What the owner wrote on the to-do bar with their choice (M-795): a note
+   * to the option, or, when chosen_key is OWNER_TODO_OTHER_KEY, their own
+   * answer. null when they wrote nothing, and from a server without notes.
+   */
+  owner_note: nullableString,
   acked_at: nullableString,
   withdrawn_reason: nullableString,
   created_at: z.string().default(""),
@@ -165,17 +181,25 @@ export async function getOwnerTodoBook(wsId: string, chatId: string): Promise<Ow
   return { ...book, todos: book.todos.map((todo) => stampOwnerTodoUndo(todo, receivedAt)) };
 }
 
-/** The owner's choice on the revision of the card they saw. */
-export async function decideOwnerTodo(
-  wsId: string,
-  chatId: string,
-  input: { todoId: string; optionKey: string; revision: number },
-): Promise<OwnerTodoDecision> {
+/** What the owner decides on a card: the option, the revision they saw, and what they wrote with it. */
+export type OwnerTodoDecideInput = { todoId: string; optionKey: string; revision: number; note?: string };
+
+/**
+ * The owner's choice on the revision of the card they saw, with what they
+ * wrote along with it (M-795): a note to the option, or, with
+ * OWNER_TODO_OTHER_KEY, their own answer. A blank note is not sent.
+ */
+export async function decideOwnerTodo(wsId: string, chatId: string, input: OwnerTodoDecideInput): Promise<OwnerTodoDecision> {
+  const note = input.note?.trim() ?? "";
   const raw = await api.request(
     `/api/router/chats/${encodeURIComponent(chatId)}/todos/${encodeURIComponent(input.todoId)}/decide`,
     scoped(wsId, {
       method: "POST",
-      body: JSON.stringify({ option_key: input.optionKey, revision: input.revision }),
+      body: JSON.stringify(
+        note
+          ? { option_key: input.optionKey, revision: input.revision, note }
+          : { option_key: input.optionKey, revision: input.revision },
+      ),
     }),
   );
   const receivedAt = Date.now();
@@ -313,7 +337,7 @@ export function useOwnerTodoBook(wsId: string, chatId: string, { enabled }: { en
  */
 export function useDecideOwnerTodo(wsId: string, chatId: string) {
   const qc = useQueryClient();
-  return useMutation<OwnerTodoDecision, Error, { todoId: string; optionKey: string; revision: number }>({
+  return useMutation<OwnerTodoDecision, Error, OwnerTodoDecideInput>({
     mutationFn: (input) => decideOwnerTodo(wsId, chatId, input),
     onSuccess: (res) => {
       qc.setQueryData<OwnerTodoBook>(ownerTodoKey(wsId, chatId), (book) =>

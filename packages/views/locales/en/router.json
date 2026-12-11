@@ -215,6 +215,14 @@
     "decided_state": "chose {{key}}, waiting for {{agent}}",
     "message": "{{title}}: chose {{key}}",
     "message_labelled": "{{title}}: chose {{key}} ({{label}})",
-    "message_text": "Chose on the to-do bar: {{text}}"
+    "message_text": "Chose on the to-do bar: {{text}}",
+    "other_option": "Other: I'll write it",
+    "note_label": "Note (optional)",
+    "note_placeholder": "e.g. A, but not before the weekend",
+    "other_needs_words": "Write your answer here first, then choose Other.",
+    "own_state": "Wrote: “{{answer}}”",
+    "note_state": "Note: {{note}}",
+    "decided_state_own": "wrote your own answer, waiting for {{agent}}",
+    "message_own": "{{title}}: wrote “{{answer}}”"
   }
 }
