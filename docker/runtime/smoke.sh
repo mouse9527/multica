@@ -116,7 +116,11 @@ docker exec "$NAME" sh -c 'mkdir -p ~/.multica && printf "{\"server_url\":\"http
 waitlog "starting the multica daemon $VERSION" || fail "entrypoint did not start the daemon after login"
 # The daemon's own first log line, which it writes only to ~/.multica/daemon.log:
 # proves the daemon itself ran and that its log reaches the container output.
-waitlog "starting daemon" || fail "the daemon's log did not reach the container output"
+if ! waitlog "starting daemon"; then
+  echo "--- ~/.multica/daemon.log on the volume"
+  run sh -c 'ls -l "$HOME/.multica"; head -20 "$HOME/.multica/daemon.log"' || true
+  fail "the daemon's log did not reach the container output"
+fi
 ok "entrypoint waits for a login, then starts the daemon; its log reaches the container output"
 
 echo "smoke test passed"
