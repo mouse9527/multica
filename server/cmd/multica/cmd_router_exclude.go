@@ -21,11 +21,10 @@ var routerExcludeCmd = &cobra.Command{
 	Short: "Leave an issue and its sub-issues out of a Super Agent subscription's scope, list or undo that",
 	Long: "An excluded issue tree is out of one subscription's scope: its events no longer reach that Super Agent's batches. " +
 		"Other Super Agents are not affected, and the same agent's wider subscription, if it has one, receives the tree instead.\n\n" +
-		"Use it to settle an overlap: when a batch says an issue is also in another agent's Super Agent, the rule in the batch " +
-		"(the narrowest scope keeps it and the wider ones drop it; with equal scopes, the later subscription drops it; " +
-		"nobody drops a tree that holds a sub-issue no other Super Agent would receive) tells each side on its own what to do, " +
-		"and a side that drops it excludes it from its own subscription; an agent cannot change another agent's exclusions " +
-		"(see \"多个 Super Agent 的范围重叠\" in `multica router guide`).",
+		"Use it to settle an overlap: when a batch says an issue is also in another agent's Super Agent, each side decides on its own " +
+		"by the rule in \"多个 Super Agent 的范围重叠\" in `multica router guide` (the narrowest scope keeps it and the wider ones drop it; " +
+		"with equal scopes, the later subscription drops it; nobody drops a tree that holds a sub-issue no other Super Agent would receive), " +
+		"and a side that drops it excludes it from its own subscription. An agent cannot change another agent's exclusions.",
 	Example: `  # Leave M-30 and its sub-issues out of this chat's Super Agent
   $ multica router exclude add --chat current --issue M-30 --reason "M-30 is followed by the ops Super Agent"
 

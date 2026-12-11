@@ -380,27 +380,29 @@ func TestBatchesMarkOverlapsUntilOneSideExcludes(t *testing.T) {
 			"- "+key+": also ",
 			"subscription "+other.ID,
 			"multica router exclude add "+own.ID+" --issue <KEY>",
-			"the side whose scope is wider for the issue drops it",
 			"多个 Super Agent 的范围重叠",
 		)
-		if strings.Contains(got[0].note, "exclude request") || strings.Contains(got[0].note, "exclude add "+other.ID) {
+		if strings.Contains(got[0].note, "exclude add "+other.ID) {
 			t.Fatalf("%s's batch offers an action on the other side:\n%s", own.AgentID, got[0].note)
+		}
+		// The batch marks the overlap only: which side drops the issue is
+		// left to each Super Agent and the guide's rule.
+		for _, advice := range []string{"you drop it", "you keep it", "drops it"} {
+			if strings.Contains(got[0].note, advice) {
+				t.Fatalf("%s's batch says which side drops the issue (%q):\n%s", own.AgentID, advice, got[0].note)
+			}
 		}
 		if strings.Contains(got[0].note, o.cP.ID) {
 			t.Fatalf("a subscription without a chat is named as an overlap:\n%s", got[0].note)
 		}
 	}
-	// The rule names the project (wider than A's tree) on both sides.
-	mustContain(t, runsOf(o.runs, e.agentA, 0)[0].note, "its scope is wider, so it drops it and you keep it")
-	mustContain(t, runsOf(o.runs, e.agentB, 0)[0].note,
-		"your scope is wider, so you drop it: `multica router exclude add "+o.bProject.ID+" --issue "+key)
 	// The plain subscription receives the issue, unmarked.
 	if c := runsOf(o.runs, o.agentC, 0); len(c) != 1 || strings.Contains(c[0].note, "Overlap with other Super Agents") {
 		t.Fatalf("the plain subscription's runs = %+v, want one without an overlap section", c)
 	}
 
-	// B, the side the rule names, leaves the tree to A; from then on only A
-	// receives it, unmarked.
+	// B, the side the guide's rule names (its project is wider than A's
+	// tree), leaves the tree to A; from then on only A receives it, unmarked.
 	e.exclude(o.bProject, o.root)
 	started := o.round()
 	if len(runsOf(o.runs, e.agentB, len(o.runs.calls)-len(started))) != 0 {
@@ -417,63 +419,8 @@ func TestBatchesMarkOverlapsUntilOneSideExcludes(t *testing.T) {
 	}
 }
 
-// Two Super Agents with equally wide scopes: the rule names the one
-// subscribed later, on both sides.
-func TestOverlapRuleNamesTheLaterOfTwoEqualScopes(t *testing.T) {
-	e, d, runs := newDispatchEnv(t)
-	d.Chat = true
-	root := e.issue("root")
-	child := e.issue("child", testutil.Cols{"parent_issue_id": root})
-	first := e.subscribe(e.agentA, ScopeIssueTree, root)
-	later := e.subscribe(e.agentB, ScopeIssueTree, root)
-	e.fx.Exec(t, `UPDATE router_subscription SET created_at = created_at - interval '1 hour' WHERE id = $1`, first.ID)
-	e.bindChat(first)
-	e.bindChat(later)
-
-	e.publishComment(e.comment(child))
-	e.age(first.ID)
-	e.age(later.ID)
-	e.tick(d)
-	key := e.identifier(child)
-	a, b := runsOf(runs, e.agentA, 0), runsOf(runs, e.agentB, 0)
-	if len(a) != 1 || len(b) != 1 {
-		t.Fatalf("runs = %+v, want one per Super Agent", runs.calls)
-	}
-	mustContain(t, a[0].note, "- "+key+": also ", "the scopes are equally wide and its subscription was created later, so it drops it and you keep it")
-	mustContain(t, b[0].note, "the scopes are equally wide and yours was created later, so you drop it: `multica router exclude add "+later.ID+" --issue "+key)
-	if strings.Contains(a[0].note, "so you drop it") {
-		t.Fatalf("the earlier subscription is told to drop the issue too:\n%s", a[0].note)
-	}
-}
-
-// The narrower side excluded a sub-issue: the wider side, which the rule
-// would have drop the parent, keeps it, as excluding the parent would leave
-// that sub-issue with no Super Agent.
-func TestOverlapRuleKeepsWhatOnlyTheWiderSideReceives(t *testing.T) {
-	o := newOverlapEnv(t)
-	e := o.env
-	e.exclude(o.aTree, o.child)
-	from := len(o.runs.calls)
-	e.publishComment(e.comment(o.root))
-	for _, sub := range []Subscription{o.aTree, o.bProject, o.cP} {
-		e.age(sub.ID)
-	}
-	e.tick(o.d)
-	rootKey, childKey := e.identifier(o.root), e.identifier(o.child)
-	a, b := runsOf(o.runs, e.agentA, from), runsOf(o.runs, e.agentB, from)
-	if len(a) != 1 || len(b) != 1 {
-		t.Fatalf("runs = %+v, want one per Super Agent", o.runs.calls[from:])
-	}
-	mustContain(t, b[0].note, "- "+rootKey+": also ",
-		"your scope is wider, but excluding "+rootKey+" would also take out "+childKey+", which no other Super Agent would receive, so you keep it and exclude nothing")
-	if strings.Contains(b[0].note, "so you drop it") {
-		t.Fatalf("B is told to drop the tree with the sub-issue only it receives:\n%s", b[0].note)
-	}
-	mustContain(t, a[0].note, "its scope is wider, but dropping it would leave one of its sub-issues with no Super Agent, so it keeps it too and you keep it")
-}
-
-// A Super Agent whose dispatch is paused receives nothing, so it neither
-// keeps an issue for the rule nor marks an overlap.
+// A Super Agent whose dispatch is paused receives nothing, so it marks no
+// overlap.
 func TestOverlapLeavesOutAPausedSuperAgent(t *testing.T) {
 	o := newOverlapEnv(t)
 	e := o.env

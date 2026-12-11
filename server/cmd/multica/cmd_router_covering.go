@@ -214,8 +214,8 @@ func printRouterOverlapHint(w io.Writer, sub map[string]any) {
 	var b strings.Builder
 	b.WriteString("Super Agent: this scope overlaps other Super Agents, which also receive these issues' events:\n")
 	writeRouterOverlaps(&b, overlaps)
-	b.WriteString("When both sides are Super Agents bound to a chat, their batches mark the shared issues and name the side that drops each " +
-		"(the wider scope; with equal scopes, the later subscription; nobody, when dropping it would leave a sub-issue with no Super Agent); that side excludes it from its own subscription with " +
-		"`multica router exclude add <subscription> --issue <KEY> --reason \"...\"` (see `multica router guide`).\n")
+	b.WriteString("When both sides are Super Agents bound to a chat, their batches mark the shared issues; each side decides on its own, " +
+		"by the rule in `multica router guide`, whether it drops one, and if so excludes it from its own subscription with " +
+		"`multica router exclude add <subscription> --issue <KEY> --reason \"...\"`.\n")
 	fmt.Fprint(w, b.String())
 }

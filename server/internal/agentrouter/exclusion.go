@@ -21,9 +21,10 @@ import (
 // affected. Removing the exclusion takes the tree back in.
 //
 // It is how two Super Agents of different agents settle an overlap (M-802):
-// the platform marks the overlap in both chats' batches and never picks a
-// side. Each side applies the same rule on its own (overlap.go) and the one
-// it names excludes the shared tree from its own subscription.
+// the platform marks the overlap in both chats' batches (overlap.go) and
+// never picks a side. Each side applies the rule in `multica router guide`
+// on its own, and the one it names excludes the shared tree from its own
+// subscription.
 
 // ErrExclusionNotFound: the subscription does not exclude that issue.
 var ErrExclusionNotFound = errors.New("the subscription does not exclude this issue")
