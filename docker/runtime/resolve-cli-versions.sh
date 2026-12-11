@@ -12,8 +12,8 @@
 #   pi=1.9.1
 #   dsh=0.2.2-rc.5
 #
-# Only a build that publishes a new image tag uses these; a tag that is
-# already published is never rebuilt (see published-digest.sh).
+# The workflow skips this when the image tag it would publish already exists:
+# a published tag is never rebuilt (see published-digest.sh).
 set -euo pipefail
 
 CLIS=(claude codex pi dsh)
