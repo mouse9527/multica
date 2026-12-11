@@ -1,6 +1,7 @@
 // Added by the mouse9527/multica fork: which Super Agents cover an issue, the
 // scope hint on `issue create` in a Super Agent chat, and the overlap refusal
 // on subscribe (M-194).
+// Modified for the mouse9527/multica fork: excluded trees and overlaps between Super Agents (M-802).
 
 package main
 
@@ -26,8 +27,9 @@ var routerCoveringCmd = &cobra.Command{
 	Long: "List the subscriptions whose scope contains an issue (key or UUID).\n\n" +
 		"An agent receives an issue's events from one subscription only, its narrowest: an issue tree beats a project, " +
 		"and a tree rooted closer to the issue beats one further up. DELIVERS says which subscription that is; " +
-		"the agent's wider ones are marked \"no (narrower <id>)\". Different agents each receive the events. " +
-		"Chats are named only to the member who started them.",
+		"the agent's wider ones are marked \"no (narrower <id>)\", and one whose scope excludes the issue's tree \"no (excluded <root>)\". " +
+		"Different agents each receive the events; DELIVERS then says \"yes (overlap)\": settle it with `multica router exclude add` " +
+		"(see `multica router guide`). Chats are named only to the member who started them.",
 	Args: exactArgs(1),
 	RunE: runRouterCovering,
 }
@@ -101,6 +103,15 @@ func routerCoveringRows(covering []map[string]any, fullID bool) [][]string {
 		delivers := "no"
 		if effective, _ := c["effective"].(bool); effective {
 			delivers = "yes"
+			if overlap, _ := c["overlap"].(bool); overlap {
+				delivers = "yes (overlap)"
+			}
+		} else if root := strVal(c, "excluded_issue_id"); root != "" {
+			name := strVal(c, "excluded_issue")
+			if name == "" {
+				name = displayID(root, fullID)
+			}
+			delivers = "no (excluded " + name + ")"
 		} else if by := strVal(c, "superseded_by"); by != "" {
 			delivers = "no (narrower " + displayID(by, fullID) + ")"
 		}
@@ -132,32 +143,20 @@ func printSuperAgentScopeHint(w io.Writer, issue map[string]any) {
 	}
 }
 
-// routerOverlapMessage turns the server's overlap refusal into a message that
-// names the overlapping Super Agents and how to subscribe anyway.
-func routerOverlapMessage(err error) (string, bool) {
-	var httpErr *cli.HTTPError
-	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusConflict {
-		return "", false
-	}
-	var payload struct {
-		Code     string `json:"code"`
-		Overlaps []struct {
-			SubscriptionID string   `json:"subscription_id"`
-			AgentID        string   `json:"agent_id"`
-			AgentName      string   `json:"agent_name"`
-			ScopeType      string   `json:"scope_type"`
-			ScopeID        string   `json:"scope_id"`
-			ScopeName      string   `json:"scope_name"`
-			IssueCount     int      `json:"issue_count"`
-			Issues         []string `json:"issues"`
-		} `json:"overlaps"`
-	}
-	if json.Unmarshal([]byte(httpErr.Body), &payload) != nil || payload.Code != "router_scope_overlap" {
-		return "", false
-	}
-	var b strings.Builder
-	b.WriteString("other Super Agents already receive events from this scope, so each would act on the same issues:\n")
-	for _, o := range payload.Overlaps {
+// routerOverlap is one entry of the server's overlap list.
+type routerOverlap struct {
+	SubscriptionID string   `json:"subscription_id"`
+	AgentID        string   `json:"agent_id"`
+	AgentName      string   `json:"agent_name"`
+	ScopeType      string   `json:"scope_type"`
+	ScopeID        string   `json:"scope_id"`
+	ScopeName      string   `json:"scope_name"`
+	IssueCount     int      `json:"issue_count"`
+	Issues         []string `json:"issues"`
+}
+
+func writeRouterOverlaps(b *strings.Builder, overlaps []routerOverlap) {
+	for _, o := range overlaps {
 		agent := o.AgentName
 		if agent == "" {
 			agent = o.AgentID
@@ -166,13 +165,56 @@ func routerOverlapMessage(err error) (string, bool) {
 		if scope == "" {
 			scope = o.ScopeID
 		}
-		fmt.Fprintf(&b, "  - %s, subscription %s (%s %s): %d issue(s)", agent, o.SubscriptionID, o.ScopeType, scope, o.IssueCount)
+		fmt.Fprintf(b, "  - %s, subscription %s (%s %s): %d issue(s)", agent, o.SubscriptionID, o.ScopeType, scope, o.IssueCount)
 		if len(o.Issues) > 0 {
 			b.WriteString(", e.g. " + strings.Join(o.Issues, ", "))
 		}
 		b.WriteString("\n")
 	}
+}
+
+// routerOverlapMessage turns the server's overlap refusal into a message that
+// names the overlapping Super Agents and how to subscribe anyway.
+func routerOverlapMessage(err error) (string, bool) {
+	var httpErr *cli.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusConflict {
+		return "", false
+	}
+	var payload struct {
+		Code     string          `json:"code"`
+		Overlaps []routerOverlap `json:"overlaps"`
+	}
+	if json.Unmarshal([]byte(httpErr.Body), &payload) != nil || payload.Code != "router_scope_overlap" {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString("other Super Agents already receive events from this scope, so each would act on the same issues:\n")
+	writeRouterOverlaps(&b, payload.Overlaps)
 	b.WriteString("Check with the owner (`multica router covering <issue>` shows who covers an issue); " +
 		"only after they agree, repeat the command with --allow-overlap")
 	return b.String(), true
+}
+
+// printRouterOverlapHint tells, on stderr, which other Super Agents a
+// subscription created with --allow-overlap overlaps, and how to settle it
+// (M-802). The server lists them as overlaps on the created subscription.
+func printRouterOverlapHint(w io.Writer, sub map[string]any) {
+	raw, ok := sub["overlaps"]
+	if !ok {
+		return
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return
+	}
+	var overlaps []routerOverlap
+	if json.Unmarshal(data, &overlaps) != nil || len(overlaps) == 0 {
+		return
+	}
+	var b strings.Builder
+	b.WriteString("Super Agent: this scope overlaps other Super Agents, which also receive these issues' events:\n")
+	writeRouterOverlaps(&b, overlaps)
+	b.WriteString("Batches on both sides mark the shared issues. Settle each by excluding the shared tree from one side: " +
+		"`multica router exclude add <subscription> --issue <KEY> --reason \"...\"` (see `multica router guide`).\n")
+	fmt.Fprint(w, b.String())
 }
