@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: issue trees left out of a Super Agent subscription, and requests between Super Agents to drop one (M-802).
+// Added by the mouse9527/multica fork: issue trees left out of a Super Agent subscription (M-802).
 
 package main
 
@@ -10,7 +10,7 @@ import (
 )
 
 func TestRouterExcludeIsRegistered(t *testing.T) {
-	for _, sub := range []string{"add", "list", "remove", "request", "decline"} {
+	for _, sub := range []string{"add", "list", "remove"} {
 		cmd, _, err := rootCmd.Find([]string{"router", "exclude", sub})
 		if err != nil || cmd.Name() != sub {
 			t.Fatalf("multica router exclude %s: %v", sub, err)
@@ -19,24 +19,11 @@ func TestRouterExcludeIsRegistered(t *testing.T) {
 			t.Errorf("--chat missing on router exclude %s", sub)
 		}
 	}
-	for _, c := range []string{"add", "remove", "request", "decline"} {
+	for _, c := range []string{"add", "remove"} {
 		cmd, _, _ := rootCmd.Find([]string{"router", "exclude", c})
 		if cmd.Flags().Lookup("issue") == nil {
 			t.Errorf("--issue missing on router exclude %s", c)
 		}
-	}
-}
-
-func TestRouterExcludeRequestNeedsItsOwnSide(t *testing.T) {
-	cmd, _, _ := rootCmd.Find([]string{"router", "exclude", "request"})
-	if cmd.Flags().Lookup("from") == nil || cmd.Flags().Lookup("reason") == nil {
-		t.Fatal("--from or --reason missing on router exclude request")
-	}
-	if d, _, _ := rootCmd.Find([]string{"router", "exclude", "decline"}); d.Flags().Lookup("from") == nil {
-		t.Fatal("--from missing on router exclude decline")
-	}
-	if err := cmd.Args(cmd, nil); err == nil {
-		t.Fatal("router exclude request without the other side's subscription was accepted")
 	}
 }
 
@@ -103,12 +90,10 @@ func TestRouterGuideExplainsOverlaps(t *testing.T) {
 	}
 	for _, want := range []string{
 		"不用先问 Owner",
-		"范围更贴近",
-		"正在跟进",
+		"范围更宽的一方退出",
+		"后创建的一方退出",
+		"只排除自己这边",
 		"multica router exclude add --chat current --issue <KEY>",
-		"multica router exclude request <对方的订阅ID> --chat current --issue <KEY>",
-		"multica router exclude decline <你的订阅ID> --issue <KEY> --from <对方的订阅ID>",
-		"不要反复请求",
 		"在对话里交代一行",
 		"multica router exclude remove",
 		"同一个智能体的多条订阅之间不算重叠",

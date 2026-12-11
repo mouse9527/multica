@@ -393,10 +393,6 @@ func (s *Store) Delete(ctx context.Context, workspaceID, id string, c Change) er
 	if _, err := tx.Exec(ctx, `DELETE FROM router_subscription_exclusion WHERE subscription_id = $1::uuid`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM router_exclusion_request
-		WHERE subscription_id = $1::uuid OR from_subscription_id = $1::uuid`, id); err != nil {
-		return err
-	}
 	// The binding is deleted under the subscription's row lock, which a
 	// rebind also takes: what it returns is the chat the deletion takes the
 	// events from, even when a rebind committed just before.
@@ -569,7 +565,7 @@ func DeleteWorkspaceData(ctx context.Context, q Querier, workspaceID any) error 
 		"router_hold", "router_owner_todo", "router_owner_todo_pilot", "router_owner_todo_detail", "router_owner_todo_view",
 		"router_owner_todo_note",
 		"router_owner_todo_round",
-		"router_subscription_exclusion", "router_exclusion_request",
+		"router_subscription_exclusion",
 	} {
 		if _, err := q.Exec(ctx, `DELETE FROM `+table+` WHERE workspace_id = $1`, workspaceID); err != nil {
 			return fmt.Errorf("delete %s: %w", table, err)

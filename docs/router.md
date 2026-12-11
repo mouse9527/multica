@@ -503,28 +503,20 @@ chat 列表里，Super Agent chat 的条目在 Super Agent 标记旁边显示：
 
 ## 排除任务树与 Super Agent 之间的重叠（M-802）
 
-不同智能体的 Super Agent（绑定了对话的订阅）覆盖同一个 issue 时，平台**不替它们选**：两边照常都收，但在批次里标出来，由 Super Agent 自己决定在哪一边排除。没绑定对话的普通订阅不是 Super Agent，不参与重叠（不收提示，也不让别人收到提示）。同一个智能体多条订阅之间「只进最窄的那条」的规则不变，也不算重叠。攒批时间、最长等待和提醒阈值都不变。
+不同智能体的 Super Agent（绑定了对话的订阅）覆盖同一个 issue 时，平台**不替它们选**：两边照常都收，但在批次里标出来，并写明一条双方都能独立判断的规则：对这个 issue 范围更宽的一方退出，一样宽时后创建的一方退出。被规则点到的一方只从自己的订阅里排除；平台不替任何一方排除，也没有跨 Super Agent 的请求。没绑定对话的普通订阅不是 Super Agent，不参与重叠（不收提示，也不让别人收到提示）。同一个智能体多条订阅之间「只进最窄的那条」的规则不变，也不算重叠。攒批时间、最长等待和提醒阈值都不变。
 
-- **数据**：迁移 9036 只新增两张表（无外键，down 时 DROP）：
-  - `router_subscription_exclusion`（主键 `(subscription_id, issue_id)`，另存 `workspace_id`、`reason`、`created_by_type`/`created_by_id`、`created_at`）。一行表示这条订阅的范围去掉这个 issue 和它的全部子孙（沿 `parent_issue_id` 往下，最多 32 层）。
-  - `router_exclusion_request`（主键 `(subscription_id, issue_id, from_subscription_id)`，另存 `workspace_id`、`reason`、`created_by_*`、`created_at`、`delivered_task_id`、`declined_at`、`answer_task_id`）。一行表示 `from_subscription_id` 那个 Super Agent 请这条订阅退出这棵树；它本身不改任何范围。主键含发起方，几个 Super Agent 请同一方退出时各记一行、各自答复。
-  - 删订阅、删工作区时一起删（请求按 `subscription_id` 或 `from_subscription_id`）。审计记在 `router_subscription_change`，动作是 `update`，`detail` 里只有 `exclude_issue_id` / `include_issue_id`（不存编号和理由：读审计的人不一定看得到这个 issue；理由跟着排除记录走）。不改那张表的动作清单。
+- **数据**：迁移 9036 只新增一张表 `router_subscription_exclusion`（主键 `(subscription_id, issue_id)`，另存 `workspace_id`、`reason`、`created_by_type`/`created_by_id`、`created_at`；无外键，down 时 DROP）。一行表示这条订阅的范围去掉这个 issue 和它的全部子孙（沿 `parent_issue_id` 往下，最多 32 层）。删订阅、删工作区时一起删。审计记在 `router_subscription_change`，动作是 `update`，`detail` 里只有 `exclude_issue_id` / `include_issue_id`（不存编号和理由：读审计的人不一定看得到这个 issue；理由跟着排除记录走）。不改那张表的动作清单。
 - **范围怎么算**：捕获（`scopeRank`，`scopeSub.Excluded`）、对账和派发（`membersCTE` 里的 `excluded`）、暂扣影子、chat 工作状态（`chatScopeCTE`）、`router scope`、`covering` 和建 issue 时的范围检查，都按「项目或任务树减去排除的树」算。排除只影响这一条订阅：别的智能体照常收；同一个智能体还有更宽的订阅覆盖它时，按最窄规则改由那一条收。
 - **排除时**：这条订阅在这棵树上已捕获、还没发出的事件一起删掉，`router_issue_seen` 同步（`syncSeen`）。之后还会冒出来的事件也不发：派发前（`dispatchOne`）和失败批次退回事件时（`settleOne`）都按当前的排除再删一次（`dropExcludedEvents`），所以「批次正在跑时排除、随后批次失败」不会把排除的树重发，旧缓存的副本多捕获的一条也不会发出。撤销排除后从当时的状态重新建基线，排除期间的变化不补报。任务树订阅可以排除自己的树根（整棵树留给别的 Super Agent，撤销后恢复）；不能排除不在范围里的 issue。
 - **API**（都在 `router_v1` 下，权限同改订阅 `canChangeRouterSubscription`：订阅的智能体自己、建它的成员、智能体所有者、工作区管理员；别的智能体凭这轮运行发起人的权限）：`GET /api/router/subscriptions/{id}/exclusions`（看不到的私有项目里的 issue 不显示编号、标题和理由）、`POST /api/router/subscriptions/{id}/exclusions`（`{issue, reason}`，新建 201，已排除过 200）、`DELETE /api/router/subscriptions/{id}/exclusions/{issue}`（编号或 UUID；issue 已删时用 UUID）。改动发 `router:subscription_changed`。
-- **请对方退出**：Super Agent 只能改自己的订阅（批次运行没有成员发起人，改对方的订阅会 403），所以「应该由对方退出」走请求：
-  - `POST /api/router/subscriptions/{对方}/exclusion-requests`（`{issue, from_subscription_id, reason}`，201）：权限按**发起方**订阅算（`from_subscription_id` 要能改），不需要能改对方。两条订阅必须是不同智能体、都绑定了对话、现在都在收这个 issue，对方订阅的所有者还要看得到这个 issue（否则对方没法执行），否则 400。同一方对同一棵树再请求一次会覆盖上一次（含已拒绝的），并重新投递。
-  - `POST /api/router/subscriptions/{id}/exclusion-requests/decline`（`{issue, from_subscription_id}`，200，返回 `{requests}`；没有这条请求 404）：权限按被请求的订阅算，记 `declined_at`。`from_subscription_id` 为空时拒绝这棵树上的全部请求。`issue` 可以是 UUID，这时不读 issue（批次里对看不到的树根只给 UUID，只能拒绝）。
-  - 对方从自己的订阅里排除这棵树时，请求一起删掉（`dropSettledRequests`，对方自己发出的同一棵树上的请求也删）。
-  - **投递**：请求和拒绝不靠这棵树再有事件。派发把还没送达的请求（给被请求方）和拒绝（给发起方）当作这个 chat 的待发内容：跟下一个批次一起送，没有事件时在攒批时间（`debounce_seconds`，从请求或拒绝的时间算）过后由派发轮单独发一个批次（批次里写明只有请求）。送达记在 `delivered_task_id` / `answer_task_id`；批次失败时和事件一样退回重发。只有绑定了对话的订阅收这类批次；攒批时间、最长等待和提醒阈值都不变，单独的批次也计入每小时运行次数。due timer 只跟事件，单独的请求批次由定时的派发轮发出。
-- **CLI**：`multica router exclude add|list|remove|request|decline`，可以给订阅 id，也可以 `--chat current`（`add` 只作用于这个 chat 里覆盖该 issue、还没排除它的订阅；`request <对方订阅ID> --chat current` 用这个 chat 里正在收这个 issue 的那条订阅作发起方，也可以 `--from` 指定；`decline --from <对方订阅ID>` 只答复那一方）。
-- **批次里的重叠提示**：只有绑定对话的批次才查。派发时对批次里每个 issue 查其他智能体的、绑定了对话的订阅是否也在收（`loadBatchOverlaps`，同样按 `membersCTE`），有就在批次里加一段「Overlap with other Super Agents」，列出 issue、对方智能体、订阅 id、范围和 chat，并给出排除命令、请求命令和 `router guide` 里「多个 Super Agent 的范围重叠」一节。两边之间有请求时在同一行写出：对方请你退出（附理由和 `exclude add` / `exclude decline` 两条命令）、你已拒绝、你已请求还没答复、对方已拒绝（附在这边排除的命令）。一边排除后，两边批次都不再标。
-- **可见性**：批次按本订阅所有者能看到的范围写。对方范围的名字（任务树根的编号、项目标题）落在所有者看不到的私有项目里时只写范围类型；请求的树根看不到时不写编号和理由，也不给排除命令，只给按 UUID 拒绝这条请求的命令；chat 标题只在对方 chat 的创建者就是本订阅的所有者时显示。判断规则同 `projectaccess`（私有项目只对项目成员可见，guest 只看到自己是成员的项目）。排除列表里，issue 已删除、看不出可见性时，编号、标题和理由都不显示。
+- **CLI**：`multica router exclude add|list|remove`，可以给订阅 id，也可以 `--chat current`（`add` 只作用于这个 chat 里覆盖该 issue、还没排除它的订阅）。Super Agent 的批次运行没有成员发起人，只能改自己智能体的订阅，改别的智能体的订阅返回 403。
+- **批次里的重叠提示**：只有绑定对话的批次才查。派发时对批次里每个 issue 查其他智能体的、绑定了对话的订阅是否也在收（`loadBatchOverlaps`，同样按 `membersCTE`），有就在批次里加一段「Overlap with other Super Agents」，写明规则，逐行列出 issue、对方智能体、订阅 id、范围和 chat，以及规则的结果：轮到自己退出时给出只作用于自己订阅的 `exclude add` 命令，轮到对方时写明自己保留。规则用的是和最窄规则（`pickNarrowest`）相同的排序：任务树按 issue 到树根的深度，项目一律比任务树宽（`projectRank`），一样宽时按创建时间（再按 id）先后，后创建的退出。两边按同一份数据算，所以结论一致。无法比较时（例如这条订阅刚把这棵树排除）提示用 `router covering` 自己比较。一边排除后，两边批次都不再标。
+- **可见性**：批次按本订阅所有者能看到的范围写。对方范围的名字（任务树根的编号、项目标题）落在所有者看不到的私有项目里时只写范围类型；chat 标题只在对方 chat 的创建者就是本订阅的所有者时显示。判断规则同 `projectaccess`（私有项目只对项目成员可见，guest 只看到自己是成员的项目）。排除列表里，issue 已删除、看不出可见性时，编号、标题和理由都不显示。
 - **暂扣预览**：开启 `router_hold_shadow` 时，批次的「Hold preview」按当前排除过滤，排除之前暂扣的、在排除树上的条目不再列出。
 - **新建订阅时的提示**：仍是 409 `router_scope_overlap`；带 `allow_overlap` 建成时，响应里多一个 `overlaps` 列表，CLI 在 stderr 打印重叠的 Super Agent 和排除命令。
 - **covering**：每条多了 `overlap`（这条绑定了对话且在收、同时还有别的智能体的、绑定了对话的订阅在收）、`excluded_issue_id` / `excluded_issue`（这条订阅因为排除了哪棵树而不收）。CLI 的 DELIVERS 显示 `yes (overlap)`、`no (excluded M-12)`。issue 详情页「Super Agent」一行：重叠的标「有重叠」，排除的显示「已排除（M-12）」，自己的 Super Agent 名字点开就是那个 chat。
 - **页面**：Super Agent 设置对话框多一节「排除的任务树」，列出每条订阅的排除记录（可撤销），输入任务编号点「排除」，作用于这个 chat 里覆盖该任务的订阅。
-- **使用说明**：`multica router guide` 新增「多个 Super Agent 的范围重叠」：怎么判断谁留着（范围更贴近、正在跟进的一方保留）、这边退出就排除自己的订阅、对方退出就发请求、被请求时排除或拒绝、请求被拒绝就在这边排除，最后在对话里交代一行；这件事不用先等 Owner 确认。
+- **使用说明**：`multica router guide` 新增「多个 Super Agent 的范围重叠」：规则（范围更宽的一方退出，一样宽时后创建的一方退出）、轮到自己就排除自己的订阅、轮到对方就照常处理、不改对方的订阅，最后在对话里交代一行；这件事不用先等 Owner 确认。
 - **功能开关**：全部在 `router_v1`（批次提示随派发、页面随 `router_chat`）之下，开关关闭时与之前一致；没有排除记录时范围计算的结果不变。
 
 ## 聊天列表的 Super Agent 标记（M-108）

@@ -16,7 +16,7 @@ var routerTables = []string{
 	"router_hold", "router_owner_todo", "router_owner_todo_pilot", "router_owner_todo_detail", "router_owner_todo_view",
 	"router_owner_todo_note",
 	"router_owner_todo_round",
-	"router_subscription_exclusion", "router_exclusion_request",
+	"router_subscription_exclusion",
 }
 
 var routerIndexes = []string{

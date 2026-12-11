@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: issue trees left out of a Super Agent subscription, requests between Super Agents to drop one, and the overlap hint on subscribe (M-802).
+// Added by the mouse9527/multica fork: issue trees left out of a Super Agent subscription, and the overlap hint on subscribe (M-802).
 
 package handler
 
@@ -71,69 +71,24 @@ func TestRouterExclusions(t *testing.T) {
 	routerCall(t, newRequest("DELETE", path+"/"+f.root, nil)).Want(http.StatusNoContent)
 }
 
-// A Super Agent cannot exclude from another agent's subscription in its own
-// run; it asks, and the asked side answers on its own subscription.
-func TestRouterExclusionRequests(t *testing.T) {
+// A Super Agent's run excludes only from its own agent's subscriptions:
+// another agent's subscription takes a member's authority.
+func TestRouterExclusionInARunIsOwnSideOnly(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	withFeatureFlag(t, testHandler, featureflags.RouterV1, true)
-	withRouterChatFlags(t, true)
 	f := newRouterFixture(t)
 	cleanupRouterS2(t, f)
-	subscribe := func(agent string) string {
-		var sub map[string]any
-		routerCall(t, newRequest("POST", "/api/router/subscriptions", map[string]any{
-			"agent_id": agent, "scope_type": "issue_tree", "scope_id": f.root, "allow_overlap": true,
-		})).Want(http.StatusCreated).JSON(&sub)
-		id := sub["id"].(string)
-		routerCall(t, newRequest("PATCH", "/api/router/subscriptions/"+id, map[string]any{
-			"anchor_chat_session_id": dbfx.ChatSession(t, agent),
-		})).Want(http.StatusOK)
-		return id
-	}
-	a, b := subscribe(f.agentA), subscribe(f.agentB)
+	var b map[string]any
+	routerCall(t, newRequest("POST", "/api/router/subscriptions", map[string]any{
+		"agent_id": f.agentB, "scope_type": "issue_tree", "scope_id": f.root,
+	})).Want(http.StatusCreated).JSON(&b)
 	t.Cleanup(func() {
-		for _, table := range []string{"router_exclusion_request", "router_subscription_exclusion", "router_chat_anchor"} {
-			dbfx.Exec(t, `DELETE FROM `+table+` WHERE subscription_id = ANY($1::uuid[])`, []string{a, b})
-		}
+		dbfx.Exec(t, `DELETE FROM router_subscription_exclusion WHERE subscription_id = $1`, b["id"])
 	})
-	asA := func(req *http.Request) *http.Request { return asAgent(req, f.agentA, f.taskA) }
-	requests := "/api/router/subscriptions/" + b + "/exclusion-requests"
-
-	// A's run may not exclude from B's subscription, but may ask it.
-	routerCall(t, asA(newRequest("POST", "/api/router/subscriptions/"+b+"/exclusions", map[string]any{"issue": f.root}))).
-		Want(http.StatusForbidden)
-	ask := map[string]any{"issue": f.root, "from_subscription_id": a, "reason": "A follows this tree"}
-	routerCall(t, newRequestAs(f.member, "POST", requests, ask)).Want(http.StatusForbidden)
-	routerCall(t, asA(newRequest("POST", requests, map[string]any{"issue": f.root, "from_subscription_id": "nope"}))).
-		Want(http.StatusBadRequest)
-	var req map[string]any
-	routerCall(t, asA(newRequest("POST", requests, ask))).Want(http.StatusCreated).JSON(&req)
-	if req["subscription_id"] != b || req["from_subscription_id"] != a || req["issue_id"] != f.root || req["declined_at"] != nil {
-		t.Fatalf("request = %v", req)
-	}
-
-	// Only who may change B's subscription answers for it.
-	decline := requests + "/decline"
-	routerCall(t, asA(newRequest("POST", decline, map[string]any{"issue": f.root}))).Want(http.StatusForbidden)
-	routerCall(t, newRequest("POST", decline, map[string]any{"issue": f.child})).Want(http.StatusNotFound)
-	routerCall(t, newRequest("POST", decline, map[string]any{"issue": f.root, "from_subscription_id": b})).Want(http.StatusNotFound)
-	var answered struct {
-		Requests []map[string]any `json:"requests"`
-	}
-	// By UUID, as a batch names a root its reader cannot see.
-	routerCall(t, newRequest("POST", decline, map[string]any{"issue": f.root, "from_subscription_id": a})).
-		Want(http.StatusOK).JSON(&answered)
-	if len(answered.Requests) != 1 || answered.Requests[0]["from_subscription_id"] != a || answered.Requests[0]["declined_at"] == nil {
-		t.Fatalf("declined = %v", answered.Requests)
-	}
-
-	// B drops the tree from its own subscription: the overlap and the
-	// request are gone, so asking again is refused.
-	routerCall(t, newRequest("POST", "/api/router/subscriptions/"+b+"/exclusions", map[string]any{"issue": f.root})).
-		Want(http.StatusCreated)
-	routerCall(t, asA(newRequest("POST", requests, ask))).Want(http.StatusBadRequest)
+	routerCall(t, asAgent(newRequest("POST", "/api/router/subscriptions/"+b["id"].(string)+"/exclusions",
+		map[string]any{"issue": f.child}), f.agentA, f.taskA)).Want(http.StatusForbidden)
 }
 
 func TestRouterSubscribeAnywayListsTheOverlaps(t *testing.T) {

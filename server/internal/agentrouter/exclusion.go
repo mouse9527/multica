@@ -22,8 +22,8 @@ import (
 //
 // It is how two Super Agents of different agents settle an overlap (M-802):
 // the platform marks the overlap in both chats' batches and never picks a
-// side; one of them excludes the shared tree from its own subscription, or
-// asks the other to (exclusion_request.go).
+// side. Each side applies the same rule on its own (overlap.go) and the one
+// it names excludes the shared tree from its own subscription.
 
 // ErrExclusionNotFound: the subscription does not exclude that issue.
 var ErrExclusionNotFound = errors.New("the subscription does not exclude this issue")
@@ -142,9 +142,6 @@ func (s *Store) AddExclusion(ctx context.Context, sub Subscription, p AddExclusi
 		// Events captured before the exclusion and not yet sent are dropped:
 		// the tree is out of the scope, so no batch reports it any more.
 		if err := dropExcludedEvents(ctx, tx, sub.ID); err != nil {
-			return Exclusion{}, false, err
-		}
-		if err := dropSettledRequests(ctx, tx, sub.ID, p.IssueID); err != nil {
 			return Exclusion{}, false, err
 		}
 		c := p.Change

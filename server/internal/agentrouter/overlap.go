@@ -11,16 +11,19 @@ import (
 )
 
 // When an issue is in the scope of Super Agents of two or more agents, each
-// of them receives its events: the platform never picks one. Every batch
-// that reports such an issue marks it, names the other Super Agents, and
-// says how to settle it: one side excludes the shared tree from its own
-// subscription (`multica router exclude add`), or asks the other side to
-// (`multica router exclude request`), and writes in its chat what it did and
-// why. Once one side has excluded it, the mark is gone from both sides'
-// batches. Only chat-bound subscriptions are Super Agents: a subscription
-// without a chat neither gets nor causes the mark. Subscriptions of the same
-// agent never overlap this way: the narrowest one receives the issue
-// (pickNarrowest).
+// of them receives its events: the platform never picks one and excludes
+// nothing. Every batch that reports such an issue marks it, names the other
+// Super Agents, and applies a rule each side can apply on its own and that
+// names the same side on both: the side whose scope is wider for the issue
+// drops it (a tree root nearer the issue is narrower; any issue tree is
+// narrower than a project, as in pickNarrowest), and with equally wide
+// scopes the subscription created later drops it. That side excludes the
+// tree from its own subscription (`multica router exclude add`) and writes
+// in its chat what it excluded and why; once it has, the mark is gone from
+// both sides' batches. Only chat-bound subscriptions are Super Agents: a
+// subscription without a chat neither gets nor causes the mark.
+// Subscriptions of the same agent never overlap this way: the narrowest one
+// receives the issue (pickNarrowest).
 
 // batchOverlap is one other agent's Super Agent that also receives an issue
 // reported in the batch.
@@ -36,22 +39,24 @@ type batchOverlap struct {
 	// ChatTitle is set only when the chat's creator owns the batch's
 	// subscription: a chat's title is shown only to whoever started it.
 	ChatTitle *string
-	// Asked is the other side's request that this subscription drop a tree
-	// holding the issue; Mine is this subscription's request that the other
-	// side drop one.
-	Asked *overlapRequest
-	Mine  *overlapRequest
+	// OwnRank and OtherRank are how narrowly the batch's subscription and
+	// the other one hold the issue (scopeReach: lower is narrower); nil when
+	// it cannot be told. OwnFirst: the batch's subscription was created
+	// first (pickNarrowest's tie order).
+	OwnRank, OtherRank *int
+	OwnFirst           bool
 }
 
-// overlapRequest is an exclusion request as a batch shows it.
-type overlapRequest struct {
-	RootID string
-	// RootKey is the requested tree's root; "" when the batch's owner cannot
-	// see it, and the batch then offers only what can be run on RootID.
-	RootKey string
-	// Reason is "" when the batch's owner cannot see the tree's root.
-	Reason   string
-	Declined bool
+// dropsHere applies the overlap rule: whether the batch's side is the one
+// that drops the issue, and whether the rule could be applied at all.
+func (o batchOverlap) dropsHere() (here, known bool) {
+	if o.OwnRank == nil || o.OtherRank == nil {
+		return false, false
+	}
+	if *o.OwnRank != *o.OtherRank {
+		return *o.OwnRank > *o.OtherRank, true
+	}
+	return !o.OwnFirst, true
 }
 
 const maxNoteOverlapBytes = 3 * 1024
@@ -71,27 +76,20 @@ func overlapReaderSees(expr string) string {
 	                     WHERE pm.project_id = ` + expr + `) END)`
 }
 
-// overlapRequestSQL selects, for issue i and the other side's subscription
-// s, the request nearest the issue on its chain from subscription toExpr on
-// behalf of fromExpr.
-func overlapRequestSQL(toExpr, fromExpr string) string {
-	return `SELECT ri.id::text AS root_id,
-	           CASE WHEN ` + overlapReaderSees("ri.project_id") + ` THEN rw.issue_prefix || '-' || ri.number ELSE '' END AS root_key,
-	           CASE WHEN ` + overlapReaderSees("ri.project_id") + ` THEN r.reason ELSE '' END AS reason,
-	           r.declined_at IS NOT NULL AS declined
-	    FROM anc
-	    JOIN router_exclusion_request r ON r.issue_id = anc.anc_id
-	    JOIN issue ri ON ri.id = r.issue_id
-	    JOIN workspace rw ON rw.id = ri.workspace_id
-	    WHERE anc.issue_id = i.id AND r.subscription_id = ` + toExpr + ` AND r.from_subscription_id = ` + fromExpr + `
-	    ORDER BY anc.depth LIMIT 1`
+// overlapRankSQL is how narrowly subscription x holds issue i, as
+// scopeReach ranks it: the issue's depth below the tree's root, or $5
+// (projectRank) for a project.
+func overlapRankSQL(x string) string {
+	return `CASE WHEN ` + x + `.scope_type = 'issue_tree'
+	            THEN (SELECT min(an.depth) FROM anc an WHERE an.issue_id = i.id AND an.anc_id = ` + x + `.scope_id)
+	            WHEN i.project_id = ` + x + `.scope_id THEN $5::int END`
 }
 
 // loadBatchOverlaps lists, for the issues of the batch's events, the
 // chat-bound subscriptions of agents other than sub's agent that receive
 // their events now (membersCTE, so excluded trees and paused subscriptions
-// are left out), with the exclusion requests between the two sides. Names
-// the batch's owner cannot see are left out.
+// are left out), with what the overlap rule needs. Names the batch's owner
+// cannot see are left out.
 func loadBatchOverlaps(ctx context.Context, q Querier, sub dispatchSub, b batch) ([]batchOverlap, error) {
 	seen := map[string]bool{}
 	var issues []string
@@ -124,63 +122,44 @@ func loadBatchOverlaps(ctx context.Context, q Querier, sub dispatchSub, b batch)
 		            ELSE (SELECT p.title FROM project p WHERE p.id = s.scope_id AND `+overlapReaderSees("p.id")+`) END, ''),
 		       ca.chat_session_id::text,
 		       CASE WHEN cs.creator_id = (SELECT user_id FROM reader) THEN COALESCE(cs.title, '') END,
-		       asked.root_id, asked.root_key, asked.reason, asked.declined,
-		       mine.root_id, mine.root_key, mine.reason, mine.declined
+		       `+overlapRankSQL("me")+`, `+overlapRankSQL("s")+`,
+		       (me.created_at, me.id) < (s.created_at, s.id)
 		FROM members m
+		JOIN router_subscription me ON me.id = $4::uuid
 		JOIN router_subscription s ON s.id = m.sub_id
 		JOIN router_chat_anchor ca ON ca.subscription_id = s.id
 		JOIN issue i ON i.id = m.issue_id
 		JOIN workspace w ON w.id = i.workspace_id
 		LEFT JOIN agent a ON a.id = s.agent_id
 		LEFT JOIN chat_session cs ON cs.id = ca.chat_session_id
-		LEFT JOIN LATERAL (`+overlapRequestSQL("$4::uuid", "s.id")+`) asked ON true
-		LEFT JOIN LATERAL (`+overlapRequestSQL("s.id", "$4::uuid")+`) mine ON true
 		WHERE m.issue_id = ANY($2::uuid[]) AND m.agent_id <> $3::uuid
-		ORDER BY i.number, a.name, s.id`, sub.WorkspaceID, issues, sub.AgentID, sub.ID)
+		ORDER BY i.number, a.name, s.id`, sub.WorkspaceID, issues, sub.AgentID, sub.ID, projectRank)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (batchOverlap, error) {
 		var o batchOverlap
-		var askedID, askedKey, askedReason, mineID, mineKey, mineReason *string
-		var askedDeclined, mineDeclined *bool
 		err := r.Scan(&o.IssueKey, &o.SubscriptionID, &o.AgentName, &o.ScopeType, &o.ScopeName, &o.ChatSessionID, &o.ChatTitle,
-			&askedID, &askedKey, &askedReason, &askedDeclined, &mineID, &mineKey, &mineReason, &mineDeclined)
-		o.Asked = toOverlapRequest(askedID, askedKey, askedReason, askedDeclined)
-		o.Mine = toOverlapRequest(mineID, mineKey, mineReason, mineDeclined)
+			&o.OwnRank, &o.OtherRank, &o.OwnFirst)
 		return o, err
 	})
 }
 
-func toOverlapRequest(id, key, reason *string, declined *bool) *overlapRequest {
-	if declined == nil || id == nil {
-		return nil
-	}
-	r := &overlapRequest{RootID: *id, Declined: *declined}
-	if key != nil {
-		r.RootKey = *key
-	}
-	if reason != nil {
-		r.Reason = *reason
-	}
-	return r
-}
-
-// writeOverlaps adds the overlap section to a batch note. It asks the Super
-// Agent to settle each overlap itself, by excluding the tree here or asking
-// the other side to; the owner need not approve each one.
+// writeOverlaps adds the overlap section to a batch note. It states the
+// rule and, on each line, which side it names; the side it names excludes
+// the issue from its own subscription without asking the owner first.
 func writeOverlaps(b *strings.Builder, in noteInput) {
 	if len(in.overlaps) == 0 {
 		return
 	}
 	id := in.sub.ID
 	b.WriteString("\nOverlap with other Super Agents: these issues are also in the scope of another agent's Super Agent, " +
-		"which receives their events too; the platform did not pick one. Decide which side keeps each shared tree " +
-		"(usually the narrower scope, or the side already following the issue) and settle it yourself, without asking the owner first: " +
-		"to drop it here, run `multica router exclude add " + id + " --issue <KEY> --reason \"...\"`; " +
-		"for the other side to drop it, ask it with `multica router exclude request <its subscription> --from " + id +
-		" --issue <KEY> --reason \"...\"`: it drops the tree from its own subscription or declines. " +
-		"Then write one line in this chat saying what you excluded or asked for, and why. " +
+		"which receives their events too; the platform did not pick one and excludes nothing. " +
+		"Both sides apply the same rule on their own, without asking the owner first: the side whose scope is wider for the issue drops it " +
+		"(an issue tree whose root is nearer the issue is narrower, and any issue tree is narrower than a project); " +
+		"with equally wide scopes, the subscription created later drops it. Each line below says which side that is. " +
+		"Exclude only from your own subscription: when it is you, run `multica router exclude add " + id + " --issue <KEY> --reason \"...\"` " +
+		"and write one line in this chat saying what you excluded and why; when it is the other side, it does the same in its own batch, and you keep the issue. " +
 		"See \"多个 Super Agent 的范围重叠\" in `multica router guide`.\n")
 	size, shown := 0, 0
 	for _, o := range in.overlaps {
@@ -211,39 +190,20 @@ func overlapLine(ownID string, o batchOverlap) string {
 		chat = fmt.Sprintf("chat %q %s", truncate(*o.ChatTitle, maxNoteTitle), o.ChatSessionID)
 	}
 	line := fmt.Sprintf("- %s: also %s, subscription %s (%s), %s", o.IssueKey, agent, o.SubscriptionID, scope, chat)
-	if r := o.Asked; r != nil {
-		switch {
-		case r.Declined && r.RootKey != "":
-			line += fmt.Sprintf("; you declined its request that you drop %s", r.RootKey)
-		case r.Declined:
-			line += "; you declined its request on a tree you cannot see"
-		case r.RootKey != "":
-			line += fmt.Sprintf("; it asks you to drop %s", r.RootKey)
-			if r.Reason != "" {
-				line += fmt.Sprintf(" (%q)", truncate(r.Reason, maxNoteTitle))
-			}
-			line += fmt.Sprintf(": run `multica router exclude add %s --issue %s`, or `multica router exclude decline %s --issue %s --from %s` to keep it",
-				ownID, r.RootKey, ownID, r.RootKey, o.SubscriptionID)
-		default:
-			// The tree it asks about is not one the reader can name or
-			// exclude: only declining that exact request can be run.
-			line += fmt.Sprintf("; it asks you to drop the tree of issue %s, which you cannot see: "+
-				"decline with `multica router exclude decline %s --issue %s --from %s` and tell the owner",
-				r.RootID, ownID, r.RootID, o.SubscriptionID)
-		}
+	here, known := o.dropsHere()
+	why := "its scope is wider"
+	switch {
+	case !known:
+		return line + fmt.Sprintf("; compare the two scopes with `multica router covering %s` and apply the rule\n", o.IssueKey)
+	case here && *o.OwnRank > *o.OtherRank:
+		why = "your scope is wider"
+	case here:
+		why = "the scopes are equally wide and yours was created later"
+	case *o.OwnRank == *o.OtherRank:
+		why = "the scopes are equally wide and its subscription was created later"
 	}
-	if r := o.Mine; r != nil {
-		switch {
-		case r.Declined && r.RootKey != "":
-			line += fmt.Sprintf("; it declined your request that it drop %s, so drop it here: `multica router exclude add %s --issue %s`",
-				r.RootKey, ownID, r.RootKey)
-		case r.Declined:
-			line += "; it declined your request on a tree you can no longer see"
-		case r.RootKey != "":
-			line += fmt.Sprintf("; you asked it to drop %s, and it has not answered yet", r.RootKey)
-		default:
-			line += "; you asked it to drop a tree you can no longer see, and it has not answered yet"
-		}
+	if here {
+		return line + fmt.Sprintf("; %s, so you drop it: `multica router exclude add %s --issue %s --reason \"...\"`\n", why, ownID, o.IssueKey)
 	}
-	return line + "\n"
+	return line + fmt.Sprintf("; %s, so it drops it and you keep it\n", why)
 }
