@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: issue trees left out of a Super Agent subscription (M-802).
+// Added by the mouse9527/multica fork: issue trees left out of a Super Agent subscription, and requests between Super Agents to drop one (M-802).
 
 package main
 
@@ -10,7 +10,7 @@ import (
 )
 
 func TestRouterExcludeIsRegistered(t *testing.T) {
-	for _, sub := range []string{"add", "list", "remove"} {
+	for _, sub := range []string{"add", "list", "remove", "request", "decline"} {
 		cmd, _, err := rootCmd.Find([]string{"router", "exclude", sub})
 		if err != nil || cmd.Name() != sub {
 			t.Fatalf("multica router exclude %s: %v", sub, err)
@@ -19,11 +19,21 @@ func TestRouterExcludeIsRegistered(t *testing.T) {
 			t.Errorf("--chat missing on router exclude %s", sub)
 		}
 	}
-	for _, c := range []string{"add", "remove"} {
+	for _, c := range []string{"add", "remove", "request", "decline"} {
 		cmd, _, _ := rootCmd.Find([]string{"router", "exclude", c})
 		if cmd.Flags().Lookup("issue") == nil {
 			t.Errorf("--issue missing on router exclude %s", c)
 		}
+	}
+}
+
+func TestRouterExcludeRequestNeedsItsOwnSide(t *testing.T) {
+	cmd, _, _ := rootCmd.Find([]string{"router", "exclude", "request"})
+	if cmd.Flags().Lookup("from") == nil || cmd.Flags().Lookup("reason") == nil {
+		t.Fatal("--from or --reason missing on router exclude request")
+	}
+	if err := cmd.Args(cmd, nil); err == nil {
+		t.Fatal("router exclude request without the other side's subscription was accepted")
 	}
 }
 

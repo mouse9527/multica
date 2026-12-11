@@ -15,19 +15,23 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
-// mountRouterExclusions registers the excluded trees of a subscription. They
-// are changed under the subscription's own rules
-// (canChangeRouterSubscription), so a Super Agent may exclude from its own
-// subscription, and from another agent's on the authority of the member who
-// started its run.
+// mountRouterExclusions registers the excluded trees of a subscription and
+// the requests between Super Agents to drop a shared tree. Exclusions are
+// changed under the subscription's own rules (canChangeRouterSubscription),
+// so a Super Agent may exclude from its own subscription, and from another
+// agent's only on the authority of the member who started its run. To have
+// the other side drop a tree, it asks: the asked Super Agent excludes the
+// tree from its own subscription or declines.
 func (h *Handler) mountRouterExclusions(r chi.Router) {
 	r.Get("/subscriptions/{id}/exclusions", h.ListRouterExclusions)
 	r.Post("/subscriptions/{id}/exclusions", h.AddRouterExclusion)
 	r.Delete("/subscriptions/{id}/exclusions/{issue}", h.RemoveRouterExclusion)
+	r.Post("/subscriptions/{id}/exclusion-requests", h.RequestRouterExclusion)
+	r.Post("/subscriptions/{id}/exclusion-requests/decline", h.DeclineRouterExclusionRequest)
 }
 
 func (h *Handler) routerExclusionFail(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, agentrouter.ErrExclusionNotFound) {
+	if errors.Is(err, agentrouter.ErrExclusionNotFound) || errors.Is(err, agentrouter.ErrExclusionRequestNotFound) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -114,7 +118,7 @@ func (h *Handler) RemoveRouterExclusion(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ref := strings.TrimSpace(chi.URLParam(r, "issue"))
-	issueID, identifier := "", ref
+	var issueID string
 	if id, err := util.ParseUUID(ref); err == nil {
 		issueID = uuidToString(id)
 	} else {
@@ -123,12 +127,106 @@ func (h *Handler) RemoveRouterExclusion(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		issueID = uuidToString(issue.ID)
-		identifier = fmt.Sprintf("%s-%d", h.getIssuePrefix(r.Context(), issue.WorkspaceID), issue.Number)
 	}
-	if err := h.routerStore().RemoveExclusion(r.Context(), sub, issueID, identifier, change); err != nil {
+	if err := h.routerStore().RemoveExclusion(r.Context(), sub, issueID, change); err != nil {
 		h.routerExclusionFail(w, r, err)
 		return
 	}
 	h.publishRouterSubscriptionChanged(sub.WorkspaceID, sub.ID, routerChangeUpdated, change.ActorType, change.ActorID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type RequestRouterExclusionRequest struct {
+	// Issue is the root of the shared tree: a key (M-12) or UUID.
+	Issue string `json:"issue"`
+	// FromSubscriptionID is the asking Super Agent's subscription.
+	FromSubscriptionID string `json:"from_subscription_id"`
+	Reason             string `json:"reason"`
+}
+
+// RequestRouterExclusion asks subscription {id} to drop a tree it shares
+// with from_subscription_id. The caller needs the right to change the
+// asking subscription, not the asked one: the request changes no scope.
+// The asked Super Agent's batches show it. Answers 201 with the request.
+func (h *Handler) RequestRouterExclusion(w http.ResponseWriter, r *http.Request) {
+	target, ok := h.loadRouterSubscription(w, r)
+	if !ok {
+		return
+	}
+	var req RequestRouterExclusionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	ref := strings.TrimSpace(req.Issue)
+	if ref == "" {
+		writeError(w, http.StatusBadRequest, "issue is required")
+		return
+	}
+	fromID, ok := parseUUIDOrBadRequest(w, strings.TrimSpace(req.FromSubscriptionID), "from_subscription_id")
+	if !ok {
+		return
+	}
+	from, err := h.routerStore().Get(r.Context(), target.WorkspaceID, uuidToString(fromID))
+	if err != nil {
+		h.routerFail(w, r, err)
+		return
+	}
+	change, ok := h.canChangeRouterSubscription(w, r, from)
+	if !ok {
+		return
+	}
+	issue, ok := h.loadIssueForUser(w, r, ref)
+	if !ok {
+		return
+	}
+	out, err := h.routerStore().RequestExclusion(r.Context(), target, from, agentrouter.AddExclusionParams{
+		IssueID:    uuidToString(issue.ID),
+		Identifier: fmt.Sprintf("%s-%d", h.getIssuePrefix(r.Context(), issue.WorkspaceID), issue.Number),
+		Reason:     req.Reason,
+		Change:     change,
+	})
+	if err != nil {
+		h.routerFail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
+type DeclineRouterExclusionRequestRequest struct {
+	// Issue is the root of the tree the subscription was asked to drop.
+	Issue string `json:"issue"`
+}
+
+// DeclineRouterExclusionRequest records that subscription {id} keeps a tree
+// it was asked to drop; the asking side's batches then say so. Only who may
+// change the subscription can decline for it.
+func (h *Handler) DeclineRouterExclusionRequest(w http.ResponseWriter, r *http.Request) {
+	target, ok := h.loadRouterSubscription(w, r)
+	if !ok {
+		return
+	}
+	var req DeclineRouterExclusionRequestRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	ref := strings.TrimSpace(req.Issue)
+	if ref == "" {
+		writeError(w, http.StatusBadRequest, "issue is required")
+		return
+	}
+	if _, ok := h.canChangeRouterSubscription(w, r, target); !ok {
+		return
+	}
+	issue, ok := h.loadIssueForUser(w, r, ref)
+	if !ok {
+		return
+	}
+	out, err := h.routerStore().DeclineExclusionRequest(r.Context(), target, uuidToString(issue.ID))
+	if err != nil {
+		h.routerExclusionFail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }

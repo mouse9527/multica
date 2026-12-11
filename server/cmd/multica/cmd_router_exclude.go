@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: issue trees left out of a Super Agent subscription (M-802).
+// Added by the mouse9527/multica fork: issue trees left out of a Super Agent subscription, and requests between Super Agents to drop one (M-802).
 
 package main
 
@@ -21,13 +21,18 @@ var routerExcludeCmd = &cobra.Command{
 	Short: "Leave an issue and its sub-issues out of a Super Agent subscription's scope, list or undo that",
 	Long: "An excluded issue tree is out of one subscription's scope: its events no longer reach that Super Agent's batches. " +
 		"Other Super Agents are not affected, and the same agent's wider subscription, if it has one, receives the tree instead.\n\n" +
-		"Use it to settle an overlap: when a batch says an issue is also in another agent's Super Agent, decide which side keeps it " +
-		"and exclude it from the other (see \"多个 Super Agent 的范围重叠\" in `multica router guide`).",
+		"Use it to settle an overlap: when a batch says an issue is also in another agent's Super Agent, decide which side keeps it. " +
+		"To drop it on your side, exclude it from your own subscription; for the other side to drop it, ask it with `exclude request`, " +
+		"and it excludes the tree from its own subscription or declines (see \"多个 Super Agent 的范围重叠\" in `multica router guide`).",
 	Example: `  # Leave M-30 and its sub-issues out of this chat's Super Agent
   $ multica router exclude add --chat current --issue M-30 --reason "M-30 is followed by the ops Super Agent"
 
-  # The same on one subscription, e.g. the other Super Agent's
+  # The same on one subscription
   $ multica router exclude add <subscription-id> --issue M-30 --reason "..."
+
+  # Ask the other Super Agent to drop M-30, and, when asked, decline
+  $ multica router exclude request <their-subscription-id> --chat current --issue M-30 --reason "this chat follows M-30"
+  $ multica router exclude decline --chat current --issue M-30
 
   # What is excluded, and taking a tree back in
   $ multica router exclude list --chat current
@@ -48,6 +53,20 @@ var routerExcludeListCmd = &cobra.Command{
 	RunE:  runRouterExcludeList,
 }
 
+var routerExcludeRequestCmd = &cobra.Command{
+	Use:   "request <their-subscription-id> (--from <your-subscription-id> | --chat <current|chat-id>) --issue <key>",
+	Short: "Ask another agent's Super Agent to drop an issue tree both of you receive; its batches show the request",
+	Args:  cobra.ExactArgs(1),
+	RunE:  runRouterExcludeRequest,
+}
+
+var routerExcludeDeclineCmd = &cobra.Command{
+	Use:   "decline [<subscription-id> | --chat <current|chat-id>] --issue <key>",
+	Short: "Keep an issue tree another Super Agent asked this one to drop; its batches then say so",
+	Args:  cobra.MaximumNArgs(1),
+	RunE:  runRouterExcludeDecline,
+}
+
 var routerExcludeRemoveCmd = &cobra.Command{
 	Use:   "remove [<subscription-id> | --chat <current|chat-id>] --issue <key>",
 	Short: "Take an excluded issue tree back into a subscription's scope",
@@ -57,8 +76,10 @@ var routerExcludeRemoveCmd = &cobra.Command{
 
 func init() {
 	routerCmd.AddCommand(routerExcludeCmd)
-	routerExcludeCmd.AddCommand(routerExcludeAddCmd, routerExcludeListCmd, routerExcludeRemoveCmd)
-	for _, c := range []*cobra.Command{routerExcludeAddCmd, routerExcludeListCmd, routerExcludeRemoveCmd} {
+	routerExcludeCmd.AddCommand(routerExcludeAddCmd, routerExcludeListCmd, routerExcludeRemoveCmd,
+		routerExcludeRequestCmd, routerExcludeDeclineCmd)
+	for _, c := range []*cobra.Command{routerExcludeAddCmd, routerExcludeListCmd, routerExcludeRemoveCmd,
+		routerExcludeRequestCmd, routerExcludeDeclineCmd} {
 		c.Flags().String("chat", "", "Act on the subscriptions of the Super Agent bound to this chat: current (inside a chat run) or a chat session UUID")
 		c.Flags().String("output", "table", "Output format: table or json")
 	}
@@ -66,6 +87,10 @@ func init() {
 	routerExcludeAddCmd.Flags().String("reason", "", "Why, in one sentence (stored with the exclusion)")
 	routerExcludeRemoveCmd.Flags().String("issue", "", "Root of the excluded tree (key or UUID)")
 	routerExcludeListCmd.Flags().Bool("full-id", false, "Show full UUIDs in table output")
+	routerExcludeRequestCmd.Flags().String("issue", "", "Root of the shared tree (key or UUID)")
+	routerExcludeRequestCmd.Flags().String("reason", "", "Why the other side should drop it, in one sentence")
+	routerExcludeRequestCmd.Flags().String("from", "", "Your own subscription that keeps the tree (or use --chat)")
+	routerExcludeDeclineCmd.Flags().String("issue", "", "Root of the tree you were asked to drop (key or UUID)")
 }
 
 func routerExclusionsPath(subscriptionID string) string {
@@ -194,6 +219,100 @@ func runRouterExcludeRemove(cmd *cobra.Command, args []string) error {
 	}
 	if removed == 0 {
 		return fmt.Errorf("no subscription of this Super Agent excludes %s", issue)
+	}
+	return nil
+}
+
+func runRouterExcludeRequest(cmd *cobra.Command, args []string) error {
+	issue, _ := cmd.Flags().GetString("issue")
+	if issue == "" {
+		return fmt.Errorf("--issue is required")
+	}
+	from, _ := cmd.Flags().GetString("from")
+	chat, _ := cmd.Flags().GetString("chat")
+	if (from == "") == (chat == "") {
+		return fmt.Errorf("pass --from with your own subscription id, or --chat")
+	}
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	ref, err := resolveIssueRef(ctx, client, issue)
+	if err != nil {
+		return fmt.Errorf("resolve issue: %w", err)
+	}
+	target, err := resolveRouterSubscriptionID(ctx, client, args[0])
+	if err != nil {
+		return err
+	}
+	if from != "" {
+		if from, err = resolveRouterSubscriptionID(ctx, client, from); err != nil {
+			return err
+		}
+	} else {
+		// The chat's subscription that receives the issue now.
+		ids, err := routerTargets(ctx, cmd, client, nil)
+		if err != nil {
+			return err
+		}
+		if ids, err = routerSubscriptionsCovering(ctx, client, ref.ID, ids); err != nil {
+			return err
+		}
+		if len(ids) != 1 {
+			return fmt.Errorf("%d subscriptions of this Super Agent cover %s; pass --from with the one that keeps it", len(ids), issue)
+		}
+		from = ids[0]
+	}
+	reason, _ := cmd.Flags().GetString("reason")
+	var out map[string]any
+	if err := client.PostJSON(ctx, routerSubscriptionPath(target)+"/exclusion-requests",
+		map[string]any{"issue": ref.ID, "from_subscription_id": from, "reason": reason}, &out); err != nil {
+		return fmt.Errorf("ask subscription %s to drop %s: %w", target, issue, err)
+	}
+	fmt.Fprintf(os.Stderr, "Asked subscription %s to drop %s and its sub-issues; its batches show the request\n", target, issue)
+	if output, _ := cmd.Flags().GetString("output"); output == "json" {
+		return cli.PrintJSON(os.Stdout, out)
+	}
+	return nil
+}
+
+func runRouterExcludeDecline(cmd *cobra.Command, args []string) error {
+	issue, _ := cmd.Flags().GetString("issue")
+	if issue == "" {
+		return fmt.Errorf("--issue is required")
+	}
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	ref, err := resolveIssueRef(ctx, client, issue)
+	if err != nil {
+		return fmt.Errorf("resolve issue: %w", err)
+	}
+	ids, err := routerTargets(ctx, cmd, client, args)
+	if err != nil {
+		return err
+	}
+	declined := 0
+	for _, id := range ids {
+		var out map[string]any
+		err := client.PostJSON(ctx, routerSubscriptionPath(id)+"/exclusion-requests/decline", map[string]any{"issue": ref.ID}, &out)
+		var httpErr *cli.HTTPError
+		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound && len(ids) > 1 {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("decline the request that subscription %s drop %s: %w", id, issue, err)
+		}
+		fmt.Fprintf(os.Stderr, "Subscription %s keeps %s; the asking Super Agent's batches say so\n", id, issue)
+		declined++
+	}
+	if declined == 0 {
+		return fmt.Errorf("no request asks this Super Agent to drop %s", issue)
 	}
 	return nil
 }

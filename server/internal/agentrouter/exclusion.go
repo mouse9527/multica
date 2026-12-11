@@ -23,7 +23,7 @@ import (
 // It is how two Super Agents of different agents settle an overlap (M-802):
 // the platform marks the overlap in both chats' batches and never picks a
 // side; one of them excludes the shared tree from its own subscription, or
-// from the other's when it may change that one.
+// asks the other to (exclusion_request.go).
 
 // ErrExclusionNotFound: the subscription does not exclude that issue.
 var ErrExclusionNotFound = errors.New("the subscription does not exclude this issue")
@@ -47,7 +47,7 @@ type Exclusion struct {
 
 // ListExclusions returns a subscription's excluded trees, oldest first.
 // hiddenProjects are the projects the reader cannot see: an exclusion of an
-// issue in one of them is listed without its identifier and title.
+// issue in one of them is listed without its identifier, title and reason.
 func (s *Store) ListExclusions(ctx context.Context, workspaceID, subscriptionID string, hiddenProjects []string) ([]Exclusion, error) {
 	if hiddenProjects == nil {
 		hiddenProjects = []string{}
@@ -58,7 +58,9 @@ func (s *Store) ListExclusions(ctx context.Context, workspaceID, subscriptionID 
 		            THEN COALESCE(w.issue_prefix || '-' || i.number, '') ELSE '' END,
 		       CASE WHEN i.project_id IS NULL OR NOT (i.project_id = ANY($3::uuid[]))
 		            THEN COALESCE(i.title, '') ELSE '' END,
-		       x.reason, x.created_by_type, x.created_by_id::text, x.created_at
+		       CASE WHEN i.project_id IS NULL OR NOT (i.project_id = ANY($3::uuid[]))
+		            THEN x.reason ELSE '' END,
+		       x.created_by_type, x.created_by_id::text, x.created_at
 		FROM router_subscription_exclusion x
 		LEFT JOIN issue i ON i.id = x.issue_id AND i.workspace_id = x.workspace_id
 		LEFT JOIN workspace w ON w.id = i.workspace_id
@@ -90,19 +92,15 @@ type AddExclusionParams struct {
 }
 
 // AddExclusion takes issueID and its descendants out of sub's scope. The
-// issue must be in the scope's project or tree and must not be the tree's
-// root, which would leave nothing (pause or delete the subscription then).
-// Excluding an issue already excluded returns the existing exclusion with
+// issue must be in the scope's project or tree; it may be an issue-tree
+// subscription's own root, which leaves the whole tree to the other Super
+// Agents until the exclusion is removed. Excluding an issue already excluded returns the existing exclusion with
 // created false. The subscription's pending events on the tree are dropped,
 // so they never reach a batch.
 func (s *Store) AddExclusion(ctx context.Context, sub Subscription, p AddExclusionParams) (Exclusion, bool, error) {
 	reason := strings.TrimSpace(p.Reason)
 	if len([]rune(reason)) > MaxExclusionReason {
 		return Exclusion{}, false, fmt.Errorf("%w: reason is longer than %d characters", ErrInvalid, MaxExclusionReason)
-	}
-	if sub.ScopeType == ScopeIssueTree && sub.ScopeID == p.IssueID {
-		return Exclusion{}, false, fmt.Errorf("%w: %s is the root of this subscription's tree; excluding it would leave nothing, "+
-			"so pause or delete the subscription instead", ErrInvalid, p.Identifier)
 	}
 	place, err := loadIssuePlace(ctx, s.DB, sub.WorkspaceID, p.IssueID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -140,24 +138,17 @@ func (s *Store) AddExclusion(ctx context.Context, sub Subscription, p AddExclusi
 	if created {
 		// Events captured before the exclusion and not yet sent are dropped:
 		// the tree is out of the scope, so no batch reports it any more.
-		if _, err := tx.Exec(ctx, `
-			WITH RECURSIVE tree AS (
-			    SELECT $2::uuid AS id, 0 AS depth
-			    UNION ALL
-			    SELECT c.id, t.depth + 1 FROM tree t JOIN issue c ON c.parent_issue_id = t.id
-			    WHERE t.depth < 32
-			)
-			DELETE FROM router_event e
-			WHERE e.subscription_id = $1::uuid AND e.consumed_task_id IS NULL
-			  AND e.issue_id IN (SELECT id FROM tree)`, sub.ID, p.IssueID); err != nil {
-			return Exclusion{}, false, fmt.Errorf("drop pending events of the excluded tree: %w", err)
+		if err := dropExcludedEvents(ctx, tx, sub.ID); err != nil {
+			return Exclusion{}, false, err
+		}
+		if err := dropSettledRequests(ctx, tx, sub.ID, p.IssueID); err != nil {
+			return Exclusion{}, false, err
 		}
 		c := p.Change
 		c.Action = ChangeUpdate
-		c.Detail = map[string]any{"exclude_issue_id": p.IssueID, "exclude_issue": p.Identifier}
-		if reason != "" {
-			c.Detail["reason"] = reason
-		}
+		// Only the id: the audit trail is read by members who may not see
+		// the issue, and the reason stays with the exclusion (ListExclusions).
+		c.Detail = map[string]any{"exclude_issue_id": p.IssueID}
 		if err := recordChange(ctx, tx, sub.WorkspaceID, sub.ID, c); err != nil {
 			return Exclusion{}, false, err
 		}
@@ -178,7 +169,7 @@ func (s *Store) AddExclusion(ctx context.Context, sub Subscription, p AddExclusi
 
 // RemoveExclusion takes issueID's tree back into sub's scope. Its issues get
 // a fresh baseline: what changed while the tree was excluded is not reported.
-func (s *Store) RemoveExclusion(ctx context.Context, sub Subscription, issueID, identifier string, c Change) error {
+func (s *Store) RemoveExclusion(ctx context.Context, sub Subscription, issueID string, c Change) error {
 	tx, err := s.Tx.Begin(ctx)
 	if err != nil {
 		return err
@@ -198,7 +189,7 @@ func (s *Store) RemoveExclusion(ctx context.Context, sub Subscription, issueID, 
 		return ErrExclusionNotFound
 	}
 	c.Action = ChangeUpdate
-	c.Detail = map[string]any{"include_issue_id": issueID, "include_issue": identifier}
+	c.Detail = map[string]any{"include_issue_id": issueID}
 	if err := recordChange(ctx, tx, sub.WorkspaceID, sub.ID, c); err != nil {
 		return err
 	}
@@ -210,6 +201,30 @@ func (s *Store) RemoveExclusion(ctx context.Context, sub Subscription, issueID, 
 	}
 	subscriptionGeneration.Add(1)
 	s.announceChange(ctx, sub.ID, nil)
+	return nil
+}
+
+// dropExcludedEvents deletes the subscription's unsent events on issues in
+// its excluded trees. AddExclusion drops them once; events can still come
+// back afterwards: a batch that was running when the tree was excluded fails
+// and hands its events back, or a replica whose subscription cache predates
+// the exclusion captures one more. Dispatch and the hand-back call this, so
+// a batch only ever reports what the subscription's current scope holds.
+func dropExcludedEvents(ctx context.Context, q Querier, subscriptionID string) error {
+	_, err := q.Exec(ctx, `
+		WITH RECURSIVE tree AS (
+		    SELECT x.issue_id AS id, 0 AS depth
+		    FROM router_subscription_exclusion x WHERE x.subscription_id = $1::uuid
+		    UNION ALL
+		    SELECT c.id, t.depth + 1 FROM tree t JOIN issue c ON c.parent_issue_id = t.id
+		    WHERE t.depth < 32
+		)
+		DELETE FROM router_event e
+		WHERE e.subscription_id = $1::uuid AND e.consumed_task_id IS NULL
+		  AND e.issue_id IN (SELECT id FROM tree)`, subscriptionID)
+	if err != nil {
+		return fmt.Errorf("drop events of excluded trees: %w", err)
+	}
 	return nil
 }
 

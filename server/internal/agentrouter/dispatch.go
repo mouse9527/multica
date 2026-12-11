@@ -269,6 +269,10 @@ func (d *Dispatcher) settleOne(ctx context.Context, dispatchID string, completed
 			return 0, false, err
 		}
 		released = int(tag.RowsAffected())
+		// Trees excluded while the batch ran stay out of the retry (M-802).
+		if err := dropExcludedEvents(ctx, tx, subID); err != nil {
+			return 0, false, err
+		}
 		// The hold rows the failed batch listed are listed again.
 		if _, err := tx.Exec(ctx, `UPDATE router_hold SET dispatch_task_id = NULL WHERE dispatch_task_id = $1::uuid`, taskID); err != nil {
 			return 0, false, err
@@ -433,6 +437,11 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 	if testHookBeforeLoadBatch != nil {
 		testHookBeforeLoadBatch(sub.ID)
 	}
+	// A batch reports only what the scope holds now (M-802): events on trees
+	// excluded since they were captured are dropped first.
+	if err := dropExcludedEvents(ctx, tx, sub.ID); err != nil {
+		return outcomeWaiting, "", err
+	}
 	batch, err := loadBatch(ctx, tx, sub.ID)
 	if err != nil {
 		return outcomeWaiting, "", err
@@ -473,9 +482,12 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, due dueSub) (dispatchOutco
 			return outcomeWaiting, "", err
 		}
 	}
-	overlaps, err := loadBatchOverlaps(ctx, tx, sub, batch)
-	if err != nil {
-		return outcomeWaiting, "", err
+	// Only a Super Agent (a chat-bound subscription) overlaps another (M-802).
+	var overlaps []batchOverlap
+	if chatID != "" {
+		if overlaps, err = loadBatchOverlaps(ctx, tx, sub, batch); err != nil {
+			return outcomeWaiting, "", err
+		}
 	}
 	note := buildNote(noteInput{
 		sub: sub, anchorKey: anchorKey, scopeLabel: scopeLabel(ctx, tx, sub),

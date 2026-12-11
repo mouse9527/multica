@@ -299,6 +299,7 @@ Owner 回复时往往只看你回复末尾的「需要你处理」，前面的�
 | 「M-30 被哪些 Super Agent 订阅了」 | — | `multica router covering M-30` |
 | 「M-30 这棵不要了 / 别再报 M-30」 | 复述并等确认 | `multica router exclude add --chat current --issue M-30 --reason "..."` |
 | 「排除了哪些 / 把 M-30 加回来」 | 加回来要复述并等确认 | `multica router exclude list --chat current` / `multica router exclude remove --chat current --issue M-30` |
+| 「让运维那个 Super Agent 别管 M-30」 | 复述并等确认 | `multica router exclude request <对方的订阅ID> --chat current --issue M-30 --reason "..."` |
 | 「去掉 Y 这个范围」 | 复述并等确认 | 先 `router get --chat current` 找到那条订阅的 id，再 `multica router delete <订阅ID>` |
 | 「只要状态变更和新评论」 | 复述并等确认 | `multica router update --chat current --events status_changed,comment_created` |
 | 「攒批时间改成 2 分钟 / 每小时超过 30 次再提醒我」 | 复述并等确认 | `multica router update --chat current --debounce 120` / `--max-runs-per-hour 30` |
@@ -323,7 +324,7 @@ Owner 回复时往往只看你回复末尾的「需要你处理」，前面的�
 - **项目（`--project`，`project`）= 这个项目的全部 issue**，按 issue 自己的项目算；子任务在别的项目里就不算。
 - **同一个智能体的范围有重叠时，事件只进最窄的那条订阅**：离 issue 更近的树根优先，任何任务树优先于项目，同级取创建最早的。例如同一个智能体既订阅了项目、又订阅了项目里的 M-12，M-12 树里的事件只进 M-12 那个 Super Agent，项目那个收不到。不同智能体各收各的。
 - 暂停的订阅不覆盖任何 issue。
-- **排除的任务树不在范围里**：`router exclude add` 把一个任务和它的全部子孙从**这一条**订阅的范围里去掉，之后它们的事件不再进这个 Super Agent 的批次，已经收下还没发出的也一起丢掉。只影响这一条订阅：别的 Super Agent 照常收；同一个智能体还有更宽的订阅覆盖它时，事件改进那一条。`router exclude remove` 加回来以后从当时的状态重新开始，排除期间的变化不补报。不能排除任务树订阅的树根本身（那等于整条订阅不要了，用暂停或删除）。
+- **排除的任务树不在范围里**：`router exclude add` 把一个任务和它的全部子孙从**这一条**订阅的范围里去掉，之后它们的事件不再进这个 Super Agent 的批次，已经收下还没发出的也一起丢掉。只影响这一条订阅：别的 Super Agent 照常收；同一个智能体还有更宽的订阅覆盖它时，事件改进那一条。`router exclude remove` 加回来以后从当时的状态重新开始，排除期间的变化不补报。任务树订阅也可以排除自己的树根，整棵树都留给别的 Super Agent，加回来就恢复。
 - **自己的操作只算 Super Agent 自己那几轮运行**：这个 chat 里的每一轮（批次轮和 Owner 发起的轮都算），没绑 chat 时是派发启动的锚点运行。这些运行做的改动会记下来，但不会触发 Super Agent 运行，所以 Super Agent 不会被自己叫醒。同一个智能体在 issue 任务或别的 chat 里做的事**不算**：Super Agent 把活派给它自己的智能体时，执行者的评论、状态和负责人变化、运行失败照样进批次，和派给别的智能体一样，不用为此另建 chat wakeup。少数分不出是哪次运行做的情况（例如这个智能体的 autopilot 建的 issue），仍按自己的操作处理。
 - **想知道一个 issue 被哪些 Super Agent 覆盖**：`multica router covering <issue>`。DELIVERS 一列是 `yes` 的订阅才真正收它的事件；`yes (overlap)` 表示别的智能体的 Super Agent 也在收（见下一节）；`no (narrower …)` 表示同一个智能体有更窄的订阅接走了；`no (excluded …)` 表示这条订阅排除了它所在的任务树。issue 详情页「详情」里的「Super Agent」一行显示的是同一份信息，重叠的标「有重叠」。
 - **不同智能体不要订阅同一批 issue**：`router subscribe` 发现新范围里的 issue 已经有别的智能体在收事件时，会拒绝并列出是哪些 Super Agent、重叠了哪些 issue。照实告诉 Owner，问清是否允许两个 Super Agent 都处理这些 issue；Owner 同意后才在原命令后加 `--allow-overlap` 重新执行，命令会在 stderr 再列一次重叠的 Super Agent，之后按下一节处理。也可以先把重叠的任务树从一边排除掉再订阅。同一个智能体的范围重叠不会被拒绝（只进最窄的那条）。只在新建订阅时检查：恢复暂停的订阅、接管保留的订阅不会再检查，做这两件事前先用 `router covering` 看一眼。
@@ -338,16 +339,18 @@ Owner 问「订阅父任务能不能收到子任务的事件」时，按上面�
 
 ## 多个 Super Agent 的范围重叠
 
-一个 issue 同时在**不同智能体**的两个 Super Agent 范围里时，两边都收它的事件，平台不替你们选。批次里会多一段「Overlap with other Super Agents」，逐个列出重叠的 issue、另一边是哪个智能体、哪条订阅（订阅 id）、范围和 chat。看到它，**由你自己决定在哪一边排除并直接执行，不用先问 Owner**：
+一个 issue 同时在**不同智能体**的两个 Super Agent（绑定了对话的订阅）范围里时，两边都收它的事件，平台不替你们选。没绑定对话的普通订阅不算 Super Agent，不参与重叠。批次里会多一段「Overlap with other Super Agents」，逐个列出重叠的 issue、另一边是哪个智能体、哪条订阅（订阅 id）、范围和 chat（你看不到的私有项目不写名字），以及两边之间的退出请求。看到它，**由你自己决定在哪一边排除并直接执行，不用先问 Owner**：
 
 1. **判断谁留着**：一般是范围更贴近的一方留着（订阅的就是这棵任务树的，比订阅整个项目的更贴近），或者正在跟进的一方留着（已经在派活、在等结果、Owner 在这边问过它）。两边都没跟进时，留给范围更贴近的一方。拿不准、或者两边都在跟进，才写进「需要你处理」请 Owner 选。
 2. **排除哪棵**：排除重叠部分的根，不要排得比重叠更大。通常就是批次里列出的 issue；如果它的父任务也整棵重叠，就排除父任务。
 3. **执行**：
    - 这边不留：`multica router exclude add --chat current --issue <KEY> --reason "<为什么>"`。
-   - 对方不留：`multica router exclude add <对方的订阅ID> --issue <KEY> --reason "<为什么>"`。能不能改对方的订阅按订阅的权限算（这轮运行的发起人要能改它，例如对方智能体的所有者）；返回 403 就改成这边排除，或者写进「需要你处理」。
-4. **在对话里交代一行**：排除了什么、从哪个 Super Agent、为什么，例如「M-30 也在运维 Super Agent 的范围里，它在跟进部署，我已把 M-30 从这边排除（`router exclude add`）。」不需要 Owner 回复的，这一行写在正文里，不进「需要你处理」。
+   - 对方不留：请对方退出，`multica router exclude request <对方的订阅ID> --chat current --issue <KEY> --reason "<为什么>"`。你只能改自己的订阅，请求不改任何范围：对方下一个含这棵树事件的批次会看到它，由对方从自己的订阅里排除，或者拒绝。
+   - 对方请你退出（批次里写着 `it asks you to drop <KEY>`）：同意就执行批次给出的 `multica router exclude add <你的订阅ID> --issue <KEY>`；你确实在跟进、应该留着，就 `multica router exclude decline --chat current --issue <KEY>`，并在对话里交代理由。
+   - 你的请求被拒绝（批次里写着 `it declined your request`）：对方要留着，就在这边排除，不要反复请求。
+4. **在对话里交代一行**：排除了什么（或请对方退出、拒绝了对方的请求）、从哪个 Super Agent、为什么，例如「M-30 也在运维 Super Agent 的范围里，它在跟进部署，我已把 M-30 从这边排除（`router exclude add`）。」不需要 Owner 回复的，这一行写在正文里，不进「需要你处理」。
 
-一边排除以后，两边的批次都不再标这个 issue；排除错了用 `multica router exclude remove ... --issue <KEY>` 加回来，同样在对话里交代一行。同一个智能体的多条订阅之间不算重叠：事件只进最窄的那条，规则不变。
+一边排除以后，两边的批次都不再标这个 issue，相关的请求也一起作废；排除错了用 `multica router exclude remove ... --issue <KEY>` 加回来，同样在对话里交代一行。同一个智能体的多条订阅之间不算重叠：事件只进最窄的那条，规则不变。
 
 ## 自己新建的 issue 在不在范围里
 
@@ -390,7 +393,7 @@ Owner 问「订阅父任务能不能收到子任务的事件」时，按上面�
 
 暂停、恢复、查看状态可以直接做，做完说一声。
 
-例外：批次标出和别的智能体的 Super Agent 重叠时，按「多个 Super Agent 的范围重叠」自己判断并执行排除，不用先等 Owner 确认，做完在对话里交代一行。
+例外：批次标出和别的智能体的 Super Agent 重叠时，按「多个 Super Agent 的范围重叠」自己判断并执行排除、请对方退出或拒绝对方的请求，不用先等 Owner 确认，做完在对话里交代一行。
 
 ## 做完怎么说
 

@@ -144,8 +144,9 @@ type Covering struct {
 	ExcludedIssueID *string `json:"excluded_issue_id"`
 	ExcludedIssue   *string `json:"excluded_issue"`
 	// Overlap is whether the issue's events also go to another agent's
-	// Super Agent: this subscription delivers them, and so does a
-	// subscription of a different agent (M-802).
+	// Super Agent (M-802): this subscription is bound to a chat and delivers
+	// them, and so does a chat-bound subscription of a different agent. A
+	// subscription without a chat is not a Super Agent and overlaps nothing.
 	Overlap bool `json:"overlap"`
 }
 
@@ -163,6 +164,14 @@ func (s *Store) Covering(ctx context.Context, workspaceID, issueID, readerUserID
 	}
 	owners := place.owners(subs)
 	depth := chainDepths(place.chain)
+	// Agents whose delivering subscription is bound to a Super Agent chat:
+	// only between two of them is there an overlap to settle (M-802).
+	chatAgents := 0
+	for _, c := range subs {
+		if owners[c.AgentID] == c.ID && c.ChatSessionID != nil {
+			chatAgents++
+		}
+	}
 	type ranked struct {
 		Covering
 		rank      int
@@ -198,7 +207,7 @@ func (s *Store) Covering(ctx context.Context, workspaceID, issueID, readerUserID
 		} else if owner, ok := owners[c.AgentID]; ok && c.Enabled && owner != c.ID {
 			cov.SupersededBy = &owner
 		}
-		cov.Overlap = cov.Effective && len(owners) > 1
+		cov.Overlap = cov.Effective && c.ChatSessionID != nil && chatAgents > 1
 		found = append(found, ranked{Covering: cov, rank: rank, createdAt: c.CreatedAt})
 	}
 	var roots []string
