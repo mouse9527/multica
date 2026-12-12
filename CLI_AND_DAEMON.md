@@ -570,6 +570,8 @@ Consequences worth knowing:
 
 `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, and `MULTICA_QWENPAW_ARGS` are parsed with POSIX shellword quoting, so values such as `--model "gpt-5.1 codex" --sandbox read-only` are split like a shell command line. Agent arguments are applied in this order: hardcoded Multica defaults, daemon-wide env defaults, then per-agent `custom_args` from the task.
 
+Per-agent custom environment variables (`custom_env`) support `$HOME` / `~` expansion: in each value, `$HOME`, `${HOME}`, and a leading `~` or `~/` are replaced with the home directory of the machine the daemon runs on, so one agent configuration such as `PI_CODING_AGENT_DIR=$HOME/.pi/agent-multica` works on every runtime. Nothing else is expanded — other `$NAME` references and a `~` elsewhere in the value are passed through verbatim. If the daemon cannot resolve its home directory, values are passed unchanged and the daemon logs a warning naming the affected keys. The stored value is not changed. (mouse9527/multica fork, M-830.)
+
 ### Self-Hosted Server
 
 When connecting to a self-hosted Multica instance, the easiest approach is:

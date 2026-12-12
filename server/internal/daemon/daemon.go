@@ -8467,6 +8467,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if err := validateTaskIdentity(task); err != nil {
 		return TaskResult{}, err
 	}
+	// Modified for the mouse9527/multica fork (M-830): $HOME / ~ in custom_env
+	// values resolve to this machine's home.
+	task.Agent = expandCustomEnvHome(task.Agent, taskLog)
 
 	// Refuse to spawn an agent without a workspace. An empty workspace_id
 	// here would make MULTICA_WORKSPACE_ID empty in the agent env, and the
