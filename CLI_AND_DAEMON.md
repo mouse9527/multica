@@ -395,6 +395,7 @@ Daemon behavior is configured via flags or environment variables:
 | Daemon ID | `--daemon-id` | `MULTICA_DAEMON_ID` | Persistent UUID stored in `~/.multica/daemon.id` and shared across profiles |
 | Device name | `--device-name` | `MULTICA_DAEMON_DEVICE_NAME` | hostname |
 | Runtime name | `--runtime-name` | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` |
+| Workspace allowlist | `--workspace-ids` | `MULTICA_DAEMON_WORKSPACE_IDS` | unset (every workspace the account belongs to). See [Limiting the daemon to some workspaces](#limiting-the-daemon-to-some-workspaces) |
 | Workspaces root | — | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` |
 | Blobless repo caches | — | `MULTICA_REPO_CACHE_BLOBLESS` | unset (full clones). Comma-separated repository URLs, or `*`: new caches for them are cloned without file contents (`--filter=blob:none`) and are usable as soon as that clone is done. A blobless cache downloads the files a checkout needs (the default branch's right after the clone and after each sync) in the background; a checkout waits for them up to 3 minutes, and at most 4 minutes together with a cache build, then gets a "still being downloaded" error and can retry. Existing caches keep their kind |
 | Repo cache build limit | — | `MULTICA_REPO_CACHE_CLONE_TIMEOUT` | `2h`. Total time a cache clone may take; it runs in the background, so a `multica repo checkout` that waits longer than 4 minutes gets a "still being built" error and can retry. A transfer below 1 KB/s for 5 minutes is aborted as stalled |
@@ -412,6 +413,23 @@ Daemon behavior is configured via flags or environment variables:
 | GC task temp legacy TTL (pre-lock `multica-task-*`) | — | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` (disabled; set a duration to opt in) |
 
 On a case-insensitive filesystem (macOS, Windows) a repository cannot cache two branches whose names differ only in letter case, such as `feature/Dup` and `feature/dup`. The daemon keeps one of them, logs the other as skipped, and the cache stays usable. Checking out the skipped name resolves to the kept branch, so you get that branch's commit. To use both, rename one of the pair on the remote.
+
+#### Limiting the daemon to some workspaces
+
+By default the daemon registers its runtimes in every workspace the logged-in account belongs to, sends their heartbeats, and fetches each workspace's repositories into its cache. To serve only some workspaces — for example a shared runner started with a personal token — list their IDs, separated by commas or spaces:
+
+```bash
+multica daemon start --workspace-ids <workspace-id>,<workspace-id>
+# or
+MULTICA_DAEMON_WORKSPACE_IDS=<workspace-id> multica daemon start
+```
+
+The flag takes precedence over the environment variable. Workspace IDs are listed by `multica workspace list`; slugs are not accepted.
+
+- Workspaces outside the list are ignored: no runtime registration, no heartbeats, no repository fetches. The daemon logs one info line with the number of workspaces it skipped, and again only when that number changes.
+- A listed ID the account is not a member of is logged as a warning and ignored. If no listed workspace is left, the daemon refuses to start with an error naming the setting; a running daemon that loses its last listed workspace stops with the same error.
+- A non-empty value that lists no ID at all (for example just `,` or a space) is an error, not "every workspace". To serve every workspace, leave the setting unset or empty.
+- Setting the list does not remove runtimes the daemon registered in other workspaces earlier. The daemon stops sending their heartbeats, so they go offline; delete them from the workspace's Runtimes page, or with `multica runtime delete <runtime-id> --workspace-id <workspace-id>` (add `--cascade` if agents are still bound to them).
 
 #### Workspace garbage collection
 

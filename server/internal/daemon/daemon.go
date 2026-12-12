@@ -535,6 +535,10 @@ type Daemon struct {
 	reloading          sync.Mutex         // prevents concurrent workspace syncs
 	runtimeSet         *runtimeSetWatcher // multi-subscriber pub/sub for runtime-set changes
 
+	// workspaceAllowlist limits which workspaces get runtimes
+	// (mouse9527/multica fork, M-822). nil = every workspace of the account.
+	workspaceAllowlist *workspaceAllowlist
+
 	// lifecycleCtx is the context Run was handed, kept so background work that
 	// must outlive a single probe round — the DSH profile install — is tied to
 	// the daemon's lifetime instead of to whichever round happened to notice the
@@ -877,6 +881,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		terminalReportNow:           time.Now,
 		terminalReportFlight:        make(map[string]struct{}),
 		workspaces:                  make(map[string]*workspaceState),
+		workspaceAllowlist:          newWorkspaceAllowlist(cfg.WorkspaceAllowlist), // mouse9527/multica fork (M-822)
 		runtimeIndex:                make(map[string]Runtime),
 		profileLaunchSpecs:          make(map[string]profileLaunchSpec),
 		runtimeSet:                  newRuntimeSetWatcher(),
@@ -2289,6 +2294,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	d.ready.Store(true)
 	d.logger.Debug("background loops launched (workspace-sync, terminal-report-replay, task-wakeup, heartbeat, gc, auto-update, token-renewal); health now reporting ready")
 	err = d.pollLoop(ctx, taskWakeups)
+	if exitErr := d.workspaceAllowlist.runExitErr(); exitErr != nil { // mouse9527/multica fork (M-822)
+		err = exitErr
+	}
 	d.logger.Debug("daemon main loop returning", "error", err)
 	return err
 }
@@ -4476,6 +4484,10 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 		return fmt.Errorf("list workspaces: %w", err)
 	}
 	d.logger.Debug("workspace sync: fetched workspaces", "count", len(workspaces))
+	// mouse9527/multica fork (M-822): drop workspaces outside the allowlist.
+	// An empty result is still applied below so watched workspaces are
+	// released; allowlistErr is returned once that is done.
+	workspaces, allowlistErr := d.workspaceAllowlist.filter(workspaces, d.logger)
 
 	apiIDs := make(map[string]string, len(workspaces)) // id -> name
 	for _, ws := range workspaces {
@@ -4649,6 +4661,9 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 	// just upgraded, and a state file removed by repo cache GC.
 	d.publishTrackedCoAuthoredByState()
 
+	if allowlistErr != nil {
+		return d.workspaceAllowlist.stopDaemon(allowlistErr, d.cancelFunc)
+	}
 	if len(d.allRuntimeIDs()) == 0 && registered == 0 && len(workspaces) > 0 {
 		return fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))
 	}

@@ -151,6 +151,7 @@ type Config struct {
 	OpenCodeIdleWatchdog        time.Duration // OpenCode-specific no-message window; 0 falls back to AgentIdleWatchdog and values above it cannot extend the global bound
 	AgentIdleWatchdog           time.Duration // force-stop a run when the backend goes silent this long with an empty queue (0 = disabled)
 	ClaudeAPIRetryFailAfter     int           // mouse9527/multica fork (M-312): give up a Claude turn after this many model API retries with no output (0 = leave it to the CLI)
+	WorkspaceAllowlist          []string      // mouse9527/multica fork (M-822): register runtimes only in these workspace IDs (nil = every workspace of the account)
 	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to AgentIdleWatchdog, so operators tune one number unless they deliberately want a wider tool budget
 	ClaudeArgs                  []string
 	CodexArgs                   []string
@@ -202,6 +203,9 @@ type Overrides struct {
 	// Single-direction for the same reason as DisableAutoUpdate: the
 	// env/default already resolves to enabled.
 	DisableAutoReload bool
+	// WorkspaceIDs is the raw --workspace-ids value (mouse9527/multica fork,
+	// M-822). Empty = use MULTICA_DAEMON_WORKSPACE_IDS.
+	WorkspaceIDs string
 }
 
 // LoadConfig builds the daemon configuration from environment variables
@@ -650,6 +654,11 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 
+	workspaceAllowlist, err := resolveWorkspaceAllowlist(overrides.WorkspaceIDs) // mouse9527/multica fork (M-822)
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		ServerBaseURL:                   serverBaseURL,
 		DaemonID:                        daemonID,
@@ -690,6 +699,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AgentIdleWatchdog:               agentIdleWatchdog,
 		AgentToolWatchdog:               agentToolWatchdog,
 		ClaudeAPIRetryFailAfter:         claudeAPIRetryFailAfter,
+		WorkspaceAllowlist:              workspaceAllowlist,
 		ClaudeArgs:                      claudeArgs,
 		CodexArgs:                       codexArgs,
 		CodebuddyArgs:                   codebuddyArgs,
