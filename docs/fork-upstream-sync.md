@@ -223,6 +223,10 @@
   | quick-create | 7,408 → 7,408 | 5,933 → 5,933 |
 - **reduced motion**（`9ee044920`）：上游的 `check-ui-reduced-motion` 要求每个 `animate-spin` 都配 `motion-reduce:animate-none`，fork 的 Evolution 设置页和 OIDC 回调页补上。
 - **Evolution 评论事件**（`e69fb179b`）：上游所有 `comment:created` 都带 `issue_updated_at`、`issue_last_activity_at`（`AddCommentIssueTouch`），Evolution 的 `PublishComment` 补上。上游 803 加的 `actor_source` / `actor_source_label` 在评论响应里是 omitempty，Evolution 写的评论没有这两个值，`commentEventPayload` 不用补。
+- **聊天里的模型重试行（M-316，fork 差异，Owner 2026-12-14 选择保留）**：上游 `9c8972123` 把聊天的过程折叠块 `OuterProcessFold` 改成流式时也默认收起（之前流式时展开），折叠头显示最新一步的摘要。fork 的 API 重试行（`api_retry`，弱化样式的「模型重试中」）因此被收进折叠块，`chat-message-list.test.tsx` 的 M-316 用例失败。处理：
+  - 流式时 `TimelineView` 用 `liftAPIRetryRows`（fork 文件 `packages/views/chat/lib/api-retry-rows.ts`）把重试行从折叠块里拿出来，按原顺序以 `RetryRow`（弱化样式）显示在折叠块下面、最新旁白上面；其余过程照上游默认收起。任务结束后重试行回到折叠块里。
+  - 折叠头的最新一步是真正的错误时，摘要用错误的红色（`isFailureStep`），收起的折叠块不会把运行失败显示成弱化的进度。
+  - `chat-message-list.tsx` 只有一行导入、两处钩子；M-316 用例不改，`api-retry-rows.test.ts` 覆盖拆分规则。以后上游再改折叠块，保持「流式时重试行可见」。
 - **测试 helper 重名**：上游在 `internal/migrations` 加了 `stripSQLComments`，fork 测试里同名的函数改名 `stripSQLLineComments`。
 
 **看过、不用改的**：
@@ -264,6 +268,8 @@
    - 删掉 `schema_migrations` 里 9039 的记录。
    - 提交前核验：`mcp_oauth_entry_client` 已不存在，`mcp_oauth_client` 是 fork 的形状（有 `server_ref`、没有 `client_secret_hash`），`schema_migrations` 里没有 9039。任何一项不符就报错回滚。
 4. **只有脚本打印出最后一行 `rolled back 9039: …` 并以 0 退出，才启动旧镜像。** 不要执行 `migrate down`（它会回滚全部迁移），也不要执行 796 的 down（它会删 `mcp_oauth_client`，那时这张表又是 fork 的了）；上游其他迁移的 down 不用跑，旧镜像不读新表和新列。部署前在数据库副本上按这个顺序演练一遍（M-896）。
+
+**适用范围**：这套流程只适用于同步前就有的库（旧 9027 先于 796 应用，比如现在的线上库）。同步之后新建的库，9027 在 796 之后应用，9039 的 down 什么都不做，脚本会在提交前核验处报错、整体回滚；这种库上 `mcp_oauth_client` 是上游的表，旧镜像用不了，没有回到同步前镜像的路径，只能向前修复。
 
 重新升级时 9039 会再次改名并建上游的表，fork 存的 client secret 不丢。PR #294 的回滚一节和这里一致。
 

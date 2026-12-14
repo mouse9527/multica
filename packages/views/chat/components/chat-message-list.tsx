@@ -80,6 +80,8 @@ import {
   splitTimeline,
 } from "../lib/copy-text";
 import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
+// mouse9527/multica fork: retry rows stay visible while streaming (M-898, M-316).
+import { isFailureStep, liftAPIRetryRows } from "../lib/api-retry-rows";
 import { useLocale, useT } from "../../i18n";
 import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annotations";
 import { ChatWakeupCards, ChatWakeupDivider, useWakeupsBySourceTask } from "./chat-wakeups";
@@ -1436,10 +1438,15 @@ function TimelineView({
   // trailing text (or text a hidden protocol was stripped from) is not an
   // answer yet, so it neither ends the lift nor renders an empty answer block.
   const hasFinalText = final.some((t) => (t.content ?? "").trim().length > 0);
-  const { fold, narration } =
+  const { fold: streamFold, narration } =
     isStreaming && !hasFinalText
       ? liftLatestNarration(middle)
       : { fold: middle, narration: [] as ChatTimelineItem[] };
+  // mouse9527/multica fork (M-898, M-316): model API retry rows render below
+  // the collapsed fold while the task streams.
+  const { fold, retries } = isStreaming
+    ? liftAPIRetryRows(streamFold)
+    : { fold: streamFold, retries: [] as ChatTimelineItem[] };
 
   return (
     <>
@@ -1461,6 +1468,13 @@ function TimelineView({
           attachments={attachments}
           phase={phase}
         />
+      )}
+      {retries.length > 0 && (
+        <div key="retries" className="space-y-0.5">
+          {retries.map((item) => (
+            <RetryRow key={item.seq} item={item} />
+          ))}
+        </div>
       )}
       {narration.length > 0 && (
         <RichContent
@@ -1628,7 +1642,15 @@ function OuterProcessFold({
             <span className="max-w-[60%] shrink-0 truncate">{latestLabel}</span>
           )}
           {latestSummary && (
-            <span className="min-w-0 truncate">{latestSummary}</span>
+            <span
+              className={cn(
+                "min-w-0 truncate",
+                // mouse9527/multica fork (M-898, M-316): a real error keeps the failure voice.
+                isFailureStep(latestItem) && "text-destructive",
+              )}
+            >
+              {latestSummary}
+            </span>
           )}
         </CollapsibleTrigger>
       </TruncatedTooltip>
