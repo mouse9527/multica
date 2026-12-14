@@ -32,7 +32,7 @@ const (
 //	         "token_endpoint_auth_method": "client_secret_basic"}
 //
 // The client secret, if the client has one, is never part of the entry: it
-// is stored sealed in mcp_oauth_client (SetClientSecret) and never returned.
+// is stored sealed in mcp_oauth_entry_client (SetClientSecret) and never returned.
 type ClientConfig struct {
 	ID string
 	// Issuer is the authorization server the client is registered with.
@@ -261,7 +261,7 @@ func (s *Store) SetClientSecret(ctx context.Context, workspaceID, ref, userID st
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO mcp_oauth_client (server_ref, workspace_id, client_id, issuer, client_secret_ciphertext, updated_by, updated_at)
+		INSERT INTO mcp_oauth_entry_client (server_ref, workspace_id, client_id, issuer, client_secret_ciphertext, updated_by, updated_at)
 		VALUES ($1, $2::uuid, $6, $7, $3, $4::uuid, $5)
 		ON CONFLICT (server_ref) DO UPDATE SET
 			client_id = EXCLUDED.client_id,
@@ -269,7 +269,7 @@ func (s *Store) SetClientSecret(ctx context.Context, workspaceID, ref, userID st
 			client_secret_ciphertext = EXCLUDED.client_secret_ciphertext,
 			updated_by = EXCLUDED.updated_by,
 			updated_at = EXCLUDED.updated_at
-		WHERE mcp_oauth_client.workspace_id = EXCLUDED.workspace_id`,
+		WHERE mcp_oauth_entry_client.workspace_id = EXCLUDED.workspace_id`,
 		ref, workspaceID, sealed, userID, now, client.ID, client.Issuer)
 	if err != nil {
 		return err
@@ -293,7 +293,7 @@ func (s *Store) DeleteClientSecret(ctx context.Context, workspaceID, ref string)
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	tag, err := tx.Exec(ctx, `DELETE FROM mcp_oauth_client WHERE workspace_id = $1::uuid AND server_ref = $2`, workspaceID, ref)
+	tag, err := tx.Exec(ctx, `DELETE FROM mcp_oauth_entry_client WHERE workspace_id = $1::uuid AND server_ref = $2`, workspaceID, ref)
 	if err != nil {
 		return false, err
 	}
@@ -315,7 +315,7 @@ func (s *Store) clientSecret(ctx context.Context, workspaceID, ref string, clien
 		clientID, iss string
 	)
 	err := s.db.QueryRow(ctx, `
-		SELECT client_secret_ciphertext, client_id, issuer FROM mcp_oauth_client
+		SELECT client_secret_ciphertext, client_id, issuer FROM mcp_oauth_entry_client
 		WHERE workspace_id = $1::uuid AND server_ref = $2`, workspaceID, ref).Scan(&sealed, &clientID, &iss)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Secret{}, nil
@@ -343,7 +343,7 @@ func ClientSecretBindings(ctx context.Context, q Querier, workspaceID string, re
 		return out, nil
 	}
 	rows, err := q.Query(ctx, `
-		SELECT server_ref, client_id, issuer FROM mcp_oauth_client
+		SELECT server_ref, client_id, issuer FROM mcp_oauth_entry_client
 		WHERE workspace_id = $1::uuid AND server_ref = ANY($2::text[])`, workspaceID, refs)
 	if err != nil {
 		return nil, err
@@ -394,6 +394,6 @@ func MarkEntryNeedsReconnect(ctx context.Context, q Querier, workspaceID, ref, r
 // ForgetClientSecret deletes the client secret of an entry that no longer
 // names a pre-registered client. It needs no key.
 func ForgetClientSecret(ctx context.Context, q Querier, workspaceID, ref string) error {
-	_, err := q.Exec(ctx, `DELETE FROM mcp_oauth_client WHERE workspace_id = $1::uuid AND server_ref = $2`, workspaceID, ref)
+	_, err := q.Exec(ctx, `DELETE FROM mcp_oauth_entry_client WHERE workspace_id = $1::uuid AND server_ref = $2`, workspaceID, ref)
 	return err
 }

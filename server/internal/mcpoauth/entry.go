@@ -27,7 +27,7 @@ import (
 // and fixed "headers" sent with every call. The entry itself holds no OAuth
 // credential: the tokens are in mcp_oauth_connection, keyed by the entry's
 // ref and the connecting user, and a pre-registered client's secret is in
-// mcp_oauth_client. Its fixed headers are plain settings, stored and shown
+// mcp_oauth_entry_client. Its fixed headers are plain settings, stored and shown
 // as written.
 const AuthTypeOAuth = "oauth"
 

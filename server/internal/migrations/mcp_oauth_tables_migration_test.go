@@ -1,15 +1,19 @@
 // Added by the mouse9527/multica fork: server-hosted OAuth 2.1 MCP (M-230).
 // Modified for the mouse9527/multica fork: connections keyed by entry ref (M-269).
 // Modified for the mouse9527/multica fork: the pre-registered client table, 9027 (M-295).
+// Modified for the mouse9527/multica fork: 9039 moves it off upstream's table name (M-898).
 
 package migrations
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // The tables the fork's MCP OAuth migrations leave once all of them ran:
@@ -168,6 +172,131 @@ func TestMCPOAuthClientMigrationRoundTrip(t *testing.T) {
 	}
 }
 
+const (
+	upstreamMCPOAuthTablesUp  = "796_mcp_oauth_tables.up.sql"
+	mcpOAuthEntryClientUp     = "9039_mcp_oauth_entry_client.up.sql"
+	mcpOAuthEntryClientDown   = "9039_mcp_oauth_entry_client.down.sql"
+	mcpOAuthEntryClientRef    = "ws:00000000-0000-0000-0000-0000000000a1"
+	insertForkClientSecretSQL = `INSERT INTO %s (server_ref, workspace_id, client_id, issuer, client_secret_ciphertext, updated_by) VALUES ($1, gen_random_uuid(), 'client', 'https://auth.example.com', '\x01', gen_random_uuid())`
+	insertUpstreamOAuthClient = `INSERT INTO mcp_oauth_client (client_id, client_name) VALUES ('dcr-client', 'Registered client')`
+	upstreamClientShapeColumn = "client_secret_hash"
+	forkClientShapeColumn     = "server_ref"
+)
+
+func sandboxHasColumn(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema, table, column string) bool {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = $1 AND table_name = $2 AND column_name = $3`, schema, table, column).Scan(&n); err != nil {
+		t.Fatalf("look up column: %v", err)
+	}
+	return n == 1
+}
+
+func sandboxRowCount(t *testing.T, ctx context.Context, pool *pgxpool.Pool, table string) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+		t.Fatalf("count %s: %v", table, err)
+	}
+	return n
+}
+
+// TestMCPOAuthEntryClientMigrationFromForkTable: a database that ran 9027
+// before upstream's 796 keeps the fork's table under mcp_oauth_client, so 796
+// skips it. 9039 renames it (with its stored secrets and primary key) to
+// mcp_oauth_entry_client and creates upstream's table under the freed name;
+// it is re-runnable. The down puts the fork's table back while upstream's is
+// empty and refuses once a client is registered.
+func TestMCPOAuthEntryClientMigrationFromForkTable(t *testing.T) {
+	const schema = "mcp_oauth_entry_client_from_fork_test"
+	ctx := context.Background()
+	pool := newGithubIssueSandbox(t, schema)
+	applyGithubIssueMigrations(t, ctx, pool, mcpOAuthUp)
+	applyMigrationFile(t, ctx, pool, "9027_mcp_oauth_client.up.sql")
+	if _, err := pool.Exec(ctx, fmt.Sprintf(insertForkClientSecretSQL, "mcp_oauth_client"), mcpOAuthEntryClientRef); err != nil {
+		t.Fatalf("seed fork secret: %v", err)
+	}
+	applyMigrationFile(t, ctx, pool, upstreamMCPOAuthTablesUp)
+	if !sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_client", forkClientShapeColumn) {
+		t.Fatal("796 replaced the fork's table; this test no longer reproduces the skipped create")
+	}
+
+	for round := 1; round <= 2; round++ {
+		applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientUp)
+		applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientUp)
+		if !sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_entry_client", forkClientShapeColumn) {
+			t.Fatalf("round %d up: mcp_oauth_entry_client missing", round)
+		}
+		if got := sandboxRowCount(t, ctx, pool, "mcp_oauth_entry_client"); got != 1 {
+			t.Fatalf("round %d up: %d stored secrets, want the seeded one", round, got)
+		}
+		if !sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_client", upstreamClientShapeColumn) ||
+			sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_client", forkClientShapeColumn) {
+			t.Fatalf("round %d up: mcp_oauth_client is not upstream's table", round)
+		}
+		if got := sandboxRelationCount(t, ctx, pool, schema, []string{"mcp_oauth_entry_client_pkey", "mcp_oauth_client_pkey"}); got != 2 {
+			t.Fatalf("round %d up: %d of 2 primary keys", round, got)
+		}
+		if _, err := pool.Exec(ctx, fmt.Sprintf(insertForkClientSecretSQL, "mcp_oauth_entry_client"), mcpOAuthEntryClientRef); err == nil {
+			t.Fatalf("round %d up: the renamed table lost its primary key", round)
+		}
+
+		applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientDown)
+		if got := sandboxRelationCount(t, ctx, pool, schema, []string{"mcp_oauth_entry_client"}); got != 0 {
+			t.Fatalf("round %d down: mcp_oauth_entry_client left behind", round)
+		}
+		if !sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_client", forkClientShapeColumn) {
+			t.Fatalf("round %d down: mcp_oauth_client is not the fork's table", round)
+		}
+		if got := sandboxRowCount(t, ctx, pool, "mcp_oauth_client"); got != 1 {
+			t.Fatalf("round %d down: %d stored secrets, want the seeded one", round, got)
+		}
+	}
+
+	applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientUp)
+	if _, err := pool.Exec(ctx, insertUpstreamOAuthClient); err != nil {
+		t.Fatalf("register upstream client: %v", err)
+	}
+	if _, err := pool.Exec(ctx, readMigrationFile(t, mcpOAuthEntryClientDown)); err == nil {
+		t.Fatal("the down dropped registered public MCP clients")
+	}
+	if sandboxRowCount(t, ctx, pool, "mcp_oauth_client") != 1 || sandboxRowCount(t, ctx, pool, "mcp_oauth_entry_client") != 1 {
+		t.Fatal("the refused down changed a table")
+	}
+}
+
+// TestMCPOAuthEntryClientMigrationOnNewDatabase: on a new database 796 runs
+// before 9027, which then skips; 9039 creates the fork's table and leaves
+// upstream's alone.
+func TestMCPOAuthEntryClientMigrationOnNewDatabase(t *testing.T) {
+	const schema = "mcp_oauth_entry_client_new_db_test"
+	ctx := context.Background()
+	pool := newGithubIssueSandbox(t, schema)
+	applyMigrationFile(t, ctx, pool, upstreamMCPOAuthTablesUp)
+	applyGithubIssueMigrations(t, ctx, pool, mcpOAuthUp)
+	applyMigrationFile(t, ctx, pool, "9027_mcp_oauth_client.up.sql")
+	if _, err := pool.Exec(ctx, insertUpstreamOAuthClient); err != nil {
+		t.Fatalf("register upstream client: %v", err)
+	}
+
+	applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientUp)
+	applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientUp)
+	if !sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_entry_client", forkClientShapeColumn) {
+		t.Fatal("mcp_oauth_entry_client missing")
+	}
+	if !sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_client", upstreamClientShapeColumn) {
+		t.Fatal("mcp_oauth_client is not upstream's table")
+	}
+	if got := sandboxRowCount(t, ctx, pool, "mcp_oauth_client"); got != 1 {
+		t.Fatalf("%d registered clients, want 1", got)
+	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf(insertForkClientSecretSQL, "mcp_oauth_entry_client"), mcpOAuthEntryClientRef); err != nil {
+		t.Fatalf("store a fork secret: %v", err)
+	}
+}
+
 // TestMCPOAuthTableConstraints pins the table-level guarantees the store
 // relies on: a connected row has an access token, one connection per (entry,
 // user), refs and URLs have their shape, and a state hash is exactly 32 bytes.
@@ -219,9 +348,20 @@ func TestMCPOAuthTableConstraints(t *testing.T) {
 // TestMCPOAuthTablesStayInvisibleToSqlc: for the reason given on
 // TestRouterTablesStayInvisibleToSqlc, table DDL runs inside DO blocks.
 func TestMCPOAuthTablesStayInvisibleToSqlc(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join(realMigrationsDir(t), "*_mcp_oauth_*.up.sql"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no MCP OAuth migrations found: %v", err)
+	matches, err := filepath.Glob(filepath.Join(realMigrationsDir(t), "*_mcp_oauth_*.up.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Upstream's own MCP OAuth migrations (796 and its indexes) are plain
+	// DDL that sqlc is meant to read; only the fork's 9000 range is checked.
+	var files []string
+	for _, file := range matches {
+		if num, ok := migrationPrefixNumber(filepath.Base(file)); ok && num >= 9000 {
+			files = append(files, file)
+		}
+	}
+	if len(files) == 0 {
+		t.Fatal("no fork MCP OAuth migrations found")
 	}
 	doBlock := regexp.MustCompile(`(?s)DO \$[a-z_]+\$.*?END\s*\$[a-z_]+\$;`)
 	created := 0
@@ -230,7 +370,7 @@ func TestMCPOAuthTablesStayInvisibleToSqlc(t *testing.T) {
 		for _, block := range doBlock.FindAllString(src, -1) {
 			created += strings.Count(block, "CREATE TABLE IF NOT EXISTS ")
 		}
-		outside := strings.ToUpper(stripSQLComments(doBlock.ReplaceAllString(src, "")))
+		outside := strings.ToUpper(stripSQLLineComments(doBlock.ReplaceAllString(src, "")))
 		for _, ddl := range []string{"CREATE TABLE", "ALTER TABLE", "DROP TABLE"} {
 			if strings.Contains(outside, ddl) {
 				t.Errorf("%s has %s outside a DO block; sqlc would see it", filepath.Base(file), ddl)
@@ -238,8 +378,9 @@ func TestMCPOAuthTablesStayInvisibleToSqlc(t *testing.T) {
 		}
 	}
 	// 9023 creates three tables; 9026 recreates two of them keyed by ref;
-	// 9027 adds mcp_oauth_client.
-	if created != 6 {
-		t.Fatalf("DO blocks create %d MCP OAuth tables, want 6", created)
+	// 9027 adds mcp_oauth_client; 9039 creates mcp_oauth_entry_client and,
+	// where 796 was skipped, upstream's mcp_oauth_client.
+	if created != 8 {
+		t.Fatalf("DO blocks create %d MCP OAuth tables, want 8", created)
 	}
 }
