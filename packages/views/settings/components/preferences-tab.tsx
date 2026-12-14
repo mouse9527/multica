@@ -43,7 +43,6 @@ import {
   type ManualCreateField,
   type QuickCreateField,
 } from "@multica/core/issues/stores/issue-create-settings-store";
-import { useInboxBarStore } from "@multica/core/inbox/bar-store";
 // Modified by the mouse9527/multica fork (M-752): personal default landing page.
 import type { LandingPage } from "@multica/core/paths/landing-page";
 import { useLandingPageStore } from "@multica/core/paths/landing-page-store";
@@ -63,7 +62,7 @@ import {
 /**
  * Preferences on one page. The settings here are stored in three different
  * places — the account (language, timezone), this device (landing page,
- * composer, chat, opening issues, the Inbox's bar) and this device for the current workspace (create-dialog
+ * composer, chat, opening issues) and this device for the current workspace (create-dialog
  * fields) — so each section carries a scope badge instead of splitting them
  * into tabs. Theme, style and frame colour live on the Appearance page.
  * Changes apply immediately; only failures are announced.
@@ -115,16 +114,6 @@ export function PreferencesTab() {
       >
         <SettingsCard>
           <IssueOpeningRow />
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection
-        title={t(($) => $.preferences.inbox_title)}
-        scope="device"
-        anchor="inbox-bar"
-      >
-        <SettingsCard>
-          <InboxBarRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -354,29 +343,6 @@ function LandingPageRow() {
 }
 
 /**
- * The group floating over an issue opened in the Inbox. Off, the issue's
- * actions move to the header and the Inbox shortcuts keep working.
- */
-function InboxBarRow() {
-  const { t } = useT("settings");
-  const visible = useInboxBarStore((s) => s.visible);
-  const setVisible = useInboxBarStore((s) => s.setVisible);
-  return (
-    <SettingsRow
-      anchor="inbox-bar"
-      label={t(($) => $.preferences.inbox_bar.title)}
-      description={t(($) => $.preferences.inbox_bar.hint)}
-    >
-      <Switch
-        checked={visible}
-        onCheckedChange={(checked) => setVisible(checked)}
-        aria-label={t(($) => $.preferences.inbox_bar.title)}
-      />
-    </SettingsRow>
-  );
-}
-
-/**
  * When off, the FAB / overlay never mount and Chat is reachable only from its
  * dedicated tab. A persisted client setting, so it applies immediately.
  */
@@ -563,7 +529,7 @@ function TimezoneRow() {
           </span>
           <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-80 p-0">
+        <PopoverContent align="end" className="w-80 overflow-hidden rounded-menu p-0">
           {/* Plain substring matching: fuzzy ranking puts "Antarctica/Vostok"
               next to "Asia/Tokyo" for "tok", which reads as a wrong result. */}
           <Command
