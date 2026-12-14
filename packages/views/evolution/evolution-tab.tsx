@@ -82,7 +82,7 @@ export function EvolutionTab() {
           />
           <div>
             <Button onClick={handleEnable} disabled={!choice.runtimeId || enable.isPending}>
-              {enable.isPending && <Loader2 aria-hidden className="size-4 animate-spin" />}
+              {enable.isPending && <Loader2 aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />}
               {t(($) => $.enable)}
             </Button>
           </div>

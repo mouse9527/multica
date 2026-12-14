@@ -241,7 +241,7 @@ function OIDCCallbackContent() {
           </CardTitle>
         </CardHeader>
         <CardContent className="flex justify-center">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+          <Loader2 className="h-6 w-6 animate-spin motion-reduce:animate-none text-muted-foreground" />
         </CardContent>
       </Card>
     </div>
