@@ -238,6 +238,14 @@ func (h *Handler) issueJWT(user db.User) (string, error) {
 // event fires on that edge, covering both the verification-code and Google
 // OAuth entry points.
 func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.User, isNew bool, err error) {
+	return h.findOrCreateUserIn(ctx, h.Queries, email)
+}
+
+// findOrCreateUserIn is findOrCreateUser reading and creating the user
+// through q, so a caller can create the user in its own transaction.
+// Modified for the mouse9527/multica fork: OIDC sign-in creates the user
+// and its binding in one transaction (M-891).
+func (h *Handler) findOrCreateUserIn(ctx context.Context, q *db.Queries, email string) (user db.User, isNew bool, err error) {
 	if auth.IsTemporarilyDisabledUserEmail(email) {
 		return db.User{}, false, auth.ErrTemporarilyDisabledUser
 	}
@@ -245,7 +253,7 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 		return db.User{}, false, ErrEmailNotAllowed
 	}
 
-	user, err = h.Queries.GetUserByEmail(ctx, email)
+	user, err = q.GetUserByEmail(ctx, email)
 	isNew = isNotFound(err)
 	if err != nil && !isNew {
 		return db.User{}, false, err
@@ -266,7 +274,7 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 	if at := strings.Index(email, "@"); at > 0 {
 		name = email[:at]
 	}
-	created, err := h.Queries.CreateUser(ctx, db.CreateUserParams{
+	created, err := q.CreateUser(ctx, db.CreateUserParams{
 		Name:  name,
 		Email: email,
 	})

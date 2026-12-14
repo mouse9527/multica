@@ -46,12 +46,20 @@ func oidcRoutes(t *testing.T, cfg Config) (chi.Router, *oidctest.Server) {
 	}
 	idp.Set(func(s *oidctest.Server) { s.Subject = oidcTestSubject("subject") })
 	dbfx.Cleanup(t, `DELETE FROM user_oidc_identity WHERE issuer = $1`, idp.URL)
-	h := newTestHandler(cfg)
-	h.Queries = testHandler.Queries
-	h.DB = testHandler.DB
+	h := newOIDCTestHandler(cfg)
 	r := chi.NewRouter()
 	h.mountOIDCAuth(r, provider, passThrough)
 	return r, idp
+}
+
+// newOIDCTestHandler is a handler with the given signup policy on the test
+// database.
+func newOIDCTestHandler(cfg Config) *Handler {
+	h := newTestHandler(cfg)
+	h.Queries = testHandler.Queries
+	h.DB = testHandler.DB
+	h.TxStarter = testHandler.TxStarter
+	return h
 }
 
 // oidcSignIn runs start → provider → exchange the way the browser and the
@@ -325,6 +333,126 @@ func TestOIDCSignInBoundAccountStillChecked(t *testing.T) {
 	resp := oidcSignIn(t, r, idp, "").Want(http.StatusForbidden)
 	if got := resp.Map()["code"]; got != googleLoginCodeAccountDisabled {
 		t.Fatalf("code = %v", got)
+	}
+}
+
+// A bound account signs in even when the email the provider sends now is on
+// the disabled list: the disabled check applies to the account that signs in.
+func TestOIDCSignInBoundAccountIgnoresProviderEmailOnDisabledList(t *testing.T) {
+	email := oidcTestEmail("bound-live")
+	userID := dbfx.User(t, "Bound Live OIDC", email)
+	r, idp := oidcRoutes(t, Config{AllowSignup: false})
+	idp.Set(func(s *oidctest.Server) { s.Email = email })
+	oidcSignIn(t, r, idp, "").Want(http.StatusOK)
+
+	idp.Set(func(s *oidctest.Server) { s.Email = "pdzzer68@embassybase.com" })
+	var out LoginResponse
+	oidcSignIn(t, r, idp, "").Want(http.StatusOK).JSON(&out)
+	if out.User.ID != userID {
+		t.Fatalf("signed in as %s, want %s", out.User.ID, userID)
+	}
+}
+
+// A new account and its binding commit together: when the binding cannot be
+// written no account is left behind, and the next attempt is a signup again.
+func TestOIDCAccountCreatesUserAndBindingTogether(t *testing.T) {
+	ctx := context.Background()
+	h := newOIDCTestHandler(Config{AllowSignup: true})
+	issuer := "https://idp.example.test/" + oidcTestSubject("atomic")
+	email := oidcTestEmail("atomic")
+	dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+	dbfx.Cleanup(t, `DELETE FROM user_oidc_identity WHERE issuer = $1`, issuer)
+
+	// An empty subject violates the table's check, so Bind fails after the
+	// user was created in the same transaction.
+	if _, _, err := h.oidcAccount(ctx, oidcauth.Identity{Issuer: issuer, Subject: "", Email: email}); err == nil {
+		t.Fatal("a binding with an empty subject was accepted")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM "user" WHERE email = $1`, email); n != 0 {
+		t.Fatalf("the failed binding left %d accounts", n)
+	}
+
+	user, isNew, err := h.oidcAccount(ctx, oidcauth.Identity{Issuer: issuer, Subject: "atomic-subject", Email: email})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isNew {
+		t.Fatal("the retry did not create the account as new")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_oidc_identity WHERE issuer = $1 AND user_id = $2`, issuer, user.ID); n != 1 {
+		t.Fatalf("bindings of the new account = %d, want 1", n)
+	}
+}
+
+// A first sign-in racing an account deletion waits for the deletion's row
+// lock and then refuses the deleted account, so no binding outlives the
+// deletion cleanup.
+func TestOIDCAccountWaitsForAccountDeletion(t *testing.T) {
+	ctx := context.Background()
+	email := oidcTestEmail("deleting")
+	userID := dbfx.User(t, "Deleting OIDC", email)
+	h := newOIDCTestHandler(Config{AllowSignup: false})
+	issuer := "https://idp.example.test/" + oidcTestSubject("deleting")
+	dbfx.Cleanup(t, `DELETE FROM user_oidc_identity WHERE issuer = $1`, issuer)
+
+	// What account deletion does: lock the row, then tombstone it.
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM "user" WHERE id = $1 FOR UPDATE`, userID); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := h.oidcAccount(ctx, oidcauth.Identity{Issuer: issuer, Subject: "deleting-subject", Email: email})
+		done <- err
+	}()
+
+	// Wait until the sign-in blocks on the row lock Bind takes.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting int
+		if err := testPool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE wait_event_type = 'Lock' AND query LIKE '%deleted_at IS NOT NULL FROM "user"%FOR SHARE%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("the sign-in finished while the deletion held the row: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the sign-in never waited for the deletion's row lock")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE "user" SET deleted_at = now(), email = 'deleted-' || id::text || '@deleted.invalid'
+		WHERE id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, auth.ErrAccountDeleted) {
+			t.Fatalf("err = %v, want ErrAccountDeleted", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sign-in did not finish after the deletion committed")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_oidc_identity WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("a binding to the deleted account was written (%d)", n)
 	}
 }
 

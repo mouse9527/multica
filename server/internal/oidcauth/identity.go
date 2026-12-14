@@ -18,6 +18,16 @@ import (
 // bound to another account in the meantime.
 var ErrIdentityConflict = errors.New("oidcauth: the account is bound to another identity of this provider")
 
+// ErrUserDeleted means the user to bind is gone or was deleted (account
+// deletion tombstones the row) before the binding could be written.
+var ErrUserDeleted = errors.New("oidcauth: the account was deleted")
+
+// lockUserSQL takes the user row FOR SHARE. Account deletion takes it FOR
+// UPDATE before it tombstones the account, so the two serialize: a binding
+// written first is removed by the deletion cleanup afterwards, and a binding
+// attempted after the tombstone sees deleted_at and is refused.
+const lockUserSQL = `SELECT deleted_at IS NOT NULL FROM "user" WHERE id = $1 FOR SHARE`
+
 // Querier is what the binding store needs: a pool or a transaction.
 type Querier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
@@ -43,8 +53,21 @@ func BoundUser(ctx context.Context, q Querier, issuer, subject string) (userID p
 // identity again to the same user is a no-op. It returns ErrIdentityConflict
 // when the user already has another subject at this issuer, or the identity
 // belongs to another user; both cases are decided by the table's unique keys,
-// so concurrent sign-ins cannot bind twice.
+// so concurrent sign-ins cannot bind twice. It returns ErrUserDeleted when the
+// user is deleted or being deleted.
+//
+// q must be the transaction that found or created the user: the row lock Bind
+// takes holds off account deletion until that transaction ends.
 func Bind(ctx context.Context, q Querier, issuer, subject string, userID pgtype.UUID) error {
+	var deleted bool
+	err := q.QueryRow(ctx, lockUserSQL, userID).Scan(&deleted)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && deleted) {
+		return ErrUserDeleted
+	}
+	if err != nil {
+		return fmt.Errorf("oidcauth: lock user: %w", err)
+	}
+
 	tag, err := q.Exec(ctx, `
 		INSERT INTO user_oidc_identity (issuer, subject, user_id)
 		VALUES ($1, $2, $3)

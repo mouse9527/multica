@@ -102,8 +102,9 @@ func (h *Handler) oidcStart(w http.ResponseWriter, r *http.Request, provider *oi
 // to, whatever email it carries now. A new identity is matched by its
 // verified email and bound to that account, unless the account is already
 // bound to another subject of the issuer (oidcauth.ErrIdentityConflict).
-// Both ways go through findOrCreateUser, so its signup and access rules
-// apply as before; a bound account is checked under its own email.
+// Both ways go through findOrCreateUser, so its signup, access and disabled
+// account rules apply as before, to the account that signs in: a bound
+// account is checked under its own email, not the one the provider sent.
 func (h *Handler) oidcAccount(ctx context.Context, identity oidcauth.Identity) (db.User, bool, error) {
 	boundID, found, err := oidcauth.BoundUser(ctx, h.DB, identity.Issuer, identity.Subject)
 	if err != nil {
@@ -124,11 +125,24 @@ func (h *Handler) oidcAccount(ctx context.Context, identity oidcauth.Identity) (
 		return user, false, nil
 	}
 
-	user, isNew, err := h.findOrCreateUser(ctx, identity.Email)
+	// A new account and its binding commit together: a failed binding
+	// leaves no unbound account behind, and a retry is a signup again.
+	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return db.User{}, false, err
 	}
-	if err := oidcauth.Bind(ctx, h.DB, identity.Issuer, identity.Subject, user.ID); err != nil {
+	defer tx.Rollback(ctx)
+	user, isNew, err := h.findOrCreateUserIn(ctx, h.Queries.WithTx(tx), identity.Email)
+	if err != nil {
+		return db.User{}, false, err
+	}
+	if err := oidcauth.Bind(ctx, tx, identity.Issuer, identity.Subject, user.ID); err != nil {
+		if errors.Is(err, oidcauth.ErrUserDeleted) {
+			return db.User{}, false, auth.ErrAccountDeleted
+		}
+		return db.User{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return db.User{}, false, err
 	}
 	return user, isNew, nil
@@ -167,11 +181,10 @@ func (h *Handler) oidcExchange(w http.ResponseWriter, r *http.Request, provider 
 		return
 	}
 
+	// Disabled accounts are refused inside oidcAccount, by the account that
+	// signs in: a bound account is not refused for the email the provider
+	// sends now.
 	email := identity.Email
-	if auth.IsTemporarilyDisabledUserEmail(email) {
-		writeErrorCode(w, http.StatusForbidden, googleLoginCodeAccountDisabled, auth.TemporarilyDisabledUserError)
-		return
-	}
 	user, isNew, err := h.oidcAccount(r.Context(), identity)
 	if err != nil {
 		if errors.Is(err, oidcauth.ErrIdentityConflict) {
