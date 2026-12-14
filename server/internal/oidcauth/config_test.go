@@ -52,7 +52,7 @@ func TestConfigFromEnvComplete(t *testing.T) {
 	}
 }
 
-func TestConfigFromEnvIncomplete(t *testing.T) {
+func TestConfigFromEnvIncompleteOrInsecureURL(t *testing.T) {
 	for _, key := range []string{EnvIssuer, EnvClientID, EnvClientSecret, EnvRedirectURI} {
 		env := fullEnv()
 		delete(env, key)
