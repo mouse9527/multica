@@ -694,7 +694,7 @@ func (h *Handler) sendOwnerTodoDecisions(ctx context.Context, chat db.ChatSessio
 	}
 	markAll(uuidToString(sent.Message.ID))
 	if sent.Steered {
-		h.notifyTaskSupplementAvailable(sent.Task)
+		h.notifyTaskSupplementAvailable(ctx, sent.Task)
 	}
 	h.publishChat(protocol.EventChatMessage, workspaceID, "member", userID, chatID, protocol.ChatMessagePayload{
 		ChatSessionID: chatID,
