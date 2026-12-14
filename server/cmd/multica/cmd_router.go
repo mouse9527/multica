@@ -1,10 +1,12 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router settings by instruction (M-105), the Super Agent name in help (M-148), the guide pointer (M-150), the issue subscriber help in a Super Agent chat (M-175), the overlap refusal on subscribe (M-194), and the overlap hint after subscribing anyway (M-802).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router settings by instruction (M-105), the Super Agent name in help (M-148), the guide pointer (M-150), the issue subscriber help in a Super Agent chat (M-175), the overlap refusal on subscribe (M-194), the overlap hint after subscribing anyway (M-802), and the overlap check before a project board is made (M-866).
 
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -222,6 +224,9 @@ func runRouterSubscribe(cmd *cobra.Command, _ []string) error {
 		}
 		body["anchor_chat_session_id"] = chat.ID
 		if project != "" && body["anchor_issue_id"] == nil {
+			if err := routerSubscribeCheck(ctx, client, body); err != nil {
+				return err
+			}
 			if board, err = routerChatBoard(ctx, client, body["scope_id"].(string), chat); err != nil {
 				return err
 			}
@@ -232,7 +237,9 @@ func runRouterSubscribe(cmd *cobra.Command, _ []string) error {
 	var sub map[string]any
 	if err := client.PostJSON(ctx, "/api/router/subscriptions", body, &sub); err != nil {
 		if board != "" {
-			_ = client.DeleteJSON(ctx, "/api/issues/"+url.PathEscape(board))
+			if derr := client.DeleteJSON(ctx, "/api/issues/"+url.PathEscape(board)); derr != nil {
+				fmt.Fprintf(os.Stderr, "Could not delete the board issue %s made for this subscribe: %v\n", board, derr)
+			}
 		}
 		if msg, ok := routerOverlapMessage(err); ok {
 			return fmt.Errorf("subscribe: %s", msg)
@@ -241,6 +248,32 @@ func runRouterSubscribe(cmd *cobra.Command, _ []string) error {
 	}
 	printRouterOverlapHint(os.Stderr, sub)
 	return printRouterSubscription(cmd, sub)
+}
+
+// routerSubscribeCheck asks the server to run every check of a subscribe,
+// the overlap check included, without creating it (check_only, M-866), so a
+// project scope's board issue is made only for a subscribe that will pass
+// them. A server older than check_only answers 400 for a chat-bound request
+// without an anchor issue; the subscribe then goes on as before and the
+// server checks it when the board exists. A newer server answers 400 only
+// for a request the real subscribe refuses too, which deletes the board.
+func routerSubscribeCheck(ctx context.Context, client *cli.APIClient, body map[string]any) error {
+	check := make(map[string]any, len(body)+1)
+	for k, v := range body {
+		check[k] = v
+	}
+	check["check_only"] = true
+	var out map[string]any
+	err := client.PostJSON(ctx, "/api/router/subscriptions", check, &out)
+	var httpErr *cli.HTTPError
+	switch {
+	case err == nil, errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusBadRequest:
+		return nil
+	}
+	if msg, ok := routerOverlapMessage(err); ok {
+		return fmt.Errorf("subscribe: %s", msg)
+	}
+	return fmt.Errorf("subscribe: %w", err)
 }
 
 func runRouterList(cmd *cobra.Command, _ []string) error {

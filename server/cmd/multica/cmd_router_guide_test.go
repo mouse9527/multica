@@ -113,6 +113,33 @@ func TestRouterGuideActsOnAnUnambiguousSetupRequest(t *testing.T) {
 		}
 	}
 
+	// Review of M-866: the overlap check stops a project subscribe before
+	// its board is made, and a kept subscription is not taken back and
+	// resumed without the owner and an overlap check.
+	for _, want := range []string{
+		"在建看板任务之前就停下，什么都不留下",
+		"之前用 `release --keep` 保留的订阅",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the confirmation section lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		"**不直接接回**，算有歧义，先问",
+		"`multica router exclude list <订阅ID>`",
+		"接回以后它仍是暂停的，先别恢复",
+		"恢复时也不会再检查重叠",
+		"`multica router covering <issue>`",
+		"没有重叠，再 `multica router resume <订阅ID>`",
+	} {
+		if !strings.Contains(guide, want) {
+			t.Errorf("the guide's kept-subscription failure lacks %q", want)
+		}
+	}
+	if strings.Contains(guide, "复述后用 `multica router update <订阅ID> --anchor-chat current` 接回、再 `multica router resume <订阅ID>`") {
+		t.Error("the guide still takes a kept subscription back and resumes it right after restating")
+	}
+
 	// The created-issue section still asks before adding a scope the owner
 	// did not request, and says why.
 	if !strings.Contains(guide, "这是你提议的改范围，不是 Owner 直接提的，所以要先问") {
