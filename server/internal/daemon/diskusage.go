@@ -338,14 +338,17 @@ func scanRepoCaches(reposRoot string, excludedRoots []string) (caches []RepoCach
 		return nil, 0, 0
 	}
 	for _, wsEntry := range wsEntries {
-		if !wsEntry.IsDir() || strings.HasPrefix(wsEntry.Name(), ".") {
+		if !wsEntry.IsDir() {
 			continue
 		}
 		// Modified for the mouse9527/multica fork (M-168): dot directories
 		// such as .partial hold in-progress clones, not a workspace's caches.
-		// Their bytes are on disk all the same.
+		// Their bytes are on disk all the same, and a staging clone shares
+		// no objects with anything else.
 		if strings.HasPrefix(wsEntry.Name(), ".") {
-			sizeBytes += dirSize(filepath.Join(reposRoot, wsEntry.Name()))
+			staging := dirSize(filepath.Join(reposRoot, wsEntry.Name()))
+			totalSize += staging
+			totalPhysical += staging
 			continue
 		}
 		wsDir := filepath.Join(reposRoot, wsEntry.Name())
