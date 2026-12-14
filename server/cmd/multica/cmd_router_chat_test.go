@@ -178,12 +178,29 @@ func TestRouterSubscribeProjectOverlapMakesNoBoard(t *testing.T) {
 	}
 }
 
+// Any other refusal of the check, such as a 400 for router_chat being off,
+// is returned before a board is made (M-866 review).
+func TestRouterSubscribeProjectCheckRefusedMakesNoBoard(t *testing.T) {
+	calls := routerServerWith(t, false, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "anchor_chat_session_id needs the router_chat feature"})
+	})
+	withFlags(t, routerSubscribeCmd, map[string]string{"project": testProjectID, "anchor-chat": "current"})
+	err := runRouterSubscribe(routerSubscribeCmd, nil)
+	if err == nil || !strings.Contains(err.Error(), "router_chat") {
+		t.Fatalf("err = %v, want the server's refusal", err)
+	}
+	if got := strings.Join(writes(*calls), ", "); got != "POST /api/router/subscriptions" {
+		t.Fatalf("writes = %s, want only the check", got)
+	}
+}
+
 // A server older than check_only refuses the board-less request with 400;
 // the subscribe goes on as before, and the server checks it then.
 func TestRouterSubscribeProjectOnAServerWithoutTheCheck(t *testing.T) {
 	calls := routerServerWith(t, false, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid: a chat-bound subscription still needs an anchor issue; set one with --anchor"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid subscription change: a chat-bound subscription still needs an anchor issue; set one with --anchor"})
 	})
 	withFlags(t, routerSubscribeCmd, map[string]string{"project": testProjectID, "anchor-chat": "current"})
 	if err := runRouterSubscribe(routerSubscribeCmd, nil); err != nil {

@@ -437,7 +437,7 @@ Owner 在这个 chat 里已经说清要什么时，再复述一遍等 Owner 回�
   - 「needs the router_chat feature」：Super Agent chat 功能没开，需要 Owner 或运维打开 `router_chat`。
   - 「already subscribes to this scope」(409)：你已经订阅过这个范围。用 `multica router list --output json` 找到它：
     - 没有 `anchor_chat_session_id` 的（之前用 `release --keep` 解除时保留的）：接回就会沿用它原来的事件类型、攒批设置和排除的任务树，跟 Owner 要的「新建」不一样，所以**不直接接回**，算有歧义，先问。先用 `multica router get <订阅ID>` 和 `multica router exclude list <订阅ID>` 读出它现在的设置和排除，再把这些写给 Owner，请 Owner 选：接回沿用这些设置，还是删掉它重新建。有待办账本的 chat 写成一条待办。
-    - Owner 选了接回：执行 `multica router update <订阅ID> --anchor-chat current`。接回以后它仍是暂停的，先别恢复：保留期间别的智能体的 Super Agent 可能已经接手了这些 issue，恢复时也不会再检查重叠（见「范围覆盖哪些 issue」最后一条）。所以恢复前先核对：用 `multica router scope <订阅ID>` 列出它覆盖的 issue，任务树至少看树根，再对这些 issue 跑 `multica router covering <issue>`，看有没有别的智能体的、`running` 的 Super Agent 在收。没有重叠，再 `multica router resume <订阅ID>`，然后按「做完怎么说」汇报；有重叠，先不恢复，把重叠的情况告诉 Owner，照「多个 Super Agent 的范围重叠」问清怎么办。
+    - Owner 选了接回：执行 `multica router update <订阅ID> --anchor-chat current`。接回以后它仍是暂停的，先别恢复：保留期间别的智能体的 Super Agent 可能已经接手了这些 issue，恢复时也不会再检查重叠（见「范围覆盖哪些 issue」最后一条）。所以恢复前先核对整个范围：用 `multica router scope <订阅ID> --all` 列出它覆盖的**全部** issue（含已完成、已取消的：它们重开后同样会两边都报），对列表里的**每一个** issue 跑 `multica router covering <issue>`，看有没有别的智能体的、`running` 的 Super Agent 在收。只查树根不够：别的 Super Agent 可能只订阅了其中一棵子树。没有重叠，再 `multica router resume <订阅ID>`，然后按「做完怎么说」汇报；有重叠，先不恢复，把重叠的情况告诉 Owner，照「多个 Super Agent 的范围重叠」问清怎么办。
     - 绑在别的 chat 上的：告诉 Owner 它在哪个 Super Agent 里，问是去那边移除还是保留。
   - 「unknown flag: --chat」或「unknown flag: --anchor-chat」：本机 CLI 太旧，没有「当前 chat」能力（`multica version` 看版本，需要 `v0.8.2-mouse.2` 或更新）。请 Owner 升级 CLI，或改在页面的「Super Agent 设置」里操作；不要去猜会话 id。
   - 「the chat is archived」：先在页面上恢复这个对话。

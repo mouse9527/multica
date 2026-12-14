@@ -130,11 +130,17 @@ func TestRouterGuideActsOnAnUnambiguousSetupRequest(t *testing.T) {
 		"接回以后它仍是暂停的，先别恢复",
 		"恢复时也不会再检查重叠",
 		"`multica router covering <issue>`",
+		"`multica router scope <订阅ID> --all`",
+		"对列表里的**每一个** issue",
+		"只查树根不够",
 		"没有重叠，再 `multica router resume <订阅ID>`",
 	} {
 		if !strings.Contains(guide, want) {
 			t.Errorf("the guide's kept-subscription failure lacks %q", want)
 		}
+	}
+	if strings.Contains(guide, "任务树至少看树根") {
+		t.Error("the guide still checks only a tree's root before resuming a kept subscription")
 	}
 	if strings.Contains(guide, "复述后用 `multica router update <订阅ID> --anchor-chat current` 接回、再 `multica router resume <订阅ID>`") {
 		t.Error("the guide still takes a kept subscription back and resumes it right after restating")

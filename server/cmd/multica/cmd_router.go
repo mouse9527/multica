@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -253,10 +254,11 @@ func runRouterSubscribe(cmd *cobra.Command, _ []string) error {
 // routerSubscribeCheck asks the server to run every check of a subscribe,
 // the overlap check included, without creating it (check_only, M-866), so a
 // project scope's board issue is made only for a subscribe that will pass
-// them. A server older than check_only answers 400 for a chat-bound request
-// without an anchor issue; the subscribe then goes on as before and the
-// server checks it when the board exists. A newer server answers 400 only
-// for a request the real subscribe refuses too, which deletes the board.
+// them. Any refusal is returned as is, except the one answer of a server
+// older than check_only: it ignores the field and refuses the board-less
+// chat-bound request for its missing anchor issue (routerNoCheckOnly), and
+// the subscribe then goes on as before, checked by the server once the
+// board exists.
 func routerSubscribeCheck(ctx context.Context, client *cli.APIClient, body map[string]any) error {
 	check := make(map[string]any, len(body)+1)
 	for k, v := range body {
@@ -265,15 +267,30 @@ func routerSubscribeCheck(ctx context.Context, client *cli.APIClient, body map[s
 	check["check_only"] = true
 	var out map[string]any
 	err := client.PostJSON(ctx, "/api/router/subscriptions", check, &out)
-	var httpErr *cli.HTTPError
-	switch {
-	case err == nil, errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusBadRequest:
+	if err == nil || routerNoCheckOnly(err) {
 		return nil
 	}
 	if msg, ok := routerOverlapMessage(err); ok {
 		return fmt.Errorf("subscribe: %s", msg)
 	}
 	return fmt.Errorf("subscribe: %w", err)
+}
+
+// routerOldServerAnchorRefusal is what a server without check_only answers a
+// chat-bound subscribe that names no anchor issue (agentrouter.setChatAnchor).
+const routerOldServerAnchorRefusal = "a chat-bound subscription still needs an anchor issue"
+
+// routerNoCheckOnly reports whether err is that answer: a 400 whose error
+// names the missing anchor issue. Every other 400 is a real refusal.
+func routerNoCheckOnly(err error) bool {
+	var httpErr *cli.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	var payload struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal([]byte(httpErr.Body), &payload) == nil && strings.Contains(payload.Error, routerOldServerAnchorRefusal)
 }
 
 func runRouterList(cmd *cobra.Command, _ []string) error {
