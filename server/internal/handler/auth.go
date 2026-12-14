@@ -238,6 +238,14 @@ func (h *Handler) issueJWT(user db.User) (string, error) {
 // event fires on that edge, covering both the verification-code and Google
 // OAuth entry points.
 func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.User, isNew bool, err error) {
+	return h.findOrCreateUserIn(ctx, h.Queries, email)
+}
+
+// findOrCreateUserIn is findOrCreateUser reading and creating the user
+// through q, so a caller can create the user in its own transaction.
+// Modified for the mouse9527/multica fork: OIDC sign-in creates the user
+// and its binding in one transaction (M-891).
+func (h *Handler) findOrCreateUserIn(ctx context.Context, q *db.Queries, email string) (user db.User, isNew bool, err error) {
 	if auth.IsTemporarilyDisabledUserEmail(email) {
 		return db.User{}, false, auth.ErrTemporarilyDisabledUser
 	}
@@ -245,7 +253,7 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 		return db.User{}, false, ErrEmailNotAllowed
 	}
 
-	user, err = h.Queries.GetUserByEmail(ctx, email)
+	user, err = q.GetUserByEmail(ctx, email)
 	isNew = isNotFound(err)
 	if err != nil && !isNew {
 		return db.User{}, false, err
@@ -254,7 +262,7 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 		return db.User{}, false, auth.ErrTemporarilyDisabledUser
 	}
 
-	if err := h.checkSignupAllowed(ctx, email, isNew); err != nil {
+	if err := h.checkSignupAllowedIn(ctx, q, email, isNew); err != nil {
 		return db.User{}, false, err
 	}
 
@@ -266,7 +274,7 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 	if at := strings.Index(email, "@"); at > 0 {
 		name = email[:at]
 	}
-	created, err := h.Queries.CreateUser(ctx, db.CreateUserParams{
+	created, err := q.CreateUser(ctx, db.CreateUserParams{
 		Name:  name,
 		Email: email,
 	})
@@ -306,6 +314,13 @@ func signupSourceFromRequest(r *http.Request) string {
 }
 
 func (h *Handler) checkSignupAllowed(ctx context.Context, email string, isNewUser bool) error {
+	return h.checkSignupAllowedIn(ctx, h.Queries, email, isNewUser)
+}
+
+// checkSignupAllowedIn is checkSignupAllowed looking up invitations through
+// q, so findOrCreateUserIn inside a transaction needs no second connection.
+// Modified for the mouse9527/multica fork (M-891).
+func (h *Handler) checkSignupAllowedIn(ctx context.Context, q *db.Queries, email string, isNewUser bool) error {
 	if !isNewUser {
 		return nil // existing users always allowed to log in
 	}
@@ -334,7 +349,7 @@ func (h *Handler) checkSignupAllowed(ctx context.Context, email string, isNewUse
 	// 4. A live invitation is an implicit per-email signup allowance. This
 	// also permits invited emails outside configured allowlists, regardless
 	// of ALLOW_SIGNUP. Recheck at account creation in findOrCreateUser.
-	invited, err := h.Queries.HasPendingInvitationForEmail(ctx, email)
+	invited, err := q.HasPendingInvitationForEmail(ctx, email)
 	if err != nil {
 		return fmt.Errorf("check pending invitation for signup: %w", err)
 	}

@@ -255,6 +255,9 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	// Modified for the mouse9527/multica fork: password login. A password
 	// belongs to the account, like "user", not to a workspace.
 	"user_credential": workspaceDeleteKeep,
+	// Modified for the mouse9527/multica fork: OIDC bindings (M-891) belong
+	// to the account, like "user"; account deletion removes them.
+	"user_oidc_identity": workspaceDeleteKeep,
 }
 
 func TestWorkspaceDeletionManifestCoversPublicSchema(t *testing.T) {

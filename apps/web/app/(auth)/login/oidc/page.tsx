@@ -1,6 +1,7 @@
 "use client";
 
 // Added by the mouse9527/multica fork: OIDC login (M-881).
+// Modified for the mouse9527/multica fork: identity conflict and deleted account (M-891).
 //
 // The identity provider redirects here (MULTICA_OIDC_REDIRECT_URI). The page
 // posts the code and state to /auth/oidc/exchange as a same-site fetch, so
@@ -177,6 +178,10 @@ function OIDCCallbackContent() {
         return to(($) => $.callback.state_invalid);
       case "email_unverified":
         return to(($) => $.callback.email_unverified);
+      case "identity_conflict":
+        return to(($) => $.callback.identity_conflict);
+      case "account_deleted":
+        return to(($) => $.callback.account_deleted);
       case "code_invalid":
         return to(($) => $.callback.code_invalid);
     }

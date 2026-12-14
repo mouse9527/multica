@@ -1,6 +1,8 @@
 // Added by the mouse9527/multica fork: generic OpenID Connect web sign-in
 // (M-881). The protocol lives in internal/oidcauth; this file is the HTTP
-// surface and maps the verified email to an account.
+// surface and maps the verified identity to an account.
+// Modified for the mouse9527/multica fork: accounts bound to the provider's
+// user id (M-891).
 
 package handler
 
@@ -8,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
@@ -30,6 +34,9 @@ import (
 const (
 	oidcCodeStateInvalid    = "oidc_state_invalid"
 	oidcCodeEmailUnverified = "oidc_email_unverified"
+	// The verified email belongs to an account already bound to another
+	// subject of the provider (M-891).
+	oidcCodeIdentityConflict = "oidc_identity_conflict"
 )
 
 const (
@@ -91,9 +98,76 @@ func (h *Handler) oidcStart(w http.ResponseWriter, r *http.Request, provider *oi
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
+// oidcAccount maps a verified sign-in to an account (M-891). An identity
+// signed in before (same issuer and subject) gets the account it is bound
+// to, whatever email it carries now; see oidcBoundAccount. A new identity is
+// matched by its verified email through findOrCreateUser, with its signup,
+// access and disabled account rules, and bound to that account, unless the
+// account is already bound to another subject of the issuer
+// (oidcauth.ErrIdentityConflict).
+func (h *Handler) oidcAccount(ctx context.Context, identity oidcauth.Identity) (db.User, bool, error) {
+	boundID, found, err := oidcauth.BoundUser(ctx, h.DB, identity.Issuer, identity.Subject)
+	if err != nil {
+		return db.User{}, false, err
+	}
+	if found {
+		user, err := h.oidcBoundAccount(ctx, boundID)
+		return user, false, err
+	}
+
+	// A new account and its binding commit together: a failed binding
+	// leaves no unbound account behind, and a retry is a signup again.
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return db.User{}, false, err
+	}
+	defer tx.Rollback(ctx)
+	user, isNew, err := h.findOrCreateUserIn(ctx, h.Queries.WithTx(tx), identity.Email)
+	if err != nil {
+		return db.User{}, false, err
+	}
+	if err := oidcauth.Bind(ctx, tx, identity.Issuer, identity.Subject, user.ID); err != nil {
+		if errors.Is(err, oidcauth.ErrUserDeleted) {
+			return db.User{}, false, auth.ErrAccountDeleted
+		}
+		return db.User{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return db.User{}, false, err
+	}
+	return user, isNew, nil
+}
+
+// oidcBoundAccount loads the account a binding points to by its id and
+// applies the checks findOrCreateUser applies to an existing account
+// (disabled accounts, ACCESS_ALLOWED_EMAILS), under the account's own email.
+// It never looks an account up by email or creates one. A deleted account,
+// including one whose deletion cleanup has not removed the binding yet, is
+// auth.ErrAccountDeleted.
+func (h *Handler) oidcBoundAccount(ctx context.Context, userID pgtype.UUID) (db.User, error) {
+	user, err := h.Queries.GetUser(ctx, userID)
+	if isNotFound(err) {
+		return db.User{}, auth.ErrAccountDeleted
+	}
+	if err != nil {
+		return db.User{}, fmt.Errorf("oidc: load bound user: %w", err)
+	}
+	if user.DeletedAt.Valid {
+		return db.User{}, auth.ErrAccountDeleted
+	}
+	if auth.IsTemporarilyDisabledUserEmail(user.Email) || auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
+		return db.User{}, auth.ErrTemporarilyDisabledUser
+	}
+	if !auth.IsEmailAccessAllowed(user.Email) {
+		return db.User{}, ErrEmailNotAllowed
+	}
+	return user, nil
+}
+
 // oidcExchange finishes the login the /login/oidc page posts back: it
 // verifies the provider's answer, then signs in like the Google login does,
-// through findOrCreateUser and its signup and access rules.
+// through findOrCreateUser and its signup and access rules. oidcAccount
+// decides which account.
 func (h *Handler) oidcExchange(w http.ResponseWriter, r *http.Request, provider *oidcauth.Provider) {
 	var req OIDCExchangeRequest
 	r.Body = http.MaxBytesReader(w, r.Body, maxOIDCExchangeBytes)
@@ -123,13 +197,21 @@ func (h *Handler) oidcExchange(w http.ResponseWriter, r *http.Request, provider 
 		return
 	}
 
+	// Disabled accounts are refused inside oidcAccount, by the account that
+	// signs in: a bound account is not refused for the email the provider
+	// sends now.
 	email := identity.Email
-	if auth.IsTemporarilyDisabledUserEmail(email) {
-		writeErrorCode(w, http.StatusForbidden, googleLoginCodeAccountDisabled, auth.TemporarilyDisabledUserError)
-		return
-	}
-	user, isNew, err := h.findOrCreateUser(r.Context(), email)
+	user, isNew, err := h.oidcAccount(r.Context(), identity)
 	if err != nil {
+		if errors.Is(err, oidcauth.ErrIdentityConflict) {
+			slog.Warn("OIDC login refused: account bound to another identity", append(logger.RequestAttrs(r), "issuer", identity.Issuer, "subject", identity.Subject, "email", email)...)
+			writeErrorCode(w, http.StatusForbidden, oidcCodeIdentityConflict, "this account is already linked to a different user of the identity provider")
+			return
+		}
+		if errors.Is(err, auth.ErrAccountDeleted) {
+			writeOIDCAccountDeleted(w)
+			return
+		}
 		if writeGoogleLoginActionableError(w, err) {
 			return
 		}
@@ -157,6 +239,10 @@ func (h *Handler) oidcExchange(w http.ResponseWriter, r *http.Request, provider 
 
 	tokenString, err := h.issueJWT(user)
 	if err != nil {
+		if errors.Is(err, auth.ErrAccountDeleted) {
+			writeOIDCAccountDeleted(w)
+			return
+		}
 		if writeGoogleLoginActionableError(w, err) {
 			return
 		}
@@ -178,4 +264,11 @@ func (h *Handler) oidcExchange(w http.ResponseWriter, r *http.Request, provider 
 		Token: tokenString,
 		User:  h.userToResponse(user),
 	})
+}
+
+// writeOIDCAccountDeleted refuses a sign-in to a deleted account with the
+// account_deleted code. It is a 403, not the 401 a deleted session gets: the
+// sign-in page has no session to end.
+func writeOIDCAccountDeleted(w http.ResponseWriter) {
+	writeErrorCode(w, http.StatusForbidden, auth.AccountDeletedCode, auth.AccountDeletedError)
 }

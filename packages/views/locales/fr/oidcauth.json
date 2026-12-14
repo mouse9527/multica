@@ -5,6 +5,8 @@
   "callback": {
     "state_invalid": "La connexion a expiré ou a été lancée dans un autre onglet. Recommencez depuis la page de connexion.",
     "email_unverified": "Votre fournisseur d’identité n’a pas confirmé d’adresse e-mail vérifiée pour ce compte.",
-    "code_invalid": "Le code d’autorisation est invalide, expiré ou déjà utilisé. Reconnectez-vous."
+    "code_invalid": "Le code d’autorisation est invalide, expiré ou déjà utilisé. Reconnectez-vous.",
+    "identity_conflict": "Ce compte est déjà associé à un autre utilisateur de votre fournisseur d’identité. Contactez un administrateur.",
+    "account_deleted": "Ce compte a été supprimé."
   }
 }
