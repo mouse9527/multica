@@ -6,6 +6,7 @@
     "state_invalid": "登录已过期，或是从另一个标签页发起的。请回到登录页重新开始。",
     "email_unverified": "身份提供方没有确认此账号的邮箱已验证。",
     "code_invalid": "授权码无效、已过期或已被使用，请重新登录。",
-    "identity_conflict": "此账号已绑定身份提供方的另一个用户。请联系管理员。"
+    "identity_conflict": "此账号已绑定身份提供方的另一个用户。请联系管理员。",
+    "account_deleted": "此账号已被删除。"
   }
 }

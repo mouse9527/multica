@@ -39,14 +39,18 @@
 Multica 记住 IdP 的用户编号：ID Token 里的 `iss` 加 `sub`（Authentik 的 Subject mode 决定 `sub` 是什么，保持默认即可）。绑定存在表 `user_oidc_identity`（`issuer`、`subject`、`user_id`、`created_at`）里，同一个 `(issuer, subject)` 只对应一个账号，同一个账号在同一个 issuer 下只有一个 `subject`。
 
 - **每次登录都先要已验证的邮箱**：只认 `email_verified` 为 JSON 布尔值 `true` 的 `email`，转成小写。缺少、为 `false`、字符串 `"true"` 或别的类型都拒绝，页面显示「身份提供方没有确认此账号的邮箱已验证。」（403 `oidc_email_unverified`）。ID Token 里没有 `email` 时，改读 userinfo（要求 `sub` 和 ID Token 一致）。
-- **已绑定**：按 `(iss, sub)` 找到绑定的账号，直接登录这个账号，不再看 IdP 给的邮箱。所以绑定之后，**在 IdP 一侧改邮箱不影响 Multica 账号**：改成任何邮箱（包括别人 Multica 账号的邮箱）都还是登录原来的账号，Multica 账号的邮箱也不跟着变。
+- **已绑定**：按 `(iss, sub)` 找到绑定的账号，按账号编号读出这个账号直接登录，不再看 IdP 给的邮箱，也不会按邮箱查找或新建账号。所以绑定之后，**在 IdP 一侧改邮箱不影响 Multica 账号**：改成任何邮箱（包括别人 Multica 账号的邮箱）都还是登录原来的账号，Multica 账号的邮箱也不跟着变。登录前对这个账号检查停用名单和 `ACCESS_ALLOWED_EMAILS`（按它在 Multica 里的邮箱）；账号已删除时拒绝，页面显示「此账号已被删除。」（403 `account_deleted`），不建任何账号。
 - **第一次登录（还没绑定）**：按已验证的邮箱找账号，找到就把这个 `sub` 绑定到它；找不到且允许注册时新建账号并绑定。
 - **同一个邮箱换了编号**：邮箱对应的账号已经绑定了同一 issuer 的另一个 `sub`（比如 IdP 里删掉重建了用户，或者另一个 IdP 用户改成了这个邮箱），一律拒绝，不登录、不改绑定，页面显示「此账号已绑定身份提供方的另一个用户。请联系管理员。」（403 `oidc_identity_conflict`），服务端记 warn 日志 `OIDC login refused: account bound to another identity`。确认是同一个人后，由管理员解绑（见下文），让新编号重新绑定。
-- 找账号和注册的规则和邮箱验证码、Google 登录完全一样：`ACCESS_ALLOWED_EMAILS`、停用账号、`ALLOW_SIGNUP` / `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS` / 有效邀请（都走 `findOrCreateUser`）。这些规则检查的是**实际登录的账号**：已绑定的账号按它在 Multica 里的邮箱检查，停用、不在白名单的照样拒绝；IdP 现在给的邮箱不参与（比如它恰好在停用名单里，也不影响已绑定的正常账号）。只想让已有账号登录，就设 `ALLOW_SIGNUP=false`。
-- 第一次登录时，新建账号和写绑定在同一个事务里提交：绑定写不进去就不留下账号，下次登录仍按新注册处理。写绑定前会锁住账号行，并确认账号没有被删除；账号删除也锁同一行，所以两者不会交错。删除中或已删除的账号不会被绑定，登录失败（500，日志 `OIDC login: user lookup or creation failed`）。
+- 第一次登录时，找账号和注册的规则和邮箱验证码、Google 登录完全一样：`ACCESS_ALLOWED_EMAILS`、停用账号、`ALLOW_SIGNUP` / `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS` / 有效邀请（都走 `findOrCreateUser`）。已绑定的账号只检查停用和 `ACCESS_ALLOWED_EMAILS`（和 `findOrCreateUser` 对已有账号做的检查相同）。这些规则检查的都是**实际登录的账号**；IdP 现在给的邮箱不参与已绑定账号的检查（比如它恰好在停用名单里，也不影响已绑定的正常账号）。只想让已有账号登录，就设 `ALLOW_SIGNUP=false`。
+- 第一次登录时，新建账号和写绑定在同一个事务里提交：绑定写不进去就不留下账号，下次登录仍按新注册处理。写绑定前会锁住账号行，并确认账号没有被删除；账号删除也锁同一行，所以两者不会交错。已删除的账号不会被绑定，登录被拒（403 `account_deleted`）。
 - 第一次绑定仍然靠邮箱：在某个账号还没绑定时，谁能在 IdP 里拿到这个账号的邮箱，谁就能先绑上它。所以 IdP 一侧仍应禁止用户自己改邮箱，并且只把应用开放给允许登录的用户组（见下文 Authentik 第 3 步）。
 - 新建的账号用 IdP 给的 `name` 作为显示名；已有账号不改名字。`name` 不是字符串（数字、对象、数组等）时忽略它，按没有 `name` 处理，登录照常；`email` 和 `email_verified` 的校验不因此放宽。
-- 账号删除（自助删除账号的清理步骤）会删掉这个账号的绑定；删除之后，这个 IdP 用户可以按邮箱重新注册并绑定新账号。
+- **删除账号后什么时候能重新绑定**：自助删除账号先把账号变成墓碑（已删除），绑定由之后的清理任务在 personal_data 步删除。
+  - 墓碑之后、清理删掉绑定之前：这个 IdP 用户登录一律被拒（403 `account_deleted`），不会新建账号。
+  - 清理删掉绑定之后：这个 IdP 用户就是没绑定的新身份，下次登录按已验证邮箱找账号（原账号的邮箱已被改写，所以找不到），允许注册时新建账号并绑定。
+  - 清理一直失败、需要立刻放行时，管理员按下文「解绑」删掉这条绑定，效果相同。
+  - 删除还没提交时登录照常进入原账号；删除提交后，已发的会话由会话校验拒绝（和其他登录方式一样）。
 
 ### 解绑
 
@@ -79,6 +83,7 @@ DELETE FROM user_oidc_identity WHERE issuer = '<issuer>' AND subject = '<sub>';
 | 400 | `oauth_code_invalid` | IdP 的 token 端点答 `invalid_grant`（授权码无效、过期或已用过） |
 | 403 | `oidc_email_unverified` | 没有已验证的邮箱 |
 | 403 | `oidc_identity_conflict` | 邮箱对应的账号已经绑定了同一 issuer 的另一个 `sub` |
+| 403 | `account_deleted` | 绑定的账号已删除（清理删掉绑定之前），或第一次绑定时账号刚被删除 |
 | 403 | `signup_prohibited` / `email_not_allowed` / `account_disabled` | 账号规则拒绝，和 Google 登录相同 |
 | 502 | — | IdP 不可达、token 响应缺 `id_token`、ID Token 校验失败（签名、`iss`、`aud`、过期）、请求被重定向到 http。原因写在服务端日志 `OIDC login failed` 里 |
 
@@ -125,7 +130,7 @@ DELETE FROM user_oidc_identity WHERE issuer = '<issuer>' AND subject = '<sub>';
 全部在 GitHub Actions 里跑：
 
 - `server/internal/oidcauth`：用 `oidctest` 起一个假的 IdP（发现、临时 RSA 密钥的 JWKS、带 PKCE 校验的 token 端点、userinfo），覆盖正常登录、`state` / `nonce` 不符、事务 cookie 缺失 / 篡改 / 过期 / 换了密钥、`iss` / `aud` 错、过期、未知签名密钥、`email_verified` 的各种取值（字符串一律拒绝）、`name` 不是字符串（ID Token 和 userinfo 两条路径都忽略、登录成功）、userinfo 回退、`invalid_grant`、授权码重复使用、发现失败、生产环境下的 http（含回环）issuer / 回调（报 `ErrInsecureURL`，和缺配置的 `ErrIncomplete` 分开）、https issuer 公布 http（含回环）端点、https 被重定向到 http（含回环）、生产配置下走 https 的完整登录，以及按 `APP_ENV` 解析配置。
-- `server/internal/handler/oidcauth_test.go`（连数据库）：已有账号登录、新账号注册、禁止注册、域名白名单、停用账号、未验证邮箱、`state` 不符、请求体不合法，以及开关关闭 / 配置不全 / 发现失败时 404 且 `/api/config` 不含 OIDC 字段；绑定：第一次登录绑定（已有账号、新账号）、再次登录按编号、IdP 改邮箱（改成别人的邮箱、改成没人用的邮箱）后仍登录原账号、同邮箱换编号被拒且不写绑定、已绑定的停用账号仍被拒、IdP 邮箱落进停用名单时已绑定的正常账号照常登录、绑定写失败时新账号一起回滚、首次绑定和账号删除并发时等删除的行锁并拒绝。
+- `server/internal/handler/oidcauth_test.go`（连数据库）：已有账号登录、新账号注册、禁止注册、域名白名单、停用账号、未验证邮箱、`state` 不符、请求体不合法，以及开关关闭 / 配置不全 / 发现失败时 404 且 `/api/config` 不含 OIDC 字段；绑定：第一次登录绑定（已有账号、新账号）、再次登录按编号、IdP 改邮箱（改成别人的邮箱、改成没人用的邮箱）后仍登录原账号、同邮箱换编号被拒且不写绑定、已绑定的停用账号仍被拒、IdP 邮箱落进停用名单时已绑定的正常账号照常登录、绑定写失败时新账号一起回滚、首次绑定和账号删除并发时等删除的行锁并拒绝、受邀首登在单连接池上完成；删号：已绑定账号删除后被拒（`account_deleted`）且不建账号，删除进行中登录照常进入原账号、删除提交后被拒、清理删掉绑定后按邮箱注册新账号并重新绑定。
 - `server/internal/migrations/oidc_identity_migration_test.go`：9037、9038 往返两轮、可重复执行、唯一约束（一个编号一个账号、一个账号在一个 issuer 下一个编号）、DDL 在 `DO` 块里；账号删除清掉绑定见 `account_deletion_fork_test.go`。CI 的 `migrations-roundtrip` 另外用真实迁移器比对整库 schema。
 - 前端：`packages/core/oidcauth/api.test.ts`（接口、配置仓库、`/api/config` 字段的默认值和畸形值）、`packages/views/auth/login-page.test.tsx`（按钮显示与点击）、`apps/web/features/auth/oidc-login.test.ts`（sessionStorage 元数据）、`apps/web/app/(auth)/login/oidc/` 下的页面和错误映射测试。
 

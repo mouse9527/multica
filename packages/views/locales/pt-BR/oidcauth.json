@@ -6,6 +6,7 @@
     "state_invalid": "O login expirou ou foi iniciado em outra aba. Comece de novo pela página de login.",
     "email_unverified": "Seu provedor de identidade não confirmou um endereço de e-mail verificado para esta conta.",
     "code_invalid": "O código de autorização é inválido, expirou ou já foi usado. Entre novamente.",
-    "identity_conflict": "Esta conta já está vinculada a outro usuário do seu provedor de identidade. Peça ajuda a um administrador."
+    "identity_conflict": "Esta conta já está vinculada a outro usuário do seu provedor de identidade. Peça ajuda a um administrador.",
+    "account_deleted": "Esta conta foi excluída."
   }
 }

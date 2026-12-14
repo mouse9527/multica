@@ -6,6 +6,7 @@
     "state_invalid": "The sign-in expired or was started in another tab. Start again from the sign-in page.",
     "email_unverified": "Your identity provider did not confirm a verified email address for this account.",
     "code_invalid": "The authorization code is invalid, expired, or has already been used. Sign in again.",
-    "identity_conflict": "This account is already linked to a different user of your identity provider. Ask an administrator for help."
+    "identity_conflict": "This account is already linked to a different user of your identity provider. Ask an administrator for help.",
+    "account_deleted": "This account has been deleted."
   }
 }

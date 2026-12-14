@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/auth"
@@ -419,6 +420,110 @@ func TestOIDCAccountInvitedSignupUsesOneConnection(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM user_oidc_identity WHERE issuer = $1 AND user_id = $2`, issuer, user.ID); n != 1 {
 		t.Fatalf("bindings of the invited account = %d, want 1", n)
+	}
+}
+
+// tombstoneUser does what account deletion commits: deleted_at and a
+// rewritten email. Runs on q, a transaction or the pool.
+func tombstoneUser(t *testing.T, q interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, userID string) {
+	t.Helper()
+	if _, err := q.Exec(context.Background(), `
+		UPDATE "user" SET deleted_at = now(), email = 'deleted-' || id::text || '@deleted.invalid'
+		WHERE id = $1`, userID); err != nil {
+		t.Fatalf("tombstone user: %v", err)
+	}
+}
+
+// A bound account that was deleted is refused with account_deleted, by its
+// id: the sign-in looks nothing up by email and creates no account, also
+// while the deletion cleanup has not removed the binding yet.
+func TestOIDCSignInBoundDeletedAccountRefused(t *testing.T) {
+	email := oidcTestEmail("bound-deleted")
+	userID := dbfx.User(t, "Bound Deleted OIDC", email)
+	dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+	r, idp := oidcRoutes(t, Config{AllowSignup: true})
+	idp.Set(func(s *oidctest.Server) { s.Email = email })
+	oidcSignIn(t, r, idp, "").Want(http.StatusOK)
+
+	tombstoneUser(t, testPool, userID)
+	resp := oidcSignIn(t, r, idp, "").Want(http.StatusForbidden)
+	if got := resp.Map()["code"]; got != auth.AccountDeletedCode {
+		t.Fatalf("code = %v", got)
+	}
+	if hasAuthCookie(resp) {
+		t.Fatal("a deleted account must not get a session")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM "user" WHERE email = $1`, email); n != 0 {
+		t.Fatalf("the refused sign-in created %d accounts with the old email", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM "user" WHERE email = 'deleted-' || $1::text || '@deleted.invalid'`, userID); n != 1 {
+		t.Fatalf("accounts with the tombstone email = %d, want only the tombstone", n)
+	}
+	if got := oidcBoundUser(t, idp); got != userID {
+		t.Fatalf("binding now points to %q, want it left for the cleanup (%s)", got, userID)
+	}
+}
+
+// Sign-in and account deletion interleaved: while the deletion is in
+// progress the bound sign-in reads the committed, live account and does not
+// wait or create anything; once the deletion commits it is refused; once the
+// deletion cleanup removed the binding, the provider user signs up again by
+// email and is bound to the new account.
+func TestOIDCSignInInterleavedWithAccountDeletion(t *testing.T) {
+	ctx := context.Background()
+	email := oidcTestEmail("interleaved")
+	userID := dbfx.User(t, "Interleaved OIDC", email)
+	dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+	r, idp := oidcRoutes(t, Config{AllowSignup: true})
+	idp.Set(func(s *oidctest.Server) { s.Email = email })
+	oidcSignIn(t, r, idp, "").Want(http.StatusOK)
+	var subject string
+	idp.Set(func(s *oidctest.Server) { subject = s.Subject })
+	identity := oidcauth.Identity{Issuer: idp.URL, Subject: subject, Email: email}
+	h := newOIDCTestHandler(Config{AllowSignup: true})
+
+	// The deletion locks the row and tombstones it, not committed yet.
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM "user" WHERE id = $1 FOR UPDATE`, userID); err != nil {
+		t.Fatal(err)
+	}
+	tombstoneUser(t, tx, userID)
+
+	during, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	user, isNew, err := h.oidcAccount(during, identity)
+	if err != nil || isNew || uuidToString(user.ID) != userID {
+		t.Fatalf("during the deletion: user %s, new %v, err %v; want the live account %s", uuidToString(user.ID), isNew, err, userID)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.oidcAccount(ctx, identity); !errors.Is(err, auth.ErrAccountDeleted) {
+		t.Fatalf("after the deletion: err = %v, want ErrAccountDeleted", err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM "user" WHERE email = $1`, email); n != 0 {
+		t.Fatalf("sign-ins around the deletion created %d accounts", n)
+	}
+
+	// The cleanup's personal_data step removes the binding; then the same
+	// provider user is a new identity again.
+	if err := oidcauth.DeleteAccountData(ctx, testPool, parseUUID(userID)); err != nil {
+		t.Fatal(err)
+	}
+	var out LoginResponse
+	oidcSignIn(t, r, idp, "").Want(http.StatusOK).JSON(&out)
+	if out.User.ID == userID || out.User.Email != email {
+		t.Fatalf("after the cleanup: signed in as %s (%s), want a new account for %s", out.User.ID, out.User.Email, email)
+	}
+	if got := oidcBoundUser(t, idp); got != out.User.ID {
+		t.Fatalf("after the cleanup: bound to %q, want the new account %s", got, out.User.ID)
 	}
 }
 

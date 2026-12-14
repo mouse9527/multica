@@ -12,6 +12,7 @@ describe("oidcCallbackErrorFrom", () => {
     ["oidc_state_invalid", "state_invalid"],
     ["oidc_email_unverified", "email_unverified"],
     ["oidc_identity_conflict", "identity_conflict"],
+    ["account_deleted", "account_deleted"],
     ["oauth_code_invalid", "code_invalid"],
   ] as const)("maps the %s code to the %s kind", (code, kind) => {
     const err = new ApiError("English fallback", 403, "Forbidden", { code });
