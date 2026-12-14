@@ -73,19 +73,48 @@ func TestConfigFromEnvIncomplete(t *testing.T) {
 }
 
 func TestIsSecureURL(t *testing.T) {
-	cases := map[string]bool{
-		"https://idp.example.test/application/o/multica/": true,
-		"http://localhost:3000/login/oidc":                true,
-		"http://127.0.0.1:9000":                           true,
-		"http://[::1]:9000":                               true,
-		"http://idp.example.test":                         false,
-		"http://localhost.example.test":                   false,
-		"https://":                                        false,
-		"ftp://idp.example.test":                          false,
+	// want[0]: production; want[1]: loopback http allowed.
+	cases := map[string][2]bool{
+		"https://idp.example.test/application/o/multica/": {true, true},
+		"http://localhost:3000/login/oidc":                {false, true},
+		"http://127.0.0.1:9000":                           {false, true},
+		"http://[::1]:9000":                               {false, true},
+		"http://idp.example.test":                         {false, false},
+		"http://localhost.example.test":                   {false, false},
+		"https://":                                        {false, false},
+		"ftp://idp.example.test":                          {false, false},
 	}
 	for in, want := range cases {
-		if got := IsSecureURL(in); got != want {
-			t.Errorf("IsSecureURL(%q) = %v, want %v", in, got, want)
+		for i, allow := range []bool{false, true} {
+			if got := IsSecureURL(in, allow); got != want[i] {
+				t.Errorf("IsSecureURL(%q, %v) = %v, want %v", in, allow, got, want[i])
+			}
+		}
+	}
+}
+
+func TestConfigFromEnvLoopbackHTTPOnlyInDevelopment(t *testing.T) {
+	for _, appEnv := range []string{"", "production", "prod", "staging", "developmnt"} {
+		env := fullEnv()
+		env["APP_ENV"] = appEnv
+		env[EnvIssuer] = "http://127.0.0.1:9000/application/o/multica/"
+		if _, _, err := ConfigFromEnv(envMap(env)); !errors.Is(err, ErrIncomplete) {
+			t.Fatalf("APP_ENV=%q: loopback http issuer err=%v, want ErrIncomplete", appEnv, err)
+		}
+		env[EnvIssuer] = fullEnv()[EnvIssuer]
+		env[EnvRedirectURI] = "http://localhost:3000/login/oidc"
+		if _, _, err := ConfigFromEnv(envMap(env)); !errors.Is(err, ErrIncomplete) {
+			t.Fatalf("APP_ENV=%q: loopback http redirect err=%v, want ErrIncomplete", appEnv, err)
+		}
+	}
+	for _, appEnv := range []string{"development", "dev", "local", "test"} {
+		env := fullEnv()
+		env["APP_ENV"] = appEnv
+		env[EnvIssuer] = "http://127.0.0.1:9000/application/o/multica/"
+		env[EnvRedirectURI] = "http://localhost:3000/login/oidc"
+		cfg, _, err := ConfigFromEnv(envMap(env))
+		if err != nil || !cfg.AllowLoopbackHTTP {
+			t.Fatalf("APP_ENV=%q: cfg=%+v err=%v, want loopback http allowed", appEnv, cfg, err)
 		}
 	}
 }

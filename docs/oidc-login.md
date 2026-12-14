@@ -16,7 +16,8 @@
 | `MULTICA_OIDC_SCOPES` | `openid email profile` | 空格或逗号分隔；总会带上 `openid` |
 | `MULTICA_OIDC_BUTTON_LABEL` | `SSO` | 按钮上的提供方名称，按钮显示为「使用 <名称> 登录」，最多 64 个字符 |
 
-- issuer 和回调地址必须是 https；只有本机回环地址（`localhost`、`127.0.0.1`、`::1`）允许 http，供本地开发和测试。发现文档里的授权、token、JWKS、userinfo 端点同样必须是 https（回环地址除外），任何一个不是就当作发现失败；访问 IdP 时遇到从 https 跳到 http 的重定向一律拒绝。
+- issuer 和回调地址必须是 https。只有 `APP_ENV` 是 `development`、`dev`、`local` 或 `test` 时，本机回环地址（`localhost`、`127.0.0.1`、`::1`）才允许 http，供本地开发和测试；`APP_ENV` 为空或其他值都按生产处理，不允许。
+- 发现文档里的授权、token、JWKS、userinfo 端点适用同一规则；issuer 是 https 时，这些端点也必须全是 https（回环 http 也算降级），任何一个不符合就当作发现失败。访问 IdP 时遇到从 https 跳到 http 的重定向（包括回环地址）一律拒绝。
 - 开关打开但上面四个必填项缺任何一个，或者地址不符合上一条，服务照常启动，记一条 error 日志 `OIDC login disabled: invalid configuration`，OIDC 登录保持关闭。
 - 启动时会访问一次 `<issuer>/.well-known/openid-configuration`（最多等 10 秒）。失败时记 `OIDC login disabled: provider discovery failed`，保持关闭；IdP 恢复后要**重启服务**才会打开。成功时记 `OIDC login enabled`。
 - 关掉：去掉 `MULTICA_OIDC_ENABLED` 并重启。没有数据库表，关掉不留数据。
@@ -89,7 +90,7 @@
 
 全部在 GitHub Actions 里跑：
 
-- `server/internal/oidcauth`：用 `oidctest` 起一个假的 IdP（发现、临时 RSA 密钥的 JWKS、带 PKCE 校验的 token 端点、userinfo），覆盖正常登录、`state` / `nonce` 不符、事务 cookie 缺失 / 篡改 / 过期 / 换了密钥、`iss` / `aud` 错、过期、未知签名密钥、`email_verified` 的各种取值（字符串一律拒绝）、userinfo 回退、`invalid_grant`、授权码重复使用、发现失败、非回环的 http issuer / 回调、发现文档公布 http 端点、https 被重定向到 http，以及配置解析。
+- `server/internal/oidcauth`：用 `oidctest` 起一个假的 IdP（发现、临时 RSA 密钥的 JWKS、带 PKCE 校验的 token 端点、userinfo），覆盖正常登录、`state` / `nonce` 不符、事务 cookie 缺失 / 篡改 / 过期 / 换了密钥、`iss` / `aud` 错、过期、未知签名密钥、`email_verified` 的各种取值（字符串一律拒绝）、userinfo 回退、`invalid_grant`、授权码重复使用、发现失败、生产环境下的 http（含回环）issuer / 回调、https issuer 公布 http（含回环）端点、https 被重定向到 http（含回环）、生产配置下走 https 的完整登录，以及按 `APP_ENV` 解析配置。
 - `server/internal/handler/oidcauth_test.go`（连数据库）：已有账号登录、新账号注册、禁止注册、域名白名单、停用账号、未验证邮箱、`state` 不符、请求体不合法，以及开关关闭 / 配置不全 / 发现失败时 404 且 `/api/config` 不含 OIDC 字段。
 - 前端：`packages/core/oidcauth/api.test.ts`（接口、配置仓库、`/api/config` 字段的默认值和畸形值）、`packages/views/auth/login-page.test.tsx`（按钮显示与点击）、`apps/web/features/auth/oidc-login.test.ts`（sessionStorage 元数据）、`apps/web/app/(auth)/login/oidc/` 下的页面和错误映射测试。
 

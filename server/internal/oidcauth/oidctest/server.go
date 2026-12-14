@@ -70,8 +70,21 @@ type pendingCode struct {
 	redirect  string
 }
 
-// New starts a fake provider and stops it when the test ends.
+// New starts a fake provider on plain http (a loopback address) and stops
+// it when the test ends. Providers built against it need AllowLoopbackHTTP.
 func New(t testing.TB) *Server {
+	t.Helper()
+	return start(t, false)
+}
+
+// NewTLS starts a fake provider on https; its Client trusts the test
+// certificate.
+func NewTLS(t testing.TB) *Server {
+	t.Helper()
+	return start(t, true)
+}
+
+func start(t testing.TB, useTLS bool) *Server {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -93,7 +106,11 @@ func New(t testing.TB) *Server {
 	mux.HandleFunc("/userinfo", s.userinfo)
 	// Started only once s.Server is set, which the handlers read for URL.
 	s.Server = httptest.NewUnstartedServer(mux)
-	s.Start()
+	if useTLS {
+		s.StartTLS()
+	} else {
+		s.Start()
+	}
 	t.Cleanup(s.Close)
 	return s
 }
@@ -120,9 +137,10 @@ func (s *Server) Set(f func(s *Server)) {
 // back to the redirect URI.
 func (s *Server) Authorize(t testing.TB, authURL string) (code, state string) {
 	t.Helper()
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+	client := *s.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
-	}}
+	}
 	resp, err := client.Get(authURL)
 	if err != nil {
 		t.Fatal(err)

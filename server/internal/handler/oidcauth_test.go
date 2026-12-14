@@ -32,6 +32,8 @@ func oidcRoutes(t *testing.T, cfg Config) (chi.Router, *oidctest.Server) {
 		RedirectURI:  oidcTestRedirect,
 		Scopes:       []string{"openid", "email", "profile"},
 		ButtonLabel:  "Authentik",
+		// The fake provider listens on plain http on a loopback address.
+		AllowLoopbackHTTP: true,
 	}, auth.JWTSecret(), idp.Client())
 	if err != nil {
 		t.Fatal(err)
@@ -225,6 +227,9 @@ func TestOIDCAuthSwitch(t *testing.T) {
 		return r
 	}
 	setFull := func() {
+		// The fake provider is loopback http, allowed only in development
+		// and test environments.
+		t.Setenv("APP_ENV", "test")
 		t.Setenv(oidcauth.EnvEnabled, "true")
 		t.Setenv(oidcauth.EnvIssuer, idp.URL)
 		t.Setenv(oidcauth.EnvClientID, oidctest.ClientID)
@@ -260,6 +265,13 @@ func TestOIDCAuthSwitch(t *testing.T) {
 	setFull()
 	t.Setenv(oidcauth.EnvClientSecret, "")
 	assertOff("incomplete configuration")
+
+	// Switch on, but loopback http outside development and test.
+	for _, appEnv := range []string{"", "production"} {
+		setFull()
+		t.Setenv("APP_ENV", appEnv)
+		assertOff(fmt.Sprintf("loopback http with APP_ENV %q", appEnv))
+	}
 
 	// Switch on, discovery fails.
 	setFull()

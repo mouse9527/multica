@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/multica-ai/multica/server/internal/auth"
 )
 
 // Environment variables. Every one is empty by default, which leaves the
@@ -45,6 +47,10 @@ type Config struct {
 	RedirectURI string
 	Scopes      []string
 	ButtonLabel string
+	// AllowLoopbackHTTP lets the issuer, redirect URI and provider endpoints
+	// use plain http on a loopback host. ConfigFromEnv sets it only when
+	// APP_ENV is a development or test environment.
+	AllowLoopbackHTTP bool
 }
 
 // ErrIncomplete reports that the switch is on but required settings are
@@ -69,6 +75,9 @@ func ConfigFromEnv(getenv func(string) string) (cfg Config, enabled bool, err er
 		RedirectURI:  strings.TrimSpace(getenv(EnvRedirectURI)),
 		Scopes:       parseScopes(getenv(EnvScopes)),
 		ButtonLabel:  parseButtonLabel(getenv(EnvButtonLabel)),
+		// Same development/test allowlist as the other unsafe dev fallbacks;
+		// an empty or unknown APP_ENV counts as production.
+		AllowLoopbackHTTP: auth.IsDevEnv(getenv("APP_ENV")),
 	}
 
 	var missing []string
@@ -85,11 +94,11 @@ func ConfigFromEnv(getenv func(string) string) (cfg Config, enabled bool, err er
 	if len(missing) > 0 {
 		return Config{}, true, fmt.Errorf("%w: %s not set", ErrIncomplete, strings.Join(missing, ", "))
 	}
-	if !IsSecureURL(cfg.Issuer) {
-		return Config{}, true, fmt.Errorf("%w: %s must be an https URL (http only for localhost)", ErrIncomplete, EnvIssuer)
+	if !IsSecureURL(cfg.Issuer, cfg.AllowLoopbackHTTP) {
+		return Config{}, true, fmt.Errorf("%w: %s must be an https URL%s", ErrIncomplete, EnvIssuer, loopbackHint)
 	}
-	if !IsSecureURL(cfg.RedirectURI) {
-		return Config{}, true, fmt.Errorf("%w: %s must be an absolute https URL (http only for localhost)", ErrIncomplete, EnvRedirectURI)
+	if !IsSecureURL(cfg.RedirectURI, cfg.AllowLoopbackHTTP) {
+		return Config{}, true, fmt.Errorf("%w: %s must be an absolute https URL%s", ErrIncomplete, EnvRedirectURI, loopbackHint)
 	}
 	return cfg, true, nil
 }
@@ -123,11 +132,13 @@ func parseButtonLabel(raw string) string {
 	return label
 }
 
-// IsSecureURL reports whether raw is an absolute https URL, or an http URL
-// whose host is loopback (local development and tests). Discovery, keys,
-// the token exchange (which carries the client secret) and the redirect all
-// need transport authentication anywhere else.
-func IsSecureURL(raw string) bool {
+const loopbackHint = " (http on a loopback host only when APP_ENV is development or test)"
+
+// IsSecureURL reports whether raw is an absolute https URL, or, when
+// allowLoopbackHTTP, an http URL on a loopback host. Discovery, keys, the
+// token exchange (which carries the client secret) and the redirect all need
+// transport authentication outside local development and tests.
+func IsSecureURL(raw string, allowLoopbackHTTP bool) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return false
@@ -136,10 +147,15 @@ func IsSecureURL(raw string) bool {
 	case "https":
 		return true
 	case "http":
-		return isLoopbackHost(u.Hostname())
+		return allowLoopbackHTTP && isLoopbackHost(u.Hostname())
 	default:
 		return false
 	}
+}
+
+func isHTTPS(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https"
 }
 
 func isLoopbackHost(host string) bool {

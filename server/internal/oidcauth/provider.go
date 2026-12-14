@@ -83,13 +83,13 @@ func New(ctx context.Context, cfg Config, secret []byte, client *http.Client) (*
 	if len(secret) == 0 {
 		return nil, errors.New("oidcauth: empty sealing secret")
 	}
-	if !IsSecureURL(cfg.Issuer) || !IsSecureURL(cfg.RedirectURI) {
-		return nil, fmt.Errorf("%w: issuer and redirect URI must be https (http only for localhost)", ErrIncomplete)
+	if !IsSecureURL(cfg.Issuer, cfg.AllowLoopbackHTTP) || !IsSecureURL(cfg.RedirectURI, cfg.AllowLoopbackHTTP) {
+		return nil, fmt.Errorf("%w: issuer and redirect URI must be https%s", ErrIncomplete, loopbackHint)
 	}
 	if client == nil {
 		client = defaultHTTPClient
 	}
-	client = withoutDowngrade(client)
+	client = withoutDowngrade(client, cfg.AllowLoopbackHTTP)
 	redirect, err := url.Parse(cfg.RedirectURI)
 	if err != nil {
 		return nil, fmt.Errorf("oidcauth: redirect URI: %w", err)
@@ -98,7 +98,7 @@ func New(ctx context.Context, cfg Config, secret []byte, client *http.Client) (*
 	if err != nil {
 		return nil, fmt.Errorf("oidcauth: discovery for %s: %w", cfg.Issuer, err)
 	}
-	if err := checkEndpoints(op); err != nil {
+	if err := checkEndpoints(op, cfg.Issuer, cfg.AllowLoopbackHTTP); err != nil {
 		return nil, err
 	}
 	aead, err := newTransactionAEAD(secret)
@@ -127,14 +127,16 @@ func New(ctx context.Context, cfg Config, secret []byte, client *http.Client) (*
 	return p, nil
 }
 
-// withoutDowngrade returns a copy of client that refuses to follow a redirect
-// to anything IsSecureURL rejects, so an https discovery, key, token or
-// userinfo request cannot be bounced to plain http.
-func withoutDowngrade(client *http.Client) *http.Client {
+// withoutDowngrade returns a copy of client that refuses a redirect from
+// https to http, loopback included, and any redirect IsSecureURL rejects, so
+// a discovery, key, token or userinfo request cannot be bounced to plain
+// http.
+func withoutDowngrade(client *http.Client, allowLoopbackHTTP bool) *http.Client {
 	c := *client
 	next := client.CheckRedirect
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if !IsSecureURL(req.URL.String()) {
+		downgrade := len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https"
+		if downgrade || !IsSecureURL(req.URL.String(), allowLoopbackHTTP) {
 			return fmt.Errorf("%w: refusing redirect to %s", ErrInsecureEndpoint, req.URL.Redacted())
 		}
 		if next != nil {
@@ -148,11 +150,11 @@ func withoutDowngrade(client *http.Client) *http.Client {
 	return &c
 }
 
-// checkEndpoints applies the issuer's transport rule to every endpoint the
-// discovery document published: an https issuer must not hand out an http
-// token endpoint (which would carry the client secret in clear) or an http
-// key set.
-func checkEndpoints(op *oidc.Provider) error {
+// checkEndpoints applies the transport rule to every endpoint the discovery
+// document published. An https issuer must publish only https endpoints,
+// loopback included: an http token endpoint would carry the client secret in
+// clear, an http key set would let anyone on the path forge ID Tokens.
+func checkEndpoints(op *oidc.Provider, issuer string, allowLoopbackHTTP bool) error {
 	var doc struct {
 		JWKSURI string `json:"jwks_uri"`
 	}
@@ -167,8 +169,9 @@ func checkEndpoints(op *oidc.Provider) error {
 	if u := op.UserInfoEndpoint(); u != "" {
 		endpoints["userinfo_endpoint"] = u
 	}
+	httpsIssuer := isHTTPS(issuer)
 	for name, u := range endpoints {
-		if !IsSecureURL(u) {
+		if !IsSecureURL(u, allowLoopbackHTTP) || (httpsIssuer && !isHTTPS(u)) {
 			return fmt.Errorf("%w: %s %q", ErrInsecureEndpoint, name, u)
 		}
 	}

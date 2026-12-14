@@ -24,6 +24,8 @@ func newProvider(t *testing.T, idp *oidctest.Server) *oidcauth.Provider {
 		RedirectURI:  testRedirect,
 		Scopes:       []string{"openid", "email", "profile"},
 		ButtonLabel:  "SSO",
+		// The fake provider listens on plain http on a loopback address.
+		AllowLoopbackHTTP: true,
 	}, []byte("test-jwt-secret"), idp.Client())
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +150,7 @@ func TestLoginRejectsBadTransaction(t *testing.T) {
 		p := newProvider(t, idp)
 		other, err := oidcauth.New(context.Background(), oidcauth.Config{
 			Issuer: idp.URL, ClientID: oidctest.ClientID, ClientSecret: oidctest.ClientSecret,
-			RedirectURI: testRedirect, Scopes: []string{"openid"},
+			RedirectURI: testRedirect, Scopes: []string{"openid"}, AllowLoopbackHTTP: true,
 		}, []byte("another-secret"), idp.Client())
 		if err != nil {
 			t.Fatal(err)
@@ -299,45 +301,94 @@ func TestLoginTokenEndpointErrors(t *testing.T) {
 }
 
 func TestNewRejectsInsecureTransport(t *testing.T) {
-	newWith := func(issuer, redirect string, client *http.Client) error {
+	newWith := func(issuer, redirect string, allowLoopback bool, client *http.Client) error {
 		_, err := oidcauth.New(context.Background(), oidcauth.Config{
 			Issuer: issuer, ClientID: oidctest.ClientID, ClientSecret: oidctest.ClientSecret,
-			RedirectURI: redirect, Scopes: []string{"openid"},
+			RedirectURI: redirect, Scopes: []string{"openid"}, AllowLoopbackHTTP: allowLoopback,
 		}, []byte("secret"), client)
 		return err
 	}
 
 	t.Run("http issuer or redirect outside loopback", func(t *testing.T) {
-		if err := newWith("http://idp.example.test", testRedirect, nil); !errors.Is(err, oidcauth.ErrIncomplete) {
+		if err := newWith("http://idp.example.test", testRedirect, true, nil); !errors.Is(err, oidcauth.ErrIncomplete) {
 			t.Fatalf("http issuer: err = %v", err)
 		}
 		idp := oidctest.New(t)
-		if err := newWith(idp.URL, "http://app.example.test/login/oidc", idp.Client()); !errors.Is(err, oidcauth.ErrIncomplete) {
+		if err := newWith(idp.URL, "http://app.example.test/login/oidc", true, idp.Client()); !errors.Is(err, oidcauth.ErrIncomplete) {
 			t.Fatalf("http redirect: err = %v", err)
 		}
 	})
 
+	t.Run("loopback http in production", func(t *testing.T) {
+		idp := oidctest.New(t)
+		if err := newWith(idp.URL, testRedirect, false, idp.Client()); !errors.Is(err, oidcauth.ErrIncomplete) {
+			t.Fatalf("loopback http issuer: err = %v", err)
+		}
+		tls := oidctest.NewTLS(t)
+		if err := newWith(tls.URL, "http://localhost:3000/login/oidc", false, tls.Client()); !errors.Is(err, oidcauth.ErrIncomplete) {
+			t.Fatalf("loopback http redirect URI: err = %v", err)
+		}
+	})
+
 	for _, field := range []string{"token_endpoint", "jwks_uri", "authorization_endpoint", "userinfo_endpoint"} {
-		t.Run("discovery publishes an http "+field, func(t *testing.T) {
-			idp := oidctest.New(t)
-			idp.Set(func(s *oidctest.Server) {
-				s.Discovery = map[string]string{field: "http://idp.example.test/" + field}
-			})
-			if err := newWith(idp.URL, testRedirect, idp.Client()); !errors.Is(err, oidcauth.ErrInsecureEndpoint) {
-				t.Fatalf("err = %v, want ErrInsecureEndpoint", err)
+		t.Run("https discovery publishes an http "+field, func(t *testing.T) {
+			for _, endpoint := range []string{"http://idp.example.test/" + field, "http://127.0.0.1:1/" + field} {
+				// Loopback http is a downgrade from an https issuer even
+				// where local development allows loopback http.
+				for _, allowLoopback := range []bool{false, true} {
+					idp := oidctest.NewTLS(t)
+					idp.Set(func(s *oidctest.Server) { s.Discovery = map[string]string{field: endpoint} })
+					if err := newWith(idp.URL, testRedirect, allowLoopback, idp.Client()); !errors.Is(err, oidcauth.ErrInsecureEndpoint) {
+						t.Fatalf("%s (loopback allowed=%v): err = %v, want ErrInsecureEndpoint", endpoint, allowLoopback, err)
+					}
+				}
 			}
 		})
 	}
 
-	t.Run("https discovery redirected to http", func(t *testing.T) {
-		tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "http://idp.example.test"+r.URL.Path, http.StatusFound)
-		}))
-		defer tls.Close()
-		if err := newWith(tls.URL, testRedirect, tls.Client()); !errors.Is(err, oidcauth.ErrInsecureEndpoint) {
+	t.Run("loopback http issuer publishes a non-loopback http endpoint", func(t *testing.T) {
+		idp := oidctest.New(t)
+		idp.Set(func(s *oidctest.Server) {
+			s.Discovery = map[string]string{"token_endpoint": "http://idp.example.test/token"}
+		})
+		if err := newWith(idp.URL, testRedirect, true, idp.Client()); !errors.Is(err, oidcauth.ErrInsecureEndpoint) {
 			t.Fatalf("err = %v, want ErrInsecureEndpoint", err)
 		}
 	})
+
+	for _, target := range []string{"http://idp.example.test", "http://127.0.0.1:1"} {
+		t.Run("https discovery redirected to "+target, func(t *testing.T) {
+			for _, allowLoopback := range []bool{false, true} {
+				srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					http.Redirect(w, r, target+r.URL.Path, http.StatusFound)
+				}))
+				err := newWith(srv.URL, testRedirect, allowLoopback, srv.Client())
+				srv.Close()
+				if !errors.Is(err, oidcauth.ErrInsecureEndpoint) {
+					t.Fatalf("loopback allowed=%v: err = %v, want ErrInsecureEndpoint", allowLoopback, err)
+				}
+			}
+		})
+	}
+}
+
+// The production configuration (no loopback http) signs in end to end over
+// https.
+func TestLoginOverHTTPSInProduction(t *testing.T) {
+	idp := oidctest.NewTLS(t)
+	p, err := oidcauth.New(context.Background(), oidcauth.Config{
+		Issuer: idp.URL, ClientID: oidctest.ClientID, ClientSecret: oidctest.ClientSecret,
+		RedirectURI: testRedirect, Scopes: []string{"openid", "email"},
+	}, []byte("secret"), idp.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, authURL := begin(t, p)
+	code, state := idp.Authorize(t, authURL)
+	id, _, err := finish(p, cookie, code, state)
+	if err != nil || id.Email != "oidc-user@example.com" {
+		t.Fatalf("id=%+v err=%v", id, err)
+	}
 }
 
 func TestNewFailsWithoutDiscovery(t *testing.T) {
@@ -345,6 +396,7 @@ func TestNewFailsWithoutDiscovery(t *testing.T) {
 	defer dead.Close()
 	_, err := oidcauth.New(context.Background(), oidcauth.Config{
 		Issuer: dead.URL, ClientID: "c", ClientSecret: "s", RedirectURI: testRedirect, Scopes: []string{"openid"},
+		AllowLoopbackHTTP: true,
 	}, []byte("secret"), dead.Client())
 	if err == nil {
 		t.Fatal("discovery against a server without it must fail")
@@ -353,6 +405,7 @@ func TestNewFailsWithoutDiscovery(t *testing.T) {
 	idp := oidctest.New(t)
 	_, err = oidcauth.New(context.Background(), oidcauth.Config{
 		Issuer: idp.URL + "/wrong", ClientID: "c", ClientSecret: "s", RedirectURI: testRedirect, Scopes: []string{"openid"},
+		AllowLoopbackHTTP: true,
 	}, []byte("secret"), idp.Client())
 	if err == nil {
 		t.Fatal("an issuer that does not serve discovery must fail")
