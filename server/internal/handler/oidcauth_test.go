@@ -1,0 +1,282 @@
+package handler
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/oidcauth"
+	"github.com/multica-ai/multica/server/internal/oidcauth/oidctest"
+	"github.com/multica-ai/multica/server/internal/testutil"
+)
+
+const oidcTestRedirect = "http://localhost:3000/login/oidc"
+
+func passThrough(next http.Handler) http.Handler { return next }
+
+// oidcRoutes mounts the OIDC routes of a handler with the given signup
+// policy against a fresh fake provider.
+func oidcRoutes(t *testing.T, cfg Config) (chi.Router, *oidctest.Server) {
+	t.Helper()
+	idp := oidctest.New(t)
+	provider, err := oidcauth.New(context.Background(), oidcauth.Config{
+		Issuer:       idp.URL,
+		ClientID:     oidctest.ClientID,
+		ClientSecret: oidctest.ClientSecret,
+		RedirectURI:  oidcTestRedirect,
+		Scopes:       []string{"openid", "email", "profile"},
+		ButtonLabel:  "Authentik",
+	}, auth.JWTSecret(), idp.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandler(cfg)
+	h.Queries = testHandler.Queries
+	r := chi.NewRouter()
+	h.mountOIDCAuth(r, provider, passThrough)
+	return r, idp
+}
+
+// oidcSignIn runs start → provider → exchange the way the browser and the
+// /login/oidc page do. state overrides the state posted back when not empty.
+func oidcSignIn(t *testing.T, r chi.Router, idp *oidctest.Server, state string) *testutil.Response {
+	t.Helper()
+	start := httptest.NewRecorder()
+	r.ServeHTTP(start, httptest.NewRequest(http.MethodGet, "/auth/oidc/start", nil))
+	if start.Code != http.StatusFound {
+		t.Fatalf("start: status %d: %s", start.Code, start.Body.String())
+	}
+	if cc := start.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("start: Cache-Control = %q", cc)
+	}
+	var tx *http.Cookie
+	for _, c := range start.Result().Cookies() {
+		if c.Name == oidcauth.TransactionCookieName {
+			tx = c
+		}
+	}
+	if tx == nil {
+		t.Fatal("start set no transaction cookie")
+	}
+	code, gotState := idp.Authorize(t, start.Header().Get("Location"))
+	if state == "" {
+		state = gotState
+	}
+	req := testutil.JSONRequest(http.MethodPost, "/auth/oidc/exchange", map[string]string{"code": code, "state": state})
+	req.AddCookie(tx)
+	return testutil.Call(t, r.ServeHTTP, req)
+}
+
+func hasAuthCookie(resp *testutil.Response) bool {
+	for _, c := range resp.Result().Cookies() {
+		if c.Name == auth.AuthCookieName && c.Value != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func oidcTestEmail(label string) string {
+	return fmt.Sprintf("oidc-%s-%d@example.test", label, time.Now().UnixNano())
+}
+
+func TestOIDCSignInExistingUser(t *testing.T) {
+	email := oidcTestEmail("existing")
+	userID := dbfx.User(t, "Existing OIDC", email)
+	r, idp := oidcRoutes(t, Config{AllowSignup: false})
+	idp.Set(func(s *oidctest.Server) { s.Email = email })
+
+	var out LoginResponse
+	resp := oidcSignIn(t, r, idp, "").Want(http.StatusOK).JSON(&out)
+	if out.Token == "" || out.User.ID != userID || out.User.Email != email {
+		t.Fatalf("unexpected login response: %+v", out)
+	}
+	if out.User.Name != "Existing OIDC" {
+		t.Fatalf("an existing account keeps its name, got %q", out.User.Name)
+	}
+	if !hasAuthCookie(resp) {
+		t.Fatal("sign-in must set the session cookie")
+	}
+}
+
+func TestOIDCSignInSignupPolicy(t *testing.T) {
+	t.Run("signup allowed creates the account", func(t *testing.T) {
+		email := oidcTestEmail("new")
+		dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+		r, idp := oidcRoutes(t, Config{AllowSignup: true})
+		idp.Set(func(s *oidctest.Server) { s.Email = email })
+
+		var out LoginResponse
+		oidcSignIn(t, r, idp, "").Want(http.StatusOK).JSON(&out)
+		if out.User.Email != email || out.User.Name != "OIDC User" {
+			t.Fatalf("new account: %+v", out.User)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM "user" WHERE email = $1`, email); n != 1 {
+			t.Fatalf("users with the email = %d, want 1", n)
+		}
+	})
+
+	t.Run("signup prohibited", func(t *testing.T) {
+		email := oidcTestEmail("prohibited")
+		dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+		r, idp := oidcRoutes(t, Config{AllowSignup: false})
+		idp.Set(func(s *oidctest.Server) { s.Email = email })
+
+		resp := oidcSignIn(t, r, idp, "").Want(http.StatusForbidden)
+		if got := resp.Map()["code"]; got != googleLoginCodeSignupProhibited {
+			t.Fatalf("code = %v", got)
+		}
+		if hasAuthCookie(resp) {
+			t.Fatal("a refused sign-in must not set a session cookie")
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM "user" WHERE email = $1`, email); n != 0 {
+			t.Fatalf("refused signup created %d users", n)
+		}
+	})
+
+	t.Run("email outside the domain allowlist", func(t *testing.T) {
+		email := oidcTestEmail("outside")
+		dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+		r, idp := oidcRoutes(t, Config{AllowSignup: true, AllowedEmailDomains: []string{"company.test"}})
+		idp.Set(func(s *oidctest.Server) { s.Email = email })
+
+		resp := oidcSignIn(t, r, idp, "").Want(http.StatusForbidden)
+		if got := resp.Map()["code"]; got != googleLoginCodeEmailNotAllowed {
+			t.Fatalf("code = %v", got)
+		}
+	})
+
+	t.Run("disabled account", func(t *testing.T) {
+		r, idp := oidcRoutes(t, Config{AllowSignup: true})
+		idp.Set(func(s *oidctest.Server) { s.Email = "pdzzer68@embassybase.com" })
+
+		resp := oidcSignIn(t, r, idp, "").Want(http.StatusForbidden)
+		if got := resp.Map()["code"]; got != googleLoginCodeAccountDisabled {
+			t.Fatalf("code = %v", got)
+		}
+	})
+}
+
+func TestOIDCSignInRejectsUnverifiedEmail(t *testing.T) {
+	email := oidcTestEmail("unverified")
+	dbfx.User(t, "Unverified OIDC", email)
+	r, idp := oidcRoutes(t, Config{AllowSignup: true})
+	idp.Set(func(s *oidctest.Server) {
+		s.Email = email
+		s.EmailVerified = false
+	})
+
+	resp := oidcSignIn(t, r, idp, "").Want(http.StatusForbidden)
+	if got := resp.Map()["code"]; got != oidcCodeEmailUnverified {
+		t.Fatalf("code = %v", got)
+	}
+	if hasAuthCookie(resp) {
+		t.Fatal("an unverified email must not sign in to an existing account")
+	}
+}
+
+func TestOIDCSignInRejectsForeignState(t *testing.T) {
+	email := oidcTestEmail("state")
+	dbfx.User(t, "State OIDC", email)
+	r, idp := oidcRoutes(t, Config{})
+	idp.Set(func(s *oidctest.Server) { s.Email = email })
+
+	resp := oidcSignIn(t, r, idp, "state-from-another-login").Want(http.StatusBadRequest)
+	if got := resp.Map()["code"]; got != oidcCodeStateInvalid {
+		t.Fatalf("code = %v", got)
+	}
+	if hasAuthCookie(resp) {
+		t.Fatal("a mismatched state must not sign in")
+	}
+}
+
+func TestOIDCExchangeRejectsBadBody(t *testing.T) {
+	r, _ := oidcRoutes(t, Config{})
+	for _, body := range []string{"not json", `{"code":"x"}`, `{"state":"y"}`} {
+		testutil.Call(t, r.ServeHTTP, testutil.JSONRequest(http.MethodPost, "/auth/oidc/exchange", body)).
+			Want(http.StatusBadRequest)
+	}
+	// Without the transaction cookie a well-formed body is a stale login.
+	resp := testutil.Call(t, r.ServeHTTP, testutil.JSONRequest(http.MethodPost, "/auth/oidc/exchange",
+		map[string]string{"code": "x", "state": "y"})).Want(http.StatusBadRequest)
+	if got := resp.Map()["code"]; got != oidcCodeStateInvalid {
+		t.Fatalf("code = %v", got)
+	}
+}
+
+func TestOIDCAuthSwitch(t *testing.T) {
+	t.Cleanup(func() { testHandler.OIDCAuth = nil })
+	idp := oidctest.New(t)
+	status := func(r chi.Router, method, path string) int {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+		return rec.Code
+	}
+	routes := func() chi.Router {
+		testHandler.OIDCAuth = nil
+		r := chi.NewRouter()
+		testHandler.MountOIDCAuth(r, passThrough)
+		return r
+	}
+	setFull := func() {
+		t.Setenv(oidcauth.EnvEnabled, "true")
+		t.Setenv(oidcauth.EnvIssuer, idp.URL)
+		t.Setenv(oidcauth.EnvClientID, oidctest.ClientID)
+		t.Setenv(oidcauth.EnvClientSecret, oidctest.ClientSecret)
+		t.Setenv(oidcauth.EnvRedirectURI, oidcTestRedirect)
+		t.Setenv(oidcauth.EnvButtonLabel, "Authentik")
+	}
+	assertOff := func(label string) {
+		t.Helper()
+		r := routes()
+		if got := status(r, http.MethodGet, "/auth/oidc/start"); got != http.StatusNotFound {
+			t.Fatalf("%s: start = %d, want 404", label, got)
+		}
+		if got := status(r, http.MethodPost, "/auth/oidc/exchange"); got != http.StatusNotFound {
+			t.Fatalf("%s: exchange = %d, want 404", label, got)
+		}
+		cfg := getConfigJSON(t)
+		for _, field := range []string{"oidc_login_enabled", "oidc_login_label"} {
+			if _, ok := cfg[field]; ok {
+				t.Fatalf("%s: /api/config has %s", label, field)
+			}
+		}
+	}
+
+	// Everything else configured, switch off.
+	setFull()
+	for _, value := range []string{"", "false"} {
+		t.Setenv(oidcauth.EnvEnabled, value)
+		assertOff(fmt.Sprintf("switch %q", value))
+	}
+
+	// Switch on, configuration incomplete.
+	setFull()
+	t.Setenv(oidcauth.EnvClientSecret, "")
+	assertOff("incomplete configuration")
+
+	// Switch on, discovery fails.
+	setFull()
+	t.Setenv(oidcauth.EnvIssuer, idp.URL+"/no-such-issuer")
+	assertOff("failed discovery")
+
+	// Switch on and working.
+	setFull()
+	r := routes()
+	if got := status(r, http.MethodGet, "/auth/oidc/start"); got != http.StatusFound {
+		t.Fatalf("on: start = %d, want 302", got)
+	}
+	if got := status(r, http.MethodPost, "/auth/oidc/exchange"); got != http.StatusBadRequest {
+		t.Fatalf("on: exchange with empty body = %d, want 400", got)
+	}
+	cfg := getConfigJSON(t)
+	if cfg["oidc_login_enabled"] != true || cfg["oidc_login_label"] != "Authentik" {
+		t.Fatalf("on: /api/config oidc fields = %v / %v", cfg["oidc_login_enabled"], cfg["oidc_login_label"])
+	}
+}

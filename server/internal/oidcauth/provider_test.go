@@ -1,0 +1,317 @@
+package oidcauth_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/oidcauth"
+	"github.com/multica-ai/multica/server/internal/oidcauth/oidctest"
+)
+
+const testRedirect = "https://app.example.test/login/oidc"
+
+func newProvider(t *testing.T, idp *oidctest.Server) *oidcauth.Provider {
+	t.Helper()
+	p, err := oidcauth.New(context.Background(), oidcauth.Config{
+		Issuer:       idp.URL,
+		ClientID:     oidctest.ClientID,
+		ClientSecret: oidctest.ClientSecret,
+		RedirectURI:  testRedirect,
+		Scopes:       []string{"openid", "email", "profile"},
+		ButtonLabel:  "SSO",
+	}, []byte("test-jwt-secret"), idp.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// begin starts a login and returns the transaction cookie and the URL.
+func begin(t *testing.T, p *oidcauth.Provider) (*http.Cookie, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	authURL, err := p.Begin(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == oidcauth.TransactionCookieName {
+			return c, authURL
+		}
+	}
+	t.Fatal("Begin set no transaction cookie")
+	return nil, ""
+}
+
+func finish(p *oidcauth.Provider, cookie *http.Cookie, code, state string) (oidcauth.Identity, *httptest.ResponseRecorder, error) {
+	req := httptest.NewRequest(http.MethodPost, "/auth/oidc/exchange", nil)
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	id, err := p.Finish(context.Background(), rec, req, code, state)
+	return id, rec, err
+}
+
+// login runs the whole flow against idp.
+func login(t *testing.T, idp *oidctest.Server) (oidcauth.Identity, error) {
+	t.Helper()
+	p := newProvider(t, idp)
+	cookie, authURL := begin(t, p)
+	code, state := idp.Authorize(t, authURL)
+	id, _, err := finish(p, cookie, code, state)
+	return id, err
+}
+
+func TestLoginSucceeds(t *testing.T) {
+	idp := oidctest.New(t)
+	idp.Set(func(s *oidctest.Server) { s.Email = "  OIDC-User@Example.com " })
+	p := newProvider(t, idp)
+	cookie, authURL := begin(t, p)
+
+	if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.MaxAge <= 0 {
+		t.Fatalf("transaction cookie attributes: %+v", cookie)
+	}
+	u, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("nonce") == "" ||
+		q.Get("state") == "" || q.Get("redirect_uri") != testRedirect || q.Get("client_id") != oidctest.ClientID {
+		t.Fatalf("authorization URL lacks PKCE, nonce, state or client: %s", authURL)
+	}
+	if q.Get("code_verifier") != "" {
+		t.Fatal("the PKCE verifier must not leave the server")
+	}
+
+	code, state := idp.Authorize(t, authURL)
+	id, rec, err := finish(p, cookie, code, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.Email != "oidc-user@example.com" || id.Subject != "fake-subject-1" || id.Name != "OIDC User" || id.Issuer != idp.URL {
+		t.Fatalf("identity = %+v", id)
+	}
+	cleared := false
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == oidcauth.TransactionCookieName && c.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatal("Finish must clear the transaction cookie")
+	}
+}
+
+func TestLoginRejectsBadTransaction(t *testing.T) {
+	idp := oidctest.New(t)
+
+	t.Run("state mismatch", func(t *testing.T) {
+		p := newProvider(t, idp)
+		cookie, authURL := begin(t, p)
+		code, _ := idp.Authorize(t, authURL)
+		if _, _, err := finish(p, cookie, code, "forged-state"); !errors.Is(err, oidcauth.ErrInvalidTransaction) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("no cookie", func(t *testing.T) {
+		p := newProvider(t, idp)
+		_, authURL := begin(t, p)
+		code, state := idp.Authorize(t, authURL)
+		if _, _, err := finish(p, nil, code, state); !errors.Is(err, oidcauth.ErrInvalidTransaction) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("tampered cookie", func(t *testing.T) {
+		p := newProvider(t, idp)
+		cookie, authURL := begin(t, p)
+		code, state := idp.Authorize(t, authURL)
+		b := []byte(cookie.Value)
+		i := len(b) / 2
+		if b[i] == 'A' {
+			b[i] = 'B'
+		} else {
+			b[i] = 'A'
+		}
+		cookie.Value = string(b)
+		if _, _, err := finish(p, cookie, code, state); !errors.Is(err, oidcauth.ErrInvalidTransaction) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("cookie from another server secret", func(t *testing.T) {
+		p := newProvider(t, idp)
+		other, err := oidcauth.New(context.Background(), oidcauth.Config{
+			Issuer: idp.URL, ClientID: oidctest.ClientID, ClientSecret: oidctest.ClientSecret,
+			RedirectURI: testRedirect, Scopes: []string{"openid"},
+		}, []byte("another-secret"), idp.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cookie, authURL := begin(t, other)
+		code, state := idp.Authorize(t, authURL)
+		if _, _, err := finish(p, cookie, code, state); !errors.Is(err, oidcauth.ErrInvalidTransaction) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("expired transaction", func(t *testing.T) {
+		p := newProvider(t, idp)
+		cookie, authURL := begin(t, p)
+		code, state := idp.Authorize(t, authURL)
+		oidcauth.SetNow(p, func() time.Time { return time.Now().Add(oidcauth.TransactionTTL + time.Minute) })
+		if _, _, err := finish(p, cookie, code, state); !errors.Is(err, oidcauth.ErrInvalidTransaction) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("nonce mismatch", func(t *testing.T) {
+		idp := oidctest.New(t)
+		idp.Set(func(s *oidctest.Server) { s.Nonce = "replayed-nonce" })
+		if _, err := login(t, idp); !errors.Is(err, oidcauth.ErrInvalidTransaction) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestLoginRejectsBadIDToken(t *testing.T) {
+	cases := map[string]func(s *oidctest.Server){
+		"wrong issuer":   func(s *oidctest.Server) { s.Issuer = "https://other-issuer.example.test" },
+		"wrong audience": func(s *oidctest.Server) { s.Audience = "another-client" },
+		"expired":        func(s *oidctest.Server) { s.Expiry = time.Now().Add(-time.Minute) },
+	}
+	for name, bend := range cases {
+		t.Run(name, func(t *testing.T) {
+			idp := oidctest.New(t)
+			idp.Set(bend)
+			if _, err := login(t, idp); !errors.Is(err, oidcauth.ErrInvalidIDToken) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+	t.Run("unknown signing key", func(t *testing.T) {
+		idp := oidctest.New(t)
+		key := oidctest.NewKey(t)
+		idp.Set(func(s *oidctest.Server) { s.SignWith = key })
+		if _, err := login(t, idp); !errors.Is(err, oidcauth.ErrInvalidIDToken) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestLoginRequiresVerifiedEmail(t *testing.T) {
+	cases := []struct {
+		name     string
+		verified any
+		email    string
+		ok       bool
+	}{
+		{"verified", true, "a@example.com", true},
+		{"verified as string", "true", "a@example.com", true},
+		{"unverified", false, "a@example.com", false},
+		{"unverified as string", "false", "a@example.com", false},
+		{"claim absent", nil, "a@example.com", false},
+		{"claim of another type", 1, "a@example.com", false},
+		{"no email", true, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			idp := oidctest.New(t)
+			idp.Set(func(s *oidctest.Server) {
+				s.EmailVerified = tc.verified
+				s.Email = tc.email
+			})
+			id, err := login(t, idp)
+			if tc.ok {
+				if err != nil || id.Email != tc.email {
+					t.Fatalf("id=%+v err=%v", id, err)
+				}
+				return
+			}
+			if !errors.Is(err, oidcauth.ErrEmailNotVerified) {
+				t.Fatalf("err = %v, want ErrEmailNotVerified", err)
+			}
+		})
+	}
+}
+
+func TestLoginReadsEmailFromUserInfo(t *testing.T) {
+	idp := oidctest.New(t)
+	idp.Set(func(s *oidctest.Server) { s.OmitEmailFromIDToken = true })
+	id, err := login(t, idp)
+	if err != nil || id.Email != "oidc-user@example.com" {
+		t.Fatalf("id=%+v err=%v", id, err)
+	}
+
+	t.Run("userinfo for another subject", func(t *testing.T) {
+		idp := oidctest.New(t)
+		idp.Set(func(s *oidctest.Server) {
+			s.OmitEmailFromIDToken = true
+			s.UserInfoSubject = "someone-else"
+		})
+		if _, err := login(t, idp); !errors.Is(err, oidcauth.ErrInvalidIDToken) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("userinfo without verified email", func(t *testing.T) {
+		idp := oidctest.New(t)
+		idp.Set(func(s *oidctest.Server) {
+			s.OmitEmailFromIDToken = true
+			s.EmailVerified = false
+		})
+		if _, err := login(t, idp); !errors.Is(err, oidcauth.ErrEmailNotVerified) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestLoginTokenEndpointErrors(t *testing.T) {
+	t.Run("invalid_grant", func(t *testing.T) {
+		idp := oidctest.New(t)
+		idp.Set(func(s *oidctest.Server) { s.TokenError = "invalid_grant" })
+		if _, err := login(t, idp); !errors.Is(err, oidcauth.ErrCodeRejected) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("other error", func(t *testing.T) {
+		idp := oidctest.New(t)
+		idp.Set(func(s *oidctest.Server) { s.TokenError = "server_error" })
+		if _, err := login(t, idp); !errors.Is(err, oidcauth.ErrProvider) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("code used twice", func(t *testing.T) {
+		idp := oidctest.New(t)
+		p := newProvider(t, idp)
+		cookie, authURL := begin(t, p)
+		code, state := idp.Authorize(t, authURL)
+		if _, _, err := finish(p, cookie, code, state); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := finish(p, cookie, code, state); !errors.Is(err, oidcauth.ErrCodeRejected) {
+			t.Fatalf("second exchange err = %v", err)
+		}
+	})
+}
+
+func TestNewFailsWithoutDiscovery(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	defer dead.Close()
+	_, err := oidcauth.New(context.Background(), oidcauth.Config{
+		Issuer: dead.URL, ClientID: "c", ClientSecret: "s", RedirectURI: testRedirect, Scopes: []string{"openid"},
+	}, []byte("secret"), dead.Client())
+	if err == nil {
+		t.Fatal("discovery against a server without it must fail")
+	}
+
+	idp := oidctest.New(t)
+	_, err = oidcauth.New(context.Background(), oidcauth.Config{
+		Issuer: idp.URL + "/wrong", ClientID: "c", ClientSecret: "s", RedirectURI: testRedirect, Scopes: []string{"openid"},
+	}, []byte("secret"), idp.Client())
+	if err == nil {
+		t.Fatal("an issuer that does not serve discovery must fail")
+	}
+}

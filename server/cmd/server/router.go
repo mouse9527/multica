@@ -1756,6 +1756,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Modified for the mouse9527/multica fork: password login (M-41).
 	// Registers nothing unless MULTICA_PASSWORD_AUTH_ENABLED is on.
 	h.MountPasswordAuth(r, middleware.Auth(queries, patCache, cfSigner), trustedProxies)
+	// Modified for the mouse9527/multica fork: OIDC login (M-881).
+	// Registers nothing unless MULTICA_OIDC_ENABLED is on.
+	h.MountOIDCAuth(r, authRL)
 
 	// Public API
 	r.Get("/api/config", h.GetConfig)

@@ -69,6 +69,11 @@ type AppConfig struct {
 	PasswordLoginEnabled bool `json:"password_login_enabled,omitempty"`
 	PasswordMinLength    int  `json:"password_min_length,omitempty"`
 
+	// Modified for the mouse9527/multica fork: OIDC login (M-881). Omitted
+	// unless its routes are registered.
+	OIDCLoginEnabled bool   `json:"oidc_login_enabled,omitempty"`
+	OIDCLoginLabel   string `json:"oidc_login_label,omitempty"`
+
 	// PostHog public config for the frontend. The key is the same Project
 	// API Key the backend uses; returning it here (instead of baking it
 	// into the frontend bundle via NEXT_PUBLIC_*) means self-hosted
@@ -169,6 +174,10 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	if h.PasswordAuth != nil {
 		config.PasswordLoginEnabled = true
 		config.PasswordMinLength = h.PasswordAuth.MinPasswordRunes()
+	}
+	if h.OIDCAuth != nil {
+		config.OIDCLoginEnabled = true
+		config.OIDCLoginLabel = h.OIDCAuth.ButtonLabel()
 	}
 	config.FeatureFlags = featureflags.EvaluateFrontendPublicFlags(r.Context(), h.FeatureFlags)
 	config.FeatureFlags[WorkspaceGuestsConfigKey] = h.guestsReleased(r.Context())
