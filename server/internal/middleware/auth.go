@@ -412,12 +412,12 @@ func MCPAuthWithPublicURL(queries *db.Queries, patCache *auth.PATCache, publicAP
 				}
 				patAuth = resolved
 			case strings.HasPrefix(tokenString, "mul_"):
-				w.Header().Set("WWW-Authenticate", wwwChallenge("invalid_token"))
-				resolved, resolvedOK := resolvePAT(w, r, queries, patCache, tokenString, "mcp_pat")
+				// Modified for the mouse9527/multica fork (M-898): the challenge
+				// goes only with a 401, not resolvePAT's 503 / 499.
+				resolved, resolvedOK := resolvePAT(challengeOnUnauthorized(w, wwwChallenge("invalid_token")), r, queries, patCache, tokenString, "mcp_pat")
 				if !resolvedOK {
 					return
 				}
-				w.Header().Del("WWW-Authenticate")
 				resolved.AuthType = "pat"
 				patAuth = resolved
 			default:
@@ -447,8 +447,9 @@ func resolveMCPOAuthAccessToken(w http.ResponseWriter, r *http.Request, queries 
 	hash := auth.HashToken(rawToken)
 	row, err := queries.GetActiveMCPOAuthAccessTokenByHash(r.Context(), hash)
 	if err != nil {
-		w.Header().Set("WWW-Authenticate", wwwAuthenticate)
-		writeError(w, http.StatusUnauthorized, "invalid or expired token")
+		// Modified for the mouse9527/multica fork (M-898): 401 only for an
+		// unknown token, 503 / 499 otherwise (M-244).
+		rejectMCPOAuthTokenLookupError(w, r, wwwAuthenticate, err)
 		return PATAuth{}, false
 	}
 	userID := uuidToString(row.UserID)
