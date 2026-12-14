@@ -262,7 +262,7 @@ func (h *Handler) findOrCreateUserIn(ctx context.Context, q *db.Queries, email s
 		return db.User{}, false, auth.ErrTemporarilyDisabledUser
 	}
 
-	if err := h.checkSignupAllowed(ctx, email, isNew); err != nil {
+	if err := h.checkSignupAllowedIn(ctx, q, email, isNew); err != nil {
 		return db.User{}, false, err
 	}
 
@@ -314,6 +314,13 @@ func signupSourceFromRequest(r *http.Request) string {
 }
 
 func (h *Handler) checkSignupAllowed(ctx context.Context, email string, isNewUser bool) error {
+	return h.checkSignupAllowedIn(ctx, h.Queries, email, isNewUser)
+}
+
+// checkSignupAllowedIn is checkSignupAllowed looking up invitations through
+// q, so findOrCreateUserIn inside a transaction needs no second connection.
+// Modified for the mouse9527/multica fork (M-891).
+func (h *Handler) checkSignupAllowedIn(ctx context.Context, q *db.Queries, email string, isNewUser bool) error {
 	if !isNewUser {
 		return nil // existing users always allowed to log in
 	}
@@ -342,7 +349,7 @@ func (h *Handler) checkSignupAllowed(ctx context.Context, email string, isNewUse
 	// 4. A live invitation is an implicit per-email signup allowance. This
 	// also permits invited emails outside configured allowlists, regardless
 	// of ALLOW_SIGNUP. Recheck at account creation in findOrCreateUser.
-	invited, err := h.Queries.HasPendingInvitationForEmail(ctx, email)
+	invited, err := q.HasPendingInvitationForEmail(ctx, email)
 	if err != nil {
 		return fmt.Errorf("check pending invitation for signup: %w", err)
 	}

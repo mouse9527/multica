@@ -14,11 +14,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/oidcauth"
 	"github.com/multica-ai/multica/server/internal/oidcauth/oidctest"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 const oidcTestRedirect = "http://localhost:3000/login/oidc"
@@ -381,6 +383,42 @@ func TestOIDCAccountCreatesUserAndBindingTogether(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM user_oidc_identity WHERE issuer = $1 AND user_id = $2`, issuer, user.ID); n != 1 {
 		t.Fatalf("bindings of the new account = %d, want 1", n)
+	}
+}
+
+// An invited first sign-in runs entirely on its transaction's connection,
+// including the invitation lookup: on a pool of one connection it finishes
+// instead of waiting for a second connection.
+func TestOIDCAccountInvitedSignupUsesOneConnection(t *testing.T) {
+	cfg := testPool.Config()
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	h := newTestHandler(Config{AllowSignup: false})
+	h.Queries = db.New(pool)
+	h.DB = pool
+	h.TxStarter = pool
+
+	email := oidcTestEmail("invited")
+	signupInvitation(t, email)
+	dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+	issuer := "https://idp.example.test/" + oidcTestSubject("invited")
+	dbfx.Cleanup(t, `DELETE FROM user_oidc_identity WHERE issuer = $1`, issuer)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	user, isNew, err := h.oidcAccount(ctx, oidcauth.Identity{Issuer: issuer, Subject: "invited-subject", Email: email})
+	if err != nil {
+		t.Fatalf("invited first sign-in on a one-connection pool: %v", err)
+	}
+	if !isNew {
+		t.Fatal("the invited sign-in did not create the account")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_oidc_identity WHERE issuer = $1 AND user_id = $2`, issuer, user.ID); n != 1 {
+		t.Fatalf("bindings of the invited account = %d, want 1", n)
 	}
 }
 
