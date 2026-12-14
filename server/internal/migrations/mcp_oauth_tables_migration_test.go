@@ -124,56 +124,65 @@ func TestMCPOAuthRefMigrationRefusesExistingGrants(t *testing.T) {
 	applyMigrationFile(t, ctx, pool, mcpOAuthUp[3])
 }
 
-// TestMCPOAuthClientMigrationRoundTrip: 9027 only adds mcp_oauth_client, is
-// re-runnable, and its down drops exactly that table.
+// TestMCPOAuthClientMigrationRoundTrip: 9027 only adds mcp_oauth_entry_client,
+// is re-runnable, and its down drops exactly that table. Upstream's
+// mcp_oauth_client (796) is not touched by either.
 func TestMCPOAuthClientMigrationRoundTrip(t *testing.T) {
 	const schema = "mcp_oauth_client_round_trip_test"
 	ctx := context.Background()
 	pool := newGithubIssueSandbox(t, schema)
+	applyMigrationFile(t, ctx, pool, upstreamMCPOAuthTablesUp)
 	applyGithubIssueMigrations(t, ctx, pool, mcpOAuthUp)
-	client := []string{"mcp_oauth_client"}
+	if _, err := pool.Exec(ctx, insertUpstreamOAuthClient); err != nil {
+		t.Fatalf("register upstream client: %v", err)
+	}
+	client := []string{"mcp_oauth_entry_client"}
 	for round := 1; round <= 2; round++ {
-		applyMigrationFile(t, ctx, pool, "9027_mcp_oauth_client.up.sql")
-		applyMigrationFile(t, ctx, pool, "9027_mcp_oauth_client.up.sql")
+		applyMigrationFile(t, ctx, pool, mcpOAuthClientUp)
+		applyMigrationFile(t, ctx, pool, mcpOAuthClientUp)
 		if got := sandboxRelationCount(t, ctx, pool, schema, client); got != 1 {
-			t.Fatalf("round %d up: mcp_oauth_client missing", round)
+			t.Fatalf("round %d up: mcp_oauth_entry_client missing", round)
 		}
 		if got := sandboxRelationCount(t, ctx, pool, schema, mcpOAuthTables); got != len(mcpOAuthTables) {
 			t.Fatalf("round %d up: %d of %d earlier tables", round, got, len(mcpOAuthTables))
 		}
 
-		const ref = "ws:00000000-0000-0000-0000-0000000000a1"
-		insert := `INSERT INTO mcp_oauth_client (server_ref, workspace_id, client_id, issuer, client_secret_ciphertext, updated_by)
+		insert := `INSERT INTO mcp_oauth_entry_client (server_ref, workspace_id, client_id, issuer, client_secret_ciphertext, updated_by)
 			VALUES ($1, gen_random_uuid(), 'client', 'https://auth.example.com', $2, gen_random_uuid())`
-		if _, err := pool.Exec(ctx, insert, ref, []byte{}); err == nil {
+		if _, err := pool.Exec(ctx, insert, mcpOAuthEntryClientRef, []byte{}); err == nil {
 			t.Fatal("an empty ciphertext was accepted")
 		}
 		if _, err := pool.Exec(ctx, insert, "gateway", []byte{1}); err == nil {
 			t.Fatal("a malformed ref was accepted")
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO mcp_oauth_client (server_ref, workspace_id, client_id, issuer, client_secret_ciphertext, updated_by)
-			VALUES ($1, gen_random_uuid(), 'client', 'http://auth.example.com', '\x01', gen_random_uuid())`, ref); err == nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO mcp_oauth_entry_client (server_ref, workspace_id, client_id, issuer, client_secret_ciphertext, updated_by)
+			VALUES ($1, gen_random_uuid(), 'client', 'http://auth.example.com', '\x01', gen_random_uuid())`, mcpOAuthEntryClientRef); err == nil {
 			t.Fatal("a non-HTTPS issuer was accepted")
 		}
-		if _, err := pool.Exec(ctx, insert, ref, []byte{1}); err != nil {
+		if _, err := pool.Exec(ctx, insert, mcpOAuthEntryClientRef, []byte{1}); err != nil {
 			t.Fatalf("valid row: %v", err)
 		}
-		if _, err := pool.Exec(ctx, insert, ref, []byte{2}); err == nil {
+		if _, err := pool.Exec(ctx, insert, mcpOAuthEntryClientRef, []byte{2}); err == nil {
 			t.Fatal("a second secret for the same entry was accepted")
 		}
 
-		applyMigrationFile(t, ctx, pool, "9027_mcp_oauth_client.down.sql")
+		applyMigrationFile(t, ctx, pool, mcpOAuthClientDown)
 		if got := sandboxRelationCount(t, ctx, pool, schema, client); got != 0 {
-			t.Fatalf("round %d down: mcp_oauth_client left behind", round)
+			t.Fatalf("round %d down: mcp_oauth_entry_client left behind", round)
 		}
 		if got := sandboxRelationCount(t, ctx, pool, schema, mcpOAuthTables); got != len(mcpOAuthTables) {
 			t.Fatalf("round %d down: 9027 down dropped an earlier table", round)
+		}
+		if got := sandboxRowCount(t, ctx, pool, "mcp_oauth_client"); got != 1 {
+			t.Fatalf("round %d down: upstream's mcp_oauth_client has %d rows, want 1", round, got)
 		}
 	}
 }
 
 const (
 	upstreamMCPOAuthTablesUp  = "796_mcp_oauth_tables.up.sql"
+	mcpOAuthClientUp          = "9027_mcp_oauth_client.up.sql"
+	mcpOAuthClientDown        = "9027_mcp_oauth_client.down.sql"
 	mcpOAuthEntryClientUp     = "9039_mcp_oauth_entry_client.up.sql"
 	mcpOAuthEntryClientDown   = "9039_mcp_oauth_entry_client.down.sql"
 	mcpOAuthEntryClientRef    = "ws:00000000-0000-0000-0000-0000000000a1"
@@ -203,18 +212,81 @@ func sandboxRowCount(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tabl
 	return n
 }
 
-// TestMCPOAuthEntryClientMigrationFromForkTable: a database that ran 9027
-// before upstream's 796 keeps the fork's table under mcp_oauth_client, so 796
-// skips it. 9039 renames it (with its stored secrets and primary key) to
-// mcp_oauth_entry_client and creates upstream's table under the freed name;
-// it is re-runnable. The down puts the fork's table back while upstream's is
-// empty and refuses once a client is registered.
+// sandboxConstraintNames lists the constraints of a sandbox table.
+func sandboxConstraintNames(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema, table string) []string {
+	t.Helper()
+	rows, err := pool.Query(ctx, `
+		SELECT c.conname FROM pg_constraint c
+		JOIN pg_class r ON r.oid = c.conrelid
+		JOIN pg_namespace n ON n.oid = r.relnamespace
+		WHERE n.nspname = $1 AND r.relname = $2
+		ORDER BY c.conname`, schema, table)
+	if err != nil {
+		t.Fatalf("list constraints of %s: %v", table, err)
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatalf("scan constraint: %v", err)
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("list constraints of %s: %v", table, err)
+	}
+	return names
+}
+
+// requireConstraintPrefix fails unless every constraint of table starts with
+// prefix + "_" (names PostgreSQL derives from the table name).
+func requireConstraintPrefix(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema, table, prefix string) {
+	t.Helper()
+	names := sandboxConstraintNames(t, ctx, pool, schema, table)
+	if len(names) == 0 {
+		t.Fatalf("%s has no constraints", table)
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, prefix+"_") {
+			t.Fatalf("%s has constraint %q, want every name to start with %s_", table, name, prefix)
+		}
+	}
+}
+
+// recordSandboxMigrations writes a schema_migrations table into the sandbox
+// with the given versions applied in that order, a day apart, as the runner
+// records them.
+func recordSandboxMigrations(t *testing.T, ctx context.Context, pool *pgxpool.Pool, versions ...string) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	for i, version := range versions {
+		if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES ($1, now() - make_interval(days => $2))`,
+			version, len(versions)-i); err != nil {
+			t.Fatalf("record %s: %v", version, err)
+		}
+	}
+}
+
+// TestMCPOAuthEntryClientMigrationFromForkTable: a database that ran the
+// original 9027 before upstream's 796 has the fork's table under
+// mcp_oauth_client, so 796 skipped it. 9039 renames it (with its stored
+// secrets, primary key and constraint names) to mcp_oauth_entry_client and
+// creates upstream's table under the freed name; it is re-runnable. The down
+// puts the fork's table back while upstream's is empty and refuses once a
+// client is registered.
 func TestMCPOAuthEntryClientMigrationFromForkTable(t *testing.T) {
 	const schema = "mcp_oauth_entry_client_from_fork_test"
 	ctx := context.Background()
 	pool := newGithubIssueSandbox(t, schema)
 	applyGithubIssueMigrations(t, ctx, pool, mcpOAuthUp)
-	applyMigrationFile(t, ctx, pool, "9027_mcp_oauth_client.up.sql")
+	// The original 9027 created the same table under upstream's name.
+	original := strings.Replace(readMigrationFile(t, mcpOAuthClientUp), "CREATE TABLE IF NOT EXISTS mcp_oauth_entry_client", "CREATE TABLE IF NOT EXISTS mcp_oauth_client", 1)
+	if _, err := pool.Exec(ctx, original); err != nil {
+		t.Fatalf("original 9027: %v", err)
+	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(insertForkClientSecretSQL, "mcp_oauth_client"), mcpOAuthEntryClientRef); err != nil {
 		t.Fatalf("seed fork secret: %v", err)
 	}
@@ -222,6 +294,7 @@ func TestMCPOAuthEntryClientMigrationFromForkTable(t *testing.T) {
 	if !sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_client", forkClientShapeColumn) {
 		t.Fatal("796 replaced the fork's table; this test no longer reproduces the skipped create")
 	}
+	recordSandboxMigrations(t, ctx, pool, "9027_mcp_oauth_client", "796_mcp_oauth_tables")
 
 	for round := 1; round <= 2; round++ {
 		applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientUp)
@@ -239,6 +312,8 @@ func TestMCPOAuthEntryClientMigrationFromForkTable(t *testing.T) {
 		if got := sandboxRelationCount(t, ctx, pool, schema, []string{"mcp_oauth_entry_client_pkey", "mcp_oauth_client_pkey"}); got != 2 {
 			t.Fatalf("round %d up: %d of 2 primary keys", round, got)
 		}
+		// The schema must match a new database's, where 9027 names them.
+		requireConstraintPrefix(t, ctx, pool, schema, "mcp_oauth_entry_client", "mcp_oauth_entry_client")
 		if _, err := pool.Exec(ctx, fmt.Sprintf(insertForkClientSecretSQL, "mcp_oauth_entry_client"), mcpOAuthEntryClientRef); err == nil {
 			t.Fatalf("round %d up: the renamed table lost its primary key", round)
 		}
@@ -253,6 +328,7 @@ func TestMCPOAuthEntryClientMigrationFromForkTable(t *testing.T) {
 		if got := sandboxRowCount(t, ctx, pool, "mcp_oauth_client"); got != 1 {
 			t.Fatalf("round %d down: %d stored secrets, want the seeded one", round, got)
 		}
+		requireConstraintPrefix(t, ctx, pool, schema, "mcp_oauth_client", "mcp_oauth_client")
 	}
 
 	applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientUp)
@@ -265,36 +341,56 @@ func TestMCPOAuthEntryClientMigrationFromForkTable(t *testing.T) {
 	if sandboxRowCount(t, ctx, pool, "mcp_oauth_client") != 1 || sandboxRowCount(t, ctx, pool, "mcp_oauth_entry_client") != 1 {
 		t.Fatal("the refused down changed a table")
 	}
+
+	// Rolling back past 9027 after 9039's down drops the fork's table, which
+	// is then back under mcp_oauth_client.
+	if _, err := pool.Exec(ctx, `DELETE FROM mcp_oauth_client`); err != nil {
+		t.Fatal(err)
+	}
+	applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientDown)
+	applyMigrationFile(t, ctx, pool, mcpOAuthClientDown)
+	if got := sandboxRelationCount(t, ctx, pool, schema, []string{"mcp_oauth_client", "mcp_oauth_entry_client"}); got != 0 {
+		t.Fatalf("9027 down after 9039 down left %d of the fork's tables", got)
+	}
 }
 
 // TestMCPOAuthEntryClientMigrationOnNewDatabase: on a new database 796 runs
-// before 9027, which then skips; 9039 creates the fork's table and leaves
-// upstream's alone.
+// before 9027, which creates mcp_oauth_entry_client itself, so 9039 and its
+// down change nothing and upstream's registered clients stay.
 func TestMCPOAuthEntryClientMigrationOnNewDatabase(t *testing.T) {
 	const schema = "mcp_oauth_entry_client_new_db_test"
 	ctx := context.Background()
 	pool := newGithubIssueSandbox(t, schema)
 	applyMigrationFile(t, ctx, pool, upstreamMCPOAuthTablesUp)
 	applyGithubIssueMigrations(t, ctx, pool, mcpOAuthUp)
-	applyMigrationFile(t, ctx, pool, "9027_mcp_oauth_client.up.sql")
+	applyMigrationFile(t, ctx, pool, mcpOAuthClientUp)
+	recordSandboxMigrations(t, ctx, pool, "796_mcp_oauth_tables", "9027_mcp_oauth_client")
 	if _, err := pool.Exec(ctx, insertUpstreamOAuthClient); err != nil {
 		t.Fatalf("register upstream client: %v", err)
-	}
-
-	applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientUp)
-	applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientUp)
-	if !sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_entry_client", forkClientShapeColumn) {
-		t.Fatal("mcp_oauth_entry_client missing")
-	}
-	if !sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_client", upstreamClientShapeColumn) {
-		t.Fatal("mcp_oauth_client is not upstream's table")
-	}
-	if got := sandboxRowCount(t, ctx, pool, "mcp_oauth_client"); got != 1 {
-		t.Fatalf("%d registered clients, want 1", got)
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(insertForkClientSecretSQL, "mcp_oauth_entry_client"), mcpOAuthEntryClientRef); err != nil {
 		t.Fatalf("store a fork secret: %v", err)
 	}
+	before := sandboxConstraintNames(t, ctx, pool, schema, "mcp_oauth_entry_client")
+
+	for round := 1; round <= 2; round++ {
+		applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientUp)
+		applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientUp)
+		applyMigrationFile(t, ctx, pool, mcpOAuthEntryClientDown)
+		if !sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_entry_client", forkClientShapeColumn) {
+			t.Fatalf("round %d: mcp_oauth_entry_client missing", round)
+		}
+		if !sandboxHasColumn(t, ctx, pool, schema, "mcp_oauth_client", upstreamClientShapeColumn) {
+			t.Fatalf("round %d: mcp_oauth_client is not upstream's table", round)
+		}
+		if sandboxRowCount(t, ctx, pool, "mcp_oauth_client") != 1 || sandboxRowCount(t, ctx, pool, "mcp_oauth_entry_client") != 1 {
+			t.Fatalf("round %d: 9039 changed a table's rows", round)
+		}
+		if after := sandboxConstraintNames(t, ctx, pool, schema, "mcp_oauth_entry_client"); strings.Join(after, ",") != strings.Join(before, ",") {
+			t.Fatalf("round %d: constraints %v, want %v", round, after, before)
+		}
+	}
+	requireConstraintPrefix(t, ctx, pool, schema, "mcp_oauth_entry_client", "mcp_oauth_entry_client")
 }
 
 // TestMCPOAuthTableConstraints pins the table-level guarantees the store
@@ -378,9 +474,9 @@ func TestMCPOAuthTablesStayInvisibleToSqlc(t *testing.T) {
 		}
 	}
 	// 9023 creates three tables; 9026 recreates two of them keyed by ref;
-	// 9027 adds mcp_oauth_client; 9039 creates mcp_oauth_entry_client and,
-	// where 796 was skipped, upstream's mcp_oauth_client.
-	if created != 8 {
-		t.Fatalf("DO blocks create %d MCP OAuth tables, want 8", created)
+	// 9027 adds mcp_oauth_entry_client; 9039 creates upstream's
+	// mcp_oauth_client where 796 was skipped.
+	if created != 7 {
+		t.Fatalf("DO blocks create %d MCP OAuth tables, want 7", created)
 	}
 }

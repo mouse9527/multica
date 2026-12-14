@@ -4,26 +4,26 @@
 --
 -- Upstream migration 796 creates its own mcp_oauth_client (OAuth clients
 -- registered with Multica's public MCP authorization server) with a different
--- shape, and both migrations use CREATE TABLE IF NOT EXISTS. Whichever ran
--- first owns the name:
+-- shape. 9027 originally created the fork's table under the same name, and
+-- both use CREATE TABLE IF NOT EXISTS, so on a database that ran the original
+-- 9027 before 796, 796 skipped its table and upstream's client registration
+-- would fail.
 --
---   * a database that already had 9027 keeps the fork's table under that name,
---     so 796 skips it and upstream's client registration fails;
---   * a new database runs 796 first, so 9027 skips and the fork's client
---     secret store fails.
---
--- This migration gives the fork's table its own name, mcp_oauth_entry_client,
--- in both cases. When mcp_oauth_client has the fork's shape (server_ref), it
--- is renamed with its primary key index, keeping every stored secret, and
--- upstream's table (the 796 definition) is created under the freed name.
--- Otherwise the fork's table is created empty. No existing table is altered
--- beyond that rename; no data is rewritten.
+-- 9027 now creates the fork's table as mcp_oauth_entry_client, so on a new
+-- database this migration changes nothing. On a database that ran the
+-- original 9027 (mcp_oauth_client has the fork's server_ref column), the
+-- table is renamed with its constraints and primary key index, keeping every
+-- stored secret, and upstream's table (the 796 definition) is created under
+-- the freed name. The result is the schema a new database gets. No existing
+-- table is altered beyond that rename; no data is rewritten.
 --
 -- No foreign keys (repo rule). As in 9023 and 9027, the DDL runs through
 -- EXECUTE inside a DO block so sqlc does not see it; sqlc keeps reading
 -- upstream's mcp_oauth_client from 796.
 
 DO $mcp_oauth$
+DECLARE
+    c RECORD;
 BEGIN
     IF to_regclass('mcp_oauth_entry_client') IS NULL AND EXISTS (
         SELECT 1 FROM information_schema.columns
@@ -32,35 +32,31 @@ BEGIN
           AND column_name = 'server_ref'
     ) THEN
         EXECUTE 'ALTER TABLE mcp_oauth_client RENAME TO mcp_oauth_entry_client';
-        EXECUTE 'ALTER INDEX IF EXISTS mcp_oauth_client_pkey RENAME TO mcp_oauth_entry_client_pkey';
+        -- Constraint names (the primary key, CHECKs, and on PostgreSQL 18
+        -- the NOT NULLs) were derived from the old table name. Renaming the
+        -- primary key constraint renames its index as well.
+        FOR c IN
+            SELECT conname FROM pg_constraint
+            WHERE conrelid = 'mcp_oauth_entry_client'::regclass
+              AND conname LIKE 'mcp\_oauth\_client\_%'
+        LOOP
+            EXECUTE format('ALTER TABLE mcp_oauth_entry_client RENAME CONSTRAINT %I TO %I',
+                c.conname, 'mcp_oauth_entry_client_' || substr(c.conname, length('mcp_oauth_client_') + 1));
+        END LOOP;
+
+        -- Upstream's table, exactly as 796 defines it.
+        EXECUTE $ddl$
+        CREATE TABLE IF NOT EXISTS mcp_oauth_client (
+            client_id                  TEXT PRIMARY KEY,
+            client_secret_hash         TEXT,
+            client_name                TEXT NOT NULL,
+            redirect_uris              JSONB NOT NULL DEFAULT '[]'::jsonb,
+            token_endpoint_auth_method TEXT NOT NULL DEFAULT 'none',
+            client_uri                 TEXT NOT NULL DEFAULT '',
+            created_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
+            last_used_at               TIMESTAMPTZ
+        )
+        $ddl$;
     END IF;
-
-    EXECUTE $ddl$
-    CREATE TABLE IF NOT EXISTS mcp_oauth_entry_client (
-        server_ref               TEXT PRIMARY KEY
-            CHECK (server_ref ~ '^(ws:[0-9a-f-]{36}|agent:[0-9a-f-]{36}:[A-Za-z0-9_-]{1,64})$'),
-        workspace_id             UUID NOT NULL,
-        client_id                TEXT NOT NULL CHECK (char_length(client_id) BETWEEN 1 AND 2048),
-        issuer                   TEXT NOT NULL CHECK (char_length(issuer) BETWEEN 9 AND 2048 AND issuer LIKE 'https://%'),
-        client_secret_ciphertext BYTEA NOT NULL CHECK (octet_length(client_secret_ciphertext) > 0),
-        updated_by               UUID NOT NULL,
-        updated_at               TIMESTAMPTZ NOT NULL DEFAULT now()
-    )
-    $ddl$;
-
-    -- Upstream's table, exactly as 796 defines it, for databases where 796
-    -- found the fork's table and skipped.
-    EXECUTE $ddl$
-    CREATE TABLE IF NOT EXISTS mcp_oauth_client (
-        client_id                  TEXT PRIMARY KEY,
-        client_secret_hash         TEXT,
-        client_name                TEXT NOT NULL,
-        redirect_uris              JSONB NOT NULL DEFAULT '[]'::jsonb,
-        token_endpoint_auth_method TEXT NOT NULL DEFAULT 'none',
-        client_uri                 TEXT NOT NULL DEFAULT '',
-        created_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
-        last_used_at               TIMESTAMPTZ
-    )
-    $ddl$;
 END
 $mcp_oauth$;
