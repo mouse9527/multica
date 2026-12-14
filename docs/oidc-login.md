@@ -85,7 +85,7 @@
 - 不做 `sub` 绑定表、多个 IdP、按工作区配置。
 - 不做 IdP 联动登出（RP-initiated logout）。
 - 不做桌面端的 OIDC 按钮：桌面端登录页没有这个按钮。
-- 网页登录页的地址带 `platform=desktop` 时，一律不显示 OIDC 按钮：从桌面端跳到浏览器登录（交接，handoff）不显示，地址里同时带 CLI 回调（`cli_callback`）也不显示。这一点和 Google 按钮不同：同样的地址下 Google 按钮照常显示（交接时，Google 登录后把会话交回桌面端）。
+- 网页登录页的地址带 `platform=desktop` 时，一律不显示 OIDC 按钮：从桌面端跳到浏览器登录（交接，handoff）不显示，地址里同时带 CLI 回调（`cli_callback`）也不显示。这一点和 Google 按钮不同：未登录时，同样的地址下 Google 按钮照常显示（交接时，Google 登录后把会话交回桌面端）；已登录时做桌面端交接，页面直接显示交接卡片，Google 和 OIDC 两个按钮都不显示。
 - CLI 的 `multica login` 打开的网页授权地址不带 `platform=desktop`，按钮照常显示，可以用。
 - 邮箱验证码登录没有开关，一直保留。
 
