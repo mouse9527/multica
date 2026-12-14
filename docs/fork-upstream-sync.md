@@ -171,12 +171,97 @@
 - **迁移 764–782**：都有 down，与 fork 的 9000 段不冲突，也不改 fork 的表。764 给 `verification_code` 加 NOT NULL DEFAULT 的 `purpose` 和 CHECK（存量行填 `login`），779–781 给 `comment` 加可空的置顶列和约束（781 单独 VALIDATE，存量行都是 NULL）。
 - 上游新加的 `GET .../pinned-comments` 不在跨工作区只读白名单里（默认拒绝）。
 
+## 2026-12-14 同步（M-898）
+
+合并基 `4f53a9e1e`（M-644），上游 `21f0fdd36`（含 v0.14.3、v0.15.0、v0.15.1），266 个提交。合并提交 `609105c68` 只解决文本冲突，语义修复都是之后的单独提交。
+
+**文本冲突 36 个文件**：
+
+| 文件 | 解法 |
+|---|---|
+| `server/cmd/server/main.go` | fork 的 `agentrouter.Register`、`evolution.Register` 与上游的 `IssueNotifySweepJob`（MUL-10967）并存 |
+| `server/internal/cli/update.go` | 保留 fork 的 `releaseRepoAPIPath()`（发布仓库可配置），取上游的 `Transport: DefaultTransport()`（`MULTICA_CA_BUNDLE`） |
+| `server/internal/service/issue_trigger.go` | 上游在 agent 分支也设了 `WorkflowHandoff: in.EnteredHandoffStep`，取上游，fork 那一行（M-325）删掉 |
+| `server/internal/daemon/repocache/cache.go` | 4 处，保留 fork 的后台构建（M-161）入口，上游的部分克隆和克隆串行化移进 fork 的构建路径（见下面语义修复） |
+| `server/internal/testutil/ddl.go`、`ddl_test.go` | add/add：上游收了同一个 `ExecDDL`（签名相同，`lock_timeout` 100ms，40P01 也重试），取上游，fork 文件删除 |
+| `server/internal/handler/{autopilot_subscriber,daemon_runtime_access,task_supplement,webhook_delivery,workspace_delete_fence,worktree_claim_gate}_test.go`、`server/internal/service/autopilot_quota_test.go` | fork 在这些测试里把 `DROP TRIGGER` 换成 `testutil.ExecDDL` 的行，上游改成了同样的写法，取上游 |
+| `packages/views/auth/login-page.tsx` | 上游重排了登录卡片布局；fork 的密码登录（`passwordMode`、`PasswordLoginField`、切换按钮）和 OIDC 按钮放进上游的新布局 |
+| `packages/views/chat/components/chat-message-list.tsx` | 上游把 `trace-event-presenter` 的导入改成多行，fork 的 `isAPIRetryEvent`（M-316）加进去 |
+| `packages/views/chat/components/chat-window.tsx` | 取上游的 `Spinner` / `text-success` 图标，未读点保留 fork 的 `!hasOwnerTodos` 条件 |
+| `packages/views/common/task-transcript/agent-transcript-dialog.tsx` | `stepFilterKey` 取上游的 `TranscriptStep`，加上上游的 `steer` 分支和 fork 的 `retry` 分支 |
+| `packages/views/settings/components/preferences-tab.tsx`、`.test.tsx` | 上游 MUL-11006 撤掉了收件箱操作栏开关（`inbox/bar-store`），fork 只在这里有文案和计数；取上游，fork 的自启动行（M-752）保留，「仅此设备」计数 3 |
+| `packages/views/locales/*/agents.json`（8 种语言） | fork 的 `kind_retry` 与上游的 `kind_steer` 并存 |
+| `packages/views/locales/*/settings.json`（9 种语言） | 删除 `inbox_bar` 段（随上游撤掉） |
+
+**文本合并不报、需要单独修的**：
+
+- **`mcp_oauth_client` 表名撞车**（`47771dc7e`、`7f6d6ec84`）：上游 796 为公开 MCP 的 OAuth 授权服务器建了 `mcp_oauth_client`（动态注册的客户端），fork 的 9027（M-295）用同一个名字存 OAuth MCP 条目的预注册 client secret，形状不同，两边都是 `CREATE TABLE IF NOT EXISTS`。线上库先有 9027，796 会跳过，上游的客户端注册会失败。处理：
+  - fork 的表改名 `mcp_oauth_entry_client`，代码（`mcpoauth/client.go`、`store.go` 的 `entryTables`）和测试跟着改；API 错误码 `mcp_oauth_client_secret_*` 不变。
+  - 9027 改成直接建 `mcp_oauth_entry_client`（新库不再撞车）。已经跑过旧 9027 的库由新迁移 `9039_mcp_oauth_entry_client` 改名：表、主键索引和约束名一起改，数据不动，再按 796 的定义建上游的表。新库上 9039 什么都不做。
+  - 9039 的 down 只在「9027 先于 796 应用」的库上执行（读 `schema_migrations.applied_at`；改名后两种库的结构完全相同，只能这样区分）：上游表为空才删，有已注册客户端就拒绝；然后把 fork 的表改回原名。9027 的 down 两个名字都删，但只删 fork 形状（有 `server_ref` 列）的那张，不碰上游的表。
+  - 上游 796 的 down 无条件删 `mcp_oauth_client`：9039 回滚后那张表是 fork 的，不要再往下滚过 796。
+  - `workspace_delete_manifest_test.go`：fork 那一行改成 `"mcp_oauth_entry_client": workspaceDelete`（原来的键和上游的 `"mcp_oauth_client": workspaceDeleteKeep` 在同一个 map 里重复，编译失败）。
+  - 以后上游再加 `mcp_oauth_*` 的表，先查 fork 有没有同名表（fork 的是 `mcp_oauth_connection`、`mcp_oauth_state`、`mcp_oauth_entry_client`）。
+- **repocache**（`06d7f0a33`）：上游新增部分克隆（`MULTICA_REPO_PARTIAL_CLONE`，默认开，`--filter=blob:none`，远端不支持时退回完整克隆）、按仓库串行克隆（`cloneLocks`）、`fetch --prune`。fork 的缓存不在请求路径上克隆，而是后台 `BuildContext` / `runBuild` 在 staging 目录里建（M-161），上游这三项原本只改了它自己的同步克隆路径。移进 `rebuild.go` 的 `runBuild`：先拿 `cloneLocks`，`blobless := c.partialClone.Load() || bloblessEnabled(repoURL)`，默认分支预取只在部分克隆的仓库上做，`cloneBareContext` 遇到不支持部分克隆的远端删掉目录、改完整克隆重试，被忽略时清 promisor 配置。上游的 `gitCloneBareWithOptionsContext` 等同步克隆函数没有调用方，删掉。`MULTICA_REPO_CACHE_BLOBLESS`（fork）仍可对单个仓库打开，`CLI_AND_DAEMON.md` 写明两者关系。
+- **磁盘用量**（`2badfa275`）：上游把仓库缓存统计抽成 `scanRepoCaches`，循环开头就跳过点目录，fork 统计 `.repos/.partial`（进行中的克隆，M-168）的分支到不了，还引用了不存在的变量。改到跳过之前，计入逻辑和物理两个总数。`TestScanDiskUsageCountsStagingClonesAsBytesOnly` 覆盖。
+- **MCP 配置合并**（`2badfa275`）：`mergeRuntimeAndAgentMcpConfig` 多了 `customEnv` 参数，fork 的 `mountMCPOAuthServers` 跟上游调用点一样传 `sanitizeAgentEnv(task.Agent.CustomEnv)`。
+- **`notifyTaskSupplementAvailable` 加了 ctx**（`55f804d12`）：fork 的待办决定（`agent_router_owner_todo.go`）调用点补上。
+- **run dedup**（`db1235575`、`536c812d6`）：上游 MUL-10597 在工作流交接时自己把还没领取的指派运行改到新步骤并当作交接运行（`createDirectWorkflowHandoffTask`、`RebindUnclaimedAssignmentTasks`）。fork 的 `ForkRebindQueuedRunsToStep` 重复了这件事，删掉；`ForkPrepareHandoffRun` 只剩取代宽限期内刚领取的运行。另一个冲突：交接发生在别的运行进行中时，被改到新步骤的排队运行会在那个运行完成时被并掉（并入只看领取前的变更）。并入条件加上「排队运行的 `workflow_step` 为空或与完成运行相同、没有带另一个交接版本」。`TestForkRunDedup_HandoffDuringRunKeepsReboundRun` 覆盖；`docs/fork-run-dedup.md` 同步更新。删掉查询后 `fork_run_dedup.sql.go` 按 sqlc 的输出重新生成（文件头注释挂到第一条查询上）。
+- **lean brief**（`172bfa086`）：跟上游这次的 brief 改动：
+  - mentions 段换成共享的 `writeMentionsLean(&b, ctx.DocsEnabled, kind)`，issue 场景多一段「发评论前想清楚下一步谁来做」；
+  - docs 命令行末尾指向 `## Output` 的 Workspace Docs 规则；
+  - Shell Safety 写明 `## Managed Git Identity` 块优先；
+  - Repositories 加 sparse 路径（`leanSparsePaths`）和 cone 模式说明；
+  - Workflow 第 1 步去掉 pin 那句（上游挪走了）。
+  `TestLeanBriefFollowsUpstreamSync1214` 检查；`TestLeanBriefFollowsUpstreamSync1208` 去掉已经不成立的断言。大小按字符串字面量的增减估算（本机不运行 Go）：full brief 净增约 86 B（本次运行的 CLAUDE.md 由同步前的 daemon 写出，33,809 B），lean 净增约 297 B（M-644 时同类场景约 26,800 B）。
+- **reduced motion**（`9ee044920`）：上游的 `check-ui-reduced-motion` 要求每个 `animate-spin` 都配 `motion-reduce:animate-none`，fork 的 Evolution 设置页和 OIDC 回调页补上。
+- **Evolution 评论事件**（`e69fb179b`）：上游所有 `comment:created` 都带 `issue_updated_at`、`issue_last_activity_at`（`AddCommentIssueTouch`），Evolution 的 `PublishComment` 补上。上游 803 加的 `actor_source` / `actor_source_label` 在评论响应里是 omitempty，Evolution 写的评论没有这两个值，`commentEventPayload` 不用补。
+- **测试 helper 重名**：上游在 `internal/migrations` 加了 `stripSQLComments`，fork 测试里同名的函数改名 `stripSQLLineComments`。
+
+**看过、不用改的**：
+
+- **认证**：上游把 `mul_` 分支抽成 `resolvePAT`（查不到 401 / 查询失败 503 / 客户端取消 499，499 是上游新加的），加了带 scope 的 PAT（迁移 795，`scopes`、`workspace_id` 为 NULL 表示全权限，存量 PAT 不变）和只接受 `moa_` / `mul_` 的 `MCPAuthWithPublicURL`。fork 的 `mat_`（401 `{"error":"invalid token"}` / 503 / 499）、`DaemonAuth` 的 `rejectDaemonTokenLookupError`、`rejectDeniedUser` 前的 `writeClientClosedIfCancelled` 都在；合并带进 `middleware/` 和 `handler/auth.go` 的改动与上游原始 diff 逐行一致。`serveCrossWorkspaceRead` 仍在 `checkTaskTokenWorkspaceTarget` 之前，`serveCrossWorkspaceReaderMember` 在任务令牌和绑定工作区 PAT 检查之前（只认 `X-Actor-Source: cross_ws_reader`，MCP 请求是 `mcp`）。`moa_` 在 `Auth`、`DaemonAuth` 里按 JWT 解析，答 401。
+  - 已知偏差（上游代码，没改）：`moa_` 查询失败一律答 401（`auth.go` 的 `resolveMCPOAuthAccessToken`），数据库故障和客户端取消不区分 503 / 499。只影响公开 MCP 客户端，可能误判令牌失效重新授权。要和 fork 约定一致，可另开任务加一个和 `rejectDaemonTokenLookupError` 一样的钩子。
+- **OIDC**：`MULTICA_OIDC_ENABLED` 关闭时 `MountOIDCAuth` 直接返回，上游没动这两处挂载点，行为同合并前。路由不冲突：fork 的 `/auth/oidc/{start,exchange}`、`/login/oidc` 与上游的 `/.well-known/*`、`/oauth/{authorize,register,token,revoke}`、`/api/oauth/mcp/*` 不重叠；fork 的 OIDC 只是 RP，不在自己域名上提供 `/.well-known/openid-configuration`，上游在那里返回的是 MCP 授权服务器元数据。未登录打开 `/oauth/authorize` 跳到 `/login?next=...`，OIDC 登录保留 `next`，能走完授权同意。上游没有新的签发会话 / JWT 的入口；OAuth 同意要求已有会话、人类操作者，签出的是 `moa_` / `mor_`，每次使用都走 `rejectDeniedUser`。
+- **数据库连接（M-879）**：上游没改 `dbstartup/`，只在 `cmd/server/dbstats.go` 给连接池配置加了 `querycancel.Tracer`，不碰 `DialFunc`。主库、只读副本、迁移都经过 `ParsePoolConfig`（keepalive 30s/10s/3 次，Linux 上 `TCP_USER_TIMEOUT=30s`）；上游的 MCP OAuth 服务和公开 MCP 复用主库连接池。
+- **fork 钩子位置**：M-280（`forkPrepareHandoffRun` 仍在 `case "agent"` 第一行、在新的 `EnqueueTaskForWorkflowHandoff` 之前；`forkSupersedeForComment`、`forkFoldCoveredRuns` 位置不变）、M-295、M-296（`activity_log` 字段名、「有工作流交接就不写 assignee 行」不变）、M-307（上游新加的读接口都不在白名单里，默认拒绝；上游的私有文档对只读身份按授权 id 判断）、M-353、M-564、M-659 / M-671（`isChatPrivateEvent` 不变，`task:*` 载荷只多了 `issue_revision`）、账号删除钩子都在原位。上游新加的 `mcpoauth/service.go` 和 fork 的 `mcpoauth` 文件在同一个包里，没有同名顶层声明。
+- **可能要再看的（没改）**：并入检查的动作名单（`status_changed`、`assignee_changed`、`title_changed`、`description_updated`）不含上游新写的 `project_changed`、`parent_changed`、`stage_changed`、`blocker_added`、`blocker_removed`，这些以前不写记录，不算回归。Evolution 应用 workflow 的 `writeEvolutionWorkflow` 没有跟上游 MUL-11131 的 `route_by_instructions`（提交内容不带这个字段时上游保留原值，fork 会清掉）。
+
+**迁移 783–818（上游）**：都与 fork 的 9000 段不冲突（除了上面的 `mcp_oauth_client`），不改 fork 的表。
+
+| 迁移 | 内容 | 存量数据 |
+|---|---|---|
+| 783–785 | `project_folder` 加可空 `parent_id` 和 `(workspace_id, parent_id, lower(name))` 唯一索引，删掉原来按工作区的同名唯一索引 | 存量行 `parent_id` 为 NULL；785 的 down 重建旧唯一索引，嵌套后有同名文件夹时会失败 |
+| 786–788 | 新表 `issue_notify_cursor` 及两个索引 | 新表 |
+| 789、790 | `agent_task_queue` 加活跃运行索引；`status` 列统计目标 1000 并 `ANALYZE` | 不改数据 |
+| 791–793 | `doc`、`doc_folder` 加 `visibility`（NOT NULL DEFAULT `'workspace'`）和可空 `owner_id`，及索引 | 存量都是 `workspace` |
+| 794 | `"user"` 加可空 `github_user_id`、`github_login`、`git_name`、`git_email` | 都为 NULL |
+| 795、808 | `personal_access_token` 加可空 `scopes`、`workspace_id` 及索引 | NULL = 全权限，存量 PAT 不变 |
+| 796–802、809–812 | 新表 `mcp_oauth_client`、`mcp_oauth_auth_code`、`mcp_oauth_grant`、`mcp_oauth_token` 及索引 | 新表（`mcp_oauth_client` 见上） |
+| 803 | `comment` 加可空 `actor_source`、`actor_source_label` | 都为 NULL |
+| 804–807、813 | 新表 `mcp_call_log` 及索引 | 新表 |
+| 814、815、817、818 | 新表 `lark_app_connection` 及索引、`auth_version`（NOT NULL DEFAULT 0） | 新表 |
+| 816 | `channel_chat_session_binding` 加索引 | 不改数据 |
+| 9039（fork） | 见上 | 只改名，不动数据 |
+
+索引都是单语句 `CREATE INDEX CONCURRENTLY`。每个迁移都有 down；上游的 down 不参与 fork 的往返检查（`scripts/fork-migrations-roundtrip.sh`），回滚镜像时不执行。
+
+**回滚注意**：旧镜像只认识 fork 形状的 `mcp_oauth_client`，所以回滚前要单独执行 9039 的 down（`migrate down` 会回滚全部迁移，不能用），并删掉它在 `schema_migrations` 里的行；上游表里有已注册的公开 MCP 客户端时 down 会拒绝，先删掉这些客户端（`/oauth/register` 不需要登录，实例对外开放时可能有）。另外两点：旧镜像不看 `personal_access_token.scopes` / `workspace_id`，回滚后带 scope 或绑定工作区的 PAT 会变成全权限，回滚前先吊销这些 PAT；旧镜像不看 `doc.visibility`，回滚后私有文档对整个工作区可见。具体步骤写在 PR #294 的回滚一节。
+
+**新 env、开关、启动前提**：没有必填的新变量，`featureflags/keys.go` 没改。
+
+- server：`RATE_LIMIT_PUBLIC_MCP`（默认 120 次/分钟，按令牌）、`RATE_LIMIT_MCP_OAUTH_DCR`（默认 20 次/小时，按 IP，只限 `/oauth/register`；在反向代理后面要配好 `RATE_LIMIT_TRUSTED_PROXIES`）、`MULTICA_PUBLIC_URL`（已有，现在也决定 OAuth issuer，不设就从 `X-Forwarded-Host` / `Host` 推）、`MULTICA_CLOUD_SERVICE_TOKEN`、`GITHUB_APP_BOT_USER_ID`（可选）。
+- 公开 MCP 和 OAuth 授权服务器**没有开关，始终挂载**：`/.well-known/oauth-protected-resource[/*]`、`/.well-known/oauth-authorization-server`、`/.well-known/openid-configuration`、`GET /oauth/authorize`、`POST /oauth/{register,token,revoke}` 不需要认证；`/mcp`、`/w/{slug}/mcp`、`/api/mcp`、`/api/w/{slug}/mcp` 要 Bearer `moa_` 或 `mul_`（存量全权限 PAT 可以直接调用）。实例对公网开放时，部署前确认网关是否放行这些路径。
+- 新的后台任务：`IssueNotifySweepJob`（每 5 分钟）、`MCPCallLogPruneJob`（每小时，保留 30 天）。
+- daemon（改变默认行为）：`MULTICA_REPO_PARTIAL_CLONE`（默认 true，新建的缓存是部分克隆，设 `false` 保持旧行为）、`MULTICA_GC_MAX_BYTES`（默认 50GiB 配额，超出按 LRU 淘汰，`0` 关闭）、`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`（默认 24h，删未关闭 issue 上干净、只读的 checkout）、`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`（默认 7d）、`MULTICA_GC_CLAUDE_SESSION_TTL`（默认 14d，删孤儿 Claude 会话记录）、`MULTICA_GC_REPO_PRUNE_AGE`（7d）、`MULTICA_GC_ARTIFACT_PATTERNS` 默认列表扩充（`dist`、`build`、`out`、`target`、`.venv`、`.cache` 等，已跟踪文件和嵌套仓库受保护）。另有可选的 `MULTICA_CA_BUNDLE`、`MULTICA_LARK_CLI_PATH`（受默认关闭的开关控制）。
+- 镜像：运行时基础镜像 `alpine:3.24`；`Dockerfile.web` 构建时 `NODE_OPTIONS=--max-old-space-size=6144`；复制 `server/ee/LICENSE`、`packages/ee/LICENSE`。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：
 
 - `server/internal/handler/issue_trigger.go`：`dispatchIssueRun` 的 `case "agent":` 第一行调用 `h.forkPrepareHandoffRun`。它必须在智能体运行入队**之前**，因为要先腾出被取代运行占的槽位。上游如果把入队挪出 `dispatchIssueRun`，钩子跟着挪到新的入队点前面。
-- `server/internal/service/issue_trigger.go`（M-325）：`WillEnqueueRun` 的 `case "agent":` 返回的 `IssueRunTrigger` 加了 `WorkflowHandoff: in.EnteredHandoffStep`。上游只在 squad 分支设这个字段（给 `enqueueSquadLeaderTask` 用），agent 分支的这个字段只有 `forkPrepareHandoffRun` 读，开关关闭时没有读者。同步时这行如果丢了，交接取代会静默失效，`TestForkRunDedup_UpdateIssueHandoff*` 会先失败；上游如果给 agent 分支也加了这个字段，删掉 fork 的这一行即可。
+- `server/internal/service/issue_trigger.go`（M-325）：`WillEnqueueRun` 的 `case "agent":` 返回的 `IssueRunTrigger` 要带 `WorkflowHandoff: in.EnteredHandoffStep`，`forkPrepareHandoffRun` 靠它识别交接。2026-12-14（M-898）起上游自己在 agent 分支设这个字段，fork 那一行已删；上游以后如果又去掉，交接取代会静默失效，`TestForkRunDedup_UpdateIssueHandoff*` 会先失败。
 - `server/internal/handler/comment.go`：`triggerTasksForComment` 里 `steerCommentAgentTriggers` 之后、`enqueueCommentAgentTriggers` 之前调用 `h.forkSupersedeForComment`。必须在入队之前（先取消被取代的运行），在转向之后（已经转给运行中回合的触发不算）。
 - `server/internal/handler/daemon.go`：`CompleteTask` 里 `reconcileCommentsOnCompletion` 之后、`NotifyTaskFinished` 之前调用 `h.forkFoldCoveredRuns`。必须在补发之后（补发出来的运行也按同样条件判断），在唤醒 daemon 之前（否则排队运行可能先被领取）。
 
@@ -270,7 +355,7 @@ Run 值不超过 259 个字符（Run 键命令上限 MAX_PATH）：超长时先�
 
 逻辑在 fork 文件里（说明见 `docs/router.md`「chat 里的待发事件和立即发送」）：`server/internal/agentrouter/chat_pending.go`、`server/internal/handler/agent_router_chat_pending.go`、`packages/core/router/pending.ts`、`packages/core/router/pending-helpers.ts`、`packages/views/router/router-chat-pending.tsx`、`apps/mobile/data/queries/router-pending.ts`、`apps/mobile/components/chat/router-pending-bar.tsx`。没有迁移。`agentrouter` 里的 `capture.go`、`reconcile.go`、`dispatch.go`、`chat.go`、`store.go`、`register.go` 和 `server/internal/chatiterate/iterate.go` 都是 fork 文件，在事件写入、批次投出、回合结算、订阅暂停 / 恢复 / 删除 / 改绑和 chat 迭代之后推送。chat 批次在调度事务里入队（`server/internal/service/router_chat_run.go` 的 `EnqueueRouterChatRunInTx`，也是 fork 文件）：上游 `TaskService` 的 `TxStarter` 接口被 `pgx.Tx` 满足（savepoint），上游如果改了这个接口或 `broadcastTaskEvent` / `NotifyTaskEnqueued` 的签名，要一起调整。上游文件里的钩子：
 
-- `packages/views/chat/chat-page.tsx`：一行导入，`<ChatQueue>` 和 `<ChatInput>` 之间一行 `<RouterChatPendingBar sessionId={c.activeSessionId} />`。`router_chat` 关闭时它不读查询也不取工作区上下文。
+- `packages/views/chat/chat-page.tsx`：一行导入，`<ChatQueue>` 和 `<ChatInput>` 之间一个 `<RouterChatDock …>`（M-732 起待发条和待办条合在这个组件里）。`router_chat` 关闭时它不读查询也不取工作区上下文。
 - `packages/core/types/events.ts`：`WSEventType` 多一个 `"chat:router_pending"`，`WSEventPayloadMap` 多一行 `{ chat_session_id: string }`。
 - `packages/core/package.json`：`./router/schemas`、`./router/pending-helpers` 两个导出（手机端只能从纯模块子路径导入）。
 - `apps/mobile/data/api.ts`：三行导入，`getRouterChatPending`、`sendRouterChatPending` 两个方法（放在 `markChatSessionRead` 前面）。
