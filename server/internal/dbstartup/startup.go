@@ -88,16 +88,48 @@ func ParsePoolConfig(databaseURL string, connectTimeout time.Duration) (*pgxpool
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	if pgxConnectTimeoutConfigured(databaseURL, cfg.ConnConfig.ConnectTimeout) {
-		return cfg, nil
+	if !pgxConnectTimeoutConfigured(databaseURL, cfg.ConnConfig.ConnectTimeout) {
+		if connectTimeout <= 0 {
+			connectTimeout = DefaultConnectTimeout
+		}
+		cfg.ConnConfig.ConnectTimeout = connectTimeout
 	}
-	if connectTimeout <= 0 {
-		connectTimeout = DefaultConnectTimeout
-	}
-	cfg.ConnConfig.ConnectTimeout = connectTimeout
-	dialer := &net.Dialer{Timeout: connectTimeout}
-	cfg.ConnConfig.DialFunc = dialer.DialContext
+	// Modified by the mouse9527/multica fork (M-879): dead-peer detection.
+	cfg.ConnConfig.DialFunc = newDialer(cfg.ConnConfig.ConnectTimeout).DialContext
 	return cfg, nil
+}
+
+// TCP settings for database connections. pgx has no keepalive or
+// tcp_user_timeout connection parameters (libpq's keepalives_* and
+// tcp_user_timeout are rejected as unknown runtime parameters), so they are
+// applied on the dialer. When the database host disappears without closing
+// its sockets (host crash, network partition, failover to another address):
+//   - an idle pooled connection is dropped after ~Idle + Interval*Count (60s)
+//     instead of ~150s with the Go default (15s idle, 15s interval, 9 probes);
+//   - a connection with unacknowledged data in flight is dropped after
+//     tcpUserTimeout instead of the kernel's ~15-minute retransmission limit.
+//
+// Long-running queries are unaffected: keepalive probes are answered by the
+// peer kernel while it waits, and tcp_user_timeout only counts time with
+// unacknowledged outgoing data.
+const (
+	tcpKeepAliveIdle     = 30 * time.Second
+	tcpKeepAliveInterval = 10 * time.Second
+	tcpKeepAliveCount    = 3
+	tcpUserTimeout       = 30 * time.Second
+)
+
+func newDialer(connectTimeout time.Duration) *net.Dialer {
+	return &net.Dialer{
+		Timeout: connectTimeout,
+		KeepAliveConfig: net.KeepAliveConfig{
+			Enable:   true,
+			Idle:     tcpKeepAliveIdle,
+			Interval: tcpKeepAliveInterval,
+			Count:    tcpKeepAliveCount,
+		},
+		Control: controlTCPUserTimeout,
+	}
 }
 
 func pgxConnectTimeoutConfigured(databaseURL string, parsedTimeout time.Duration) bool {
