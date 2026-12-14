@@ -16,7 +16,8 @@
 | `MULTICA_OIDC_SCOPES` | `openid email profile` | 空格或逗号分隔；总会带上 `openid` |
 | `MULTICA_OIDC_BUTTON_LABEL` | `SSO` | 按钮上的提供方名称，按钮显示为「使用 <名称> 登录」，最多 64 个字符 |
 
-- 开关打开但上面四个必填项缺任何一个，或者地址不是 http(s)，服务照常启动，记一条 error 日志 `OIDC login disabled: invalid configuration`，OIDC 登录保持关闭。
+- issuer 和回调地址必须是 https；只有本机回环地址（`localhost`、`127.0.0.1`、`::1`）允许 http，供本地开发和测试。发现文档里的授权、token、JWKS、userinfo 端点同样必须是 https（回环地址除外），任何一个不是就当作发现失败；访问 IdP 时遇到从 https 跳到 http 的重定向一律拒绝。
+- 开关打开但上面四个必填项缺任何一个，或者地址不符合上一条，服务照常启动，记一条 error 日志 `OIDC login disabled: invalid configuration`，OIDC 登录保持关闭。
 - 启动时会访问一次 `<issuer>/.well-known/openid-configuration`（最多等 10 秒）。失败时记 `OIDC login disabled: provider discovery failed`，保持关闭；IdP 恢复后要**重启服务**才会打开。成功时记 `OIDC login enabled`。
 - 关掉：去掉 `MULTICA_OIDC_ENABLED` 并重启。没有数据库表，关掉不留数据。
 - 打开、关闭都只影响这个按钮；邮箱验证码、Google、密码登录不受影响，IdP 不可用时它们是后备。
@@ -33,7 +34,7 @@
 
 ## 账号对应
 
-- 只认 `email_verified` 为 `true`（布尔值，或字符串 `"true"`）的 `email`，转成小写后按邮箱找账号。缺少、为 `false` 或别的值都拒绝，页面显示「身份提供方没有确认此账号的邮箱已验证。」（403 `oidc_email_unverified`）。ID Token 里没有 `email` 时，改读 userinfo（要求 `sub` 和 ID Token 一致）。
+- 只认 `email_verified` 为 JSON 布尔值 `true` 的 `email`，转成小写后按邮箱找账号。缺少、为 `false`、字符串 `"true"` 或别的类型都拒绝，页面显示「身份提供方没有确认此账号的邮箱已验证。」（403 `oidc_email_unverified`）。ID Token 里没有 `email` 时，改读 userinfo（要求 `sub` 和 ID Token 一致）。
 - 找账号和注册走 `findOrCreateUser`，规则和邮箱验证码、Google 登录完全一样：`ACCESS_ALLOWED_EMAILS`、停用账号、`ALLOW_SIGNUP` / `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS` / 有效邀请。只想让已有账号登录，就设 `ALLOW_SIGNUP=false`。
 - 不保存 IdP 的 `sub`，也没有绑定表。**谁能在 IdP 里把自己的邮箱改成别人的，谁就能登录别人的 Multica 账号**，所以 IdP 一侧必须禁止用户自己改邮箱，并且只把应用开放给允许登录的用户组（见下文 Authentik 第 3 步）。
 - 新建的账号用 IdP 给的 `name` 作为显示名；已有账号不改名字。
@@ -46,7 +47,7 @@
 | 400 | `oauth_code_invalid` | IdP 的 token 端点答 `invalid_grant`（授权码无效、过期或已用过） |
 | 403 | `oidc_email_unverified` | 没有已验证的邮箱 |
 | 403 | `signup_prohibited` / `email_not_allowed` / `account_disabled` | 账号规则拒绝，和 Google 登录相同 |
-| 502 | — | IdP 不可达、token 响应缺 `id_token`、ID Token 校验失败（签名、`iss`、`aud`、过期）。原因写在服务端日志 `OIDC login failed` 里 |
+| 502 | — | IdP 不可达、token 响应缺 `id_token`、ID Token 校验失败（签名、`iss`、`aud`、过期）、请求被重定向到 http。原因写在服务端日志 `OIDC login failed` 里 |
 
 `/auth/oidc/exchange` 和其他登录接口共用 `RATE_LIMIT_AUTH` 的限流。
 
@@ -60,7 +61,7 @@
    - Subject mode 保持默认。
    - 记下 Client ID 和 Client Secret。
 2. **Applications → Create**：slug 用 `multica`，Provider 选上一步建的。在 Policy / Group / User Bindings 里只绑定允许登录 Multica 的用户组。
-3. **禁止用户自改邮箱**：在用户设置流程（default user settings flow）里去掉或锁定邮箱字段。然后在 Provider 的 Preview 里看一下 token，确认 `email_verified` 是 `true`；如果是 `false`，自建一个 email scope mapping，返回 `"email_verified": True`（前提是上面这一步已经做了）。
+3. **禁止用户自改邮箱**：在用户设置流程（default user settings flow）里去掉或锁定邮箱字段。然后在 Provider 的 Preview 里看一下 token，确认 `email_verified` 是 `true`；如果是 `false` 或字符串，自建一个 email scope mapping，返回布尔值 `"email_verified": True`（前提是上面这一步已经做了）。
 4. **Multica 环境变量**：
    - `MULTICA_OIDC_ENABLED=true`
    - `MULTICA_OIDC_ISSUER=https://<authentik-host>/application/o/multica/`
@@ -88,7 +89,7 @@
 
 全部在 GitHub Actions 里跑：
 
-- `server/internal/oidcauth`：用 `oidctest` 起一个假的 IdP（发现、临时 RSA 密钥的 JWKS、带 PKCE 校验的 token 端点、userinfo），覆盖正常登录、`state` / `nonce` 不符、事务 cookie 缺失 / 篡改 / 过期 / 换了密钥、`iss` / `aud` 错、过期、未知签名密钥、`email_verified` 的各种取值、userinfo 回退、`invalid_grant`、授权码重复使用、发现失败，以及配置解析。
+- `server/internal/oidcauth`：用 `oidctest` 起一个假的 IdP（发现、临时 RSA 密钥的 JWKS、带 PKCE 校验的 token 端点、userinfo），覆盖正常登录、`state` / `nonce` 不符、事务 cookie 缺失 / 篡改 / 过期 / 换了密钥、`iss` / `aud` 错、过期、未知签名密钥、`email_verified` 的各种取值（字符串一律拒绝）、userinfo 回退、`invalid_grant`、授权码重复使用、发现失败、非回环的 http issuer / 回调、发现文档公布 http 端点、https 被重定向到 http，以及配置解析。
 - `server/internal/handler/oidcauth_test.go`（连数据库）：已有账号登录、新账号注册、禁止注册、域名白名单、停用账号、未验证邮箱、`state` 不符、请求体不合法，以及开关关闭 / 配置不全 / 发现失败时 404 且 `/api/config` 不含 OIDC 字段。
 - 前端：`packages/core/oidcauth/api.test.ts`（接口、配置仓库、`/api/config` 字段的默认值和畸形值）、`packages/views/auth/login-page.test.tsx`（按钮显示与点击）、`apps/web/features/auth/oidc-login.test.ts`（sessionStorage 元数据）、`apps/web/app/(auth)/login/oidc/` 下的页面和错误映射测试。
 

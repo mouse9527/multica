@@ -210,7 +210,8 @@ func TestLoginRequiresVerifiedEmail(t *testing.T) {
 		ok       bool
 	}{
 		{"verified", true, "a@example.com", true},
-		{"verified as string", "true", "a@example.com", true},
+		{"string true is not a boolean", "true", "a@example.com", false},
+		{"string TRUE is not a boolean", " TRUE ", "a@example.com", false},
 		{"unverified", false, "a@example.com", false},
 		{"unverified as string", "false", "a@example.com", false},
 		{"claim absent", nil, "a@example.com", false},
@@ -293,6 +294,48 @@ func TestLoginTokenEndpointErrors(t *testing.T) {
 		}
 		if _, _, err := finish(p, cookie, code, state); !errors.Is(err, oidcauth.ErrCodeRejected) {
 			t.Fatalf("second exchange err = %v", err)
+		}
+	})
+}
+
+func TestNewRejectsInsecureTransport(t *testing.T) {
+	newWith := func(issuer, redirect string, client *http.Client) error {
+		_, err := oidcauth.New(context.Background(), oidcauth.Config{
+			Issuer: issuer, ClientID: oidctest.ClientID, ClientSecret: oidctest.ClientSecret,
+			RedirectURI: redirect, Scopes: []string{"openid"},
+		}, []byte("secret"), client)
+		return err
+	}
+
+	t.Run("http issuer or redirect outside loopback", func(t *testing.T) {
+		if err := newWith("http://idp.example.test", testRedirect, nil); !errors.Is(err, oidcauth.ErrIncomplete) {
+			t.Fatalf("http issuer: err = %v", err)
+		}
+		idp := oidctest.New(t)
+		if err := newWith(idp.URL, "http://app.example.test/login/oidc", idp.Client()); !errors.Is(err, oidcauth.ErrIncomplete) {
+			t.Fatalf("http redirect: err = %v", err)
+		}
+	})
+
+	for _, field := range []string{"token_endpoint", "jwks_uri", "authorization_endpoint", "userinfo_endpoint"} {
+		t.Run("discovery publishes an http "+field, func(t *testing.T) {
+			idp := oidctest.New(t)
+			idp.Set(func(s *oidctest.Server) {
+				s.Discovery = map[string]string{field: "http://idp.example.test/" + field}
+			})
+			if err := newWith(idp.URL, testRedirect, idp.Client()); !errors.Is(err, oidcauth.ErrInsecureEndpoint) {
+				t.Fatalf("err = %v, want ErrInsecureEndpoint", err)
+			}
+		})
+	}
+
+	t.Run("https discovery redirected to http", func(t *testing.T) {
+		tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://idp.example.test"+r.URL.Path, http.StatusFound)
+		}))
+		defer tls.Close()
+		if err := newWith(tls.URL, testRedirect, tls.Client()); !errors.Is(err, oidcauth.ErrInsecureEndpoint) {
+			t.Fatalf("err = %v, want ErrInsecureEndpoint", err)
 		}
 	})
 }

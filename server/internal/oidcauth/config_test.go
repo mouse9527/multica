@@ -62,12 +62,30 @@ func TestConfigFromEnvIncomplete(t *testing.T) {
 		}
 	}
 	for _, key := range []string{EnvIssuer, EnvRedirectURI} {
-		for _, bad := range []string{"/login/oidc", "ftp://host/x", "not a url"} {
+		for _, bad := range []string{"/login/oidc", "ftp://host/x", "not a url", "http://idp.example.test/x", "http://10.0.0.1/x"} {
 			env := fullEnv()
 			env[key] = bad
 			if _, _, err := ConfigFromEnv(envMap(env)); !errors.Is(err, ErrIncomplete) {
 				t.Fatalf("%s=%q: err=%v, want ErrIncomplete", key, bad, err)
 			}
+		}
+	}
+}
+
+func TestIsSecureURL(t *testing.T) {
+	cases := map[string]bool{
+		"https://idp.example.test/application/o/multica/": true,
+		"http://localhost:3000/login/oidc":                true,
+		"http://127.0.0.1:9000":                           true,
+		"http://[::1]:9000":                               true,
+		"http://idp.example.test":                         false,
+		"http://localhost.example.test":                   false,
+		"https://":                                        false,
+		"ftp://idp.example.test":                          false,
+	}
+	for in, want := range cases {
+		if got := IsSecureURL(in); got != want {
+			t.Errorf("IsSecureURL(%q) = %v, want %v", in, got, want)
 		}
 	}
 }

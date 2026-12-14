@@ -10,6 +10,7 @@ package oidcauth
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -84,11 +85,11 @@ func ConfigFromEnv(getenv func(string) string) (cfg Config, enabled bool, err er
 	if len(missing) > 0 {
 		return Config{}, true, fmt.Errorf("%w: %s not set", ErrIncomplete, strings.Join(missing, ", "))
 	}
-	if !isHTTPURL(cfg.Issuer) {
-		return Config{}, true, fmt.Errorf("%w: %s must be an http(s) URL", ErrIncomplete, EnvIssuer)
+	if !IsSecureURL(cfg.Issuer) {
+		return Config{}, true, fmt.Errorf("%w: %s must be an https URL (http only for localhost)", ErrIncomplete, EnvIssuer)
 	}
-	if !isHTTPURL(cfg.RedirectURI) {
-		return Config{}, true, fmt.Errorf("%w: %s must be an absolute http(s) URL", ErrIncomplete, EnvRedirectURI)
+	if !IsSecureURL(cfg.RedirectURI) {
+		return Config{}, true, fmt.Errorf("%w: %s must be an absolute https URL (http only for localhost)", ErrIncomplete, EnvRedirectURI)
 	}
 	return cfg, true, nil
 }
@@ -122,10 +123,29 @@ func parseButtonLabel(raw string) string {
 	return label
 }
 
-func isHTTPURL(raw string) bool {
+// IsSecureURL reports whether raw is an absolute https URL, or an http URL
+// whose host is loopback (local development and tests). Discovery, keys,
+// the token exchange (which carries the client secret) and the redirect all
+// need transport authentication anywhere else.
+func IsSecureURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return false
 	}
-	return u.Scheme == "https" || u.Scheme == "http"
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		return isLoopbackHost(u.Hostname())
+	default:
+		return false
+	}
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

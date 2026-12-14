@@ -46,6 +46,9 @@ var (
 	ErrInvalidIDToken = errors.New("oidcauth: ID Token failed verification")
 	// ErrProvider: the provider could not be reached or answered badly.
 	ErrProvider = errors.New("oidcauth: provider request failed")
+	// ErrInsecureEndpoint: discovery published, or a request was redirected
+	// to, a URL without https (other than loopback http).
+	ErrInsecureEndpoint = errors.New("oidcauth: provider endpoint is not https")
 )
 
 // Identity is what a successful sign-in proves.
@@ -80,9 +83,13 @@ func New(ctx context.Context, cfg Config, secret []byte, client *http.Client) (*
 	if len(secret) == 0 {
 		return nil, errors.New("oidcauth: empty sealing secret")
 	}
+	if !IsSecureURL(cfg.Issuer) || !IsSecureURL(cfg.RedirectURI) {
+		return nil, fmt.Errorf("%w: issuer and redirect URI must be https (http only for localhost)", ErrIncomplete)
+	}
 	if client == nil {
 		client = defaultHTTPClient
 	}
+	client = withoutDowngrade(client)
 	redirect, err := url.Parse(cfg.RedirectURI)
 	if err != nil {
 		return nil, fmt.Errorf("oidcauth: redirect URI: %w", err)
@@ -90,6 +97,9 @@ func New(ctx context.Context, cfg Config, secret []byte, client *http.Client) (*
 	op, err := oidc.NewProvider(oidc.ClientContext(ctx, client), cfg.Issuer)
 	if err != nil {
 		return nil, fmt.Errorf("oidcauth: discovery for %s: %w", cfg.Issuer, err)
+	}
+	if err := checkEndpoints(op); err != nil {
+		return nil, err
 	}
 	aead, err := newTransactionAEAD(secret)
 	if err != nil {
@@ -115,6 +125,54 @@ func New(ctx context.Context, cfg Config, secret []byte, client *http.Client) (*
 		Now:      func() time.Time { return p.now() },
 	})
 	return p, nil
+}
+
+// withoutDowngrade returns a copy of client that refuses to follow a redirect
+// to anything IsSecureURL rejects, so an https discovery, key, token or
+// userinfo request cannot be bounced to plain http.
+func withoutDowngrade(client *http.Client) *http.Client {
+	c := *client
+	next := client.CheckRedirect
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !IsSecureURL(req.URL.String()) {
+			return fmt.Errorf("%w: refusing redirect to %s", ErrInsecureEndpoint, req.URL.Redacted())
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("oidcauth: stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &c
+}
+
+// checkEndpoints applies the issuer's transport rule to every endpoint the
+// discovery document published: an https issuer must not hand out an http
+// token endpoint (which would carry the client secret in clear) or an http
+// key set.
+func checkEndpoints(op *oidc.Provider) error {
+	var doc struct {
+		JWKSURI string `json:"jwks_uri"`
+	}
+	if err := op.Claims(&doc); err != nil {
+		return fmt.Errorf("oidcauth: discovery document: %w", err)
+	}
+	endpoints := map[string]string{
+		"authorization_endpoint": op.Endpoint().AuthURL,
+		"token_endpoint":         op.Endpoint().TokenURL,
+		"jwks_uri":               doc.JWKSURI,
+	}
+	if u := op.UserInfoEndpoint(); u != "" {
+		endpoints["userinfo_endpoint"] = u
+	}
+	for name, u := range endpoints {
+		if !IsSecureURL(u) {
+			return fmt.Errorf("%w: %s %q", ErrInsecureEndpoint, name, u)
+		}
+	}
+	return nil
 }
 
 // ButtonLabel is the login button text the operator configured.
@@ -211,7 +269,8 @@ func (p *Provider) Finish(ctx context.Context, w http.ResponseWriter, r *http.Re
 	}
 
 	email := strings.ToLower(strings.TrimSpace(claims.Email))
-	if email == "" || !bool(claims.EmailVerified) {
+	verified, _ := claims.EmailVerified.(bool)
+	if email == "" || !verified {
 		return Identity{}, ErrEmailNotVerified
 	}
 	return Identity{
@@ -223,29 +282,11 @@ func (p *Provider) Finish(ctx context.Context, w http.ResponseWriter, r *http.Re
 }
 
 type identityClaims struct {
-	Email         string   `json:"email"`
-	EmailVerified flexBool `json:"email_verified"`
-	Name          string   `json:"name"`
-}
-
-// flexBool reads a JSON boolean, or the strings "true" / "false" that some
-// providers send. Anything else, and an absent claim, is false.
-type flexBool bool
-
-func (b *flexBool) UnmarshalJSON(data []byte) error {
-	var v any
-	if err := json.Unmarshal(data, &v); err != nil {
-		return err
-	}
-	switch t := v.(type) {
-	case bool:
-		*b = flexBool(t)
-	case string:
-		*b = flexBool(strings.EqualFold(strings.TrimSpace(t), "true"))
-	default:
-		*b = false
-	}
-	return nil
+	Email string `json:"email"`
+	// EmailVerified must be the JSON boolean true. A string "true", a
+	// number or an absent claim all count as unverified.
+	EmailVerified any    `json:"email_verified"`
+	Name          string `json:"name"`
 }
 
 type transaction struct {

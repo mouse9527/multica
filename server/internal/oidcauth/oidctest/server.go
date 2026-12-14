@@ -56,6 +56,9 @@ type Server struct {
 	TokenError string
 	// SignWith signs ID Tokens with a key the JWKS does not publish.
 	SignWith *rsa.PrivateKey
+	// Discovery replaces fields of the discovery document, e.g.
+	// "token_endpoint". Set it before the provider runs discovery.
+	Discovery map[string]string
 
 	key   *rsa.PrivateKey
 	codes map[string]pendingCode
@@ -136,7 +139,7 @@ func (s *Server) Authorize(t testing.TB, authURL string) (code, state string) {
 }
 
 func (s *Server) discovery(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	doc := map[string]any{
 		"issuer":                                s.URL,
 		"authorization_endpoint":                s.URL + "/authorize",
 		"token_endpoint":                        s.URL + "/token",
@@ -146,7 +149,13 @@ func (s *Server) discovery(w http.ResponseWriter, _ *http.Request) {
 		"response_types_supported":              []string{"code"},
 		"subject_types_supported":               []string{"public"},
 		"code_challenge_methods_supported":      []string{"S256"},
-	})
+	}
+	s.mu.Lock()
+	for k, v := range s.Discovery {
+		doc[k] = v
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, doc)
 }
 
 func (s *Server) jwks(w http.ResponseWriter, _ *http.Request) {
