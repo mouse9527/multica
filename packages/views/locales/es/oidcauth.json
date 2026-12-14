@@ -5,6 +5,7 @@
   "callback": {
     "state_invalid": "El inicio de sesión caducó o se inició en otra pestaña. Vuelve a empezar desde la página de inicio de sesión.",
     "email_unverified": "Tu proveedor de identidad no confirmó una dirección de correo verificada para esta cuenta.",
-    "code_invalid": "El código de autorización no es válido, caducó o ya se usó. Inicia sesión de nuevo."
+    "code_invalid": "El código de autorización no es válido, caducó o ya se usó. Inicia sesión de nuevo.",
+    "identity_conflict": "Esta cuenta ya está vinculada a otro usuario de tu proveedor de identidad. Pide ayuda a un administrador."
   }
 }

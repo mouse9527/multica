@@ -151,6 +151,21 @@ describe("OIDC callback page", () => {
     expect(screen.queryByText("English fallback")).not.toBeInTheDocument();
   });
 
+  it("explains an account bound to another provider user", async () => {
+    mockSearchParams.set("code", "the-code");
+    mockSearchParams.set("state", "the-state");
+    mockLoginWithOIDC.mockRejectedValue(
+      new ApiError("English fallback", 403, "Forbidden", { code: "oidc_identity_conflict" }),
+    );
+
+    renderPage("zh-Hans");
+
+    expect(
+      await screen.findByText("此账号已绑定身份提供方的另一个用户。请联系管理员。"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("English fallback")).not.toBeInTheDocument();
+  });
+
   it("asks to start again when the state does not match", async () => {
     mockSearchParams.set("code", "the-code");
     mockSearchParams.set("state", "the-state");
