@@ -1076,6 +1076,9 @@ export interface AppConfigResponse {
   // Modified by the mouse9527/multica fork (M-184): the server's minimum
   // password length in characters, sent with password_login_enabled.
   password_min_length?: number;
+  // Modified by the mouse9527/multica fork (M-881): sent only while OIDC login is on.
+  oidc_login_enabled?: boolean;
+  oidc_login_label?: string;
   /** Whether this server understands local_directory `execution_mode` and
    * gates worktree mode at save time. Absent on every server that predates this
    * capability signal, which includes the ones that silently DROPPED an unknown
@@ -1401,6 +1404,9 @@ export const AppConfigSchema = z.object({
     (value) => (typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined),
     z.number().optional(),
   ),
+  // Modified by the mouse9527/multica fork (M-881).
+  oidc_login_enabled: BooleanWithDefaultSchema(false),
+  oidc_login_label: OptionalStringSchema,
 }).loose();
 
 export const EMPTY_APP_CONFIG: AppConfigResponse = {

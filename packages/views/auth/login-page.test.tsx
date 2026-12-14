@@ -6,9 +6,11 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../locales/en/common.json";
 import enAuth from "../locales/en/auth.json";
 import enSettings from "../locales/en/settings.json";
+// Modified by the mouse9527/multica fork (M-881): OIDC login copy.
+import enOidcauth from "../locales/en/oidcauth.json";
 
 const TEST_RESOURCES = {
-  en: { common: enCommon, auth: enAuth, settings: enSettings },
+  en: { common: enCommon, auth: enAuth, settings: enSettings, oidcauth: enOidcauth },
 };
 
 function I18nWrapper({ children }: { children: ReactNode }) {
@@ -419,6 +421,24 @@ describe("LoginPage", () => {
     renderWithI18n(<LoginPage onSuccess={onSuccess} />);
     expect(
       screen.queryByRole("button", { name: /continue with google/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  // Modified by the mouse9527/multica fork (M-881).
+  it("renders the OIDC button with the configured provider name and starts on click", async () => {
+    const onStart = vi.fn();
+    renderWithI18n(
+      <LoginPage onSuccess={onSuccess} oidc={{ label: "Authentik", onStart }} />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Continue with Authentik" }));
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the OIDC button when the oidc prop is omitted", () => {
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    expect(
+      screen.queryByRole("button", { name: /continue with authentik|sso/i }),
     ).not.toBeInTheDocument();
   });
 

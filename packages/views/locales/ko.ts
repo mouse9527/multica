@@ -29,6 +29,8 @@ import koBilling from "./ko/billing.json";
 import koRouter from "./ko/router.json";
 // Modified by the mouse9527/multica fork (M-43): the password login namespace.
 import koPasswordauth from "./ko/passwordauth.json";
+// Modified by the mouse9527/multica fork (M-881): the OIDC login namespace.
+import koOidcauth from "./ko/oidcauth.json";
 import koEvolution from "./ko/evolution.json";
 // mouse9527/multica fork (M-230): the OAuth MCP namespace.
 import koMcpOAuth from "./ko/mcpoauth.json";
@@ -62,6 +64,7 @@ const resources: LocaleResources = {
   billing: koBilling,
   router: koRouter,
   passwordauth: koPasswordauth,
+  oidcauth: koOidcauth,
   evolution: koEvolution,
   mcpoauth: koMcpOAuth,
 };

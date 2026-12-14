@@ -18,6 +18,8 @@ import {
 import { configStore } from "../config";
 // Modified by the mouse9527/multica fork (M-43, M-184): password login switch and minimum length.
 import { passwordAuthConfigStore } from "../passwordauth/config";
+// Modified by the mouse9527/multica fork (M-881): OIDC login switch and label.
+import { oidcAuthConfigStore } from "../oidcauth/config";
 import { normalizeCommandURL } from "../runtimes/commands";
 import { workspaceListOptions } from "../workspace/queries";
 import { createLogger } from "../logger";
@@ -135,6 +137,7 @@ export function AuthInitializer({
         configStore.getState().setThemeStoreEnabled(cfg.theme_store_enabled === true);
         passwordAuthConfigStore.getState().setPasswordLoginEnabled(cfg.password_login_enabled);
         passwordAuthConfigStore.getState().setPasswordMinLength(cfg.password_min_length);
+        oidcAuthConfigStore.getState().setOIDCLogin(cfg.oidc_login_enabled, cfg.oidc_login_label);
         if (cfg.posthog_key) {
           initAnalytics({
             key: cfg.posthog_key,

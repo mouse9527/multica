@@ -39,6 +39,8 @@ export { validateCliCallback, formatCliCallbackHost, redirectToCliCallback };
 // Modified by the mouse9527/multica fork (M-43): password login.
 import { usePasswordLoginEnabled } from "@multica/core/passwordauth";
 import { PasswordLoginField, usePasswordLogin } from "./password-login";
+// Modified by the mouse9527/multica fork (M-881): OIDC login.
+import { OIDCLoginButton } from "./oidc-login-button";
 
 // Types
 
@@ -54,6 +56,14 @@ interface CliCallbackConfig {
   url: string;
   /** Opaque state to pass back to CLI */
   state: string;
+}
+
+// Modified by the mouse9527/multica fork (M-881).
+interface OIDCLoginConfig {
+  /** Provider name shown on the button. */
+  label: string;
+  /** Starts the sign-in: the caller saves where to land, then navigates. */
+  onStart: () => void;
 }
 
 interface LoginPageProps {
@@ -75,6 +85,8 @@ interface LoginPageProps {
    *  app?" prompt; desktop omits it (a download prompt inside the app
    *  would be absurd). */
   extra?: ReactNode;
+  /** OIDC login. Omit to hide the button (desktop does). */
+  oidc?: OIDCLoginConfig;
 }
 
 // Component
@@ -87,6 +99,7 @@ export function LoginPage({
   onTokenObtained,
   onGoogleLogin,
   extra,
+  oidc,
 }: LoginPageProps) {
   const { t } = useT("auth");
   const qc = useQueryClient();
@@ -510,6 +523,9 @@ export function LoginPage({
               </svg>
               {t(($) => $.signin.google)}
             </Button>
+          )}
+          {oidc && (
+            <OIDCLoginButton label={oidc.label} onClick={oidc.onStart} disabled={loading} />
           )}
           {extra && <div className="w-full pt-1 text-center">{extra}</div>}
         </CardFooter>

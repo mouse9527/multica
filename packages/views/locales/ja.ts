@@ -29,6 +29,8 @@ import jaBilling from "./ja/billing.json";
 import jaRouter from "./ja/router.json";
 // Modified by the mouse9527/multica fork (M-43): the password login namespace.
 import jaPasswordauth from "./ja/passwordauth.json";
+// Modified by the mouse9527/multica fork (M-881): the OIDC login namespace.
+import jaOidcauth from "./ja/oidcauth.json";
 import jaEvolution from "./ja/evolution.json";
 // mouse9527/multica fork (M-230): the OAuth MCP namespace.
 import jaMcpOAuth from "./ja/mcpoauth.json";
@@ -62,6 +64,7 @@ const resources: LocaleResources = {
   billing: jaBilling,
   router: jaRouter,
   passwordauth: jaPasswordauth,
+  oidcauth: jaOidcauth,
   evolution: jaEvolution,
   mcpoauth: jaMcpOAuth,
 };

@@ -19,3 +19,6 @@ export type {
   StoredGoogleOAuthState,
 } from "./google-oauth-state";
 export { useLogout } from "./use-logout";
+// Modified by the mouse9527/multica fork (M-881): OIDC login.
+export { OIDCLoginButton } from "./oidc-login-button";
+export type { OIDCLoginButtonProps } from "./oidc-login-button";

@@ -29,6 +29,8 @@ import ptBRBilling from "./pt-BR/billing.json";
 import ptBRRouter from "./pt-BR/router.json";
 // Modified by the mouse9527/multica fork (M-43): the password login namespace.
 import ptBRPasswordauth from "./pt-BR/passwordauth.json";
+// Modified by the mouse9527/multica fork (M-881): the OIDC login namespace.
+import ptBROidcauth from "./pt-BR/oidcauth.json";
 import ptBREvolution from "./pt-BR/evolution.json";
 // mouse9527/multica fork (M-230): the OAuth MCP namespace.
 import ptBRMcpOAuth from "./pt-BR/mcpoauth.json";
@@ -62,6 +64,7 @@ const resources: LocaleResources = {
   billing: ptBRBilling,
   router: ptBRRouter,
   passwordauth: ptBRPasswordauth,
+  oidcauth: ptBROidcauth,
   evolution: ptBREvolution,
   mcpoauth: ptBRMcpOAuth,
 };
