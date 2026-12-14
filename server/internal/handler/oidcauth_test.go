@@ -1,7 +1,11 @@
+// Added by the mouse9527/multica fork: generic OpenID Connect web sign-in (M-881).
+// Modified for the mouse9527/multica fork: accounts bound to the provider's user id (M-891).
+
 package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/oidcauth"
@@ -21,7 +26,8 @@ const oidcTestRedirect = "http://localhost:3000/login/oidc"
 func passThrough(next http.Handler) http.Handler { return next }
 
 // oidcRoutes mounts the OIDC routes of a handler with the given signup
-// policy against a fresh fake provider.
+// policy against a fresh fake provider. The provider gets a subject no other
+// test uses, and the bindings made under its issuer go when the test ends.
 func oidcRoutes(t *testing.T, cfg Config) (chi.Router, *oidctest.Server) {
 	t.Helper()
 	idp := oidctest.New(t)
@@ -38,8 +44,11 @@ func oidcRoutes(t *testing.T, cfg Config) (chi.Router, *oidctest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	idp.Set(func(s *oidctest.Server) { s.Subject = oidcTestSubject("subject") })
+	dbfx.Cleanup(t, `DELETE FROM user_oidc_identity WHERE issuer = $1`, idp.URL)
 	h := newTestHandler(cfg)
 	h.Queries = testHandler.Queries
+	h.DB = testHandler.DB
 	r := chi.NewRouter()
 	h.mountOIDCAuth(r, provider, passThrough)
 	return r, idp
@@ -86,6 +95,29 @@ func hasAuthCookie(resp *testutil.Response) bool {
 
 func oidcTestEmail(label string) string {
 	return fmt.Sprintf("oidc-%s-%d@example.test", label, time.Now().UnixNano())
+}
+
+func oidcTestSubject(label string) string {
+	return fmt.Sprintf("%s-%d", label, time.Now().UnixNano())
+}
+
+// oidcBoundUser returns the user the fake provider's current subject is
+// bound to, or "" when it has no binding.
+func oidcBoundUser(t *testing.T, idp *oidctest.Server) string {
+	t.Helper()
+	var subject string
+	idp.Set(func(s *oidctest.Server) { subject = s.Subject })
+	var userID string
+	err := testPool.QueryRow(context.Background(),
+		`SELECT user_id::text FROM user_oidc_identity WHERE issuer = $1 AND subject = $2`,
+		idp.URL, subject).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ""
+	}
+	if err != nil {
+		t.Fatalf("look up binding: %v", err)
+	}
+	return userID
 }
 
 func TestOIDCSignInExistingUser(t *testing.T) {
@@ -163,6 +195,137 @@ func TestOIDCSignInSignupPolicy(t *testing.T) {
 			t.Fatalf("code = %v", got)
 		}
 	})
+}
+
+// The first OIDC sign-in finds the account by its verified email and binds
+// the provider's subject to it.
+func TestOIDCSignInBindsSubjectOnFirstLogin(t *testing.T) {
+	email := oidcTestEmail("bind")
+	userID := dbfx.User(t, "Bind OIDC", email)
+	r, idp := oidcRoutes(t, Config{AllowSignup: false})
+	idp.Set(func(s *oidctest.Server) { s.Email = email })
+
+	if got := oidcBoundUser(t, idp); got != "" {
+		t.Fatalf("binding before the first sign-in: %s", got)
+	}
+	var out LoginResponse
+	oidcSignIn(t, r, idp, "").Want(http.StatusOK).JSON(&out)
+	if out.User.ID != userID {
+		t.Fatalf("signed in as %s, want %s", out.User.ID, userID)
+	}
+	if got := oidcBoundUser(t, idp); got != userID {
+		t.Fatalf("bound to %q, want %s", got, userID)
+	}
+}
+
+// A new account created by OIDC is bound in the same sign-in.
+func TestOIDCSignInBindsNewAccount(t *testing.T) {
+	email := oidcTestEmail("bind-new")
+	dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+	r, idp := oidcRoutes(t, Config{AllowSignup: true})
+	idp.Set(func(s *oidctest.Server) { s.Email = email })
+
+	var out LoginResponse
+	oidcSignIn(t, r, idp, "").Want(http.StatusOK).JSON(&out)
+	if got := oidcBoundUser(t, idp); got == "" || got != out.User.ID {
+		t.Fatalf("new account %s bound to %q", out.User.ID, got)
+	}
+}
+
+// Later sign-ins find the account by the binding: signing in again keeps one
+// binding and the same account.
+func TestOIDCSignInAgainUsesBinding(t *testing.T) {
+	email := oidcTestEmail("again")
+	userID := dbfx.User(t, "Again OIDC", email)
+	r, idp := oidcRoutes(t, Config{AllowSignup: false})
+	idp.Set(func(s *oidctest.Server) { s.Email = email })
+
+	for i := 1; i <= 2; i++ {
+		var out LoginResponse
+		oidcSignIn(t, r, idp, "").Want(http.StatusOK).JSON(&out)
+		if out.User.ID != userID {
+			t.Fatalf("sign-in %d: signed in as %s, want %s", i, out.User.ID, userID)
+		}
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_oidc_identity WHERE user_id = $1`, userID); n != 1 {
+		t.Fatalf("bindings of the account = %d, want 1", n)
+	}
+}
+
+// An email changed at the provider does not move the sign-in: the bound
+// account is used even when the new email is another account's, and with
+// signup off when it is nobody's.
+func TestOIDCSignInAfterEmailChangeKeepsAccount(t *testing.T) {
+	email := oidcTestEmail("before")
+	userID := dbfx.User(t, "Moving OIDC", email)
+	otherEmail := oidcTestEmail("other")
+	otherID := dbfx.User(t, "Other OIDC", otherEmail)
+	r, idp := oidcRoutes(t, Config{AllowSignup: false})
+	idp.Set(func(s *oidctest.Server) { s.Email = email })
+	oidcSignIn(t, r, idp, "").Want(http.StatusOK)
+
+	for _, changed := range []string{otherEmail, oidcTestEmail("nobody")} {
+		idp.Set(func(s *oidctest.Server) { s.Email = changed })
+		var out LoginResponse
+		oidcSignIn(t, r, idp, "").Want(http.StatusOK).JSON(&out)
+		if out.User.ID != userID || out.User.Email != email {
+			t.Fatalf("email changed to %s: signed in as %s (%s), want %s (%s)", changed, out.User.ID, out.User.Email, userID, email)
+		}
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_oidc_identity WHERE user_id = $1`, otherID); n != 0 {
+		t.Fatalf("the other account got %d bindings", n)
+	}
+}
+
+// Another subject with the email of a bound account is refused and binds
+// nothing; the bound subject still signs in.
+func TestOIDCSignInRejectsSecondSubjectForBoundAccount(t *testing.T) {
+	email := oidcTestEmail("taken")
+	userID := dbfx.User(t, "Taken OIDC", email)
+	r, idp := oidcRoutes(t, Config{AllowSignup: true})
+	idp.Set(func(s *oidctest.Server) { s.Email = email })
+	oidcSignIn(t, r, idp, "").Want(http.StatusOK)
+	var first string
+	idp.Set(func(s *oidctest.Server) { first = s.Subject })
+
+	idp.Set(func(s *oidctest.Server) { s.Subject = oidcTestSubject("intruder") })
+	resp := oidcSignIn(t, r, idp, "").Want(http.StatusForbidden)
+	if got := resp.Map()["code"]; got != oidcCodeIdentityConflict {
+		t.Fatalf("code = %v", got)
+	}
+	if hasAuthCookie(resp) {
+		t.Fatal("a refused sign-in must not set a session cookie")
+	}
+	if got := oidcBoundUser(t, idp); got != "" {
+		t.Fatalf("the refused subject was bound to %s", got)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_oidc_identity WHERE user_id = $1`, userID); n != 1 {
+		t.Fatalf("bindings of the account = %d, want 1", n)
+	}
+
+	idp.Set(func(s *oidctest.Server) { s.Subject = first })
+	var out LoginResponse
+	oidcSignIn(t, r, idp, "").Want(http.StatusOK).JSON(&out)
+	if out.User.ID != userID {
+		t.Fatalf("the bound subject signed in as %s, want %s", out.User.ID, userID)
+	}
+}
+
+// A bound account goes through the same access rules as before: a disabled
+// account stays refused.
+func TestOIDCSignInBoundAccountStillChecked(t *testing.T) {
+	r, idp := oidcRoutes(t, Config{AllowSignup: true})
+	disabled := dbfx.User(t, "Disabled OIDC", oidcTestEmail("disabled"))
+	idp.Set(func(s *oidctest.Server) { s.Email = oidcTestEmail("fresh") })
+	var subject string
+	idp.Set(func(s *oidctest.Server) { subject = s.Subject })
+	dbfx.Exec(t, `INSERT INTO user_oidc_identity (issuer, subject, user_id) VALUES ($1, $2, $3)`, idp.URL, subject, disabled)
+	dbfx.Exec(t, `UPDATE "user" SET email = 'pdzzer68@embassybase.com' WHERE id = $1`, disabled)
+
+	resp := oidcSignIn(t, r, idp, "").Want(http.StatusForbidden)
+	if got := resp.Map()["code"]; got != googleLoginCodeAccountDisabled {
+		t.Fatalf("code = %v", got)
+	}
 }
 
 func TestOIDCSignInRejectsUnverifiedEmail(t *testing.T) {

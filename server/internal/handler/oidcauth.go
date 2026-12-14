@@ -1,6 +1,8 @@
 // Added by the mouse9527/multica fork: generic OpenID Connect web sign-in
 // (M-881). The protocol lives in internal/oidcauth; this file is the HTTP
-// surface and maps the verified email to an account.
+// surface and maps the verified identity to an account.
+// Modified for the mouse9527/multica fork: accounts bound to the provider's
+// user id (M-891).
 
 package handler
 
@@ -8,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -30,6 +33,9 @@ import (
 const (
 	oidcCodeStateInvalid    = "oidc_state_invalid"
 	oidcCodeEmailUnverified = "oidc_email_unverified"
+	// The verified email belongs to an account already bound to another
+	// subject of the provider (M-891).
+	oidcCodeIdentityConflict = "oidc_identity_conflict"
 )
 
 const (
@@ -91,9 +97,47 @@ func (h *Handler) oidcStart(w http.ResponseWriter, r *http.Request, provider *oi
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
+// oidcAccount maps a verified sign-in to an account (M-891). An identity
+// signed in before (same issuer and subject) gets the account it is bound
+// to, whatever email it carries now. A new identity is matched by its
+// verified email and bound to that account, unless the account is already
+// bound to another subject of the issuer (oidcauth.ErrIdentityConflict).
+// Both ways go through findOrCreateUser, so its signup and access rules
+// apply as before; a bound account is checked under its own email.
+func (h *Handler) oidcAccount(ctx context.Context, identity oidcauth.Identity) (db.User, bool, error) {
+	boundID, found, err := oidcauth.BoundUser(ctx, h.DB, identity.Issuer, identity.Subject)
+	if err != nil {
+		return db.User{}, false, err
+	}
+	if found {
+		bound, err := h.Queries.GetUser(ctx, boundID)
+		if err != nil {
+			return db.User{}, false, fmt.Errorf("oidc: load bound user: %w", err)
+		}
+		user, isNew, err := h.findOrCreateUser(ctx, bound.Email)
+		if err != nil {
+			return db.User{}, false, err
+		}
+		if isNew || user.ID != bound.ID {
+			return db.User{}, false, fmt.Errorf("oidc: bound user %s no longer owns its email", uuidToString(bound.ID))
+		}
+		return user, false, nil
+	}
+
+	user, isNew, err := h.findOrCreateUser(ctx, identity.Email)
+	if err != nil {
+		return db.User{}, false, err
+	}
+	if err := oidcauth.Bind(ctx, h.DB, identity.Issuer, identity.Subject, user.ID); err != nil {
+		return db.User{}, false, err
+	}
+	return user, isNew, nil
+}
+
 // oidcExchange finishes the login the /login/oidc page posts back: it
 // verifies the provider's answer, then signs in like the Google login does,
-// through findOrCreateUser and its signup and access rules.
+// through findOrCreateUser and its signup and access rules. oidcAccount
+// decides which account.
 func (h *Handler) oidcExchange(w http.ResponseWriter, r *http.Request, provider *oidcauth.Provider) {
 	var req OIDCExchangeRequest
 	r.Body = http.MaxBytesReader(w, r.Body, maxOIDCExchangeBytes)
@@ -128,8 +172,13 @@ func (h *Handler) oidcExchange(w http.ResponseWriter, r *http.Request, provider 
 		writeErrorCode(w, http.StatusForbidden, googleLoginCodeAccountDisabled, auth.TemporarilyDisabledUserError)
 		return
 	}
-	user, isNew, err := h.findOrCreateUser(r.Context(), email)
+	user, isNew, err := h.oidcAccount(r.Context(), identity)
 	if err != nil {
+		if errors.Is(err, oidcauth.ErrIdentityConflict) {
+			slog.Warn("OIDC login refused: account bound to another identity", append(logger.RequestAttrs(r), "issuer", identity.Issuer, "email", email)...)
+			writeErrorCode(w, http.StatusForbidden, oidcCodeIdentityConflict, "this account is already linked to a different user of the identity provider")
+			return
+		}
 		if writeGoogleLoginActionableError(w, err) {
 			return
 		}
