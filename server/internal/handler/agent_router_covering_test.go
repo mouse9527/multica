@@ -1,6 +1,7 @@
 // Added by the mouse9527/multica fork: which Super Agents cover an issue, the
 // scope check on issues a Super Agent chat creates, and the overlap check on
 // subscribe (M-194).
+// Modified for the mouse9527/multica fork: the check_only subscribe (M-866).
 
 package handler
 
@@ -92,6 +93,58 @@ func TestRouterSubscribeRefusesAnotherAgentsScope(t *testing.T) {
 	// Confirmed: allow_overlap subscribes anyway.
 	body["allow_overlap"] = true
 	routerCall(t, newRequest("POST", "/api/router/subscriptions", body)).Want(http.StatusCreated)
+}
+
+// check_only runs a subscribe's checks, the overlap check included, and
+// never creates the subscription (M-866).
+func TestRouterSubscribeCheckOnlyCreatesNothing(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.RouterV1, true)
+	f := newRouterFixture(t)
+	cleanupRouterS2(t, f)
+	var sub map[string]any
+	routerCall(t, newRequest("POST", "/api/router/subscriptions", map[string]any{
+		"agent_id": f.agentA, "scope_type": "issue_tree", "scope_id": f.root,
+	})).Want(http.StatusCreated).JSON(&sub)
+	countB := func() int {
+		t.Helper()
+		var n int
+		if err := testPool.QueryRow(t.Context(), `SELECT count(*) FROM router_subscription WHERE agent_id = $1`, f.agentB).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Overlapping agent A's tree: the same refusal as a real subscribe.
+	var refused struct {
+		Code     string           `json:"code"`
+		Overlaps []map[string]any `json:"overlaps"`
+	}
+	routerCall(t, newRequest("POST", "/api/router/subscriptions", map[string]any{
+		"agent_id": f.agentB, "scope_type": "issue_tree", "scope_id": f.child, "check_only": true,
+	})).Want(http.StatusConflict).JSON(&refused)
+	if refused.Code != "router_scope_overlap" || len(refused.Overlaps) != 1 || refused.Overlaps[0]["subscription_id"] != sub["id"] {
+		t.Fatalf("check_only refusal = %+v", refused)
+	}
+
+	// No overlap: 200 with check_only, and still no subscription.
+	other := dbfx.Issue(t, "router check-only")
+	var passed struct {
+		CheckOnly bool             `json:"check_only"`
+		Overlaps  []map[string]any `json:"overlaps"`
+		ID        string           `json:"id"`
+	}
+	routerCall(t, newRequest("POST", "/api/router/subscriptions", map[string]any{
+		"agent_id": f.agentB, "scope_type": "issue_tree", "scope_id": other, "check_only": true,
+	})).Want(http.StatusOK).JSON(&passed)
+	if !passed.CheckOnly || len(passed.Overlaps) != 0 || passed.ID != "" {
+		t.Fatalf("check_only answer = %+v", passed)
+	}
+	if n := countB(); n != 0 {
+		t.Fatalf("agent B subscriptions after check_only = %d, want 0", n)
+	}
 }
 
 func TestIssueCreateInSuperAgentChatReportsScope(t *testing.T) {

@@ -1,4 +1,4 @@
-// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router page settings (M-105), the chat list's Router marker (M-108), Router inbox S3a (M-118), live Super Agent settings (M-147), the issue coverage and overlap checks (M-194), the Super Agent chat's working panel (M-356), and a chat's pending events (M-659), and the owner's to-do book (M-700), and excluded trees with the overlap hint on subscribe (M-802).
+// Modified for the mouse9527/multica fork: Router MVP, slices S1 (M-85) and S2 (M-86), Router page settings (M-105), the chat list's Router marker (M-108), Router inbox S3a (M-118), live Super Agent settings (M-147), the issue coverage and overlap checks (M-194), the Super Agent chat's working panel (M-356), and a chat's pending events (M-659), and the owner's to-do book (M-700), and excluded trees with the overlap hint on subscribe (M-802), and the overlap check before a project board is made (M-866).
 //
 // HTTP surface of internal/agentrouter. It lives in package handler only to
 // reuse the request helpers (actor, workspace, issue and agent loaders,
@@ -101,6 +101,12 @@ type CreateRouterSubscriptionRequest struct {
 	// AllowOverlap subscribes even when other agents already receive events
 	// from the scope; without it such a subscribe answers 409 (M-194).
 	AllowOverlap bool `json:"allow_overlap"`
+	// CheckOnly runs every check of the request up to and including the
+	// overlap check, then answers 200 with check_only and the overlaps
+	// instead of creating the subscription (M-866). The CLI asks it before
+	// it makes a project scope's board issue, so a refused subscribe leaves
+	// nothing behind.
+	CheckOnly bool `json:"check_only"`
 }
 
 func (h *Handler) CreateRouterSubscription(w http.ResponseWriter, r *http.Request) {
@@ -215,6 +221,10 @@ func (h *Handler) CreateRouterSubscription(w http.ResponseWriter, r *http.Reques
 	}
 	overlaps, ok := h.routerSubscribeOverlaps(w, r, workspaceID, uuidToString(agent.ID), scopeType, scopeID, req.AllowOverlap)
 	if !ok {
+		return
+	}
+	if req.CheckOnly {
+		writeJSON(w, http.StatusOK, map[string]any{"check_only": true, "overlaps": overlaps})
 		return
 	}
 
