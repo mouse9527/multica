@@ -498,15 +498,15 @@ func TestLeanBriefFollowsUpstreamSync1208(t *testing.T) {
 	if pinned < 0 || step2 < pinned {
 		t.Error("lean workflow step 1 lacks the pinned-comments rule")
 	}
-	for _, want := range []string{"read them before the rest of the history", "`multica issue comment pin <comment-id>`", "at most 3 per issue"} {
-		if !strings.Contains(issue, want) {
-			t.Errorf("lean workflow step 1 lacks %q", want)
-		}
+	if !strings.Contains(issue, "read them before the rest of the history") {
+		t.Error("lean workflow step 1 lacks the pinned-comments reading order")
 	}
 
 	// Docs are the shared knowledge base, not a home for task output
 	// (MUL-10692): the command entry no longer offers `doc create` as an
 	// everyday command, and ## Output carries the upstream boundary verbatim.
+	// Since the 2026-12-14 sync the entry points at that boundary instead of
+	// restating it (TestLeanBriefFollowsUpstreamSync1214).
 	docsCtx := contexts["issue-docs"]
 	docs := buildMetaSkillContentLean("claude", docsCtx)
 	var docEntry string
@@ -518,8 +518,6 @@ func TestLeanBriefFollowsUpstreamSync1208(t *testing.T) {
 	for _, want := range []string{
 		"`multica doc list|search|get|edit|update|move|history|restore|comment|folder`",
 		"existing workspace docs (the shared knowledge base / SSOT)",
-		"only when the user or task instructions explicitly ask for one",
-		"never as a default home for task-scoped reports, research, drafts, or checklists",
 	} {
 		if !strings.Contains(docEntry, want) {
 			t.Errorf("lean doc command entry lacks %q: %q", want, docEntry)
@@ -554,6 +552,78 @@ func TestLeanBriefFollowsUpstreamSync1208(t *testing.T) {
 		if got := buildMetaSkillContentLean("claude", ctx); want.Len() == 0 || !strings.Contains(got, want.String()) {
 			t.Errorf("%s lean brief lacks the upstream Docs boundary", name)
 		}
+	}
+}
+
+// TestLeanBriefFollowsUpstreamSync1214 checks the upstream brief changes of
+// the 2026-12-14 sync (M-898) that live inside sections, where the heading
+// guard cannot see them.
+func TestLeanBriefFollowsUpstreamSync1214(t *testing.T) {
+	t.Parallel()
+	contexts := leanTestContexts()
+	issue := buildMetaSkillContentLean("claude", leanTestIssueContext())
+
+	// A per-turn Managed Git Identity block overrides the identity rule
+	// (MUL-10855).
+	if !strings.Contains(issue, "a `## Managed Git Identity` block in the per-turn message overrides this") {
+		t.Error("lean Shell Safety lacks the Managed Git Identity override")
+	}
+
+	// Pinning comments is no longer part of workflow step 1.
+	if strings.Contains(issue, "multica issue comment pin") {
+		t.Error("lean workflow step 1 still teaches `issue comment pin`")
+	}
+
+	// Mentions: an issue run asks who acts next; a doc discussion does not.
+	for _, want := range []string{
+		"Before posting, ask who needs to act next",
+		"a notification or thread reply alone does not restart the delegating agent",
+		"name the next step unless a squad rule or wakeup already covers it",
+		"saving a comment alone does not guarantee delivery",
+		"If the result itself finishes the work, stop there.",
+	} {
+		if !strings.Contains(issue, want) {
+			t.Errorf("lean issue Mentions lacks %q", want)
+		}
+	}
+	docComment := buildMetaSkillContentLean("claude", contexts["doc-comment"])
+	if !strings.Contains(docComment, "## Mentions") || strings.Contains(docComment, "Before posting, ask who needs to act next") {
+		t.Error("lean doc-comment brief should keep Mentions without the issue hand-off paragraph")
+	}
+
+	// The doc command entry points at the Docs boundary, which every kind
+	// listing it carries — doc discussions included.
+	for _, name := range []string{"issue-docs", "doc-comment", "chat-web", "autopilot"} {
+		ctx := contexts[name]
+		ctx.DocsEnabled = true
+		brief := buildMetaSkillContentLean("claude", ctx)
+		if !strings.Contains(brief, "Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.") {
+			t.Errorf("%s lean doc command entry does not point at the Docs boundary", name)
+		}
+		var boundary strings.Builder
+		writeDocsBoundary(&boundary, classifyTask(ctx), ctx)
+		if boundary.Len() == 0 || !strings.Contains(brief, boundary.String()) {
+			t.Errorf("%s lean brief lacks the Docs boundary its doc command entry points at", name)
+		}
+	}
+
+	// Sparse checkouts (MUL-10885): the repo line names the paths and the
+	// brief says how to widen the checkout.
+	sparse := leanTestIssueContext()
+	sparse.Repos = []RepoContextForEnv{{URL: "https://github.com/org/mono", SparsePaths: []string{"server", " ", "apps/web"}}}
+	brief := buildMetaSkillContentLean("claude", sparse)
+	for _, want := range []string{
+		"- https://github.com/org/mono (sparse paths: `server`, `apps/web`)",
+		"`git sparse-checkout add <dir>`",
+		"`git sparse-checkout disable`",
+		"`--no-sparse` only applies to a repository's first checkout in this task",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("lean sparse repository lacks %q", want)
+		}
+	}
+	if strings.Contains(issue, "sparse-checkout") {
+		t.Error("lean brief explains sparse checkouts without a sparse repository")
 	}
 }
 
