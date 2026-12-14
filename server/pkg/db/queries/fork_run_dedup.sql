@@ -65,7 +65,11 @@ ORDER BY t.dispatched_at;
 --     in that same window, before the claim;
 --   * no status, assignee, title or description change landed between the
 --     run's creation and its claim, so the claim rendered the step and issue
---     the queued run was created under.
+--     the queued run was created under;
+--   * it is bound to no other workflow step or handoff revision than the
+--     run's. A handoff after the claim rebinds an unclaimed run to the new
+--     step and makes it that step's run (MUL-10597); it is not an input of
+--     the run that completed.
 --
 -- The checks run in the UPDATE itself, so a comment merged into the queued run
 -- concurrently is re-checked against the row it lands on.
@@ -74,6 +78,8 @@ WITH done AS (
            t.created_at, t.dispatched_at,
            COALESCE(t.delivered_comment_ids, '{}'::uuid[]) AS delivered_comment_ids,
            t.context->>'head_sha' AS head_sha,
+           t.workflow_step,
+           t.context->>'workflow_handoff_revision' AS handoff_revision,
            t.created_at - sqlc.arg(lead_seconds)::float8 * interval '1 second' AS window_start
     FROM agent_task_queue t
     WHERE t.id = sqlc.arg(completed_task_id)
@@ -111,6 +117,9 @@ WHERE b.issue_id = done.issue_id
   AND b.squad_id IS NOT DISTINCT FROM done.squad_id
   AND b.is_leader_task = done.is_leader_task
   AND (b.context->>'head_sha') IS NOT DISTINCT FROM done.head_sha
+  AND (b.workflow_step IS NULL OR b.workflow_step IS NOT DISTINCT FROM done.workflow_step)
+  AND (b.context->>'workflow_handoff_revision' IS NULL
+       OR b.context->>'workflow_handoff_revision' = done.handoff_revision)
   AND (b.trigger_comment_id IS NOT NULL
        OR b.created_at BETWEEN done.window_start AND done.dispatched_at)
   AND NOT EXISTS (
