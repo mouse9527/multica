@@ -474,7 +474,7 @@ func TestAutopilotQuotaInboxFailurePreservesQuotaRejection(t *testing.T) {
 	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")
 	functionName := pgx.Identifier{"test_fail_quota_notice_" + suffix}.Sanitize()
 	triggerName := pgx.Identifier{"test_fail_quota_notice_trigger_" + suffix}.Sanitize()
-	if _, err := fixture.pool.Exec(ctx, fmt.Sprintf(`
+	if err := testutil.ExecDDL(ctx, fixture.pool, fmt.Sprintf(`
 		CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
 			IF NEW.workspace_id = '%s'::uuid
@@ -491,7 +491,9 @@ func TestAutopilotQuotaInboxFailurePreservesQuotaRejection(t *testing.T) {
 		t.Fatalf("install inbox failure trigger: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = testutil.ExecDDL(context.Background(), fixture.pool, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON inbox_item", triggerName)) // Modified by the mouse9527/multica fork: see testutil.ExecDDL.
+		if err := testutil.ExecDDL(context.Background(), fixture.pool, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON inbox_item", triggerName)); err != nil {
+			t.Errorf("drop inbox failure trigger: %v", err)
+		}
 		fixture.pool.Exec(context.Background(), fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", functionName))
 	})
 
@@ -534,7 +536,7 @@ func TestAutopilotQuotaInboxFailurePreservesQuotaRejection(t *testing.T) {
 		t.Fatalf("failed multi-recipient transaction persisted %d notices, want zero", failedTransactionNotices)
 	}
 
-	if err := testutil.ExecDDL(ctx, fixture.pool, fmt.Sprintf("DROP TRIGGER %s ON inbox_item", triggerName)); err != nil { // Modified by the mouse9527/multica fork: see testutil.ExecDDL.
+	if err := testutil.ExecDDL(ctx, fixture.pool, fmt.Sprintf("DROP TRIGGER %s ON inbox_item", triggerName)); err != nil {
 		t.Fatalf("remove inbox failure trigger: %v", err)
 	}
 	_, _, err = fixture.service.createAutopilotRunWithQuota(

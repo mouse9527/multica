@@ -184,7 +184,7 @@ func TestClientSecretIsSealedAndWriteOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sealed []byte
-	if err := pool.QueryRow(ctx, `SELECT client_secret_ciphertext FROM mcp_oauth_client WHERE server_ref = $1`, ref).Scan(&sealed); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT client_secret_ciphertext FROM mcp_oauth_entry_client WHERE server_ref = $1`, ref).Scan(&sealed); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(sealed, []byte("sk-plain-secret")) {
@@ -236,7 +236,7 @@ func TestClientSecretIsSealedAndWriteOnly(t *testing.T) {
 	if removed, err := store.DeleteClientSecret(ctx, f.workspaceID, ref); err != nil || removed {
 		t.Fatalf("second delete = %v, %v", removed, err)
 	}
-	if rowCount(t, pool, "mcp_oauth_client", ref) != 0 {
+	if rowCount(t, pool, "mcp_oauth_entry_client", ref) != 0 {
 		t.Fatal("secret left behind")
 	}
 }
@@ -381,7 +381,7 @@ func TestClientSecretCleanup(t *testing.T) {
 	if err := DeleteEntryData(ctx, pool, f.workspaceID, wsRef); err != nil {
 		t.Fatal(err)
 	}
-	if rowCount(t, pool, "mcp_oauth_client", wsRef) != 0 {
+	if rowCount(t, pool, "mcp_oauth_entry_client", wsRef) != 0 {
 		t.Fatal("entry delete left its secret")
 	}
 
@@ -391,14 +391,14 @@ func TestClientSecretCleanup(t *testing.T) {
 	if err := DeleteAgentEntryDataExcept(ctx, pool, f.workspaceID, f.agentID, []string{kept}); err != nil {
 		t.Fatal(err)
 	}
-	if rowCount(t, pool, "mcp_oauth_client", kept) != 1 || rowCount(t, pool, "mcp_oauth_client", renamed) != 0 {
+	if rowCount(t, pool, "mcp_oauth_entry_client", kept) != 1 || rowCount(t, pool, "mcp_oauth_entry_client", renamed) != 0 {
 		t.Fatal("agent cleanup kept the wrong secrets")
 	}
 
 	if err := ForgetClientSecret(ctx, pool, f.workspaceID, kept); err != nil {
 		t.Fatal(err)
 	}
-	if rowCount(t, pool, "mcp_oauth_client", kept) != 0 {
+	if rowCount(t, pool, "mcp_oauth_entry_client", kept) != 0 {
 		t.Fatal("ForgetClientSecret left the secret")
 	}
 
@@ -406,7 +406,7 @@ func TestClientSecretCleanup(t *testing.T) {
 	if err := DeleteWorkspaceData(ctx, pool, f.workspaceID); err != nil {
 		t.Fatal(err)
 	}
-	if rowCount(t, pool, "mcp_oauth_client", kept) != 0 {
+	if rowCount(t, pool, "mcp_oauth_entry_client", kept) != 0 {
 		t.Fatal("workspace delete left a secret")
 	}
 }

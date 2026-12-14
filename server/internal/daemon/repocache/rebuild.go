@@ -43,8 +43,9 @@ import (
 const (
 	// BloblessEnv lists the repositories whose new caches are blobless
 	// partial clones: comma-separated repository URLs (any spelling of the
-	// same repository matches), or "*" for every repository. Unset keeps
-	// upstream behavior: full clones.
+	// same repository matches), or "*" for every repository. It adds to the
+	// daemon-wide MULTICA_REPO_PARTIAL_CLONE (upstream, on by default): with
+	// that turned off, only the repositories listed here are blobless.
 	BloblessEnv = "MULTICA_REPO_CACHE_BLOBLESS"
 	// CloneTimeoutEnv overrides the total time a cache build may take
 	// (a Go duration such as "3h").
@@ -200,7 +201,20 @@ func (c *Cache) runBuild(workspaceID, repoURL string) error {
 		return nil
 	}
 
-	blobless := bloblessEnabled(repoURL)
+	// Keep each workspace's origin and objects separate while giving one
+	// initial clone of a remote at a time the bandwidth to finish (upstream
+	// MUL-11016).
+	value, _ := c.cloneLocks.LoadOrStore(bareDirName(repoURL), newRepoLock())
+	cloneLock := value.(*repoLock)
+	if err := cloneLock.LockContext(ctx); err != nil {
+		return err
+	}
+	defer cloneLock.Unlock()
+
+	// The daemon-wide partial clone setting (MULTICA_REPO_PARTIAL_CLONE,
+	// upstream) and the fork's per-repository BloblessEnv both ask for a
+	// blobless clone.
+	blobless := c.partialClone.Load() || bloblessEnabled(repoURL)
 	c.logger.Info("repo cache: cloning", "url", repoURL, "path", barePath, "blobless", blobless)
 	stage, err := c.newStagingDir(workspaceID, filepath.Base(barePath))
 	if err != nil {
@@ -231,7 +245,9 @@ func (c *Cache) runBuild(workspaceID, repoURL string) error {
 		return err
 	}
 	c.logger.Info("repo cache: cloned", "url", repoURL, "path", barePath)
-	if blobless {
+	// A remote without filter support leaves a full clone even when blobless
+	// was requested; only a partial clone has files to fetch.
+	if isPartialCloneContext(ctx, barePath) {
 		// The cache is usable before the default branch's files arrive: a
 		// checkout waits for (or joins) this download, not the whole build.
 		c.prefetchDefaultBranchInBackground(ctx, barePath)
@@ -312,9 +328,25 @@ func cloneBareContext(ctx context.Context, url, dest string, opts cloneOptions) 
 		args = append(args, "--filter="+partialCloneFilter)
 	}
 	args = append(args, url, dest)
-	if out, err := runGitCombinedOutputWithTimeoutContext(ctx, timeout, args...); err != nil {
+	out, err := runGitCombinedOutputWithTimeoutContext(ctx, timeout, args...)
+	if err != nil {
 		output := strings.TrimSpace(string(out))
+		if opts.blobless && ctx.Err() == nil && isPartialCloneUnsupportedOutput(output) {
+			// The remote refuses object filters: fall back to a full clone
+			// (upstream behavior since MUL-10883).
+			if rmErr := os.RemoveAll(dest); rmErr != nil {
+				return fmt.Errorf("remove rejected partial clone: %w", rmErr)
+			}
+			opts.blobless = false
+			return cloneBareContext(ctx, url, dest, opts)
+		}
 		return &CloneError{Output: output, Err: err, Hint: cloneFailureHint(output, err, url)}
+	}
+	if opts.blobless && isPartialCloneIgnoredOutput(string(out)) {
+		// Some servers ignore --filter without failing the clone while Git
+		// still records promisor config; clear it so the cache is not treated
+		// as partial.
+		_ = clearPromisorConfigContext(ctx, dest)
 	}
 	// Record the CA bundle before the refspec migration below fetches again.
 	if err := configureRepoCABundleContext(ctx, dest); err != nil {
@@ -429,13 +461,13 @@ func cloneFailureHint(output string, err error, url string) string {
 // it to reproduce output that only a case-insensitive filesystem produces.
 var runGitFetchOutput = runGitFetchOutputContext
 
-// runGitFetchOutputContext runs `git fetch origin` in barePath with Git's
+// runGitFetchOutputContext runs `git fetch --prune origin` in barePath with Git's
 // messages in English, so classifyFetchError can recognize them whatever the
 // daemon's locale.
 func runGitFetchOutputContext(ctx context.Context, barePath string) ([]byte, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, repoCacheGitTimeout)
 	defer cancel()
-	cmd := newGitCommand("-C", barePath, "fetch", "origin")
+	cmd := newGitCommand("-C", barePath, "fetch", "--prune", "origin")
 	cmd.Env = append(cmd.Env, "LC_ALL=C", "LANGUAGE=")
 	out, err := processtree.CombinedOutput(cmdCtx, cmd, 5*time.Second)
 	if cmdCtx.Err() == context.DeadlineExceeded {

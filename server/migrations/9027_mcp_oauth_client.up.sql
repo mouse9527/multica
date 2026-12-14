@@ -18,11 +18,16 @@
 -- its entry (mcpoauth.DeleteEntryData, DeleteAgentEntryDataExcept) and its
 -- workspace (mcpoauth.DeleteWorkspaceData). As in 9023, the DDL runs through
 -- EXECUTE inside a DO block so sqlc does not see the table.
+--
+-- Modified in M-898: the table was named mcp_oauth_client, which upstream's
+-- migration 796 later took for a different table. New databases create it
+-- as mcp_oauth_entry_client here; databases that ran the original version
+-- have it renamed by 9039.
 
 DO $mcp_oauth$
 BEGIN
     EXECUTE $ddl$
-    CREATE TABLE IF NOT EXISTS mcp_oauth_client (
+    CREATE TABLE IF NOT EXISTS mcp_oauth_entry_client (
         server_ref               TEXT PRIMARY KEY
             CHECK (server_ref ~ '^(ws:[0-9a-f-]{36}|agent:[0-9a-f-]{36}:[A-Za-z0-9_-]{1,64})$'),
         workspace_id             UUID NOT NULL,

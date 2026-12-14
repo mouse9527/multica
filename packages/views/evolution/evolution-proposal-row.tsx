@@ -130,7 +130,7 @@ function ProposalRow({ wsId, issueId, proposal }: { wsId: string; issueId: strin
                 disabled={change.isPending || !allowed(confirming)}
                 aria-busy={change.isPending}
               >
-                {change.isPending && <Loader2 aria-hidden className="size-4 animate-spin" />}
+                {change.isPending && <Loader2 aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />}
                 {confirming === "rollback" ? t(($) => $.proposal.rollback) : t(($) => $.proposal.apply)}
               </Button>
             )}

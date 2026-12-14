@@ -22,14 +22,14 @@ func preregisteredOAuthEntry(url, clientID, issuer string) string {
 func cleanupMCPOAuthClient(t *testing.T, ref string) {
 	t.Helper()
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM mcp_oauth_client WHERE server_ref = $1`, ref)
+		testPool.Exec(context.Background(), `DELETE FROM mcp_oauth_entry_client WHERE server_ref = $1`, ref)
 	})
 }
 
 func clientSecretRows(t *testing.T, ref string) int {
 	t.Helper()
 	var n int
-	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM mcp_oauth_client WHERE server_ref = $1`, ref).Scan(&n); err != nil {
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM mcp_oauth_entry_client WHERE server_ref = $1`, ref).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

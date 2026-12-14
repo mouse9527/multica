@@ -499,7 +499,7 @@ func DeleteUserConnection(ctx context.Context, q Querier, workspaceID, ref, user
 }
 
 // entryTables are the tables that hold rows of one entry, keyed by its ref.
-var entryTables = []string{"mcp_oauth_state", "mcp_oauth_connection", "mcp_oauth_client"}
+var entryTables = []string{"mcp_oauth_state", "mcp_oauth_connection", "mcp_oauth_entry_client"}
 
 // DeleteEntryData removes every user's connection to an entry, every connect
 // to it in flight and its client secret: the entry was deleted. Like

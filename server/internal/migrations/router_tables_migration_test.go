@@ -164,7 +164,7 @@ func TestRouterTablesStayInvisibleToSqlc(t *testing.T) {
 		for _, block := range doBlock.FindAllString(src, -1) {
 			created += strings.Count(block, "CREATE TABLE IF NOT EXISTS ")
 		}
-		outside := strings.ToUpper(stripSQLComments(doBlock.ReplaceAllString(src, "")))
+		outside := strings.ToUpper(stripSQLLineComments(doBlock.ReplaceAllString(src, "")))
 		for _, ddl := range []string{"CREATE TABLE", "ALTER TABLE"} {
 			if strings.Contains(outside, ddl) {
 				t.Errorf("%s has %s outside a DO block; sqlc would see it", filepath.Base(file), ddl)
@@ -176,7 +176,7 @@ func TestRouterTablesStayInvisibleToSqlc(t *testing.T) {
 	}
 }
 
-func stripSQLComments(src string) string {
+func stripSQLLineComments(src string) string {
 	var b strings.Builder
 	for _, line := range strings.Split(src, "\n") {
 		if i := strings.Index(line, "--"); i >= 0 {

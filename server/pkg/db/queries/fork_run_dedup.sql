@@ -1,24 +1,6 @@
 -- Added by the mouse9527/multica fork: one run per operation (M-280).
 -- The rules these queries encode are in server/internal/service/fork_run_dedup.go.
 
--- name: ForkRebindQueuedRunsToStep :many
--- A workflow handoff reached an agent whose run on the issue is still queued
--- for an earlier step. Bind that run to the step the issue is entering, so its
--- claim renders this step's brief and its status changes are not refused as a
--- moved step. Nothing has been offered to a daemon yet, so nothing is lost.
-UPDATE agent_task_queue t
-SET workflow_step = sqlc.arg(status)::text
-WHERE t.issue_id = sqlc.arg(issue_id)
-  AND t.agent_id = sqlc.arg(agent_id)
-  AND t.status = 'queued'
-  AND t.chat_session_id IS NULL
-  AND t.workflow_step IS DISTINCT FROM sqlc.arg(status)::text
-  AND t.trigger_evidence_kind IN ('issue_assignment', 'comment')
-  AND t.squad_id IS NULL
-  AND NOT t.is_leader_task
-  AND COALESCE(t.context->>'wakeup_id', '') = ''
-RETURNING t.id;
-
 -- name: ForkListSupersededStepRuns :many
 -- The agent's runs on the issue claimed within the grace window and bound to
 -- a step the issue has just left. Left alone such a run works under the
@@ -83,7 +65,11 @@ ORDER BY t.dispatched_at;
 --     in that same window, before the claim;
 --   * no status, assignee, title or description change landed between the
 --     run's creation and its claim, so the claim rendered the step and issue
---     the queued run was created under.
+--     the queued run was created under;
+--   * it is bound to no other workflow step or handoff revision than the
+--     run's. A handoff after the claim rebinds an unclaimed run to the new
+--     step and makes it that step's run (MUL-10597); it is not an input of
+--     the run that completed.
 --
 -- The checks run in the UPDATE itself, so a comment merged into the queued run
 -- concurrently is re-checked against the row it lands on.
@@ -92,6 +78,8 @@ WITH done AS (
            t.created_at, t.dispatched_at,
            COALESCE(t.delivered_comment_ids, '{}'::uuid[]) AS delivered_comment_ids,
            t.context->>'head_sha' AS head_sha,
+           t.workflow_step,
+           t.context->>'workflow_handoff_revision' AS handoff_revision,
            t.created_at - sqlc.arg(lead_seconds)::float8 * interval '1 second' AS window_start
     FROM agent_task_queue t
     WHERE t.id = sqlc.arg(completed_task_id)
@@ -129,6 +117,9 @@ WHERE b.issue_id = done.issue_id
   AND b.squad_id IS NOT DISTINCT FROM done.squad_id
   AND b.is_leader_task = done.is_leader_task
   AND (b.context->>'head_sha') IS NOT DISTINCT FROM done.head_sha
+  AND (b.workflow_step IS NULL OR b.workflow_step IS NOT DISTINCT FROM done.workflow_step)
+  AND (b.context->>'workflow_handoff_revision' IS NULL
+       OR b.context->>'workflow_handoff_revision' = done.handoff_revision)
   AND (b.trigger_comment_id IS NOT NULL
        OR b.created_at BETWEEN done.window_start AND done.dispatched_at)
   AND NOT EXISTS (

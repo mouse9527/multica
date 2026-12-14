@@ -19,7 +19,7 @@ import (
 // authorization server ("auth": {"client_id", "issuer",
 // "token_endpoint_auth_method"}). The entry is readable configuration, so the
 // client's secret is not part of it: these routes write it, sealed, into
-// mcp_oauth_client, and nothing ever reads it back. A list only says whether
+// mcp_oauth_entry_client, and nothing ever reads it back. A list only says whether
 // one is set.
 //
 //	PUT|DELETE /api/agents/{id}/mcp-oauth/{name}/client-secret

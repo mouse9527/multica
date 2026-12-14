@@ -67,7 +67,7 @@ func cleanupMCPOAuth(t *testing.T, agentID string) {
 		prefix := mcpoauth.AgentRefPrefix(agentID)
 		testPool.Exec(ctx, `DELETE FROM mcp_oauth_state WHERE left(server_ref, length($1::text)) = $1::text`, prefix)
 		testPool.Exec(ctx, `DELETE FROM mcp_oauth_connection WHERE left(server_ref, length($1::text)) = $1::text`, prefix)
-		testPool.Exec(ctx, `DELETE FROM mcp_oauth_client WHERE left(server_ref, length($1::text)) = $1::text`, prefix)
+		testPool.Exec(ctx, `DELETE FROM mcp_oauth_entry_client WHERE left(server_ref, length($1::text)) = $1::text`, prefix)
 	})
 }
 

@@ -763,13 +763,15 @@ func injectCancelFailureForTask(t *testing.T, ctx context.Context, taskID string
 	`); err != nil {
 		t.Fatalf("create fault function: %v", err)
 	}
-	if _, err := testPool.Exec(ctx,
+	if err := testutil.ExecDDL(ctx, testPool,
 		`CREATE TRIGGER wtgate_fail_cancel_trg BEFORE UPDATE ON agent_task_queue
 		 FOR EACH ROW WHEN (OLD.id = '`+taskID+`'::uuid) EXECUTE FUNCTION wtgate_fail_cancel()`); err != nil {
 		t.Fatalf("create fault trigger: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = testutil.ExecDDL(ctx, testPool, `DROP TRIGGER IF EXISTS wtgate_fail_cancel_trg ON agent_task_queue`) // Modified by the mouse9527/multica fork: see testutil.ExecDDL.
+		if err := testutil.ExecDDL(ctx, testPool, `DROP TRIGGER IF EXISTS wtgate_fail_cancel_trg ON agent_task_queue`); err != nil {
+			t.Errorf("drop fault trigger: %v", err)
+		}
 		testPool.Exec(ctx, `DROP FUNCTION IF EXISTS wtgate_fail_cancel`)
 	})
 }

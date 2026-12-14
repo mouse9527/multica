@@ -170,7 +170,7 @@ export function EvolutionConfigSection({ wsId, agentId, canEdit }: { wsId: strin
       {canEdit && (
         <div>
           <Button onClick={handleSave} disabled={draft === null || save.isPending}>
-            {save.isPending && <Loader2 aria-hidden className="size-4 animate-spin" />}
+            {save.isPending && <Loader2 aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />}
             {t(($) => $.config_save)}
           </Button>
         </div>
@@ -187,7 +187,7 @@ export function EvolutionConfigSection({ wsId, agentId, canEdit }: { wsId: strin
           <AlertDialogFooter>
             <AlertDialogCancel>{t(($) => $.notice_cancel)}</AlertDialogCancel>
             <Button onClick={() => void submit(true)} disabled={save.isPending}>
-              {save.isPending && <Loader2 aria-hidden className="size-4 animate-spin" />}
+              {save.isPending && <Loader2 aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />}
               {t(($) => $.notice_confirm)}
             </Button>
           </AlertDialogFooter>

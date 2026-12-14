@@ -18,6 +18,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	inboxwriter "github.com/multica-ai/multica/server/internal/inbox"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -397,15 +398,19 @@ func PublishComment(bus inboxwriter.Publisher, workspaceID string, created db.Cr
 		return
 	}
 	comment := created.Comment()
+	payload := map[string]any{
+		"comment":        commentEventPayload(comment),
+		"issue_revision": created.IssueRevision,
+	}
+	// The issue touch the comment's statement made, as upstream's comment
+	// events carry it, so open lists update without refetching.
+	service.AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	bus.Publish(events.Event{
 		Type:        protocol.EventCommentCreated,
 		WorkspaceID: workspaceID,
 		ActorType:   comment.AuthorType,
 		ActorID:     util.UUIDToString(comment.AuthorID),
-		Payload: map[string]any{
-			"comment":        commentEventPayload(comment),
-			"issue_revision": created.IssueRevision,
-		},
+		Payload:     payload,
 	})
 }
 

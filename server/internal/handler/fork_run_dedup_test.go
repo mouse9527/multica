@@ -410,8 +410,10 @@ func TestForkRunDedup_HandoffLeavesWorkingRun(t *testing.T) {
 	}
 }
 
-// A handoff that finds the agent's run still queued for the previous step
-// rebinds it; the handoff coalesces into it instead of queuing a second run.
+// A handoff that finds the agent's assignment run still queued for the
+// previous step moves it to the new step and coalesces into it instead of
+// queuing a second run. Upstream does this itself since MUL-10597; the test
+// stays to pin the one-run outcome with run dedup on.
 func TestForkRunDedup_HandoffRebindsQueuedRun(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -436,6 +438,44 @@ func TestForkRunDedup_HandoffRebindsQueuedRun(t *testing.T) {
 	}
 	if n := pendingTaskCountForAgentIssue(t, issueID, agentID); n != 1 {
 		t.Fatalf("expected the handoff to coalesce into the queued run, got %d pending runs", n)
+	}
+}
+
+// M-898 regression: a run queued before another run's claim is rebound to the
+// new step by a handoff that lands while that run works (MUL-10597), and is
+// then the new step's only run. When the working run completes, the queued
+// run is not folded into it: the working run never saw the new step.
+func TestForkRunDedup_HandoffDuringRunKeepsReboundRun(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.RunDedupV1, true)
+	agentID, runtimeID := forkDedupAgent(t)
+	issueID := forkDedupIssue(t, "run dedup: handoff during run", "in_review", agentID)
+
+	// Claimed before the grace window, so the handoff leaves it working.
+	working := forkDedupRun(t, agentID, runtimeID, issueID, "todo", "now() - interval '60 seconds'", "now() - interval '59 seconds'")
+	// Queued between the working run's creation and its claim.
+	queued := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id":            runtimeID,
+		"issue_id":              issueID,
+		"status":                "queued",
+		"trigger_evidence_kind": "issue_assignment",
+		"workflow_step":         "todo",
+		"created_at":            testutil.Raw("now() - interval '59.5 seconds'"),
+	})
+	forkDedupHandoff(t, issueID)
+
+	var step string
+	dbfx.QueryRow(t, `SELECT COALESCE(workflow_step, '') FROM agent_task_queue WHERE id = $1`, queued).Scan(&step)
+	if step != "in_review" {
+		t.Fatalf("queued run after the handoff: got step %q, want in_review", step)
+	}
+
+	forkDedupComplete(t, working)
+
+	if status, reason := forkDedupTaskState(t, queued); status != "queued" {
+		t.Fatalf("rebound run after the working run completed: got status %q reason %q, want queued", status, reason)
 	}
 }
 

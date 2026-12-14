@@ -17,6 +17,8 @@ WITH done AS (
            t.created_at, t.dispatched_at,
            COALESCE(t.delivered_comment_ids, '{}'::uuid[]) AS delivered_comment_ids,
            t.context->>'head_sha' AS head_sha,
+           t.workflow_step,
+           t.context->>'workflow_handoff_revision' AS handoff_revision,
            t.created_at - $2::float8 * interval '1 second' AS window_start
     FROM agent_task_queue t
     WHERE t.id = $3
@@ -54,6 +56,9 @@ WHERE b.issue_id = done.issue_id
   AND b.squad_id IS NOT DISTINCT FROM done.squad_id
   AND b.is_leader_task = done.is_leader_task
   AND (b.context->>'head_sha') IS NOT DISTINCT FROM done.head_sha
+  AND (b.workflow_step IS NULL OR b.workflow_step IS NOT DISTINCT FROM done.workflow_step)
+  AND (b.context->>'workflow_handoff_revision' IS NULL
+       OR b.context->>'workflow_handoff_revision' = done.handoff_revision)
   AND (b.trigger_comment_id IS NOT NULL
        OR b.created_at BETWEEN done.window_start AND done.dispatched_at)
   AND NOT EXISTS (
@@ -93,7 +98,11 @@ type ForkFoldCoveredQueuedRunsParams struct {
 //     in that same window, before the claim;
 //   - no status, assignee, title or description change landed between the
 //     run's creation and its claim, so the claim rendered the step and issue
-//     the queued run was created under.
+//     the queued run was created under;
+//   - it is bound to no other workflow step or handoff revision than the
+//     run's. A handoff after the claim rebinds an unclaimed run to the new
+//     step and makes it that step's run (MUL-10597); it is not an input of
+//     the run that completed.
 //
 // The checks run in the UPDATE itself, so a comment merged into the queued run
 // concurrently is re-checked against the row it lands on.
@@ -247,6 +256,7 @@ func (q *Queries) ForkListRunsSupersededByComment(ctx context.Context, arg ForkL
 }
 
 const forkListSupersededStepRuns = `-- name: ForkListSupersededStepRuns :many
+
 SELECT t.id FROM agent_task_queue t
 WHERE t.issue_id = $1
   AND t.agent_id = $2
@@ -272,6 +282,8 @@ type ForkListSupersededStepRunsParams struct {
 	Status       string      `json:"status"`
 }
 
+// Added by the mouse9527/multica fork: one run per operation (M-280).
+// The rules these queries encode are in server/internal/service/fork_run_dedup.go.
 // The agent's runs on the issue claimed within the grace window and bound to
 // a step the issue has just left. Left alone such a run works under the
 // previous step's brief and has its status changes refused. A run is only
@@ -285,54 +297,6 @@ func (q *Queries) ForkListSupersededStepRuns(ctx context.Context, arg ForkListSu
 		arg.GraceSeconds,
 		arg.Status,
 	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []pgtype.UUID{}
-	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const forkRebindQueuedRunsToStep = `-- name: ForkRebindQueuedRunsToStep :many
-
-UPDATE agent_task_queue t
-SET workflow_step = $1::text
-WHERE t.issue_id = $2
-  AND t.agent_id = $3
-  AND t.status = 'queued'
-  AND t.chat_session_id IS NULL
-  AND t.workflow_step IS DISTINCT FROM $1::text
-  AND t.trigger_evidence_kind IN ('issue_assignment', 'comment')
-  AND t.squad_id IS NULL
-  AND NOT t.is_leader_task
-  AND COALESCE(t.context->>'wakeup_id', '') = ''
-RETURNING t.id
-`
-
-type ForkRebindQueuedRunsToStepParams struct {
-	Status  string      `json:"status"`
-	IssueID pgtype.UUID `json:"issue_id"`
-	AgentID pgtype.UUID `json:"agent_id"`
-}
-
-// Added by the mouse9527/multica fork: one run per operation (M-280).
-// The rules these queries encode are in server/internal/service/fork_run_dedup.go.
-// A workflow handoff reached an agent whose run on the issue is still queued
-// for an earlier step. Bind that run to the step the issue is entering, so its
-// claim renders this step's brief and its status changes are not refused as a
-// moved step. Nothing has been offered to a daemon yet, so nothing is lost.
-func (q *Queries) ForkRebindQueuedRunsToStep(ctx context.Context, arg ForkRebindQueuedRunsToStepParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, forkRebindQueuedRunsToStep, arg.Status, arg.IssueID, arg.AgentID)
 	if err != nil {
 		return nil, err
 	}

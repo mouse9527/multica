@@ -109,7 +109,6 @@ import {
   DEFAULT_QUICK_CREATE_FIELDS,
   useIssueCreateSettingsStore,
 } from "@multica/core/issues/stores/issue-create-settings-store";
-import { useInboxBarStore } from "@multica/core/inbox/bar-store";
 import { useLandingPageStore } from "@multica/core/paths/landing-page-store";
 
 const TEST_RESOURCES = {
@@ -427,20 +426,8 @@ describe("PreferencesTab — Scope", () => {
   it("labels where each group of settings is stored", () => {
     render(<PreferencesTab />, { wrapper: I18nWrapper });
     expect(screen.getByText("Account · synced")).toBeInTheDocument();
-    // Startup (mouse9527/multica fork, M-752), opening issues, comments & chat, the Inbox.
-    expect(screen.getAllByText("This device only")).toHaveLength(4);
-  });
-
-  it("hides the Inbox's action bar, on by default", async () => {
-    useInboxBarStore.setState({ visible: true });
-    const user = userEvent.setup();
-    render(<PreferencesTab />, { wrapper: I18nWrapper });
-    const toggle = screen.getByRole("switch", { name: enSettings.preferences.inbox_bar.title });
-    expect(toggle).toHaveAttribute("aria-checked", "true");
-
-    await user.click(toggle);
-    expect(useInboxBarStore.getState().visible).toBe(false);
-    expect(mockToastSuccess).not.toHaveBeenCalled();
+    // Startup (mouse9527/multica fork, M-752), opening issues, comments & chat.
+    expect(screen.getAllByText("This device only")).toHaveLength(3);
   });
 
   // mouse9527/multica fork (M-752): personal default landing page.
