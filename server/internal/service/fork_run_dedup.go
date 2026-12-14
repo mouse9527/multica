@@ -53,36 +53,19 @@ const (
 )
 
 // ForkPrepareHandoffRun runs before a workflow handoff enqueues a run for the
-// issue's agent assignee. The agent's runs bound to the step the issue has
-// just left stop competing with the handoff's run:
-//
-//   - a queued run is rebound to the new step. Its claim then renders the new
-//     step's brief, and the handoff's own enqueue coalesces into it when the
-//     two share a pending slot;
-//   - a run claimed within forkRunClaimGrace is superseded by the handoff's
-//     run, which is claimed after the run's inputs and the handoff both exist.
+// issue's agent assignee: the agent's run bound to the step the issue has just
+// left and claimed within forkRunClaimGrace is superseded by the handoff's
+// run, which is claimed after the run's inputs and the handoff both exist.
 //
 // A run claimed earlier than that is left alone: it may already be working,
-// and the handoff's run follows it as before. Errors are logged; the handoff
-// enqueues either way.
+// and the handoff's run follows it as before. Runs no daemon has claimed are
+// upstream's to handle (MUL-10597): the handoff moves the agent's unclaimed
+// assignment runs to the new step and lets one of them cover it, and leaves
+// comment runs in their thread. Errors are logged; the handoff enqueues
+// either way.
 func (s *TaskService) ForkPrepareHandoffRun(ctx context.Context, issue db.Issue) {
 	if s == nil || s.Queries == nil || !issue.AssigneeID.Valid || issue.AssigneeType.String != "agent" {
 		return
-	}
-	rebound, err := s.Queries.ForkRebindQueuedRunsToStep(ctx, db.ForkRebindQueuedRunsToStepParams{
-		Status:  issue.Status,
-		IssueID: issue.ID,
-		AgentID: issue.AssigneeID,
-	})
-	if err != nil {
-		slog.Warn("run dedup: rebind queued runs to handoff step failed",
-			"issue_id", util.UUIDToString(issue.ID), "error", err)
-	} else if len(rebound) > 0 {
-		slog.Info("run dedup: queued runs rebound to handoff step",
-			"issue_id", util.UUIDToString(issue.ID),
-			"agent_id", util.UUIDToString(issue.AssigneeID),
-			"step", issue.Status,
-			"count", len(rebound))
 	}
 	stale, err := s.Queries.ForkListSupersededStepRuns(ctx, db.ForkListSupersededStepRunsParams{
 		IssueID:      issue.ID,

@@ -410,8 +410,10 @@ func TestForkRunDedup_HandoffLeavesWorkingRun(t *testing.T) {
 	}
 }
 
-// A handoff that finds the agent's run still queued for the previous step
-// rebinds it; the handoff coalesces into it instead of queuing a second run.
+// A handoff that finds the agent's assignment run still queued for the
+// previous step moves it to the new step and coalesces into it instead of
+// queuing a second run. Upstream does this itself since MUL-10597; the test
+// stays to pin the one-run outcome with run dedup on.
 func TestForkRunDedup_HandoffRebindsQueuedRun(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
