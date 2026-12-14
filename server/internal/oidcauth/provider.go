@@ -84,7 +84,7 @@ func New(ctx context.Context, cfg Config, secret []byte, client *http.Client) (*
 		return nil, errors.New("oidcauth: empty sealing secret")
 	}
 	if !IsSecureURL(cfg.Issuer, cfg.AllowLoopbackHTTP) || !IsSecureURL(cfg.RedirectURI, cfg.AllowLoopbackHTTP) {
-		return nil, fmt.Errorf("%w: issuer and redirect URI must be https%s", ErrIncomplete, loopbackHint)
+		return nil, fmt.Errorf("%w: issuer and redirect URI must be https%s", ErrInsecureURL, loopbackHint)
 	}
 	if client == nil {
 		client = defaultHTTPClient
@@ -280,7 +280,7 @@ func (p *Provider) Finish(ctx context.Context, w http.ResponseWriter, r *http.Re
 		Issuer:  idToken.Issuer,
 		Subject: idToken.Subject,
 		Email:   email,
-		Name:    strings.TrimSpace(claims.Name),
+		Name:    strings.TrimSpace(string(claims.Name)),
 	}, nil
 }
 
@@ -288,8 +288,22 @@ type identityClaims struct {
 	Email string `json:"email"`
 	// EmailVerified must be the JSON boolean true. A string "true", a
 	// number or an absent claim all count as unverified.
-	EmailVerified any    `json:"email_verified"`
-	Name          string `json:"name"`
+	EmailVerified any `json:"email_verified"`
+	// Name only seeds the display name of a new account, so a name claim
+	// that is not a string is ignored instead of failing the sign-in.
+	Name lenientString `json:"name"`
+}
+
+// lenientString decodes a JSON string and leaves the value empty for any
+// other JSON type.
+type lenientString string
+
+func (s *lenientString) UnmarshalJSON(data []byte) error {
+	var v string
+	if json.Unmarshal(data, &v) == nil {
+		*s = lenientString(v)
+	}
+	return nil
 }
 
 type transaction struct {

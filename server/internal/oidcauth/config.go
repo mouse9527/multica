@@ -53,9 +53,15 @@ type Config struct {
 	AllowLoopbackHTTP bool
 }
 
-// ErrIncomplete reports that the switch is on but required settings are
-// missing or malformed.
-var ErrIncomplete = errors.New("oidcauth: incomplete configuration")
+// Configuration errors of an enabled switch. They are distinct so the
+// startup log tells a missing setting from a URL that is not https.
+var (
+	// ErrIncomplete: a required setting is missing.
+	ErrIncomplete = errors.New("oidcauth: incomplete configuration")
+	// ErrInsecureURL: the issuer or redirect URI is not an absolute https URL
+	// (loopback http is allowed only in development and tests).
+	ErrInsecureURL = errors.New("oidcauth: issuer or redirect URI is not https")
+)
 
 // ConfigFromEnv reads the configuration. enabled is false unless
 // MULTICA_OIDC_ENABLED is "true" or "1"; an enabled but unusable
@@ -95,10 +101,10 @@ func ConfigFromEnv(getenv func(string) string) (cfg Config, enabled bool, err er
 		return Config{}, true, fmt.Errorf("%w: %s not set", ErrIncomplete, strings.Join(missing, ", "))
 	}
 	if !IsSecureURL(cfg.Issuer, cfg.AllowLoopbackHTTP) {
-		return Config{}, true, fmt.Errorf("%w: %s must be an https URL%s", ErrIncomplete, EnvIssuer, loopbackHint)
+		return Config{}, true, fmt.Errorf("%w: %s must be an https URL%s", ErrInsecureURL, EnvIssuer, loopbackHint)
 	}
 	if !IsSecureURL(cfg.RedirectURI, cfg.AllowLoopbackHTTP) {
-		return Config{}, true, fmt.Errorf("%w: %s must be an absolute https URL%s", ErrIncomplete, EnvRedirectURI, loopbackHint)
+		return Config{}, true, fmt.Errorf("%w: %s must be an absolute https URL%s", ErrInsecureURL, EnvRedirectURI, loopbackHint)
 	}
 	return cfg, true, nil
 }

@@ -271,6 +271,22 @@ func TestLoginReadsEmailFromUserInfo(t *testing.T) {
 	})
 }
 
+func TestLoginIgnoresNonStringName(t *testing.T) {
+	for _, name := range []any{nil, 42, true, []string{"OIDC", "User"}, map[string]string{"given": "OIDC"}} {
+		for _, viaUserInfo := range []bool{false, true} {
+			idp := oidctest.New(t)
+			idp.Set(func(s *oidctest.Server) {
+				s.Name = name
+				s.OmitEmailFromIDToken = viaUserInfo
+			})
+			id, err := login(t, idp)
+			if err != nil || id.Email != "oidc-user@example.com" || id.Name != "" {
+				t.Fatalf("name=%#v userinfo=%v: id=%+v err=%v", name, viaUserInfo, id, err)
+			}
+		}
+	}
+}
+
 func TestLoginTokenEndpointErrors(t *testing.T) {
 	t.Run("invalid_grant", func(t *testing.T) {
 		idp := oidctest.New(t)
@@ -310,22 +326,22 @@ func TestNewRejectsInsecureTransport(t *testing.T) {
 	}
 
 	t.Run("http issuer or redirect outside loopback", func(t *testing.T) {
-		if err := newWith("http://idp.example.test", testRedirect, true, nil); !errors.Is(err, oidcauth.ErrIncomplete) {
+		if err := newWith("http://idp.example.test", testRedirect, true, nil); !errors.Is(err, oidcauth.ErrInsecureURL) {
 			t.Fatalf("http issuer: err = %v", err)
 		}
 		idp := oidctest.New(t)
-		if err := newWith(idp.URL, "http://app.example.test/login/oidc", true, idp.Client()); !errors.Is(err, oidcauth.ErrIncomplete) {
+		if err := newWith(idp.URL, "http://app.example.test/login/oidc", true, idp.Client()); !errors.Is(err, oidcauth.ErrInsecureURL) {
 			t.Fatalf("http redirect: err = %v", err)
 		}
 	})
 
 	t.Run("loopback http in production", func(t *testing.T) {
 		idp := oidctest.New(t)
-		if err := newWith(idp.URL, testRedirect, false, idp.Client()); !errors.Is(err, oidcauth.ErrIncomplete) {
+		if err := newWith(idp.URL, testRedirect, false, idp.Client()); !errors.Is(err, oidcauth.ErrInsecureURL) {
 			t.Fatalf("loopback http issuer: err = %v", err)
 		}
 		tls := oidctest.NewTLS(t)
-		if err := newWith(tls.URL, "http://localhost:3000/login/oidc", false, tls.Client()); !errors.Is(err, oidcauth.ErrIncomplete) {
+		if err := newWith(tls.URL, "http://localhost:3000/login/oidc", false, tls.Client()); !errors.Is(err, oidcauth.ErrInsecureURL) {
 			t.Fatalf("loopback http redirect URI: err = %v", err)
 		}
 	})

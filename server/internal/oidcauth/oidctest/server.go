@@ -42,7 +42,9 @@ type Server struct {
 	Email   string
 	// EmailVerified is the email_verified claim as sent; nil leaves it out.
 	EmailVerified any
-	Name          string
+	// Name is the name claim as sent, in the ID Token and userinfo; a
+	// non-string value tests how the relying party copes with it.
+	Name any
 	// OmitEmailFromIDToken moves email and email_verified to userinfo only.
 	OmitEmailFromIDToken bool
 	// UserInfoSubject overrides sub in the userinfo answer.
