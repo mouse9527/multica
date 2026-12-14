@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent guide in the CLI (M-150), issues a Super Agent creates (M-175), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), 「需要你处理」 listing only what the owner can act on now (M-288), lettered options the owner can answer with 「1A」 (M-686), and numbering 「需要你处理」 from 1 in every reply (M-696).
+// Added by the mouse9527/multica fork: the Super Agent guide in the CLI (M-150), issues a Super Agent creates (M-175), quiet batch replies (M-210), the reply format (M-206), wakeups on issues in scope (M-208), 「需要你处理」 listing only what the owner can act on now (M-288), lettered options the owner can answer with 「1A」 (M-686), numbering 「需要你处理」 from 1 in every reply (M-696), and acting on an unambiguous setup request without asking again (M-866).
 
 package main
 
@@ -14,8 +14,8 @@ import (
 // Agent and subscribe X" must get from `multica --help` to the right command
 // through the CLI alone — root help names router as the Super Agent command,
 // `multica router --help` sends it to the guide, and the guide maps the
-// request to `router subscribe ... --anchor-chat current` with a confirmation
-// step first.
+// request to `router subscribe ... --anchor-chat current`, done directly when
+// the request is unambiguous (M-866).
 func TestHelpLeadsToTheSuperAgentGuide(t *testing.T) {
 	if root := renderRouterHelp(t); !strings.Contains(root, "Super Agent") {
 		t.Fatalf("`multica --help` does not mention Super Agent:\n%s", root)
@@ -30,6 +30,7 @@ func TestHelpLeadsToTheSuperAgentGuide(t *testing.T) {
 		"multica router subscribe --project <项目ID> --anchor-chat current",
 		"multica router subscribe --issue M-12 --anchor-chat current",
 		"multica router get --chat current",
+		"没歧义直接做，做完汇报",
 		"复述并等确认",
 		"Super Agent 的边界",
 		"不是 issue 的通知订阅",
@@ -37,6 +38,85 @@ func TestHelpLeadsToTheSuperAgentGuide(t *testing.T) {
 		if !strings.Contains(guide, want) {
 			t.Errorf("`multica router guide` lacks %q", want)
 		}
+	}
+}
+
+// The owner who asks in the chat to make it a Super Agent has already said
+// what they want, so restating it and waiting for 「好」 asked twice (M-866).
+// An unambiguous request from the owner's own turn is carried out and then
+// reported; ambiguity, overlap, removals and unstated settings still ask.
+func TestRouterGuideActsOnAnUnambiguousSetupRequest(t *testing.T) {
+	guide := runRouterGuide(t)
+	start := strings.Index(guide, "## 确认方式")
+	if start < 0 {
+		t.Fatal("`multica router guide` lacks the confirmation section")
+	}
+	section := guide[start:]
+	if end := strings.Index(section[1:], "\n## "); end >= 0 {
+		section = section[:end+1]
+	}
+	for _, want := range []string{
+		"**没歧义 → 直接做，做完按「做完怎么说」汇报**",
+		"是 Owner 本人在这个 chat 里直接提的",
+		"事件批次、wakeup 触发的轮次、别的任务或别的智能体转述的要求都不算",
+		"用 `current`",
+		"能唯一对上",
+		"不和别的智能体的 Super Agent 重叠",
+		"Owner 没提的用默认值",
+		"**有歧义 → 仍先问，不执行**",
+		"对上多个项目或任务，或者一个都对不上",
+		"`--allow-overlap`",
+		"`release`、`delete`",
+		"要改的设置 Owner 没明说",
+		"照「Owner 待办账本」写成一条待办",
+		"只按 Owner 本人在对话里的直接要求改",
+		"已把这个对话设为 Super Agent",
+		"反例",
+		"正例",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the confirmation section lacks %q", want)
+		}
+	}
+
+	// Every example the guide holds up for an unambiguous request reports
+	// the result; only the counterexample ends by asking 「可以吗？」.
+	var asks, reports int
+	for _, ex := range guideExamples(section) {
+		body := strings.Join(ex.lines, "\n")
+		if ex.kind == "反例" && strings.Contains(body, "可以吗？") {
+			asks++
+		}
+		if ex.kind == "正例" && strings.Contains(body, "已把这个对话设为 Super Agent") {
+			reports++
+			if strings.Contains(body, "可以吗") {
+				t.Errorf("the example that reports a direct setup still asks:\n%s", body)
+			}
+		}
+	}
+	if asks == 0 || reports == 0 {
+		t.Errorf("want a counterexample that asks again and an example that reports after acting; got %d and %d", asks, reports)
+	}
+
+	// The command table no longer makes setting up or adding a scope wait
+	// for a confirmation, while releasing still does.
+	for _, line := range strings.Split(guide, "\n") {
+		if !strings.HasPrefix(line, "| 「") {
+			continue
+		}
+		setup := strings.Contains(line, "router subscribe") || strings.Contains(line, "| 「再加一个范围")
+		if setup && strings.Contains(line, "复述并等确认") {
+			t.Errorf("a setup row still waits for a confirmation: %s", line)
+		}
+		if strings.Contains(line, "router release") && !strings.Contains(line, "复述并等确认") {
+			t.Errorf("the release row no longer confirms first: %s", line)
+		}
+	}
+
+	// The created-issue section still asks before adding a scope the owner
+	// did not request, and says why.
+	if !strings.Contains(guide, "这是你提议的改范围，不是 Owner 直接提的，所以要先问") {
+		t.Error("the created-issue section does not say why a scope the agent proposes still asks first")
 	}
 }
 

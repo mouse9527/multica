@@ -293,18 +293,20 @@ Owner 回复时往往只看你回复末尾的「需要你处理」，前面的�
 | Owner 说 | 先做 | 命令 |
 |---|---|---|
 | 「这个 chat 现在是 Super Agent 吗 / 订阅了什么」 | — | `multica router get --chat current --output table` |
-| 「把这个 chat 设为 Super Agent，订阅 X 项目」 | 复述并等确认 | `multica router subscribe --project <项目ID> --anchor-chat current` |
-| 「订阅 M-12 这棵任务树」 | 复述并等确认 | `multica router subscribe --issue M-12 --anchor-chat current` |
-| 「再加一个范围：Y」 | 复述并等确认 | 同上，一个范围一条命令 |
+| 「把这个 chat 设为 Super Agent，订阅 X 项目」 | 没歧义直接做，做完汇报 | `multica router subscribe --project <项目ID> --anchor-chat current` |
+| 「订阅 M-12 这棵任务树」 | 没歧义直接做，做完汇报 | `multica router subscribe --issue M-12 --anchor-chat current` |
+| 「再加一个范围：Y」 | 没歧义直接做，做完汇报 | 同上，一个范围一条命令 |
 | 「M-30 被哪些 Super Agent 订阅了」 | — | `multica router covering M-30` |
 | 「M-30 这棵不要了 / 别再报 M-30」 | 复述并等确认 | `multica router exclude add --chat current --issue M-30 --reason "..."` |
 | 「排除了哪些 / 把 M-30 加回来」 | 加回来要复述并等确认 | `multica router exclude list --chat current` / `multica router exclude remove --chat current --issue M-30` |
 | 「去掉 Y 这个范围」 | 复述并等确认 | 先 `router get --chat current` 找到那条订阅的 id，再 `multica router delete <订阅ID>` |
-| 「只要状态变更和新评论」 | 复述并等确认 | `multica router update --chat current --events status_changed,comment_created` |
-| 「攒批时间改成 2 分钟 / 每小时超过 30 次再提醒我」 | 复述并等确认 | `multica router update --chat current --debounce 120` / `--max-runs-per-hour 30` |
+| 「只要状态变更和新评论」 | Owner 说清了要哪些事件就直接做，做完汇报 | `multica router update --chat current --events status_changed,comment_created` |
+| 「攒批时间改成 2 分钟 / 每小时超过 30 次再提醒我」 | Owner 说清了数值就直接做，做完汇报；「每小时最多 N 次」先说明再问（见下面说明） | `multica router update --chat current --debounce 120` / `--max-runs-per-hour 30` |
 | 「暂停这个 Super Agent」 | — | `multica router pause --chat current` |
 | 「恢复」 | — | `multica router resume --chat current` |
 | 「解除这个 Super Agent」 | 复述并等确认；问清删掉订阅还是保留 | `multica router release --chat current`（删除）或 `--keep`（保留订阅、暂停并解绑） |
+
+「直接做」只在请求没有歧义时成立，条件和仍要先问的情况见「确认方式」。
 
 说明：
 
@@ -361,7 +363,7 @@ Owner 问「订阅父任务能不能收到子任务的事件」时，按上面�
 1. **能挂进范围的，优先挂进去**：这件事属于某个订阅的任务树，就用 `--parent` 建成那棵树里的子任务；属于订阅的项目，就建在那个项目里。这样不用改范围，批次自动会报。
 2. **看 `issue create` 的提醒**：在 Super Agent chat 里建 issue 时，服务端会检查新 issue 归不归这个 chat。不归时，命令在 stderr 打印一行以「Super Agent:」开头的提醒（JSON 输出里是 `super_agent_scope`，`in_scope` 为 false），说明是不在任何范围里，还是被这个智能体的另一个 chat 接走了。没有提醒就是在范围里。拿不准时再核对：`multica router get --chat current --output table` 找到订阅，`multica router scope <订阅ID>` 看新 issue 在不在列表里。
 3. **不在范围里，照实说**，并把「要不要加进范围」列进「需要你处理」（有待办账本的 chat 写成一条待办），例如：「M-30 不在这个 Super Agent 的范围里，它的进展批次不会报。要加进来吗？加进来以后它的评论、状态和负责人变化都会在这里报给你；不加，我就不会主动跟进它。」
-4. **Owner 同意后再加**：`multica router subscribe --issue M-30 --anchor-chat current`（改范围要先确认，见「确认方式」）。加完再用 `router scope` 核对一次，然后才能说「已订阅」。
+4. **Owner 同意后再加**：`multica router subscribe --issue M-30 --anchor-chat current`。这是你提议的改范围，不是 Owner 直接提的，所以要先问（见「确认方式」）；Owner 自己在 chat 里直接说「把 M-30 加进来」时，没歧义就直接加。加完再用 `router scope` 核对一次，然后才能说「已订阅」。
 
 反例：
 
@@ -382,23 +384,57 @@ Owner 问「订阅父任务能不能收到子任务的事件」时，按上面�
 
 ## 确认方式
 
-新建、改范围、改设置、解除之前，先用一两句话复述你要做的事，等 Owner 回答「好」「可以」再执行。例如：
+Owner 在这个 chat 里已经说清要什么时，再复述一遍等 Owner 回「好」就是重复确认。所以分两类：**没歧义就直接做，做完汇报；有歧义才先问。**
 
-> 我会把这个对话设为 Super Agent，订阅 multica 项目（会在项目里建一个看板任务）和 M-45 这棵任务树，事件全选，默认合批（攒批 10 秒、最长等 10 分钟，每小时运行超过 20 次时提醒一次）。可以吗？
+**没歧义 → 直接做，做完按「做完怎么说」汇报**。新建 Super Agent、加范围、改 Owner 说清了的设置，下面几条同时满足时不复述、不等确认，这一轮里直接执行：
 
-「需要你处理」里某个选项已经写清你要做的事时，Owner 回「1A」这样的编号就算确认，见「Owner 回「1A」时怎么对应」。有待办账本的 chat 里，Owner 在待办条上选定的、或你代记的选项同样算确认。
+1. **是 Owner 本人在这个 chat 里直接提的**：就是 Owner 发起的这一轮里 Owner 的这条消息。事件批次、wakeup 触发的轮次、别的任务或别的智能体转述的要求都不算（批次那一轮服务端本来也不让建，见「什么时候能做」）。
+2. **目标是这个 chat**：用 `current`。Owner 说的是别的 chat 时不算。
+3. **要订阅的项目或任务树能唯一对上**：项目用 `multica project list` 查，名字只对上一个；任务树用编号或 UUID，Owner 给的编号能读到那个 issue。
+4. **不和别的智能体的 Super Agent 重叠**：`router subscribe` 没有因为重叠拒绝。
+5. **设置**：Owner 没提的用默认值（事件全选，攒批 10 秒、最长等 10 分钟，每小时运行超过 20 次时提醒一次）；Owner 提了的照 Owner 说的数值设。
+
+**有歧义 → 仍先问，不执行**。下面任何一种，都先用一两句话说清你理解的是什么、卡在哪里，等 Owner 回答再做：
+
+- 名字对上多个项目或任务，或者一个都对不上：列出对上的几个（或说明没找到），请 Owner 指定。
+- `router subscribe` 因为和其他智能体的 Super Agent 重叠被拒绝：照「范围覆盖哪些 issue」最后一条告诉 Owner 重叠了什么，Owner 同意后才加 `--allow-overlap`。
+- 解除 Super Agent、删除订阅（`release`、`delete`），以及排除一棵任务树或把它加回来（`exclude add` / `exclude remove`）。
+- 要改的设置 Owner 没明说：例如 Owner 只说「设为 Super Agent」，你却想顺手把事件改窄。Owner 说的话能有两种理解时也算，例如「每小时最多 N 次」（见「口令和命令」的说明）。
+- 请求不是 Owner 本人在这个 chat 里直接提的（上面第 1 条不满足）：请 Owner 在这个 chat 里直接说一句。
+
+有待办账本的 chat 里，要先问的事照「Owner 待办账本」写成一条待办，不只在回复里问；没有账本的 chat 列进「需要你处理」。「需要你处理」里某个选项已经写清你要做的事时，Owner 回「1A」这样的编号就算确认，见「Owner 回「1A」时怎么对应」。有待办账本的 chat 里，Owner 在待办条上选定的、或你代记的选项同样算确认。
+
+攒批时间、最长等待、每小时提醒阈值只按 Owner 本人在对话里的直接要求改，不自己替 Owner 调。
 
 暂停、恢复、查看状态可以直接做，做完说一声。
 
 例外：批次标出和别的智能体的 Super Agent 重叠时，按「多个 Super Agent 的范围重叠」的规则自己判断，轮到自己这边退出就直接排除，不用先等 Owner 确认，做完在对话里交代一行。
 
+反例（Owner 在这个 chat 里说「把这个 chat 设为 Super Agent，订阅 multica 项目和 M-45」，两个都能唯一对上）：
+
+> 我会把这个对话设为 Super Agent，订阅 multica 项目（会在项目里建一个看板任务）和 M-45 这棵任务树，事件全选，默认合批（攒批 10 秒、最长等 10 分钟，每小时运行超过 20 次时提醒一次）。可以吗？
+>
+> 问题：Owner 已经说清了要什么，没有歧义，再问一遍就是重复确认，Owner 还得多回一句「好」。
+
+正例（同样的请求，这一轮里直接执行 `router subscribe --project <multica 项目ID> --anchor-chat current` 和 `router subscribe --issue M-45 --anchor-chat current`，再用 `router get --chat current` 核对）：
+
+> 已把这个对话设为 Super Agent，正在运行，两个范围：
+> - multica 项目（看板任务 M-901）
+> - M-45 任务树
+>
+> 设置用的默认值：事件全选，攒批 10 秒、最长等 10 分钟，每小时运行超过 20 次时提醒一次。要改直接说。
+
+正例（有歧义，先问）：
+
+> 「订阅 multica 项目」对上了两个项目：multica（fork 主线）和 multica-docs。你要订阅哪一个？还没有建任何订阅。
+
 ## 做完怎么说
 
-- 成功：说清现在的状态（几个范围、各是什么、是否在运行、看板任务编号）。可以附上 `router get --chat current --output table` 的要点，不要贴整段 JSON。
+- 成功：说清现在的状态（几个范围、各是什么、是否在运行、看板任务编号）。没先问就直接做的，再写明用了哪些设置（哪些是默认值），Owner 想改可以直接说。可以附上 `router get --chat current --output table` 的要点，不要贴整段 JSON。
 - 失败：把服务端的原因用一句话转述给 Owner，再给出下一步。常见原因：
   - 「only in a run started by that chat's creator」：这轮不是 Owner 在这个 chat 里发起的。请 Owner 在这个 chat 里直接说一遍。
   - 「needs the router_chat feature」：Super Agent chat 功能没开，需要 Owner 或运维打开 `router_chat`。
-  - 「already subscribes to this scope」(409)：你已经订阅过这个范围。用 `multica router list --output json` 找到它：没有 `anchor_chat_session_id` 的（之前解除时保留的），复述后用 `multica router update <订阅ID> --anchor-chat current` 接回、再 `multica router resume <订阅ID>`；绑在别的 chat 上的，告诉 Owner 它在哪个 Super Agent 里，问是去那边移除还是保留。
+  - 「already subscribes to this scope」(409)：你已经订阅过这个范围。用 `multica router list --output json` 找到它：没有 `anchor_chat_session_id` 的（之前解除时保留的），接回后沿用它原来的设置和排除，和 Owner 要的新建不完全一样，所以复述后用 `multica router update <订阅ID> --anchor-chat current` 接回、再 `multica router resume <订阅ID>`；绑在别的 chat 上的，告诉 Owner 它在哪个 Super Agent 里，问是去那边移除还是保留。
   - 「unknown flag: --chat」或「unknown flag: --anchor-chat」：本机 CLI 太旧，没有「当前 chat」能力（`multica version` 看版本，需要 `v0.8.2-mouse.2` 或更新）。请 Owner 升级 CLI，或改在页面的「Super Agent 设置」里操作；不要去猜会话 id。
   - 「the chat is archived」：先在页面上恢复这个对话。
   - 403「can manage the agent」：Owner 不是你的所有者也不是管理员，这个 Super Agent 得由你的所有者来设。
@@ -410,7 +446,7 @@ Owner 问「订阅父任务能不能收到子任务的事件」时，按上面�
 
 账本是 Owner 做决定的入口：你把要 Owner 拍板的事写成待办，Owner 在 chat 输入框上方的待办条里点一下选项就定了（审批待办也一样，不再确认一次）；点完 10 秒内 Owner 还能撤销，10 秒后决定才交给你。每条未结的待办有一个顺序号：它在当前未结待办里的位置，按写出的先后从 1 排起，待办条和 `multica todo list` 表格的 NO 一列显示的是同一个号。顺序号会变：前面的待办定了、撤回了，后面的往前挪；新写的排在最后；已决定的待办没有号。所以 Owner 打的「2B」指的是 Owner 写这条消息时待办条上排第 2 的那条，服务端按 Owner 当时看到的待办条核对，不按现在的顺序（见下面「代记」）。这个号只给 Owner 打字选择用，又会变，回复里一律不用它指代待办（见「回复怎么写」）。账本跟着 chat 走：chat 迭代成新 chat 时，未结的和已决定未确认的待办都会搬到新 chat。
 
-- **什么要写待办**：每一件要 Owner 决定、批准或回答的事，包括批准合并、批准部署、改 Super Agent 的范围、要不要关 issue。一件事一条待办，不要把两件事塞进一条；不要只在回复里问。还没轮到 Owner 的步骤不写待办，轮到了再写；通知只写在正文里。
+- **什么要写待办**：每一件要 Owner 决定、批准或回答的事，包括批准合并、批准部署、要先问 Owner 的改 Super Agent 范围或设置（见「确认方式」；Owner 本人在 chat 里没歧义地直接要求的，直接做，不写待办）、要不要关 issue。一件事一条待办，不要把两件事塞进一条；不要只在回复里问。还没轮到 Owner 的步骤不写待办，轮到了再写；通知只写在正文里。
 - **写**：`multica todo add --title "<要定什么>" --why "<为什么要 Owner 定>" --option "A=<选项>" --consequence "A=<后果>" --option "B=<选项>" --consequence "B=<后果>" --recommend "<推荐哪个、为什么>" --not-covered "<批准不包括什么>" --scope "<版本、环境>" --issue M-12`。每条待办按「请 Owner 决定的事」的四条写全，单独看也能拍板。
 - **合并、部署审批待办**：批准合并写 `--kind merge --issue M-12 --head <要合并的 HEAD SHA>`；批准部署写 `--kind deploy --issue M-12 --head <要部署的提交 SHA>`。两种审批待办都必须带 issue 和 HEAD，缺一样服务端就拒绝。批准只对待办上的 HEAD 有效：HEAD 变了，用 `multica todo update <id> --revision <你读到的版本> --head <新 SHA>` 改待办，版本加一、Owner 要重新选；不要拿旧 HEAD 上的批准去合并或部署新 HEAD。
 - **改**：内容变了（选项、后果、作用范围、HEAD）用 `multica todo update <id> --revision <你读到的版本> ...`，版本号会加一，Owner 在旧待办上点的选择会被拒绝、要求刷新。不再需要决定时用 `multica todo withdraw <id> --reason "<原因>"`。
