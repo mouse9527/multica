@@ -253,27 +253,17 @@
 
 索引都是单语句 `CREATE INDEX CONCURRENTLY`。每个迁移都有 down；上游的 down 不参与 fork 的往返检查（`scripts/fork-migrations-roundtrip.sh`），回滚镜像时不执行。
 
-**回滚**（审查 R1 后改成停写流程）：旧镜像有三处会出问题。它只认识 fork 形状的 `mcp_oauth_client`；它不看 `personal_access_token.scopes` / `workspace_id`，带 scope 或绑定工作区的 PAT 会变成全权限；它不看 `doc.visibility` / `doc_folder.visibility`（旧的 `ListDocs` 按工作区列出全部），私有文档和文件夹会对整个工作区可见。这些数据只有新版 server 会写（建私有文档、建 scoped PAT、公开 MCP 的 `/oauth/register`），所以回滚只能先停后起，不能滚动切换：
+**回滚**（审查 R1、R2 后改成停写流程加可执行脚本）：旧镜像有三处会出问题。它只认识 fork 形状的 `mcp_oauth_client`；它不看 `personal_access_token.scopes` / `workspace_id`，带 scope 或绑定工作区的 PAT 会变成全权限；它不看 `doc.visibility` / `doc_folder.visibility`（旧的 `ListDocs` 按工作区列出全部），私有文档和文件夹会对整个工作区可见。这些数据只有新版 server 会写（建私有文档、建 scoped PAT、公开 MCP 的注册和授权），所以回滚只能先停后起，不能滚动切换。数据库部分写成脚本 `server/rollback/m898_9039.sql`，`TestRollbackM898Script*` 在 CI 里覆盖：
 
 1. **新版还在运行时**，查出未吊销的 scoped / 绑定工作区 PAT（`SELECT id, user_id, name FROM personal_access_token WHERE (scopes IS NOT NULL OR workspace_id IS NOT NULL) AND NOT revoked`），通过 API 或界面吊销，PAT 缓存会一起失效；直接改库的话，缓存里的条目到期前仍然有效。
-2. **停掉全部新版实例**，确认没有一个还在运行。从这一步起，没人能再建私有文档、scoped PAT 或注册公开 MCP 客户端，服务中断到第 5 步。
-3. **在主库做最终检查**（第 2 步之后）：
-
-   ```sql
-   SELECT (SELECT count(*) FROM doc WHERE visibility <> 'workspace')        AS private_docs,
-          (SELECT count(*) FROM doc_folder WHERE visibility <> 'workspace') AS private_folders,
-          (SELECT count(*) FROM personal_access_token
-            WHERE (scopes IS NOT NULL OR workspace_id IS NOT NULL) AND NOT revoked) AS scoped_pats,
-          (SELECT count(*) FROM mcp_oauth_client)                           AS mcp_clients;
-   ```
-
-4. **按结果决定**：
-   - `private_docs` 或 `private_folders` > 0：**不回滚**。重新启动新版，向前修复；要回滚就得另做一个经 Owner 批准的保密方案（比如先把这些内容移出旧镜像能看到的范围），不在这次的授权里。
-   - `scoped_pats` > 0：不回滚，重新启动新版，按第 1 步吊销后从第 2 步再来。
-   - `mcp_clients` > 0：这些是公开 MCP 动态注册的外部客户端，旧镜像不提供公开 MCP。先 `DELETE FROM mcp_oauth_client;`（回滚后它们的授权失效，重新升级后客户端要重新注册），再继续。
-   - 四项都是 0：继续。
-5. **单独撤回 9039**（`migrate down` 会回滚全部迁移，不能用），一个事务里执行 down 文件并删掉它的记录：`BEGIN; \i server/migrations/9039_mcp_oauth_entry_client.down.sql; DELETE FROM schema_migrations WHERE version = '9039_mcp_oauth_entry_client'; COMMIT;`。down 在检查上游表为空时会锁住这张表，检查和删表之间不会有新的注册写进来；表不为空就拒绝。之后不要执行 796 的 down（它会删 `mcp_oauth_client`，那时这张表又是 fork 的了）；上游其他迁移的 down 不用跑，旧镜像不读新表和新列。
-6. **启动旧镜像**。
+2. **停掉全部新版实例**，确认没有一个还在运行。从这一步起，没人能再建私有文档、scoped PAT，或注册公开 MCP 客户端、签发令牌，服务中断到第 4 步。
+3. **在主库执行脚本**（用这次合并的代码，任何目录都可以）：`psql "$DATABASE_URL" -X -f server/rollback/m898_9039.sql`。脚本在一个事务里做完下面的事，开了 `ON_ERROR_STOP`，任何一步出错都整体回滚、psql 非零退出：
+   - 检查 9039 确实已应用；有私有文档或文件夹就拒绝（**不回滚**，重新启动新版向前修复；要回滚就得另做一个经 Owner 批准的保密方案，不在这次的授权里）；有未吊销的 scoped / 绑定工作区 PAT 就拒绝（回到新版按第 1 步吊销，再从第 2 步来）。
+   - 吊销公开 MCP 的全部授权：所有 grant 和 token 写 `revoked_at`（新版查访问令牌要求两者都未吊销），未使用的授权码标为已用，删掉已注册的客户端。重新升级后这些令牌仍然无效，客户端要重新授权。
+   - 用 `\ir` 执行 9039 的 down（相对脚本所在目录，找不到文件就停）。down 在检查上游表为空时锁住这张表。
+   - 删掉 `schema_migrations` 里 9039 的记录。
+   - 提交前核验：`mcp_oauth_entry_client` 已不存在，`mcp_oauth_client` 是 fork 的形状（有 `server_ref`、没有 `client_secret_hash`），`schema_migrations` 里没有 9039。任何一项不符就报错回滚。
+4. **只有脚本打印出最后一行 `rolled back 9039: …` 并以 0 退出，才启动旧镜像。** 不要执行 `migrate down`（它会回滚全部迁移），也不要执行 796 的 down（它会删 `mcp_oauth_client`，那时这张表又是 fork 的了）；上游其他迁移的 down 不用跑，旧镜像不读新表和新列。部署前在数据库副本上按这个顺序演练一遍（M-896）。
 
 重新升级时 9039 会再次改名并建上游的表，fork 存的 client secret 不丢。PR #294 的回滚一节和这里一致。
 
