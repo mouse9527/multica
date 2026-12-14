@@ -57,7 +57,7 @@ func TestConfigFromEnvIncomplete(t *testing.T) {
 		env := fullEnv()
 		delete(env, key)
 		_, enabled, err := ConfigFromEnv(envMap(env))
-		if !enabled || !errors.Is(err, ErrIncomplete) || !strings.Contains(err.Error(), key) {
+		if !enabled || !errors.Is(err, ErrIncomplete) || errors.Is(err, ErrInsecureURL) || !strings.Contains(err.Error(), key) {
 			t.Fatalf("without %s: enabled=%v err=%v", key, enabled, err)
 		}
 	}
@@ -65,8 +65,8 @@ func TestConfigFromEnvIncomplete(t *testing.T) {
 		for _, bad := range []string{"/login/oidc", "ftp://host/x", "not a url", "http://idp.example.test/x", "http://10.0.0.1/x"} {
 			env := fullEnv()
 			env[key] = bad
-			if _, _, err := ConfigFromEnv(envMap(env)); !errors.Is(err, ErrIncomplete) {
-				t.Fatalf("%s=%q: err=%v, want ErrIncomplete", key, bad, err)
+			if _, _, err := ConfigFromEnv(envMap(env)); !errors.Is(err, ErrInsecureURL) || errors.Is(err, ErrIncomplete) {
+				t.Fatalf("%s=%q: err=%v, want ErrInsecureURL only", key, bad, err)
 			}
 		}
 	}
@@ -98,13 +98,13 @@ func TestConfigFromEnvLoopbackHTTPOnlyInDevelopment(t *testing.T) {
 		env := fullEnv()
 		env["APP_ENV"] = appEnv
 		env[EnvIssuer] = "http://127.0.0.1:9000/application/o/multica/"
-		if _, _, err := ConfigFromEnv(envMap(env)); !errors.Is(err, ErrIncomplete) {
-			t.Fatalf("APP_ENV=%q: loopback http issuer err=%v, want ErrIncomplete", appEnv, err)
+		if _, _, err := ConfigFromEnv(envMap(env)); !errors.Is(err, ErrInsecureURL) {
+			t.Fatalf("APP_ENV=%q: loopback http issuer err=%v, want ErrInsecureURL", appEnv, err)
 		}
 		env[EnvIssuer] = fullEnv()[EnvIssuer]
 		env[EnvRedirectURI] = "http://localhost:3000/login/oidc"
-		if _, _, err := ConfigFromEnv(envMap(env)); !errors.Is(err, ErrIncomplete) {
-			t.Fatalf("APP_ENV=%q: loopback http redirect err=%v, want ErrIncomplete", appEnv, err)
+		if _, _, err := ConfigFromEnv(envMap(env)); !errors.Is(err, ErrInsecureURL) {
+			t.Fatalf("APP_ENV=%q: loopback http redirect err=%v, want ErrInsecureURL", appEnv, err)
 		}
 	}
 	for _, appEnv := range []string{"development", "dev", "local", "test"} {

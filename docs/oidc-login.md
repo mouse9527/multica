@@ -8,7 +8,7 @@
 
 | 环境变量 | 默认 | 说明 |
 |---|---|---|
-| `MULTICA_OIDC_ENABLED` | 关 | `true` 或 `1` 为开。关闭时不注册 `/auth/oidc/*`（请求得到 404），`/api/config` 不含 `oidc_login_enabled`，登录页和上游一致 |
+| `MULTICA_OIDC_ENABLED` | 关 | `true` 或 `1` 为开。关闭时不注册 `/auth/oidc/*`（请求得到 404），`/api/config` 里没有 `oidc_login_enabled`、`oidc_login_label` 这两个字段（不是返回 `false`），登录页和上游一致 |
 | `MULTICA_OIDC_ISSUER` | — | IdP 的 issuer，必须和发现文档里的 `issuer` 完全一致（包括末尾的 `/`） |
 | `MULTICA_OIDC_CLIENT_ID` | — | 客户端 ID |
 | `MULTICA_OIDC_CLIENT_SECRET` | — | 客户端密钥，放 Secret，不进仓库 |
@@ -18,7 +18,8 @@
 
 - issuer 和回调地址必须是 https。只有 `APP_ENV` 是 `development`、`dev`、`local` 或 `test` 时，本机回环地址（`localhost`、`127.0.0.1`、`::1`）才允许 http，供本地开发和测试；`APP_ENV` 为空或其他值都按生产处理，不允许。
 - 发现文档里的授权、token、JWKS、userinfo 端点适用同一规则；issuer 是 https 时，这些端点也必须全是 https（回环 http 也算降级），任何一个不符合就当作发现失败。访问 IdP 时遇到从 https 跳到 http 的重定向（包括回环地址）一律拒绝。
-- 开关打开但上面四个必填项缺任何一个，或者地址不符合上一条，服务照常启动，记一条 error 日志 `OIDC login disabled: invalid configuration`，OIDC 登录保持关闭。
+- 开关打开但上面四个必填项缺任何一个，或者地址不符合上一条，服务照常启动，记一条 error 日志 `OIDC login disabled: invalid configuration`，OIDC 登录保持关闭。日志的 `error` 字段区分两种原因：缺配置是 `oidcauth: incomplete configuration: <变量名> not set`，地址不是 https 是 `oidcauth: issuer or redirect URI is not https: <变量名> must be …`。
+- 关闭时 `/api/config` 省略 OIDC 字段而不是返回 `false`：字段带 `omitempty`，关闭时的响应和上游逐字一致；前端把缺省的 `oidc_login_enabled` 当作 `false`。所以判断开关要看有没有 `"oidc_login_enabled":true`。
 - 启动时会访问一次 `<issuer>/.well-known/openid-configuration`（最多等 10 秒）。失败时记 `OIDC login disabled: provider discovery failed`，保持关闭；IdP 恢复后要**重启服务**才会打开。成功时记 `OIDC login enabled`。
 - 关掉：去掉 `MULTICA_OIDC_ENABLED` 并重启。没有数据库表，关掉不留数据。
 - 打开、关闭都只影响这个按钮；邮箱验证码、Google、密码登录不受影响，IdP 不可用时它们是后备。
@@ -38,7 +39,7 @@
 - 只认 `email_verified` 为 JSON 布尔值 `true` 的 `email`，转成小写后按邮箱找账号。缺少、为 `false`、字符串 `"true"` 或别的类型都拒绝，页面显示「身份提供方没有确认此账号的邮箱已验证。」（403 `oidc_email_unverified`）。ID Token 里没有 `email` 时，改读 userinfo（要求 `sub` 和 ID Token 一致）。
 - 找账号和注册走 `findOrCreateUser`，规则和邮箱验证码、Google 登录完全一样：`ACCESS_ALLOWED_EMAILS`、停用账号、`ALLOW_SIGNUP` / `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS` / 有效邀请。只想让已有账号登录，就设 `ALLOW_SIGNUP=false`。
 - 不保存 IdP 的 `sub`，也没有绑定表。**谁能在 IdP 里把自己的邮箱改成别人的，谁就能登录别人的 Multica 账号**，所以 IdP 一侧必须禁止用户自己改邮箱，并且只把应用开放给允许登录的用户组（见下文 Authentik 第 3 步）。
-- 新建的账号用 IdP 给的 `name` 作为显示名；已有账号不改名字。
+- 新建的账号用 IdP 给的 `name` 作为显示名；已有账号不改名字。`name` 不是字符串（数字、对象、数组等）时忽略它，按没有 `name` 处理，登录照常；`email` 和 `email_verified` 的校验不因此放宽。
 
 ## 错误码
 
@@ -83,14 +84,16 @@
 
 - 不做 `sub` 绑定表、多个 IdP、按工作区配置。
 - 不做 IdP 联动登出（RP-initiated logout）。
-- 桌面端登录页没有这个按钮；从桌面端跳到浏览器登录（`platform=desktop`）时网页也不显示它。CLI 的 `multica login` 走网页授权，可以用。
+- 不做桌面端的 OIDC 按钮：桌面端登录页没有这个按钮。
+- 网页登录页的地址带 `platform=desktop` 时，一律不显示 OIDC 按钮：从桌面端跳到浏览器登录（交接，handoff）不显示，地址里同时带 CLI 回调（`cli_callback`）也不显示。这一点和 Google 按钮不同：同样的地址下 Google 按钮照常显示（交接时，Google 登录后把会话交回桌面端）。
+- CLI 的 `multica login` 打开的网页授权地址不带 `platform=desktop`，按钮照常显示，可以用。
 - 邮箱验证码登录没有开关，一直保留。
 
 ## 测试
 
 全部在 GitHub Actions 里跑：
 
-- `server/internal/oidcauth`：用 `oidctest` 起一个假的 IdP（发现、临时 RSA 密钥的 JWKS、带 PKCE 校验的 token 端点、userinfo），覆盖正常登录、`state` / `nonce` 不符、事务 cookie 缺失 / 篡改 / 过期 / 换了密钥、`iss` / `aud` 错、过期、未知签名密钥、`email_verified` 的各种取值（字符串一律拒绝）、userinfo 回退、`invalid_grant`、授权码重复使用、发现失败、生产环境下的 http（含回环）issuer / 回调、https issuer 公布 http（含回环）端点、https 被重定向到 http（含回环）、生产配置下走 https 的完整登录，以及按 `APP_ENV` 解析配置。
+- `server/internal/oidcauth`：用 `oidctest` 起一个假的 IdP（发现、临时 RSA 密钥的 JWKS、带 PKCE 校验的 token 端点、userinfo），覆盖正常登录、`state` / `nonce` 不符、事务 cookie 缺失 / 篡改 / 过期 / 换了密钥、`iss` / `aud` 错、过期、未知签名密钥、`email_verified` 的各种取值（字符串一律拒绝）、`name` 不是字符串（ID Token 和 userinfo 两条路径都忽略、登录成功）、userinfo 回退、`invalid_grant`、授权码重复使用、发现失败、生产环境下的 http（含回环）issuer / 回调（报 `ErrInsecureURL`，和缺配置的 `ErrIncomplete` 分开）、https issuer 公布 http（含回环）端点、https 被重定向到 http（含回环）、生产配置下走 https 的完整登录，以及按 `APP_ENV` 解析配置。
 - `server/internal/handler/oidcauth_test.go`（连数据库）：已有账号登录、新账号注册、禁止注册、域名白名单、停用账号、未验证邮箱、`state` 不符、请求体不合法，以及开关关闭 / 配置不全 / 发现失败时 404 且 `/api/config` 不含 OIDC 字段。
 - 前端：`packages/core/oidcauth/api.test.ts`（接口、配置仓库、`/api/config` 字段的默认值和畸形值）、`packages/views/auth/login-page.test.tsx`（按钮显示与点击）、`apps/web/features/auth/oidc-login.test.ts`（sessionStorage 元数据）、`apps/web/app/(auth)/login/oidc/` 下的页面和错误映射测试。
 
