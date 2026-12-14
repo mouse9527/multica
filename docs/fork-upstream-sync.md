@@ -213,7 +213,14 @@
   - Shell Safety 写明 `## Managed Git Identity` 块优先；
   - Repositories 加 sparse 路径（`leanSparsePaths`）和 cone 模式说明；
   - Workflow 第 1 步去掉 pin 那句（上游挪走了）。
-  `TestLeanBriefFollowsUpstreamSync1214` 检查；`TestLeanBriefFollowsUpstreamSync1208` 去掉已经不成立的断言。大小按字符串字面量的增减估算（本机不运行 Go）：full brief 净增约 86 B（本次运行的 CLAUDE.md 由同步前的 daemon 写出，33,809 B），lean 净增约 297 B（M-644 时同类场景约 26,800 B）。
+  `TestLeanBriefFollowsUpstreamSync1214` 检查；`TestLeanBriefFollowsUpstreamSync1208` 去掉已经不成立的断言。大小（CI 实测，`TestLeanBriefByteComparison` 同一组输入；同步前取 `execenv` 与 `0da2ca344` 完全相同的 CI 运行 48816627320，同步后取 `execenv` 与本分支 HEAD 相同的运行 49270526040，数据来自它们上传的 `go test -json`）：
+
+  | 场景 | full 前 → 后 | lean 前 → 后 |
+  |---|---|---|
+  | issue | 20,783 → 21,057（+274） | 14,513 → 14,883（+370） |
+  | issue（Docs 开启，当前 server 发的） | 22,588 → 22,674（+86） | 15,900 → 16,197（+297） |
+  | chat | 11,248 → 11,341（+93） | 8,178 → 8,252（+74） |
+  | quick-create | 7,408 → 7,408 | 5,933 → 5,933 |
 - **reduced motion**（`9ee044920`）：上游的 `check-ui-reduced-motion` 要求每个 `animate-spin` 都配 `motion-reduce:animate-none`，fork 的 Evolution 设置页和 OIDC 回调页补上。
 - **Evolution 评论事件**（`e69fb179b`）：上游所有 `comment:created` 都带 `issue_updated_at`、`issue_last_activity_at`（`AddCommentIssueTouch`），Evolution 的 `PublishComment` 补上。上游 803 加的 `actor_source` / `actor_source_label` 在评论响应里是 omitempty，Evolution 写的评论没有这两个值，`commentEventPayload` 不用补。
 - **测试 helper 重名**：上游在 `internal/migrations` 加了 `stripSQLComments`，fork 测试里同名的函数改名 `stripSQLLineComments`。
@@ -221,7 +228,7 @@
 **看过、不用改的**：
 
 - **认证**：上游把 `mul_` 分支抽成 `resolvePAT`（查不到 401 / 查询失败 503 / 客户端取消 499，499 是上游新加的），加了带 scope 的 PAT（迁移 795，`scopes`、`workspace_id` 为 NULL 表示全权限，存量 PAT 不变）和只接受 `moa_` / `mul_` 的 `MCPAuthWithPublicURL`。fork 的 `mat_`（401 `{"error":"invalid token"}` / 503 / 499）、`DaemonAuth` 的 `rejectDaemonTokenLookupError`、`rejectDeniedUser` 前的 `writeClientClosedIfCancelled` 都在；合并带进 `middleware/` 和 `handler/auth.go` 的改动与上游原始 diff 逐行一致。`serveCrossWorkspaceRead` 仍在 `checkTaskTokenWorkspaceTarget` 之前，`serveCrossWorkspaceReaderMember` 在任务令牌和绑定工作区 PAT 检查之前（只认 `X-Actor-Source: cross_ws_reader`，MCP 请求是 `mcp`）。`moa_` 在 `Auth`、`DaemonAuth` 里按 JWT 解析，答 401。
-  - 已知偏差（上游代码，没改）：`moa_` 查询失败一律答 401（`auth.go` 的 `resolveMCPOAuthAccessToken`），数据库故障和客户端取消不区分 503 / 499。只影响公开 MCP 客户端，可能误判令牌失效重新授权。要和 fork 约定一致，可另开任务加一个和 `rejectDaemonTokenLookupError` 一样的钩子。
+  - **公开 MCP 的令牌查询**（审查 R1 后补）：上游的 `MCPAuthWithPublicURL` 对 `moa_` 查询失败一律答 401 加 `invalid_token` 质询，`mul_` 分支也在查询前就设好质询（`resolvePAT` 的 503 / 499 也带着它），客户端会以为凭据失效、重走授权。`resolveMCPOAuthAccessToken` 里加一行钩子 `rejectMCPOAuthTokenLookupError`（fork 文件 `middleware/mcp_auth_lookup_fork.go`）：`pgx.ErrNoRows` → 401 加质询，客户端取消 → 499，其他 → 503 `auth backend unavailable`、不带质询。`mul_` 分支改成 `resolvePAT(challengeOnUnauthorized(w, …), …)`，质询只随 401 发出。`TestMCPAuth_TokenLookupFailureStatus` 覆盖。上游以后在 MCP 认证里加别的令牌查询，同样走这个规则。
 - **OIDC**：`MULTICA_OIDC_ENABLED` 关闭时 `MountOIDCAuth` 直接返回，上游没动这两处挂载点，行为同合并前。路由不冲突：fork 的 `/auth/oidc/{start,exchange}`、`/login/oidc` 与上游的 `/.well-known/*`、`/oauth/{authorize,register,token,revoke}`、`/api/oauth/mcp/*` 不重叠；fork 的 OIDC 只是 RP，不在自己域名上提供 `/.well-known/openid-configuration`，上游在那里返回的是 MCP 授权服务器元数据。未登录打开 `/oauth/authorize` 跳到 `/login?next=...`，OIDC 登录保留 `next`，能走完授权同意。上游没有新的签发会话 / JWT 的入口；OAuth 同意要求已有会话、人类操作者，签出的是 `moa_` / `mor_`，每次使用都走 `rejectDeniedUser`。
 - **数据库连接（M-879）**：上游没改 `dbstartup/`，只在 `cmd/server/dbstats.go` 给连接池配置加了 `querycancel.Tracer`，不碰 `DialFunc`。主库、只读副本、迁移都经过 `ParsePoolConfig`（keepalive 30s/10s/3 次，Linux 上 `TCP_USER_TIMEOUT=30s`）；上游的 MCP OAuth 服务和公开 MCP 复用主库连接池。
 - **fork 钩子位置**：M-280（`forkPrepareHandoffRun` 仍在 `case "agent"` 第一行、在新的 `EnqueueTaskForWorkflowHandoff` 之前；`forkSupersedeForComment`、`forkFoldCoveredRuns` 位置不变）、M-295、M-296（`activity_log` 字段名、「有工作流交接就不写 assignee 行」不变）、M-307（上游新加的读接口都不在白名单里，默认拒绝；上游的私有文档对只读身份按授权 id 判断）、M-353、M-564、M-659 / M-671（`isChatPrivateEvent` 不变，`task:*` 载荷只多了 `issue_revision`）、账号删除钩子都在原位。上游新加的 `mcpoauth/service.go` 和 fork 的 `mcpoauth` 文件在同一个包里，没有同名顶层声明。
@@ -246,7 +253,29 @@
 
 索引都是单语句 `CREATE INDEX CONCURRENTLY`。每个迁移都有 down；上游的 down 不参与 fork 的往返检查（`scripts/fork-migrations-roundtrip.sh`），回滚镜像时不执行。
 
-**回滚注意**：旧镜像只认识 fork 形状的 `mcp_oauth_client`，所以回滚前要单独执行 9039 的 down（`migrate down` 会回滚全部迁移，不能用），并删掉它在 `schema_migrations` 里的行；上游表里有已注册的公开 MCP 客户端时 down 会拒绝，先删掉这些客户端（`/oauth/register` 不需要登录，实例对外开放时可能有）。另外两点：旧镜像不看 `personal_access_token.scopes` / `workspace_id`，回滚后带 scope 或绑定工作区的 PAT 会变成全权限，回滚前先吊销这些 PAT；旧镜像不看 `doc.visibility`，回滚后私有文档对整个工作区可见。具体步骤写在 PR #294 的回滚一节。
+**回滚**（审查 R1 后改成停写流程）：旧镜像有三处会出问题。它只认识 fork 形状的 `mcp_oauth_client`；它不看 `personal_access_token.scopes` / `workspace_id`，带 scope 或绑定工作区的 PAT 会变成全权限；它不看 `doc.visibility` / `doc_folder.visibility`（旧的 `ListDocs` 按工作区列出全部），私有文档和文件夹会对整个工作区可见。这些数据只有新版 server 会写（建私有文档、建 scoped PAT、公开 MCP 的 `/oauth/register`），所以回滚只能先停后起，不能滚动切换：
+
+1. **新版还在运行时**，查出未吊销的 scoped / 绑定工作区 PAT（`SELECT id, user_id, name FROM personal_access_token WHERE (scopes IS NOT NULL OR workspace_id IS NOT NULL) AND NOT revoked`），通过 API 或界面吊销，PAT 缓存会一起失效；直接改库的话，缓存里的条目到期前仍然有效。
+2. **停掉全部新版实例**，确认没有一个还在运行。从这一步起，没人能再建私有文档、scoped PAT 或注册公开 MCP 客户端，服务中断到第 5 步。
+3. **在主库做最终检查**（第 2 步之后）：
+
+   ```sql
+   SELECT (SELECT count(*) FROM doc WHERE visibility <> 'workspace')        AS private_docs,
+          (SELECT count(*) FROM doc_folder WHERE visibility <> 'workspace') AS private_folders,
+          (SELECT count(*) FROM personal_access_token
+            WHERE (scopes IS NOT NULL OR workspace_id IS NOT NULL) AND NOT revoked) AS scoped_pats,
+          (SELECT count(*) FROM mcp_oauth_client)                           AS mcp_clients;
+   ```
+
+4. **按结果决定**：
+   - `private_docs` 或 `private_folders` > 0：**不回滚**。重新启动新版，向前修复；要回滚就得另做一个经 Owner 批准的保密方案（比如先把这些内容移出旧镜像能看到的范围），不在这次的授权里。
+   - `scoped_pats` > 0：不回滚，重新启动新版，按第 1 步吊销后从第 2 步再来。
+   - `mcp_clients` > 0：这些是公开 MCP 动态注册的外部客户端，旧镜像不提供公开 MCP。先 `DELETE FROM mcp_oauth_client;`（回滚后它们的授权失效，重新升级后客户端要重新注册），再继续。
+   - 四项都是 0：继续。
+5. **单独撤回 9039**（`migrate down` 会回滚全部迁移，不能用），一个事务里执行 down 文件并删掉它的记录：`BEGIN; \i server/migrations/9039_mcp_oauth_entry_client.down.sql; DELETE FROM schema_migrations WHERE version = '9039_mcp_oauth_entry_client'; COMMIT;`。down 在检查上游表为空时会锁住这张表，检查和删表之间不会有新的注册写进来；表不为空就拒绝。之后不要执行 796 的 down（它会删 `mcp_oauth_client`，那时这张表又是 fork 的了）；上游其他迁移的 down 不用跑，旧镜像不读新表和新列。
+6. **启动旧镜像**。
+
+重新升级时 9039 会再次改名并建上游的表，fork 存的 client secret 不丢。PR #294 的回滚一节和这里一致。
 
 **新 env、开关、启动前提**：没有必填的新变量，`featureflags/keys.go` 没改。
 

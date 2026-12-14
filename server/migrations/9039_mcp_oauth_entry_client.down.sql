@@ -13,6 +13,10 @@
 -- Upstream's mcp_oauth_client holds the OAuth clients registered with the
 -- public MCP authorization server. It is dropped only while empty; with
 -- registered clients the rollback is refused, so they are not lost silently.
+-- The table is locked for the check, so a registration racing the rollback
+-- either lands before it (and the rollback is refused) or waits and fails
+-- once the table is gone. Stop the new server first all the same: the
+-- previous image does not serve public MCP at all.
 -- Upstream's down files are forward-only, so upstream's other tables stay.
 
 DO $mcp_oauth$
@@ -33,6 +37,9 @@ BEGIN
     END IF;
 
     IF to_regclass('mcp_oauth_client') IS NOT NULL THEN
+        -- Held until this statement's transaction ends, so no client can be
+        -- registered between the emptiness check and the drop.
+        EXECUTE 'LOCK TABLE mcp_oauth_client IN ACCESS EXCLUSIVE MODE';
         EXECUTE 'SELECT EXISTS (SELECT 1 FROM mcp_oauth_client)' INTO registered;
         IF registered THEN
             RAISE EXCEPTION 'mcp_oauth_client holds OAuth clients registered with the public MCP server; delete them (or keep this migration) before rolling back 9039';
