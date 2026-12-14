@@ -35,6 +35,9 @@ import {
   type GoogleOAuthStateMetadata,
 } from "@multica/views/auth";
 import { useT } from "@multica/views/i18n";
+// Modified by the mouse9527/multica fork (M-881): OIDC login.
+import { useOIDCLoginConfig } from "@multica/core/oidcauth";
+import { startOIDCLogin } from "@/features/auth/oidc-login";
 
 /**
  * Pick where a logged-in user with no explicit `?next=` should land.
@@ -71,6 +74,7 @@ function LoginPageContent() {
     (state) => state.allowPrivateCliCallback,
   );
   const configStatus = useConfigStore((state) => state.configStatus);
+  const oidcLogin = useOIDCLoginConfig();
   const user = useAuthStore((s) => s.user);
   const isLoading = useAuthStore((s) => s.isLoading);
   const searchParams = useSearchParams();
@@ -287,6 +291,21 @@ function LoginPageContent() {
           : undefined
       }
       onTokenObtained={setLoggedInCookie}
+      oidc={
+        // Desktop hand-off is not offered through OIDC (M-881).
+        oidcLogin.enabled && platform !== "desktop"
+          ? {
+              label: oidcLogin.label,
+              onStart: () =>
+                startOIDCLogin({
+                  ...(nextUrl ? { next: nextUrl } : {}),
+                  ...(cliCallbackRaw && isValidCliCallback
+                    ? { cliCallback: cliCallbackRaw, cliState }
+                    : {}),
+                }),
+            }
+          : undefined
+      }
       extra={
         <span className="text-caption text-muted-foreground">
           {t(($) => $.web.prefer_desktop)}{" "}

@@ -1,0 +1,10 @@
+{
+  "login": {
+    "button": "使用 {{provider}} 登入"
+  },
+  "callback": {
+    "state_invalid": "登入已過期，或是從另一個分頁發起的。請回到登入頁重新開始。",
+    "email_unverified": "身分提供者沒有確認此帳號的電子郵件已驗證。",
+    "code_invalid": "授權碼無效、已過期或已被使用，請重新登入。"
+  }
+}

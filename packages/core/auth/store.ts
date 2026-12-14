@@ -5,6 +5,8 @@ import type { ApiClient, SessionEndReason } from "../api/client";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
 // Modified by the mouse9527/multica fork (M-43): password login.
 import { passwordLogin } from "../passwordauth/api";
+// Modified by the mouse9527/multica fork (M-881): OIDC login.
+import { oidcExchange } from "../oidcauth/api";
 
 export interface AuthStoreOptions {
   api: ApiClient;
@@ -53,6 +55,7 @@ export interface AuthState {
   loginWithGoogle: (code: string, redirectUri: string) => Promise<User>;
   loginWithToken: (token: string) => Promise<User>;
   loginWithPassword: (email: string, password: string) => Promise<User>;
+  loginWithOIDC: (code: string, state: string) => Promise<User>;
   logout: () => void;
   sessionExpired: (reason?: SessionEndReason) => void;
   setUser: (user: User) => void;
@@ -128,6 +131,19 @@ export function createAuthStore(options: AuthStoreOptions) {
       onLogin?.();
       identifyAnalytics(user.id, { email: user.email, name: user.name });
       set({ user, isLoading: false, status: "authenticated", expired: false });
+      return user;
+    },
+
+    // Modified by the mouse9527/multica fork (M-881): same session setup as loginWithGoogle.
+    loginWithOIDC: async (code: string, state: string) => {
+      const { token, user } = await oidcExchange(api, code, state);
+      if (!cookieAuth) {
+        storage.setItem("multica_token", token);
+        api.setToken(token);
+      }
+      onLogin?.();
+      identifyAnalytics(user.id, { email: user.email, name: user.name });
+      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
       return user;
     },
 

@@ -42,6 +42,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/oidcauth"
 	"github.com/multica-ai/multica/server/internal/passwordauth"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
@@ -268,6 +269,9 @@ type Handler struct {
 	// Modified for the mouse9527/multica fork: password login (M-41). Nil
 	// unless MountPasswordAuth registered its routes.
 	PasswordAuth *passwordauth.Service
+	// Modified for the mouse9527/multica fork: OIDC login (M-881). Nil
+	// unless MountOIDCAuth registered its routes.
+	OIDCAuth *oidcauth.Provider
 	// IssueStatusCatalog reads the workspace status catalog. Defaults to
 	// Queries; a test can substitute a counting wrapper to assert HOW MANY
 	// catalog reads a request performs, which is the only property that

@@ -1,0 +1,10 @@
+{
+  "login": {
+    "button": "Continue with {{provider}}"
+  },
+  "callback": {
+    "state_invalid": "The sign-in expired or was started in another tab. Start again from the sign-in page.",
+    "email_unverified": "Your identity provider did not confirm a verified email address for this account.",
+    "code_invalid": "The authorization code is invalid, expired, or has already been used. Sign in again."
+  }
+}

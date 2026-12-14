@@ -29,6 +29,8 @@ import frBilling from "./fr/billing.json";
 import frRouter from "./fr/router.json";
 // Modified by the mouse9527/multica fork (M-43): the password login namespace.
 import frPasswordauth from "./fr/passwordauth.json";
+// Modified by the mouse9527/multica fork (M-881): the OIDC login namespace.
+import frOidcauth from "./fr/oidcauth.json";
 import frEvolution from "./fr/evolution.json";
 // mouse9527/multica fork (M-230): the OAuth MCP namespace.
 import frMcpOAuth from "./fr/mcpoauth.json";
@@ -62,6 +64,7 @@ const resources: LocaleResources = {
   billing: frBilling,
   router: frRouter,
   passwordauth: frPasswordauth,
+  oidcauth: frOidcauth,
   evolution: frEvolution,
   mcpoauth: frMcpOAuth,
 };

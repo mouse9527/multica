@@ -32,6 +32,8 @@ import type billing from "../locales/en/billing.json";
 import type router from "../locales/en/router.json";
 // Modified by the mouse9527/multica fork (M-43): the password login namespace.
 import type passwordauth from "../locales/en/passwordauth.json";
+// Modified by the mouse9527/multica fork (M-881): the OIDC login namespace.
+import type oidcauth from "../locales/en/oidcauth.json";
 import type evolution from "../locales/en/evolution.json";
 // mouse9527/multica fork (M-230): the OAuth MCP namespace.
 import type mcpoauth from "../locales/en/mcpoauth.json";
@@ -79,6 +81,7 @@ declare global {
     billing: typeof billing;
     router: typeof router;
     passwordauth: typeof passwordauth;
+    oidcauth: typeof oidcauth;
     evolution: typeof evolution;
     mcpoauth: typeof mcpoauth;
   }
