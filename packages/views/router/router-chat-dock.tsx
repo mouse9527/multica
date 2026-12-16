@@ -26,8 +26,9 @@
 // scrolls sideways: long words and hashes break to fit its width.
 // With the soft keyboard up, the region keeps within what is visible: it is
 // no taller than the visible space above its bottom edge, and when the
-// keyboard covers that edge it is lifted onto the visible bottom. A drag
-// then goes no higher than half, leaving the input in view.
+// keyboard covers that edge it is lifted onto the visible bottom. Nothing
+// then goes full screen (a drag, the button, the keys), leaving the input in
+// view; a region already full can still be restored.
 
 import {
   useCallback,
@@ -253,6 +254,9 @@ function DockRegion({ children }: { children: ReactNode }) {
   const keyboard = useVisualViewportKeyboard();
   const fit = useKeyboardFit(dockRef, keyboard);
   const full = snap === "full";
+  // With the soft keyboard up nothing goes full screen, leaving the input in
+  // view; a region already full stays so and can be restored.
+  const highest: DockSnap = keyboard ? "half" : "full";
   const restore = useCallback(() => setSnap(restoreTo), [setSnap, restoreTo]);
 
   // Esc leaves full screen, unless something above the region (a dialog, a
@@ -351,7 +355,7 @@ function DockRegion({ children }: { children: ReactNode }) {
         movedPx: d.startY - e.clientY,
         endPx: dragHeight(d, e.clientY),
         fullPx: d.fullPx,
-        highest: keyboard ? "half" : "full",
+        highest,
       }),
     );
   };
@@ -359,6 +363,13 @@ function DockRegion({ children }: { children: ReactNode }) {
     if (drag.current?.pointerId !== e.pointerId) return;
     drag.current = null;
     setDragPx(null);
+  };
+  // A finger's press is captured by what it pressed; the region taking the
+  // capture once the press moves makes that part lose it, and its event
+  // bubbles here. Only the region losing its own capture ends the drag.
+  const onLostPointerCapture = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    onPointerCancel(e);
   };
   const onClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
     // detail is 0 for a click from the keyboard, which no drag ends.
@@ -380,7 +391,11 @@ function DockRegion({ children }: { children: ReactNode }) {
               : null;
     if (!next) return;
     e.preventDefault();
-    if (next !== snap) setSnap(next);
+    const capped =
+      DOCK_SNAPS.indexOf(next) > DOCK_SNAPS.indexOf(highest) && DOCK_SNAPS.indexOf(next) > DOCK_SNAPS.indexOf(snap)
+        ? highest
+        : next;
+    if (capped !== snap) setSnap(capped);
   };
 
   const style: CSSProperties & Record<`--${string}`, string> = {};
@@ -409,7 +424,7 @@ function DockRegion({ children }: { children: ReactNode }) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
-      onLostPointerCapture={onPointerCancel}
+      onLostPointerCapture={onLostPointerCapture}
       onClickCapture={onClickCapture}
       className={cn(
         CHAT_GUTTER,
@@ -448,6 +463,7 @@ function DockRegion({ children }: { children: ReactNode }) {
           aria-label={full ? t(($) => $.dock.restore) : t(($) => $.dock.full)}
           aria-keyshortcuts={full ? "Escape" : undefined}
           aria-controls={columnId}
+          disabled={!full && highest !== "full"}
           data-dock-full-toggle
           onClick={() => (full ? restore() : setSnap("full"))}
         >

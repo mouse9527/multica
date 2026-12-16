@@ -410,6 +410,46 @@ describe("dragging the region anywhere on it (M-946)", () => {
     expect(touchMove(bars, 300).defaultPrevented).toBe(false);
   });
 
+  it("keeps dragging when the part a finger pressed loses its capture to the region", () => {
+    // A finger's press is captured by the part it pressed; the region taking
+    // the capture makes that part lose it, and that event bubbles.
+    const taken: Element[] = [];
+    const proto = HTMLElement.prototype as unknown as { setPointerCapture?: (id: number) => void };
+    const original = Object.getOwnPropertyDescriptor(proto, "setPointerCapture");
+    proto.setPointerCapture = function (this: HTMLElement) {
+      taken.push(this);
+      screen.getByTestId("bars").dispatchEvent(new MouseEvent("lostpointercapture", { bubbles: true }));
+    };
+    try {
+      const { region } = docked();
+      layout(region(), 300, 800);
+      const bars = screen.getByTestId("bars");
+      pointerOn(bars, "pointerdown", 500, "touch");
+      pointerOn(bars, "pointermove", 400, "touch");
+      expect(taken).toEqual([region()]);
+      expect(region()).toHaveAttribute("data-dock-dragging", "true");
+      pointerOn(bars, "pointermove", 100, "touch");
+      expect(region().style.height).toBe("700px");
+      pointerOn(bars, "pointerup", 100, "touch");
+      expect(region()).toHaveAttribute("data-dock-snap", "full");
+
+      // The region itself losing the capture ends the drag where it was.
+      layout(region(), 800, 800);
+      pointerOn(bars, "pointerdown", 100, "touch");
+      pointerOn(bars, "pointermove", 400, "touch");
+      expect(region()).toHaveAttribute("data-dock-dragging", "true");
+      act(() => {
+        region().dispatchEvent(new MouseEvent("lostpointercapture", { bubbles: true }));
+      });
+      expect(region()).not.toHaveAttribute("data-dock-dragging");
+      pointerOn(bars, "pointerup", 400, "touch");
+      expect(region()).toHaveAttribute("data-dock-snap", "full");
+    } finally {
+      if (original) Object.defineProperty(proto, "setPointerCapture", original);
+      else Reflect.deleteProperty(proto, "setPointerCapture");
+    }
+  });
+
   it("leaves a text field its own touch", () => {
     state.field = true;
     const { region } = docked();
@@ -523,13 +563,19 @@ describe("the region with the soft keyboard up (M-938)", () => {
     expect(cap()).toBe("350px");
     expect(region().className).toContain("max-h-[min(50%,var(--dock-keyboard-cap))]");
     expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("");
-    fireEvent.click(fullButton());
-    expect(cap()).toBe("350px");
-    expect(region().className).toContain("max-h-(--dock-keyboard-cap)");
     // Collapsed is already one line: nothing to give up.
     fireEvent.keyDown(handle(), { key: "Home" });
     expect(cap()).toBe("");
     expect(region().className).not.toContain("max-h-(--dock-keyboard-cap)");
+  });
+
+  it("keeps a region that was already full within the visible space", () => {
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+    keyboardUp({ occludedBottom: 50, viewportHeight: 400 }, 900);
+    const { region } = docked();
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("350px");
+    expect(region().className).toContain("max-h-(--dock-keyboard-cap)");
   });
 
   it("lifts itself onto the visible bottom when the keyboard covers it", () => {
@@ -548,9 +594,9 @@ describe("the region with the soft keyboard up (M-938)", () => {
 
   it("follows the input under it growing while the keyboard stays as it is", () => {
     // Visible 300..700, the region lifted 200px from 900 to end at 700.
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
     keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
     const { region, container } = docked();
-    fireEvent.click(fullButton());
     expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
     // A multi-line draft makes the input 60px taller: the region's bottom
     // edge is laid out at 840, and the column reports the change.
@@ -578,7 +624,7 @@ describe("the region with the soft keyboard up (M-938)", () => {
     expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("160px");
   });
 
-  it("goes no higher than half on a drag, leaving the input in view", () => {
+  it("goes no higher than half, by a drag, the button or the keys, leaving the input in view", () => {
     keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
     const { region } = docked();
     layout(region(), 300, 800);
@@ -587,9 +633,29 @@ describe("the region with the soft keyboard up (M-938)", () => {
     pointerOn(bars, "pointermove", 0, "touch");
     pointerOn(bars, "pointerup", 0, "touch");
     expect(region()).toHaveAttribute("data-dock-snap", "half");
-    // The full screen button still goes full.
+    // The full screen button cannot be pressed.
+    expect(fullButton()).toBeDisabled();
     fireEvent.click(fullButton());
-    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    // The keys stop at half too, and still go down.
+    fireEvent.keyDown(handle(), { key: "ArrowUp" });
+    fireEvent.keyDown(handle(), { key: "End" });
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    fireEvent.keyDown(handle(), { key: "Home" });
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+    fireEvent.keyDown(handle(), { key: "End" });
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+  });
+
+  it("restores a region that was already full when the keyboard came up", () => {
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+    keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
+    const { region } = docked();
+    expect(restoreButton()).toBeEnabled();
+    fireEvent.click(restoreButton());
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    fireEvent.click(fullButton());
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
   });
 
   it("drops the lift and the cap when the keyboard goes down", () => {
