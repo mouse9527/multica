@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938).
+// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938), anywhere on it and never sideways (M-946).
 //
 // Above a Super Agent chat's input sit the wakeup strip, the owner's to-do
 // bar, the pending events and the queued messages. Upstream lays the strip
@@ -15,14 +15,19 @@
 //
 // The region stops at one of three heights (router-chat-dock-snap): collapsed
 // to one line, half (as tall as its content, at most half the conversation)
-// or full, over the whole conversation. A handle on its top edge drags it
-// between them, snapping on release; only the handle takes the drag, so
-// scrolling the list or pulling the page to refresh is left alone. The handle
-// also moves a step with the arrow keys. A button at its top right goes full
-// screen and back, and Esc goes back too. The height is kept on this device.
+// or full, over the whole conversation. A finger drags it between them from
+// anywhere on it, snapping on release: below full the region moves and the
+// list does not scroll; at full the list scrolls, and pulling down from the
+// top of the list brings the region down again (dockDragStart). A mouse drags
+// its top row only. A press that does not move is a tap on what is under it;
+// one that moves is not a tap. The handle in the top row moves a step with
+// the arrow keys. A button at its top right goes full screen and back, and
+// Esc goes back too. The height is kept on this device. The list never
+// scrolls sideways: long words and hashes break to fit its width.
 // With the soft keyboard up, the region keeps within what is visible: it is
 // no taller than the visible space above its bottom edge, and when the
-// keyboard covers that edge it is lifted onto the visible bottom.
+// keyboard covers that edge it is lifted onto the visible bottom. A drag
+// then goes no higher than half, leaving the input in view.
 
 import {
   useCallback,
@@ -33,6 +38,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -52,6 +58,7 @@ import {
   DOCK_SNAPS,
   DRAG_SLOP_PX,
   DockFullProvider,
+  dockDragStart,
   measureDockFullPx,
   readDockSnap,
   snapAfterDrag,
@@ -140,7 +147,18 @@ const SNAP_CLASS: Record<DockSnap, string> = {
   full: "grow-[1000] basis-0",
 };
 
-type Drag = { pointerId: number; startY: number; startPx: number; fullPx: number; moved: boolean };
+type Drag = {
+  pointerId: number;
+  startY: number;
+  startPx: number;
+  fullPx: number;
+  moved: boolean;
+  /** Only a pull down drags it (from the top of the full screen list). */
+  downOnly: boolean;
+};
+
+/** Text fields keep their own touch: placing the caret, selecting, scrolling. */
+const FIELD = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
 
 /**
  * Where the region stands, kept on this device, and where full screen goes
@@ -228,9 +246,12 @@ function DockRegion({ children }: { children: ReactNode }) {
   const dockRef = useRef<HTMLDivElement>(null);
   const columnRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
+  // The click that ends a drag is not a tap on what it started on.
+  const swallowClick = useRef(false);
   const [dragPx, setDragPx] = useState<number | null>(null);
   const { snap, setSnap, restoreTo } = useDockSnap();
-  const fit = useKeyboardFit(dockRef, useVisualViewportKeyboard());
+  const keyboard = useVisualViewportKeyboard();
+  const fit = useKeyboardFit(dockRef, keyboard);
   const full = snap === "full";
   const restore = useCallback(() => setSnap(restoreTo), [setSnap, restoreTo]);
 
@@ -251,27 +272,70 @@ function DockRegion({ children }: { children: ReactNode }) {
   const dragHeight = (d: Drag, clientY: number) =>
     Math.min(d.fullPx, Math.max(DOCK_COLLAPSED_PX, d.startPx + d.startY - clientY));
 
-  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+  // A finger pulling the full screen list down from its top: the browser
+  // would scroll (or bounce) the list and cancel the pointer, so a move that
+  // the region may take (down, or any once it is dragging) is kept from it;
+  // one going up is left to scroll the list. Below full the region and the
+  // list are touch-none and nothing scrolls. React listens to touchmove
+  // passively, hence a listener of its own.
+  useEffect(() => {
     const dock = dockRef.current;
-    if (!dock || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (!dock) return;
+    const onTouchMove = (e: TouchEvent) => {
+      const d = drag.current;
+      const y = e.touches[0]?.clientY;
+      if (!d || y === undefined || !e.cancelable) return;
+      if (d.moved || y >= d.startY) e.preventDefault();
+    };
+    dock.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => dock.removeEventListener("touchmove", onTouchMove);
+  }, []);
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    swallowClick.current = false;
+    const dock = dockRef.current;
+    const target = e.target;
+    // A menu or popover opened from inside renders elsewhere, its events
+    // still bubbling here through React.
+    if (!dock || !(target instanceof Element) || !dock.contains(target)) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const start = dockDragStart({
+      pointerType: e.pointerType,
+      onTopRow: target.closest("[data-dock-top-row]") !== null,
+      onField: target.closest(FIELD) !== null,
+      full,
+      listScrollTop: columnRef.current?.scrollTop ?? 0,
+    });
+    if (!start) return;
     drag.current = {
       pointerId: e.pointerId,
       startY: e.clientY,
       startPx: dock.offsetHeight,
       fullPx: measureDockFullPx(dock),
       moved: false,
+      downOnly: start === "down",
     };
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // No capture (an old browser, or the pointer is gone): moves still arrive while over the handle.
-    }
   };
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d || d.pointerId !== e.pointerId) return;
-    if (!d.moved && Math.abs(d.startY - e.clientY) < DRAG_SLOP_PX) return;
-    d.moved = true;
+    if (!d.moved) {
+      const down = e.clientY - d.startY;
+      if (Math.abs(down) < DRAG_SLOP_PX) return;
+      // Going up from the top of the full screen list scrolls the list.
+      if (d.downOnly && down < 0) {
+        drag.current = null;
+        return;
+      }
+      d.moved = true;
+      // Captured only now, so a press that does not move stays a tap on
+      // what is under it.
+      try {
+        dockRef.current?.setPointerCapture(e.pointerId);
+      } catch {
+        // No capture (an old browser, or the pointer is gone): moves still arrive while over the region.
+      }
+    }
     setDragPx(dragHeight(d, e.clientY));
   };
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -280,14 +344,28 @@ function DockRegion({ children }: { children: ReactNode }) {
     drag.current = null;
     setDragPx(null);
     if (!d.moved) return;
+    swallowClick.current = true;
     setSnap(
-      snapAfterDrag({ from: snap, movedPx: d.startY - e.clientY, endPx: dragHeight(d, e.clientY), fullPx: d.fullPx }),
+      snapAfterDrag({
+        from: snap,
+        movedPx: d.startY - e.clientY,
+        endPx: dragHeight(d, e.clientY),
+        fullPx: d.fullPx,
+        highest: keyboard ? "half" : "full",
+      }),
     );
   };
   const onPointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (drag.current?.pointerId !== e.pointerId) return;
     drag.current = null;
     setDragPx(null);
+  };
+  const onClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
+    // detail is 0 for a click from the keyboard, which no drag ends.
+    if (!swallowClick.current || e.detail === 0) return;
+    swallowClick.current = false;
+    e.preventDefault();
+    e.stopPropagation();
   };
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     const next =
@@ -327,15 +405,23 @@ function DockRegion({ children }: { children: ReactNode }) {
       data-dock-snap={snap}
       data-dock-dragging={dragPx !== null || undefined}
       style={style}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onPointerCancel}
+      onClickCapture={onClickCapture}
       className={cn(
         CHAT_GUTTER,
-        "flex min-h-0 flex-col has-[[data-dock-column]:empty]:hidden",
+        "flex min-h-0 min-w-0 flex-col has-[[data-dock-column]:empty]:hidden",
+        // Below full a finger anywhere moves the region; at full the list scrolls.
+        !full && "touch-none",
         dragPx !== null ? "shrink-0" : SNAP_CLASS[snap],
         capped && (dragPx === null && snap === "half" ? "max-h-[min(50%,var(--dock-keyboard-cap))]" : "max-h-(--dock-keyboard-cap)"),
         lifted && "relative z-sticky -translate-y-(--dock-keyboard-lift) bg-background",
       )}
     >
-      <div className={cn(CHAT_COLUMN, "flex h-8 shrink-0 items-center")}>
+      <div data-dock-top-row className={cn(CHAT_COLUMN, "flex h-8 shrink-0 cursor-row-resize touch-none items-center select-none")}>
         <span aria-hidden className="size-8 shrink-0" />
         <div
           role="separator"
@@ -348,15 +434,11 @@ function DockRegion({ children }: { children: ReactNode }) {
           aria-valuenow={DOCK_SNAPS.indexOf(snap)}
           aria-valuetext={snapLabel}
           data-dock-handle
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerCancel}
-          onLostPointerCapture={onPointerCancel}
           onKeyDown={onKeyDown}
-          className="flex h-full min-w-0 flex-1 cursor-row-resize touch-none items-center justify-center rounded-sm outline-none select-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="flex h-full min-w-0 flex-1 items-center justify-center rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          <span aria-hidden className="h-1 w-10 rounded-full bg-muted-foreground/40" />
+          {/* A hint that the region moves; the whole region takes the drag. */}
+          <span aria-hidden className="h-0.5 w-8 rounded-full bg-muted-foreground/30" />
         </div>
         <Button
           type="button"
@@ -379,7 +461,9 @@ function DockRegion({ children }: { children: ReactNode }) {
         className={cn(
           CHAT_COLUMN,
           DOCKED_UPSTREAM,
-          "flex min-h-0 flex-auto flex-col gap-1.5 overflow-y-auto overscroll-contain pb-1.5 empty:hidden",
+          "flex min-h-0 flex-auto flex-col gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain pb-1.5 wrap-anywhere empty:hidden",
+          // A scroller would take a finger's pan whatever the region says.
+          !full && "touch-none",
         )}
       >
         <DockFullProvider value={full}>{children}</DockFullProvider>
