@@ -63,6 +63,7 @@ import {
   DRAG_SLOP_PX,
   DockFullProvider,
   dockDragStart,
+  dockSnapHeights,
   measureDockFullPx,
   readDockSnap,
   snapAfterDrag,
@@ -154,12 +155,18 @@ const SNAP_CLASS: Record<DockSnap, string> = {
 
 type Drag = {
   pointerId: number;
+  pointerType: string;
   startY: number;
   startPx: number;
   fullPx: number;
   moved: boolean;
-  /** Only a pull down drags it (from the top of the list). */
+  /**
+   * Only a pull down drags it (from the top of the list), one step at most:
+   * its height stays between the next stop down and where it started.
+   */
   downOnly: boolean;
+  minPx: number;
+  maxPx: number;
 };
 
 /** Text fields keep their own touch: placing the caret, selecting, scrolling. */
@@ -277,8 +284,7 @@ function DockRegion({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [full, restore]);
 
-  const dragHeight = (d: Drag, clientY: number) =>
-    Math.min(d.fullPx, Math.max(DOCK_COLLAPSED_PX, d.startPx + d.startY - clientY));
+  const dragHeight = (d: Drag, clientY: number) => Math.min(d.maxPx, Math.max(d.minPx, d.startPx + d.startY - clientY));
 
   // The list under the top line scrolls, and a browser that scrolls (or
   // bounces) it under a finger cancels the pointer; Safari decides that by
@@ -301,6 +307,35 @@ function DockRegion({ children }: { children: ReactNode }) {
     return () => dock.removeEventListener("touchmove", onTouchMove);
   }, []);
 
+  // A drag follows the pointer wherever it goes, off the region too: a mouse
+  // flung past the region's edge moves, and is let go, over the
+  // conversation, before the region has the capture. So the moves and the
+  // release of a press the region may take are watched on the window until
+  // the press ends, through handlers that see this render's state.
+  const handlers = useRef<Record<"move" | "up" | "cancel", (e: PointerEvent) => void> | null>(null);
+  const unwatch = useRef<(() => void) | null>(null);
+  const endDrag = () => {
+    drag.current = null;
+    setDragPx(null);
+    unwatch.current?.();
+  };
+  const watch = () => {
+    unwatch.current?.();
+    const move = (e: PointerEvent) => handlers.current?.move(e);
+    const up = (e: PointerEvent) => handlers.current?.up(e);
+    const cancel = (e: PointerEvent) => handlers.current?.cancel(e);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    unwatch.current = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      unwatch.current = null;
+    };
+  };
+  useEffect(() => () => unwatch.current?.(), []);
+
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     swallowClick.current = false;
     const dock = dockRef.current;
@@ -319,24 +354,36 @@ function DockRegion({ children }: { children: ReactNode }) {
     // A mouse dragging the top line does not select its text; its click
     // still comes.
     if (e.pointerType === "mouse") e.preventDefault();
+    const startPx = dock.offsetHeight;
+    const fullPx = measureDockFullPx(dock);
+    const downOnly = start === "down";
     drag.current = {
       pointerId: e.pointerId,
+      pointerType: e.pointerType,
       startY: e.clientY,
-      startPx: dock.offsetHeight,
-      fullPx: measureDockFullPx(dock),
+      startPx,
+      fullPx,
       moved: false,
-      downOnly: start === "down",
+      downOnly,
+      minPx: downOnly ? Math.min(startPx, dockSnapHeights(fullPx)[stepDockSnap(snap, -1)]) : DOCK_COLLAPSED_PX,
+      maxPx: downOnly ? startPx : fullPx,
     };
+    watch();
   };
-  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerMove = (e: PointerEvent) => {
     const d = drag.current;
     if (!d || d.pointerId !== e.pointerId) return;
+    // A mouse whose button is up let go where nothing told the region.
+    if (d.pointerType === "mouse" && (e.buttons & 1) === 0) {
+      endDrag();
+      return;
+    }
     if (!d.moved) {
       const down = e.clientY - d.startY;
       if (Math.abs(down) < DRAG_SLOP_PX) return;
       // Going up from the top of the list scrolls the list.
       if (d.downOnly && down < 0) {
-        drag.current = null;
+        endDrag();
         return;
       }
       d.moved = true;
@@ -345,16 +392,15 @@ function DockRegion({ children }: { children: ReactNode }) {
       try {
         dockRef.current?.setPointerCapture(e.pointerId);
       } catch {
-        // No capture (an old browser, or the pointer is gone): moves still arrive while over the region.
+        // No capture (an old browser, or the pointer is gone): the window still sees the moves.
       }
     }
     setDragPx(dragHeight(d, e.clientY));
   };
-  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerUp = (e: PointerEvent) => {
     const d = drag.current;
     if (!d || d.pointerId !== e.pointerId) return;
-    drag.current = null;
-    setDragPx(null);
+    endDrag();
     if (!d.moved) return;
     swallowClick.current = true;
     setSnap(
@@ -364,14 +410,17 @@ function DockRegion({ children }: { children: ReactNode }) {
         endPx: dragHeight(d, e.clientY),
         fullPx: d.fullPx,
         highest,
+        oneStepDown: d.downOnly,
       }),
     );
   };
-  const onPointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerCancel = (e: { pointerId: number }) => {
     if (drag.current?.pointerId !== e.pointerId) return;
-    drag.current = null;
-    setDragPx(null);
+    endDrag();
   };
+  useLayoutEffect(() => {
+    handlers.current = { move: onPointerMove, up: onPointerUp, cancel: onPointerCancel };
+  });
   // A finger's press is captured by what it pressed; the region taking the
   // capture once the press moves makes that part lose it, and its event
   // bubbles here. Only the region losing its own capture ends the drag.
@@ -429,9 +478,6 @@ function DockRegion({ children }: { children: ReactNode }) {
       data-dock-dragging={dragPx !== null || undefined}
       style={style}
       onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
       onLostPointerCapture={onLostPointerCapture}
       onClickCapture={onClickCapture}
       className={cn(

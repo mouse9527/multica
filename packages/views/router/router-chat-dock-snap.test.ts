@@ -81,6 +81,21 @@ describe("where a drag lands", () => {
   });
 });
 
+describe("a pull from the top of the list", () => {
+  it("comes down one step at most, however far it went", () => {
+    expect(snapAfterDrag({ from: "full", movedPx: -600, endPx: 200, fullPx: FULL, oneStepDown: true })).toBe("half");
+    expect(snapAfterDrag({ from: "full", movedPx: -700, endPx: 100, fullPx: FULL, oneStepDown: true })).toBe("half");
+    expect(snapAfterDrag({ from: "half", movedPx: -300, endPx: 100, fullPx: FULL, oneStepDown: true })).toBe("collapsed");
+    expect(snapAfterDrag({ from: "full", movedPx: -60, endPx: 740, fullPx: FULL, oneStepDown: true })).toBe("half");
+  });
+
+  it("never goes up, and stays after a short pull", () => {
+    expect(snapAfterDrag({ from: "half", movedPx: 300, endPx: 400, fullPx: FULL, oneStepDown: true })).toBe("half");
+    expect(snapAfterDrag({ from: "half", movedPx: -30, endPx: 370, fullPx: FULL, oneStepDown: true })).toBe("half");
+    expect(snapAfterDrag({ from: "collapsed", movedPx: -200, endPx: DOCK_COLLAPSED_PX, fullPx: FULL, oneStepDown: true })).toBe("collapsed");
+  });
+});
+
 describe("a drag with the soft keyboard up", () => {
   it("lands no higher than half, so the input stays in view", () => {
     expect(snapAfterDrag({ from: "half", movedPx: 300, endPx: 700, fullPx: FULL, highest: "half" })).toBe("half");

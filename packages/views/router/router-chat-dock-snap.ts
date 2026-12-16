@@ -11,8 +11,8 @@
 // Who takes a press (dockDragStart): its top DOCK_GRIP_PX (the first line,
 // usually the to-do bar's summary row) moves the region, for any pointer and
 // at any height. Below it the list scrolls under a finger at every height,
-// and a finger pulling down from the top of the list moves the region down a
-// step; a mouse there selects text.
+// and a finger pulling down from the top of the list moves the region down
+// one step at most (snapAfterDrag's oneStepDown); a mouse there selects text.
 //
 // The pure parts live here so they can be tested without a layout; the
 // region renders them.
@@ -102,6 +102,7 @@ export function snapAfterDrag({
   endPx,
   fullPx,
   highest = "full",
+  oneStepDown = false,
 }: {
   from: DockSnap;
   movedPx: number;
@@ -113,7 +114,18 @@ export function snapAfterDrag({
    * input the owner is typing in.
    */
   highest?: DockSnap;
+  /**
+   * A pull from the top of the list: it only comes down, and at most one
+   * step, however far it went; it never goes up, even back above its start.
+   */
+  oneStepDown?: boolean;
 }): DockSnap {
+  if (oneStepDown) {
+    const landed = landAfterDrag(from, Math.min(0, movedPx), endPx, fullPx);
+    const lowest = stepDockSnap(from, -1);
+    if (DOCK_SNAPS.indexOf(landed) > DOCK_SNAPS.indexOf(from)) return from;
+    return DOCK_SNAPS.indexOf(landed) < DOCK_SNAPS.indexOf(lowest) ? lowest : landed;
+  }
   const landed = landAfterDrag(from, movedPx, endPx, fullPx);
   return landed !== from && DOCK_SNAPS.indexOf(landed) > DOCK_SNAPS.indexOf(highest) ? highest : landed;
 }
