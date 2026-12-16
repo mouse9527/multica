@@ -43,30 +43,40 @@ describe("the region's three heights", () => {
 describe("where a drag lands", () => {
   it("lands on the nearest height", () => {
     // Slow, long drags from half: let go nearer collapsed, half or full.
-    expect(snapAfterDrag({ from: "half", startPx: 400, endPx: 150, fullPx: FULL })).toBe("collapsed");
-    expect(snapAfterDrag({ from: "collapsed", startPx: 84, endPx: 380, fullPx: FULL })).toBe("half");
-    expect(snapAfterDrag({ from: "half", startPx: 400, endPx: 700, fullPx: FULL })).toBe("full");
-    expect(snapAfterDrag({ from: "full", startPx: 800, endPx: 100, fullPx: FULL })).toBe("collapsed");
+    expect(snapAfterDrag({ from: "half", movedPx: -250, endPx: 150, fullPx: FULL })).toBe("collapsed");
+    expect(snapAfterDrag({ from: "collapsed", movedPx: 296, endPx: 380, fullPx: FULL })).toBe("half");
+    expect(snapAfterDrag({ from: "half", movedPx: 300, endPx: 700, fullPx: FULL })).toBe("full");
+    expect(snapAfterDrag({ from: "full", movedPx: -700, endPx: 100, fullPx: FULL })).toBe("collapsed");
   });
 
   it("goes a step its way after a deliberate pull that stays nearer where it started", () => {
     // 60px up from half is still nearest half, but it was meant to go up.
-    expect(snapAfterDrag({ from: "half", startPx: 400, endPx: 460, fullPx: FULL })).toBe("full");
-    expect(snapAfterDrag({ from: "half", startPx: 400, endPx: 340, fullPx: FULL })).toBe("collapsed");
-    expect(snapAfterDrag({ from: "full", startPx: 800, endPx: 740, fullPx: FULL })).toBe("half");
+    expect(snapAfterDrag({ from: "half", movedPx: 60, endPx: 460, fullPx: FULL })).toBe("full");
+    expect(snapAfterDrag({ from: "half", movedPx: -60, endPx: 340, fullPx: FULL })).toBe("collapsed");
+    expect(snapAfterDrag({ from: "full", movedPx: -60, endPx: 740, fullPx: FULL })).toBe("half");
   });
 
   it("stays after a short nudge or a press that did not move", () => {
-    expect(snapAfterDrag({ from: "half", startPx: 400, endPx: 430, fullPx: FULL })).toBe("half");
-    expect(snapAfterDrag({ from: "collapsed", startPx: 84, endPx: 86, fullPx: FULL })).toBe("collapsed");
-    expect(snapAfterDrag({ from: "full", startPx: 800, endPx: 800, fullPx: FULL })).toBe("full");
+    expect(snapAfterDrag({ from: "half", movedPx: 30, endPx: 430, fullPx: FULL })).toBe("half");
+    expect(snapAfterDrag({ from: "collapsed", movedPx: 2, endPx: 86, fullPx: FULL })).toBe("collapsed");
+    expect(snapAfterDrag({ from: "full", movedPx: 0, endPx: 800, fullPx: FULL })).toBe("full");
+  });
+
+  it("lands a pull by how far the pointer went when the height could not follow", () => {
+    // Half with only a folded bar is as short as collapsed: pulled down, the
+    // height stays at collapsed, yet the pull lands it collapsed.
+    expect(snapAfterDrag({ from: "half", movedPx: -200, endPx: DOCK_COLLAPSED_PX, fullPx: FULL })).toBe("collapsed");
+    expect(snapAfterDrag({ from: "half", movedPx: -10, endPx: DOCK_COLLAPSED_PX, fullPx: FULL })).toBe("collapsed");
+    // Full pulled further up stays full; collapsed pulled further down stays collapsed.
+    expect(snapAfterDrag({ from: "full", movedPx: 300, endPx: FULL, fullPx: FULL })).toBe("full");
+    expect(snapAfterDrag({ from: "collapsed", movedPx: -300, endPx: DOCK_COLLAPSED_PX, fullPx: FULL })).toBe("collapsed");
   });
 
   it("lands from a half that was shorter than halfway by where it is let go", () => {
     // Half with little content is 120px tall: pulled up past halfway it is full.
-    expect(snapAfterDrag({ from: "half", startPx: 120, endPx: 650, fullPx: FULL })).toBe("full");
+    expect(snapAfterDrag({ from: "half", movedPx: 530, endPx: 650, fullPx: FULL })).toBe("full");
     // Pulled 50px up it stays.
-    expect(snapAfterDrag({ from: "half", startPx: 120, endPx: 170, fullPx: FULL })).toBe("half");
+    expect(snapAfterDrag({ from: "half", movedPx: 50, endPx: 170, fullPx: FULL })).toBe("half");
   });
 });
 

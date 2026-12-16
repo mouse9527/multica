@@ -1,5 +1,5 @@
 // Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938).
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen } from "@testing-library/react";
 import type { OwnerTodoBook } from "@multica/core/router";
 import { renderWithI18n } from "../test/i18n";
@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   book: undefined as OwnerTodoBook | undefined,
   bars: [] as { sessionId: string | null | undefined; agentName: string | null | undefined }[],
   keyboard: null as { occludedBottom: number; viewportHeight: number } | null,
+  empty: false,
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -38,6 +39,7 @@ vi.mock("./router-chat-pending", async () => {
   return {
     RouterChatPendingBar: (props: { sessionId: string | null | undefined; agentName?: string | null }) => {
       state.bars.push({ sessionId: props.sessionId, agentName: props.agentName });
+      if (state.empty) return null;
       return <div data-testid="bars" data-full={String(useDockFull())} />;
     },
   };
@@ -49,6 +51,7 @@ beforeEach(() => {
   state.book = undefined;
   state.bars = [];
   state.keyboard = null;
+  state.empty = false;
   localStorage.clear();
 });
 
@@ -57,8 +60,8 @@ function dock(sessionId: string | null = "chat-1") {
     <RouterChatDock
       sessionId={sessionId}
       agentName="Mika"
-      wakeup={<div data-testid="wakeup" />}
-      queue={<div data-testid="queue" />}
+      wakeup={state.empty ? null : <div data-testid="wakeup" />}
+      queue={state.empty ? null : <div data-testid="queue" />}
     />,
   );
 }
@@ -280,18 +283,90 @@ describe("the region's three heights (M-938)", () => {
     expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
   });
 
-  it("keeps within the visible height while the soft keyboard is up", () => {
-    state.keyboard = { occludedBottom: 300, viewportHeight: 400 };
+  it("lands collapsed when pulled down from a half as short as collapsed", () => {
+    // Only a folded bar: half is one line tall, so the height cannot follow the pull.
+    const { region } = docked();
+    layout(region(), 84, 800);
+    pointer("pointerdown", 500);
+    pointer("pointermove", 700);
+    expect(region().style.height).toBe("84px");
+    pointer("pointerup", 700);
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+  });
+
+  it("ignores Esc while the region is hidden for having nothing in it, keeping full screen", () => {
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+    state.empty = true;
+    const { region } = docked();
+    expect(region().querySelector("[data-dock-column]")).toBeEmptyDOMElement();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("full");
+  });
+});
+
+/**
+ * The soft keyboard covers the bottom of a 1000px layout: the visible area
+ * ends occludedBottom above it and is viewportHeight tall. The region's
+ * bottom edge is laid out at layoutBottom (the input sits under it), and a
+ * lift moves it up, as a transform would.
+ */
+function keyboardUp(keyboard: { occludedBottom: number; viewportHeight: number }, layoutBottom: number) {
+  state.keyboard = keyboard;
+  Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 1000 });
+  return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const lift = Number.parseFloat(this.style.getPropertyValue("--dock-keyboard-lift") || "0");
+    const bottom = layoutBottom - lift;
+    return { top: bottom - 300, bottom, left: 0, right: 0, width: 0, height: 300, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+  });
+}
+
+describe("the region with the soft keyboard up (M-938)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
+  });
+
+  it("fits the visible space above it while the keyboard leaves it in view", () => {
+    // Visible 550..950; the region ends at 900, above the input.
+    keyboardUp({ occludedBottom: 50, viewportHeight: 400 }, 900);
     const { region } = docked();
     const cap = () => region().style.getPropertyValue("--dock-keyboard-cap");
-    expect(cap()).toBe("240px");
+    expect(cap()).toBe("350px");
     expect(region().className).toContain("max-h-[min(50%,var(--dock-keyboard-cap))]");
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("");
     fireEvent.click(fullButton());
-    expect(cap()).toBe("240px");
+    expect(cap()).toBe("350px");
     expect(region().className).toContain("max-h-(--dock-keyboard-cap)");
     // Collapsed is already one line: nothing to give up.
     fireEvent.keyDown(handle(), { key: "Home" });
     expect(cap()).toBe("");
-    expect(region().className).not.toContain("--dock-keyboard-cap");
+    expect(region().className).not.toContain("max-h-(--dock-keyboard-cap)");
+  });
+
+  it("lifts itself onto the visible bottom when the keyboard covers it", () => {
+    // The keyboard covers the bottom 300px; the input takes the bottom 100px,
+    // so the region's lower 200px would sit behind the keyboard.
+    keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
+    const { region } = docked();
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
+    expect(region().className).toContain("-translate-y-(--dock-keyboard-lift)");
+    // Visible 300..700: the region, lifted to end at 700, is at most 400px.
+    expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("400px");
+    // It keeps the lift as it changes height, and in collapsed too.
+    fireEvent.keyDown(handle(), { key: "Home" });
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
+  });
+
+  it("drops the lift and the cap when the keyboard goes down", () => {
+    keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
+    const { region, rerender } = docked();
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
+    state.keyboard = null;
+    rerender(
+      <RouterChatDock sessionId="chat-1" agentName="Mika" wakeup={<div data-testid="wakeup" />} queue={<div data-testid="queue" />} />,
+    );
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("");
+    expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("");
   });
 });

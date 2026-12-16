@@ -33,12 +33,6 @@ export const SNAP_FLING_PX = 56;
 /** A press that moves less than this is not a drag: the height stays. */
 export const DRAG_SLOP_PX = 4;
 
-/**
- * With the soft keyboard up, the region keeps this much of the visible height
- * for the chat's input under it.
- */
-export const KEYBOARD_RESERVE_PX = 160;
-
 export const DOCK_SNAP_STORAGE_KEY = "multica:router-chat-dock:snap";
 
 export function isDockSnap(value: unknown): value is DockSnap {
@@ -83,19 +77,24 @@ export function dockSnapHeights(fullPx: number): Record<DockSnap, number> {
  * Where a drag lands on release: the stop nearest the height it was let go
  * at, but a drag of SNAP_FLING_PX or more always moves at least one step its
  * way from where it started, so a short deliberate pull is enough on a phone.
+ *
+ * movedPx is how far the pointer went (up is positive), not how much the
+ * height changed: the height stops at collapsed and full, so a region whose
+ * half is as short as collapsed changes no height when pulled down, and the
+ * pull still has to land it collapsed.
  */
 export function snapAfterDrag({
   from,
-  startPx,
+  movedPx,
   endPx,
   fullPx,
 }: {
   from: DockSnap;
-  startPx: number;
+  movedPx: number;
   endPx: number;
   fullPx: number;
 }): DockSnap {
-  const moved = endPx - startPx;
+  const moved = movedPx;
   if (Math.abs(moved) < DRAG_SLOP_PX) return from;
   const heights = dockSnapHeights(fullPx);
   let nearest: DockSnap = from;

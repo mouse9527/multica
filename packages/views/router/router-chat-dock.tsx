@@ -20,18 +20,22 @@
 // scrolling the list or pulling the page to refresh is left alone. The handle
 // also moves a step with the arrow keys. A button at its top right goes full
 // screen and back, and Esc goes back too. The height is kept on this device.
-// With the soft keyboard up, the region keeps within the visible height.
+// With the soft keyboard up, the region keeps within what is visible: it is
+// no taller than the visible space above its bottom edge, and when the
+// keyboard covers that edge it is lifted onto the visible bottom.
 
 import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { useFeatureEnabled } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -40,7 +44,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Maximize2, Minimize2 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../chat/components/chat-column";
-import { useVisualViewportKeyboard } from "../chat/components/use-visual-viewport-keyboard";
+import { useVisualViewportKeyboard, type VisualViewportKeyboard } from "../chat/components/use-visual-viewport-keyboard";
 import { useT } from "../i18n";
 import {
   DEFAULT_DOCK_SNAP,
@@ -48,7 +52,6 @@ import {
   DOCK_SNAPS,
   DRAG_SLOP_PX,
   DockFullProvider,
-  KEYBOARD_RESERVE_PX,
   measureDockFullPx,
   readDockSnap,
   snapAfterDrag,
@@ -157,23 +160,59 @@ function useDockSnap() {
   return { snap, setSnap, restoreTo };
 }
 
+/** How the region fits what is visible while the soft keyboard is up. */
+type KeyboardFit = { lift: number; cap: number };
+
+/**
+ * With the soft keyboard up, where the region's bottom edge is against the
+ * visible bottom: the keyboard narrows only the visual viewport, so the
+ * region, laid out above the input at the bottom of the layout, can sit
+ * partly or wholly behind it. lift moves it up onto the visible bottom; cap
+ * is the visible height above that edge, never under collapsed. Measured
+ * after every render; nothing while the keyboard is down.
+ */
+function useKeyboardFit(
+  dockRef: RefObject<HTMLDivElement | null>,
+  keyboard: VisualViewportKeyboard | null,
+): KeyboardFit | null {
+  const [fit, setFit] = useState<KeyboardFit | null>(null);
+  useLayoutEffect(() => {
+    const dock = dockRef.current;
+    if (!keyboard || !dock) {
+      setFit((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const visibleBottom = document.documentElement.clientHeight - keyboard.occludedBottom;
+    const visibleTop = visibleBottom - keyboard.viewportHeight;
+    // Where the bottom edge is laid out, before this render's lift.
+    const bottom = dock.getBoundingClientRect().bottom + (fit?.lift ?? 0);
+    const lift = Math.max(0, Math.round(bottom - visibleBottom));
+    const cap = Math.max(DOCK_COLLAPSED_PX, Math.round(Math.min(bottom, visibleBottom) - visibleTop));
+    setFit((prev) => (prev && prev.lift === lift && prev.cap === cap ? prev : { lift, cap }));
+  });
+  return keyboard ? fit : null;
+}
+
 function DockRegion({ children }: { children: ReactNode }) {
   const { t } = useT("router");
   const columnId = useId();
   const dockRef = useRef<HTMLDivElement>(null);
+  const columnRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [dragPx, setDragPx] = useState<number | null>(null);
   const { snap, setSnap, restoreTo } = useDockSnap();
-  const keyboard = useVisualViewportKeyboard();
+  const fit = useKeyboardFit(dockRef, useVisualViewportKeyboard());
   const full = snap === "full";
   const restore = useCallback(() => setSnap(restoreTo), [setSnap, restoreTo]);
 
   // Esc leaves full screen, unless something above the region (a dialog, a
-  // menu) took it first.
+  // menu) took it first, or the region is hidden (nothing in it), when the
+  // owner cannot see what Esc would change.
   useEffect(() => {
     if (!full) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      if (!columnRef.current?.hasChildNodes()) return;
       restore();
     };
     document.addEventListener("keydown", onKey);
@@ -212,7 +251,9 @@ function DockRegion({ children }: { children: ReactNode }) {
     drag.current = null;
     setDragPx(null);
     if (!d.moved) return;
-    setSnap(snapAfterDrag({ from: snap, startPx: d.startPx, endPx: dragHeight(d, e.clientY), fullPx: d.fullPx }));
+    setSnap(
+      snapAfterDrag({ from: snap, movedPx: d.startY - e.clientY, endPx: dragHeight(d, e.clientY), fullPx: d.fullPx }),
+    );
   };
   const onPointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (drag.current?.pointerId !== e.pointerId) return;
@@ -237,12 +278,13 @@ function DockRegion({ children }: { children: ReactNode }) {
 
   const style: CSSProperties & Record<`--${string}`, string> = {};
   if (dragPx !== null) style.height = dragPx;
-  // With the soft keyboard up, the region and the input under it stay in
-  // view: the region gives up height down to collapsed, never below.
-  const capped = keyboard !== null && (dragPx !== null || snap !== "collapsed");
-  if (capped) {
-    style["--dock-keyboard-cap"] = `${Math.max(DOCK_COLLAPSED_PX, keyboard.viewportHeight - KEYBOARD_RESERVE_PX)}px`;
-  }
+  // With the soft keyboard up, the region stays in view: no taller than the
+  // visible space above it (collapsed is one line already), and lifted onto
+  // the visible bottom, over what it covers, when the keyboard hides it.
+  const capped = fit !== null && (dragPx !== null || snap !== "collapsed");
+  if (capped) style["--dock-keyboard-cap"] = `${fit.cap}px`;
+  const lifted = fit !== null && fit.lift > 0;
+  if (lifted) style["--dock-keyboard-lift"] = `${fit.lift}px`;
   const snapLabel = {
     collapsed: t(($) => $.dock.snap_collapsed),
     half: t(($) => $.dock.snap_half),
@@ -261,6 +303,7 @@ function DockRegion({ children }: { children: ReactNode }) {
         "flex min-h-0 flex-col has-[[data-dock-column]:empty]:hidden",
         dragPx !== null ? "shrink-0" : SNAP_CLASS[snap],
         capped && (dragPx === null && snap === "half" ? "max-h-[min(50%,var(--dock-keyboard-cap))]" : "max-h-(--dock-keyboard-cap)"),
+        lifted && "relative z-sticky -translate-y-(--dock-keyboard-lift) bg-background",
       )}
     >
       <div className={cn(CHAT_COLUMN, "flex h-8 shrink-0 items-center")}>
@@ -302,6 +345,7 @@ function DockRegion({ children }: { children: ReactNode }) {
       </div>
       <div
         id={columnId}
+        ref={columnRef}
         data-dock-column
         className={cn(
           CHAT_COLUMN,
