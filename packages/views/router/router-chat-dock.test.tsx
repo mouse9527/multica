@@ -314,17 +314,17 @@ describe("the region's three heights (M-938)", () => {
  */
 function keyboardUp(keyboard: { occludedBottom: number; viewportHeight: number }, layoutBottom: number) {
   state.keyboard = keyboard;
-  layout.bottom = layoutBottom;
+  dockEdge.bottom = layoutBottom;
   Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 1000 });
   return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     const lift = Number.parseFloat(this.style.getPropertyValue("--dock-keyboard-lift") || "0");
-    const bottom = layout.bottom - lift;
+    const bottom = dockEdge.bottom - lift;
     return { top: bottom - 300, bottom, left: 0, right: 0, width: 0, height: 300, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
   });
 }
 
 /** Where the region's bottom edge is laid out; the input under it can move it. */
-const layout = { bottom: 0 };
+const dockEdge = { bottom: 0 };
 
 /** The ResizeObservers alive, with what each watches. */
 const observers: { callback: ResizeObserverCallback; watched: Set<Element> }[] = [];
@@ -405,12 +405,12 @@ describe("the region with the soft keyboard up (M-938)", () => {
     expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
     // A multi-line draft makes the input 60px taller: the region's bottom
     // edge is laid out at 840, and the column reports the change.
-    layout.bottom = 840;
+    dockEdge.bottom = 840;
     resized(container);
     expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("140px");
     expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("400px");
     // Taller again, so the region's bottom is in view: no lift, the cap the space above it.
-    layout.bottom = 650;
+    dockEdge.bottom = 650;
     resized(container);
     expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("");
     expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("350px");
@@ -420,7 +420,7 @@ describe("the region with the soft keyboard up (M-938)", () => {
     keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
     const { region, container } = docked();
     expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
-    layout.bottom = 860;
+    dockEdge.bottom = 860;
     await act(async () => {
       container.appendChild(document.createElement("div"));
       // MutationObserver callbacks run as a microtask.
