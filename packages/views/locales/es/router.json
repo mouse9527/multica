@@ -239,5 +239,13 @@
     "placeholder": "Clave del issue, p. ej. MUL-12",
     "add": "Excluir",
     "remove": "Volver a incluir {{issue}}"
+  },
+  "dock": {
+    "handle": "Altura del panel",
+    "full": "Pantalla completa",
+    "restore": "Restaurar",
+    "snap_collapsed": "Contraído",
+    "snap_half": "Media pantalla",
+    "snap_full": "Pantalla completa"
   }
 }

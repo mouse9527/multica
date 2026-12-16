@@ -239,5 +239,13 @@
     "placeholder": "課題キー（例：MUL-12）",
     "add": "除外",
     "remove": "{{issue}} の除外を取り消す"
+  },
+  "dock": {
+    "handle": "パネルの高さ",
+    "full": "全画面",
+    "restore": "元に戻す",
+    "snap_collapsed": "折りたたみ",
+    "snap_half": "半分",
+    "snap_full": "全画面"
   }
 }

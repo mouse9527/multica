@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732).
+// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938).
 //
 // Above a Super Agent chat's input sit the wakeup strip, the owner's to-do
 // bar, the pending events and the queued messages. Upstream lays the strip
@@ -6,19 +6,59 @@
 // from it), and the fork's bars had a third width. In a chat with the to-do
 // book or a Super Agent, they go into one region instead: the input's column
 // (CHAT_GUTTER + CHAT_COLUMN), so every bar has the input's left and right
-// edges, stacked in that order, with a height cap past which the region
-// scrolls by itself rather than pushing the conversation out of view. The
-// strip and the queue keep their own markup; the region only drops their own
-// gutter and the queue's inset and tuck through their data-slot hooks, so no
-// upstream component changes. Every other chat, and every chat while the
-// fork's flags are off, gets the strip and the queue exactly as upstream.
+// edges, stacked in that order, scrolling by itself rather than pushing the
+// conversation out of view. The strip and the queue keep their own markup;
+// the region only drops their own gutter and the queue's inset and tuck
+// through their data-slot hooks, so no upstream component changes. Every
+// other chat, and every chat while the fork's flags are off, gets the strip
+// and the queue exactly as upstream.
+//
+// The region stops at one of three heights (router-chat-dock-snap): collapsed
+// to one line, half (as tall as its content, at most half the conversation)
+// or full, over the whole conversation. A handle on its top edge drags it
+// between them, snapping on release; only the handle takes the drag, so
+// scrolling the list or pulling the page to refresh is left alone. The handle
+// also moves a step with the arrow keys. A button at its top right goes full
+// screen and back, and Esc goes back too. The height is kept on this device.
+// With the soft keyboard up, the region keeps within what is visible: it is
+// no taller than the visible space above its bottom edge, and when the
+// keyboard covers that edge it is lifted onto the visible bottom.
 
-import type { ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useFeatureEnabled } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { OWNER_TODO_FLAG, ROUTER_CHAT_FLAG, useOwnerTodoBook } from "@multica/core/router";
+import { Button } from "@multica/ui/components/ui/button";
+import { Maximize2, Minimize2 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../chat/components/chat-column";
+import { useVisualViewportKeyboard, type VisualViewportKeyboard } from "../chat/components/use-visual-viewport-keyboard";
+import { useT } from "../i18n";
+import {
+  DEFAULT_DOCK_SNAP,
+  DOCK_COLLAPSED_PX,
+  DOCK_SNAPS,
+  DRAG_SLOP_PX,
+  DockFullProvider,
+  measureDockFullPx,
+  readDockSnap,
+  snapAfterDrag,
+  stepDockSnap,
+  writeDockSnap,
+  type DockSnap,
+} from "./router-chat-dock-snap";
 import { RouterChatPendingBar } from "./router-chat-pending";
 import { useRouterChatSummary } from "./router-chat-marker";
 
@@ -84,17 +124,265 @@ function Dock({
     );
   }
   return (
-    <div data-slot="router-chat-dock" className={cn(CHAT_GUTTER, "flex max-h-[min(40%,28rem)] min-h-0 shrink-0 flex-col")}>
+    <DockRegion>
+      {wakeup}
+      <RouterChatPendingBar sessionId={chatId} agentName={agentName} />
+      {queue}
+    </DockRegion>
+  );
+}
+
+/** The region's height at each stop; a drag sets its height directly. */
+const SNAP_CLASS: Record<DockSnap, string> = {
+  collapsed: "max-h-21 shrink-0",
+  half: "max-h-[50%] shrink-0",
+  // Takes nearly all the space the conversation would grow into.
+  full: "grow-[1000] basis-0",
+};
+
+type Drag = { pointerId: number; startY: number; startPx: number; fullPx: number; moved: boolean };
+
+/**
+ * Where the region stands, kept on this device, and where full screen goes
+ * back to: the height it was entered from, half when it was kept full.
+ */
+function useDockSnap() {
+  const [snap, setSnapState] = useState<DockSnap>(readDockSnap);
+  const [restoreTo, setRestoreTo] = useState<DockSnap>(() => (snap === "full" ? DEFAULT_DOCK_SNAP : snap));
+  const setSnap = useCallback(
+    (next: DockSnap) => {
+      if (next === "full" && snap !== "full") setRestoreTo(snap);
+      setSnapState(next);
+      writeDockSnap(next);
+    },
+    [snap],
+  );
+  return { snap, setSnap, restoreTo };
+}
+
+/** How the region fits what is visible while the soft keyboard is up. */
+type KeyboardFit = { lift: number; cap: number };
+
+/**
+ * With the soft keyboard up, where the region's bottom edge is against the
+ * visible bottom: the keyboard narrows only the visual viewport, so the
+ * region, laid out above the input at the bottom of the layout, can sit
+ * partly or wholly behind it. lift moves it up onto the visible bottom; cap
+ * is the visible height above that edge, never under collapsed. Measured
+ * when the keyboard moves and whenever anything in the column the region
+ * sits in (the region included) changes size or comes and goes: the input
+ * under it grows with a multi-line draft on its own, moving the region's
+ * bottom edge while the keyboard stays as it is. Nothing while the keyboard
+ * is down.
+ */
+function useKeyboardFit(
+  dockRef: RefObject<HTMLDivElement | null>,
+  keyboard: VisualViewportKeyboard | null,
+): KeyboardFit | null {
+  const [fit, setFit] = useState<KeyboardFit | null>(null);
+  const [layoutChanges, setLayoutChanges] = useState(0);
+  const up = keyboard !== null;
+  useEffect(() => {
+    const column = dockRef.current?.parentElement;
+    if (!up || !column || typeof ResizeObserver === "undefined") return;
+    const remeasure = () => setLayoutChanges((n) => n + 1);
+    const resizes = new ResizeObserver(remeasure);
+    const watch = () => {
+      resizes.disconnect();
+      resizes.observe(column);
+      for (const child of Array.from(column.children)) resizes.observe(child);
+    };
+    watch();
+    // A part added to or taken from the column moves the region too.
+    const children = new MutationObserver(() => {
+      watch();
+      remeasure();
+    });
+    children.observe(column, { childList: true });
+    return () => {
+      resizes.disconnect();
+      children.disconnect();
+    };
+  }, [dockRef, up]);
+  const appliedLift = fit?.lift ?? 0;
+  useLayoutEffect(() => {
+    const dock = dockRef.current;
+    if (!keyboard || !dock) {
+      setFit((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const visibleBottom = document.documentElement.clientHeight - keyboard.occludedBottom;
+    const visibleTop = visibleBottom - keyboard.viewportHeight;
+    // Where the bottom edge is laid out, before the lift now applied.
+    const bottom = dock.getBoundingClientRect().bottom + appliedLift;
+    const lift = Math.max(0, Math.round(bottom - visibleBottom));
+    const cap = Math.max(DOCK_COLLAPSED_PX, Math.round(Math.min(bottom, visibleBottom) - visibleTop));
+    setFit((prev) => (prev && prev.lift === lift && prev.cap === cap ? prev : { lift, cap }));
+  }, [dockRef, keyboard, appliedLift, layoutChanges]);
+  return keyboard ? fit : null;
+}
+
+function DockRegion({ children }: { children: ReactNode }) {
+  const { t } = useT("router");
+  const columnId = useId();
+  const dockRef = useRef<HTMLDivElement>(null);
+  const columnRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<Drag | null>(null);
+  const [dragPx, setDragPx] = useState<number | null>(null);
+  const { snap, setSnap, restoreTo } = useDockSnap();
+  const fit = useKeyboardFit(dockRef, useVisualViewportKeyboard());
+  const full = snap === "full";
+  const restore = useCallback(() => setSnap(restoreTo), [setSnap, restoreTo]);
+
+  // Esc leaves full screen, unless something above the region (a dialog, a
+  // menu) took it first, or the region is hidden (nothing in it), when the
+  // owner cannot see what Esc would change.
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      if (!columnRef.current?.hasChildNodes()) return;
+      restore();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [full, restore]);
+
+  const dragHeight = (d: Drag, clientY: number) =>
+    Math.min(d.fullPx, Math.max(DOCK_COLLAPSED_PX, d.startPx + d.startY - clientY));
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const dock = dockRef.current;
+    if (!dock || (e.pointerType === "mouse" && e.button !== 0)) return;
+    drag.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startPx: dock.offsetHeight,
+      fullPx: measureDockFullPx(dock),
+      moved: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // No capture (an old browser, or the pointer is gone): moves still arrive while over the handle.
+    }
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    if (!d.moved && Math.abs(d.startY - e.clientY) < DRAG_SLOP_PX) return;
+    d.moved = true;
+    setDragPx(dragHeight(d, e.clientY));
+  };
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    drag.current = null;
+    setDragPx(null);
+    if (!d.moved) return;
+    setSnap(
+      snapAfterDrag({ from: snap, movedPx: d.startY - e.clientY, endPx: dragHeight(d, e.clientY), fullPx: d.fullPx }),
+    );
+  };
+  const onPointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (drag.current?.pointerId !== e.pointerId) return;
+    drag.current = null;
+    setDragPx(null);
+  };
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const next =
+      e.key === "ArrowUp"
+        ? stepDockSnap(snap, 1)
+        : e.key === "ArrowDown"
+          ? stepDockSnap(snap, -1)
+          : e.key === "Home"
+            ? "collapsed"
+            : e.key === "End"
+              ? "full"
+              : null;
+    if (!next) return;
+    e.preventDefault();
+    if (next !== snap) setSnap(next);
+  };
+
+  const style: CSSProperties & Record<`--${string}`, string> = {};
+  if (dragPx !== null) style.height = dragPx;
+  // With the soft keyboard up, the region stays in view: no taller than the
+  // visible space above it (collapsed is one line already), and lifted onto
+  // the visible bottom, over what it covers, when the keyboard hides it.
+  const capped = fit !== null && (dragPx !== null || snap !== "collapsed");
+  if (capped) style["--dock-keyboard-cap"] = `${fit.cap}px`;
+  const lifted = fit !== null && fit.lift > 0;
+  if (lifted) style["--dock-keyboard-lift"] = `${fit.lift}px`;
+  const snapLabel = {
+    collapsed: t(($) => $.dock.snap_collapsed),
+    half: t(($) => $.dock.snap_half),
+    full: t(($) => $.dock.snap_full),
+  }[snap];
+
+  return (
+    <div
+      ref={dockRef}
+      data-slot="router-chat-dock"
+      data-dock-snap={snap}
+      data-dock-dragging={dragPx !== null || undefined}
+      style={style}
+      className={cn(
+        CHAT_GUTTER,
+        "flex min-h-0 flex-col has-[[data-dock-column]:empty]:hidden",
+        dragPx !== null ? "shrink-0" : SNAP_CLASS[snap],
+        capped && (dragPx === null && snap === "half" ? "max-h-[min(50%,var(--dock-keyboard-cap))]" : "max-h-(--dock-keyboard-cap)"),
+        lifted && "relative z-sticky -translate-y-(--dock-keyboard-lift) bg-background",
+      )}
+    >
+      <div className={cn(CHAT_COLUMN, "flex h-8 shrink-0 items-center")}>
+        <span aria-hidden className="size-8 shrink-0" />
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-orientation="horizontal"
+          aria-label={t(($) => $.dock.handle)}
+          aria-controls={columnId}
+          aria-valuemin={0}
+          aria-valuemax={DOCK_SNAPS.length - 1}
+          aria-valuenow={DOCK_SNAPS.indexOf(snap)}
+          aria-valuetext={snapLabel}
+          data-dock-handle
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerCancel}
+          onLostPointerCapture={onPointerCancel}
+          onKeyDown={onKeyDown}
+          className="flex h-full min-w-0 flex-1 cursor-row-resize touch-none items-center justify-center rounded-sm outline-none select-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <span aria-hidden className="h-1 w-10 rounded-full bg-muted-foreground/40" />
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="shrink-0 text-muted-foreground"
+          aria-label={full ? t(($) => $.dock.restore) : t(($) => $.dock.full)}
+          aria-keyshortcuts={full ? "Escape" : undefined}
+          aria-controls={columnId}
+          data-dock-full-toggle
+          onClick={() => (full ? restore() : setSnap("full"))}
+        >
+          {full ? <Minimize2 aria-hidden /> : <Maximize2 aria-hidden />}
+        </Button>
+      </div>
       <div
+        id={columnId}
+        ref={columnRef}
+        data-dock-column
         className={cn(
           CHAT_COLUMN,
           DOCKED_UPSTREAM,
-          "flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain pb-1.5 empty:hidden",
+          "flex min-h-0 flex-auto flex-col gap-1.5 overflow-y-auto overscroll-contain pb-1.5 empty:hidden",
         )}
       >
-        {wakeup}
-        <RouterChatPendingBar sessionId={chatId} agentName={agentName} />
-        {queue}
+        <DockFullProvider value={full}>{children}</DockFullProvider>
       </div>
     </div>
   );

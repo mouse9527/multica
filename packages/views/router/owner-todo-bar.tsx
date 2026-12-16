@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772), the owner's own words with a choice (M-795).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772), the owner's own words with a choice (M-795), every card whole while the region is full screen (M-938).
 //
 // Above the chat's input, in the same column as it (RouterChatDock): how many
 // decisions the chat's agent is waiting on and, open by default while any
@@ -8,7 +8,9 @@
 // (the recommended one marked), and one small line for the issue, scope,
 // HEAD and what an approval does not cover. With more, each card is one row,
 // its title and its options, and pressing the title opens that card whole
-// (one at a time). Every option button is at least 44px tall.
+// (one at a time). While the region above the input is full screen
+// (RouterChatDock), the bar opens and every open card shows whole: there is
+// room for all of them. Every option button is at least 44px tall.
 //
 // One press decides, approvals included: no confirmation. The card then
 // shows in place what was chosen and an undo button counting down the
@@ -81,6 +83,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { CollapsibleSlot } from "../chat/components/collapsible-slot";
 import { useT } from "../i18n";
 import { IssueKeyText, OwnerTodoIssueMention } from "./owner-todo-issue-text";
+import { useDockFull } from "./router-chat-dock-snap";
 
 /**
  * The bar for the open chat. While `owner_todo_v1` is off it touches no query
@@ -228,7 +231,15 @@ function TodoPanel({
   const [open, setOpen] = useBarOpen(active);
   const [expanded, setExpanded] = useState<string | null>(null);
   const drafts = useNoteDraftsState();
-  const single = parts.open.length === 1;
+  // Going full screen opens the bar, with every open card whole; folding it
+  // by hand there still holds.
+  const full = useDockFull();
+  const [wasFull, setWasFull] = useState(full);
+  if (full !== wasFull) {
+    setWasFull(full);
+    if (full && !open) setOpen(true);
+  }
+  const whole = full || parts.open.length === 1;
   // Numbered from the cache as it is now, like the report a send makes: a
   // choice or an undo patches one cached card before the book is read again.
   const places = ownerTodoNumbers({ place_numbers: placeNumbers, todos: parts.open });
@@ -239,6 +250,7 @@ function TodoPanel({
       onOpenChange={setOpen}
       className="rounded-lg border border-surface-border bg-surface text-body text-muted-foreground"
       data-owner-todo-open={parts.open.length}
+      data-owner-todo-full={full || undefined}
     >
       <CollapsibleTrigger
         aria-label={t(($) => $.owner_todo.toggle)}
@@ -269,7 +281,7 @@ function TodoPanel({
               if (todo.status === "decided") {
                 return <SettlingCard key={todo.id} chatId={chatId} todo={todo} number={number} leftMs={undoLeft(todo)} />;
               }
-              if (single) {
+              if (whole) {
                 return <WholeCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} number={number} readOnly={!chatActive} />;
               }
               return (

@@ -239,5 +239,13 @@
     "placeholder": "Clé du ticket, par ex. MUL-12",
     "add": "Exclure",
     "remove": "Réintégrer {{issue}}"
+  },
+  "dock": {
+    "handle": "Hauteur du panneau",
+    "full": "Plein écran",
+    "restore": "Restaurer",
+    "snap_collapsed": "Réduit",
+    "snap_half": "Demi-écran",
+    "snap_full": "Plein écran"
   }
 }

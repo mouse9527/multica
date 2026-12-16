@@ -1,14 +1,19 @@
-// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732).
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen } from "@testing-library/react";
 import type { OwnerTodoBook } from "@multica/core/router";
+import { renderWithI18n } from "../test/i18n";
+import en from "../locales/en/router.json";
 import { RouterChatDock } from "./router-chat-dock";
+import { DOCK_SNAP_STORAGE_KEY } from "./router-chat-dock-snap";
 
 const state = vi.hoisted(() => ({
   flags: new Set<string>(),
   superAgent: false,
   book: undefined as OwnerTodoBook | undefined,
   bars: [] as { sessionId: string | null | undefined; agentName: string | null | undefined }[],
+  keyboard: null as { occludedBottom: number; viewportHeight: number } | null,
+  empty: false,
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -24,28 +29,40 @@ vi.mock("./router-chat-marker", () => ({
   useRouterChatSummary: (chatId: string) =>
     state.superAgent ? { chat_session_id: chatId, scopes: [], paused_reasons: [] } : null,
 }));
-// The to-do bar and pending events have their own tests.
-vi.mock("./router-chat-pending", () => ({
-  RouterChatPendingBar: (props: { sessionId: string | null | undefined; agentName?: string | null }) => {
-    state.bars.push({ sessionId: props.sessionId, agentName: props.agentName });
-    return <div data-testid="bars" />;
-  },
+vi.mock("../chat/components/use-visual-viewport-keyboard", () => ({
+  useVisualViewportKeyboard: () => state.keyboard,
 }));
+// The to-do bar and pending events have their own tests; the stand-in shows
+// whether the region tells them it is full screen.
+vi.mock("./router-chat-pending", async () => {
+  const { useDockFull } = await import("./router-chat-dock-snap");
+  return {
+    RouterChatPendingBar: (props: { sessionId: string | null | undefined; agentName?: string | null }) => {
+      const full = useDockFull();
+      state.bars.push({ sessionId: props.sessionId, agentName: props.agentName });
+      if (state.empty) return null;
+      return <div data-testid="bars" data-full={String(full)} />;
+    },
+  };
+});
 
 beforeEach(() => {
   state.flags = new Set();
   state.superAgent = false;
   state.book = undefined;
   state.bars = [];
+  state.keyboard = null;
+  state.empty = false;
+  localStorage.clear();
 });
 
 function dock(sessionId: string | null = "chat-1") {
-  return render(
+  return renderWithI18n(
     <RouterChatDock
       sessionId={sessionId}
       agentName="Mika"
-      wakeup={<div data-testid="wakeup" />}
-      queue={<div data-testid="queue" />}
+      wakeup={state.empty ? null : <div data-testid="wakeup" />}
+      queue={state.empty ? null : <div data-testid="queue" />}
     />,
   );
 }
@@ -78,7 +95,7 @@ describe("the region above a Super Agent chat's input", () => {
     const region = container.querySelector('[data-slot="router-chat-dock"]');
     expect(region).not.toBeNull();
     expect(order(container)).toEqual(["router-chat-dock"]);
-    const column = region!.firstElementChild!;
+    const column = region!.querySelector("[data-dock-column]")!;
     expect(order(column)).toEqual(["wakeup", "bars", "queue"]);
     // The column scrolls inside the region's height cap.
     expect(region!.className).toMatch(/max-h-/);
@@ -98,5 +115,329 @@ describe("the region above a Super Agent chat's input", () => {
     state.superAgent = true;
     const { container } = dock(null);
     expect(order(container)).toEqual(["wakeup", "queue"]);
+  });
+});
+
+/** A Super Agent chat's region, docked. */
+function docked(sessionId = "chat-1") {
+  state.flags = new Set(["router_chat", "owner_todo_v1"]);
+  state.superAgent = true;
+  const view = dock(sessionId);
+  return { ...view, region: () => view.container.querySelector<HTMLElement>('[data-slot="router-chat-dock"]')! };
+}
+
+const handle = () => screen.getByRole("separator", { name: en.dock.handle });
+const fullButton = () => screen.getByRole("button", { name: en.dock.full });
+const restoreButton = () => screen.getByRole("button", { name: en.dock.restore });
+
+/**
+ * Lays the region out as a browser would: it is startPx tall and can grow to
+ * fullPx, the conversation column it sits in having nothing else that holds
+ * its height.
+ */
+function layout(region: HTMLElement, startPx: number, fullPx: number) {
+  Object.defineProperty(region, "offsetHeight", { configurable: true, value: startPx });
+  Object.defineProperty(region.parentElement!, "clientHeight", { configurable: true, value: fullPx });
+}
+
+// jsdom's PointerEvent support is inconsistent; MouseEvent carries clientY and
+// React dispatches by event type, so the handlers receive what they need.
+function pointer(type: string, clientY: number) {
+  act(() => {
+    handle().dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientY }));
+  });
+}
+
+describe("the region's three heights (M-938)", () => {
+  it("starts at half with a handle on its top edge and a full screen button", () => {
+    const { region } = docked();
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    expect(handle()).toHaveAttribute("aria-valuetext", en.dock.snap_half);
+    expect(handle()).toHaveAttribute("tabindex", "0");
+    // The handle is the only part that takes a drag; the list keeps its own scroll.
+    expect(handle().className).toMatch(/touch-none/);
+    expect(region().querySelector("[data-dock-column]")!.className).not.toMatch(/touch-none/);
+    expect(fullButton()).toBeInTheDocument();
+  });
+
+  it("goes full screen from the button, tells the bars, and comes back with the button or Esc", () => {
+    const { region } = docked();
+    fireEvent.click(fullButton());
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    expect(screen.getByTestId("bars")).toHaveAttribute("data-full", "true");
+    expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("full");
+
+    fireEvent.click(restoreButton());
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    expect(screen.getByTestId("bars")).toHaveAttribute("data-full", "false");
+
+    fireEvent.click(fullButton());
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("half");
+  });
+
+  it("restores to the height it went full screen from", () => {
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "collapsed");
+    const { region } = docked();
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+    fireEvent.click(fullButton());
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+  });
+
+  it("leaves an Esc that something above it took, and does nothing with Esc unless full screen", () => {
+    const { region } = docked();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+
+    fireEvent.click(fullButton());
+    const taken = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    taken.preventDefault();
+    act(() => {
+      document.dispatchEvent(taken);
+    });
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+  });
+
+  it("remembers the height for the next chat and the next visit", () => {
+    const first = docked("chat-1");
+    fireEvent.click(fullButton());
+    first.unmount();
+    const { region } = docked("chat-2");
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    // Restoring from a kept full screen goes to half.
+    fireEvent.click(restoreButton());
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+  });
+
+  it("follows a drag on the handle and snaps to the nearest height on release", () => {
+    const { region } = docked();
+    layout(region(), 300, 800);
+
+    // Up 400px from 300px: the region follows to 700px, and lands full.
+    pointer("pointerdown", 500);
+    pointer("pointermove", 100);
+    expect(region()).toHaveAttribute("data-dock-dragging", "true");
+    expect(region().style.height).toBe("700px");
+    pointer("pointerup", 100);
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    expect(region()).not.toHaveAttribute("data-dock-dragging");
+    expect(region().style.height).toBe("");
+    expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("full");
+
+    // Down to 120px from full: nearest collapsed.
+    layout(region(), 800, 800);
+    pointer("pointerdown", 100);
+    pointer("pointermove", 780);
+    pointer("pointerup", 780);
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+
+    // Up to 420px from collapsed: nearest half.
+    layout(region(), 84, 800);
+    pointer("pointerdown", 700);
+    pointer("pointermove", 364);
+    pointer("pointerup", 364);
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+  });
+
+  it("keeps a drag within the column and the collapsed line", () => {
+    const { region } = docked();
+    layout(region(), 300, 800);
+    pointer("pointerdown", 500);
+    pointer("pointermove", -900);
+    expect(region().style.height).toBe("800px");
+    pointer("pointermove", 1400);
+    expect(region().style.height).toBe("84px");
+    pointer("pointerup", 1400);
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+  });
+
+  it("keeps its height after a press that does not move, or a drag the browser cancels", () => {
+    const { region } = docked();
+    layout(region(), 300, 800);
+    pointer("pointerdown", 500);
+    pointer("pointermove", 498);
+    pointer("pointerup", 498);
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+
+    pointer("pointerdown", 500);
+    pointer("pointermove", 100);
+    pointer("pointercancel", 100);
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    expect(region().style.height).toBe("");
+  });
+
+  it("moves a step with the arrow keys on the handle, and to either end with Home and End", () => {
+    const { region } = docked();
+    fireEvent.keyDown(handle(), { key: "ArrowUp" });
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    expect(handle()).toHaveAttribute("aria-valuetext", en.dock.snap_full);
+    expect(restoreButton()).toHaveAttribute("aria-keyshortcuts", "Escape");
+    fireEvent.keyDown(handle(), { key: "ArrowDown" });
+    fireEvent.keyDown(handle(), { key: "ArrowDown" });
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+    expect(handle()).toHaveAttribute("aria-valuenow", "0");
+    fireEvent.keyDown(handle(), { key: "End" });
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    fireEvent.keyDown(handle(), { key: "Home" });
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+  });
+
+  it("lands collapsed when pulled down from a half as short as collapsed", () => {
+    // Only a folded bar: half is one line tall, so the height cannot follow the pull.
+    const { region } = docked();
+    layout(region(), 84, 800);
+    pointer("pointerdown", 500);
+    pointer("pointermove", 700);
+    expect(region().style.height).toBe("84px");
+    pointer("pointerup", 700);
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+  });
+
+  it("ignores Esc while the region is hidden for having nothing in it, keeping full screen", () => {
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+    state.empty = true;
+    const { region } = docked();
+    expect(region().querySelector("[data-dock-column]")).toBeEmptyDOMElement();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("full");
+  });
+});
+
+/**
+ * The soft keyboard covers the bottom of a 1000px layout: the visible area
+ * ends occludedBottom above it and is viewportHeight tall. The region's
+ * bottom edge is laid out at layoutBottom (the input sits under it), and a
+ * lift moves it up, as a transform would.
+ */
+function keyboardUp(keyboard: { occludedBottom: number; viewportHeight: number }, layoutBottom: number) {
+  state.keyboard = keyboard;
+  dockEdge.bottom = layoutBottom;
+  Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 1000 });
+  return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const lift = Number.parseFloat(this.style.getPropertyValue("--dock-keyboard-lift") || "0");
+    const bottom = dockEdge.bottom - lift;
+    return { top: bottom - 300, bottom, left: 0, right: 0, width: 0, height: 300, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+  });
+}
+
+/** Where the region's bottom edge is laid out; the input under it can move it. */
+const dockEdge = { bottom: 0 };
+
+/** The ResizeObservers alive, with what each watches. */
+const observers: { callback: ResizeObserverCallback; watched: Set<Element> }[] = [];
+
+class FakeResizeObserver {
+  private entry: { callback: ResizeObserverCallback; watched: Set<Element> };
+  constructor(callback: ResizeObserverCallback) {
+    this.entry = { callback, watched: new Set() };
+    observers.push(this.entry);
+  }
+  observe(el: Element) {
+    this.entry.watched.add(el);
+  }
+  unobserve(el: Element) {
+    this.entry.watched.delete(el);
+  }
+  disconnect() {
+    this.entry.watched.clear();
+  }
+}
+
+/** The browser reporting a size change on el. */
+function resized(el: Element) {
+  act(() => {
+    for (const o of observers) {
+      if (o.watched.has(el)) o.callback([], o as unknown as ResizeObserver);
+    }
+  });
+}
+
+describe("the region with the soft keyboard up (M-938)", () => {
+  beforeEach(() => {
+    observers.length = 0;
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
+  });
+
+  it("fits the visible space above it while the keyboard leaves it in view", () => {
+    // Visible 550..950; the region ends at 900, above the input.
+    keyboardUp({ occludedBottom: 50, viewportHeight: 400 }, 900);
+    const { region } = docked();
+    const cap = () => region().style.getPropertyValue("--dock-keyboard-cap");
+    expect(cap()).toBe("350px");
+    expect(region().className).toContain("max-h-[min(50%,var(--dock-keyboard-cap))]");
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("");
+    fireEvent.click(fullButton());
+    expect(cap()).toBe("350px");
+    expect(region().className).toContain("max-h-(--dock-keyboard-cap)");
+    // Collapsed is already one line: nothing to give up.
+    fireEvent.keyDown(handle(), { key: "Home" });
+    expect(cap()).toBe("");
+    expect(region().className).not.toContain("max-h-(--dock-keyboard-cap)");
+  });
+
+  it("lifts itself onto the visible bottom when the keyboard covers it", () => {
+    // The keyboard covers the bottom 300px; the input takes the bottom 100px,
+    // so the region's lower 200px would sit behind the keyboard.
+    keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
+    const { region } = docked();
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
+    expect(region().className).toContain("-translate-y-(--dock-keyboard-lift)");
+    // Visible 300..700: the region, lifted to end at 700, is at most 400px.
+    expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("400px");
+    // It keeps the lift as it changes height, and in collapsed too.
+    fireEvent.keyDown(handle(), { key: "Home" });
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
+  });
+
+  it("follows the input under it growing while the keyboard stays as it is", () => {
+    // Visible 300..700, the region lifted 200px from 900 to end at 700.
+    keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
+    const { region, container } = docked();
+    fireEvent.click(fullButton());
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
+    // A multi-line draft makes the input 60px taller: the region's bottom
+    // edge is laid out at 840, and the column reports the change.
+    dockEdge.bottom = 840;
+    resized(container);
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("140px");
+    expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("400px");
+    // Taller again, so the region's bottom is in view: no lift, the cap the space above it.
+    dockEdge.bottom = 650;
+    resized(container);
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("");
+    expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("350px");
+  });
+
+  it("follows a part added under it while the keyboard stays as it is", async () => {
+    keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
+    const { region, container } = docked();
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
+    dockEdge.bottom = 860;
+    await act(async () => {
+      container.appendChild(document.createElement("div"));
+      // MutationObserver callbacks run as a microtask.
+      await Promise.resolve();
+    });
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("160px");
+  });
+
+  it("drops the lift and the cap when the keyboard goes down", () => {
+    keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
+    const { region, rerender } = docked();
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
+    state.keyboard = null;
+    rerender(
+      <RouterChatDock sessionId="chat-1" agentName="Mika" wakeup={<div data-testid="wakeup" />} queue={<div data-testid="queue" />} />,
+    );
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("");
+    expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("");
   });
 });
