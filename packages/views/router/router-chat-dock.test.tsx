@@ -313,17 +313,55 @@ describe("the region's three heights (M-938)", () => {
  */
 function keyboardUp(keyboard: { occludedBottom: number; viewportHeight: number }, layoutBottom: number) {
   state.keyboard = keyboard;
+  layout.bottom = layoutBottom;
   Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 1000 });
   return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     const lift = Number.parseFloat(this.style.getPropertyValue("--dock-keyboard-lift") || "0");
-    const bottom = layoutBottom - lift;
+    const bottom = layout.bottom - lift;
     return { top: bottom - 300, bottom, left: 0, right: 0, width: 0, height: 300, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
   });
 }
 
+/** Where the region's bottom edge is laid out; the input under it can move it. */
+const layout = { bottom: 0 };
+
+/** The ResizeObservers alive, with what each watches. */
+const observers: { callback: ResizeObserverCallback; watched: Set<Element> }[] = [];
+
+class FakeResizeObserver {
+  private entry: { callback: ResizeObserverCallback; watched: Set<Element> };
+  constructor(callback: ResizeObserverCallback) {
+    this.entry = { callback, watched: new Set() };
+    observers.push(this.entry);
+  }
+  observe(el: Element) {
+    this.entry.watched.add(el);
+  }
+  unobserve(el: Element) {
+    this.entry.watched.delete(el);
+  }
+  disconnect() {
+    this.entry.watched.clear();
+  }
+}
+
+/** The browser reporting a size change on el. */
+function resized(el: Element) {
+  act(() => {
+    for (const o of observers) {
+      if (o.watched.has(el)) o.callback([], o as unknown as ResizeObserver);
+    }
+  });
+}
+
 describe("the region with the soft keyboard up (M-938)", () => {
+  beforeEach(() => {
+    observers.length = 0;
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  });
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     Reflect.deleteProperty(document.documentElement, "clientHeight");
   });
 
@@ -356,6 +394,38 @@ describe("the region with the soft keyboard up (M-938)", () => {
     // It keeps the lift as it changes height, and in collapsed too.
     fireEvent.keyDown(handle(), { key: "Home" });
     expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
+  });
+
+  it("follows the input under it growing while the keyboard stays as it is", () => {
+    // Visible 300..700, the region lifted 200px from 900 to end at 700.
+    keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
+    const { region, container } = docked();
+    fireEvent.click(fullButton());
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
+    // A multi-line draft makes the input 60px taller: the region's bottom
+    // edge is laid out at 840, and the column reports the change.
+    layout.bottom = 840;
+    resized(container);
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("140px");
+    expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("400px");
+    // Taller again, so the region's bottom is in view: no lift, the cap the space above it.
+    layout.bottom = 650;
+    resized(container);
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("");
+    expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("350px");
+  });
+
+  it("follows a part added under it while the keyboard stays as it is", async () => {
+    keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
+    const { region, container } = docked();
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
+    layout.bottom = 860;
+    await act(async () => {
+      container.appendChild(document.createElement("div"));
+      // MutationObserver callbacks run as a microtask.
+      await Promise.resolve();
+    });
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("160px");
   });
 
   it("drops the lift and the cap when the keyboard goes down", () => {

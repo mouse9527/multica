@@ -169,13 +169,40 @@ type KeyboardFit = { lift: number; cap: number };
  * region, laid out above the input at the bottom of the layout, can sit
  * partly or wholly behind it. lift moves it up onto the visible bottom; cap
  * is the visible height above that edge, never under collapsed. Measured
- * after every render; nothing while the keyboard is down.
+ * after every render, and again whenever anything in the column the region
+ * sits in changes size or comes and goes: the input under it grows with a
+ * multi-line draft on its own, moving the region's bottom edge while the
+ * keyboard stays as it is. Nothing while the keyboard is down.
  */
 function useKeyboardFit(
   dockRef: RefObject<HTMLDivElement | null>,
   keyboard: VisualViewportKeyboard | null,
 ): KeyboardFit | null {
   const [fit, setFit] = useState<KeyboardFit | null>(null);
+  const [, setLayoutChanges] = useState(0);
+  const up = keyboard !== null;
+  useEffect(() => {
+    const column = dockRef.current?.parentElement;
+    if (!up || !column || typeof ResizeObserver === "undefined") return;
+    const remeasure = () => setLayoutChanges((n) => n + 1);
+    const resizes = new ResizeObserver(remeasure);
+    const watch = () => {
+      resizes.disconnect();
+      resizes.observe(column);
+      for (const child of Array.from(column.children)) resizes.observe(child);
+    };
+    watch();
+    // A part added to or taken from the column moves the region too.
+    const children = new MutationObserver(() => {
+      watch();
+      remeasure();
+    });
+    children.observe(column, { childList: true });
+    return () => {
+      resizes.disconnect();
+      children.disconnect();
+    };
+  }, [dockRef, up]);
   useLayoutEffect(() => {
     const dock = dockRef.current;
     if (!keyboard || !dock) {
