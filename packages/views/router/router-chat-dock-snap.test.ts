@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged anywhere on it (M-946).
+// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged by its top line (M-946, M-952).
 import { describe, expect, it } from "vitest";
 import type { StorageAdapter } from "@multica/core/types";
 import {
@@ -24,7 +24,7 @@ function memory(initial: Record<string, string> = {}): StorageAdapter & { values
   };
 }
 
-const FULL = 800; // half is 400, collapsed 84
+const FULL = 800; // half is 400, collapsed 56
 
 describe("the region's three heights", () => {
   it("puts half halfway and never below collapsed", () => {
@@ -97,29 +97,27 @@ describe("a drag with the soft keyboard up", () => {
 });
 
 describe("who takes a press on the region", () => {
-  const press = { pointerType: "touch", onTopRow: false, onField: false, full: false, listScrollTop: 0 };
+  const press = { pointerType: "touch", inGrip: false, onField: false, listScrollTop: 0 };
 
-  it("lets a finger drag it from anywhere below full, however far the list is scrolled", () => {
-    expect(dockDragStart(press)).toBe("any");
-    expect(dockDragStart({ ...press, listScrollTop: 200 })).toBe("any");
-    expect(dockDragStart({ ...press, pointerType: "pen" })).toBe("any");
+  it("takes the top line from any pointer, however far the list is scrolled", () => {
+    expect(dockDragStart({ ...press, inGrip: true })).toBe("any");
+    expect(dockDragStart({ ...press, inGrip: true, listScrollTop: 300 })).toBe("any");
+    expect(dockDragStart({ ...press, inGrip: true, pointerType: "mouse" })).toBe("any");
+    expect(dockDragStart({ ...press, inGrip: true, pointerType: "pen" })).toBe("any");
   });
 
-  it("leaves the full screen list to scroll, but takes a pull down from its top", () => {
-    expect(dockDragStart({ ...press, full: true })).toBe("down");
-    expect(dockDragStart({ ...press, full: true, listScrollTop: 1 })).toBeNull();
-  });
-
-  it("takes the top row from any pointer, full or not", () => {
-    expect(dockDragStart({ ...press, onTopRow: true, full: true, listScrollTop: 300 })).toBe("any");
-    expect(dockDragStart({ ...press, onTopRow: true, pointerType: "mouse" })).toBe("any");
+  it("leaves the list to scroll, but takes a pull down from its top", () => {
+    expect(dockDragStart(press)).toBe("down");
+    expect(dockDragStart({ ...press, pointerType: "pen" })).toBe("down");
+    // Bouncing past the top is still the top.
+    expect(dockDragStart({ ...press, listScrollTop: -12 })).toBe("down");
+    expect(dockDragStart({ ...press, listScrollTop: 1 })).toBeNull();
   });
 
   it("leaves a mouse in the list to select text, and text fields their own touch", () => {
     expect(dockDragStart({ ...press, pointerType: "mouse" })).toBeNull();
-    expect(dockDragStart({ ...press, pointerType: "mouse", full: true })).toBeNull();
     expect(dockDragStart({ ...press, onField: true })).toBeNull();
-    expect(dockDragStart({ ...press, onField: true, full: true })).toBeNull();
+    expect(dockDragStart({ ...press, onField: true, inGrip: true })).toBeNull();
   });
 });
 

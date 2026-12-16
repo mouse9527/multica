@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938), anywhere on it and never sideways (M-946).
+// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938), never sideways (M-946), by its top line with no handle or button in view (M-952).
 //
 // Above a Super Agent chat's input sit the wakeup strip, the owner's to-do
 // bar, the pending events and the queued messages. Upstream lays the strip
@@ -15,15 +15,17 @@
 //
 // The region stops at one of three heights (router-chat-dock-snap): collapsed
 // to one line, half (as tall as its content, at most half the conversation)
-// or full, over the whole conversation. A finger drags it between them from
-// anywhere on it, snapping on release: below full the region moves and the
-// list does not scroll; at full the list scrolls, and pulling down from the
-// top of the list brings the region down again (dockDragStart). A mouse drags
-// its top row only. A press that does not move is a tap on what is under it;
-// one that moves is not a tap. The handle in the top row moves a step with
-// the arrow keys. A button at its top right goes full screen and back, and
-// Esc goes back too. The height is kept on this device. The list never
-// scrolls sideways: long words and hashes break to fit its width.
+// or full, over the whole conversation. Its top line (DOCK_GRIP_PX, usually
+// the to-do bar's summary row) drags it between them with a finger or a
+// mouse, following the pointer and snapping on release; nothing marks it.
+// Below that line the list scrolls under a finger at every height, and a
+// finger pulling down from the top of the list brings the region down a step
+// (dockDragStart). A press that does not move is a tap on what is under it;
+// one that moves is not a tap. For the keyboard and screen readers a handle
+// (a step with the arrow keys) and a full screen / restore button stay in the
+// region, unseen until focused; Esc leaves full screen. The height is kept on
+// this device. The list never scrolls sideways: long words and hashes break
+// to fit its width.
 // With the soft keyboard up, the region keeps within what is visible: it is
 // no taller than the visible space above its bottom edge, and when the
 // keyboard covers that edge it is lifted onto the visible bottom. Nothing
@@ -56,6 +58,7 @@ import { useT } from "../i18n";
 import {
   DEFAULT_DOCK_SNAP,
   DOCK_COLLAPSED_PX,
+  DOCK_GRIP_PX,
   DOCK_SNAPS,
   DRAG_SLOP_PX,
   DockFullProvider,
@@ -142,7 +145,8 @@ function Dock({
 
 /** The region's height at each stop; a drag sets its height directly. */
 const SNAP_CLASS: Record<DockSnap, string> = {
-  collapsed: "max-h-21 shrink-0",
+  // DOCK_COLLAPSED_PX.
+  collapsed: "max-h-14 shrink-0",
   half: "max-h-[50%] shrink-0",
   // Takes nearly all the space the conversation would grow into.
   full: "grow-[1000] basis-0",
@@ -154,7 +158,7 @@ type Drag = {
   startPx: number;
   fullPx: number;
   moved: boolean;
-  /** Only a pull down drags it (from the top of the full screen list). */
+  /** Only a pull down drags it (from the top of the list). */
   downOnly: boolean;
 };
 
@@ -276,12 +280,14 @@ function DockRegion({ children }: { children: ReactNode }) {
   const dragHeight = (d: Drag, clientY: number) =>
     Math.min(d.fullPx, Math.max(DOCK_COLLAPSED_PX, d.startPx + d.startY - clientY));
 
-  // A finger pulling the full screen list down from its top: the browser
-  // would scroll (or bounce) the list and cancel the pointer, so a move that
-  // the region may take (down, or any once it is dragging) is kept from it;
-  // one going up is left to scroll the list. Below full the region and the
-  // list are touch-none and nothing scrolls. React listens to touchmove
-  // passively, hence a listener of its own.
+  // The list under the top line scrolls, and a browser that scrolls (or
+  // bounces) it under a finger cancels the pointer; Safari decides that by
+  // what the finger landed on, which no class can mark for a line of the
+  // list. So a move the region may take is kept from the browser: every move
+  // of a press on the top line, and from the top of the list one going down
+  // (or any once it is dragging); one going up there is left to scroll the
+  // list. The start of a touch is left alone, keeping a tap a tap. React
+  // listens to touchmove passively, hence a listener of its own.
   useEffect(() => {
     const dock = dockRef.current;
     if (!dock) return;
@@ -289,7 +295,7 @@ function DockRegion({ children }: { children: ReactNode }) {
       const d = drag.current;
       const y = e.touches[0]?.clientY;
       if (!d || y === undefined || !e.cancelable) return;
-      if (d.moved || y >= d.startY) e.preventDefault();
+      if (!d.downOnly || d.moved || y >= d.startY) e.preventDefault();
     };
     dock.addEventListener("touchmove", onTouchMove, { passive: false });
     return () => dock.removeEventListener("touchmove", onTouchMove);
@@ -305,12 +311,14 @@ function DockRegion({ children }: { children: ReactNode }) {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     const start = dockDragStart({
       pointerType: e.pointerType,
-      onTopRow: target.closest("[data-dock-top-row]") !== null,
+      inGrip: e.clientY - dock.getBoundingClientRect().top < DOCK_GRIP_PX,
       onField: target.closest(FIELD) !== null,
-      full,
       listScrollTop: columnRef.current?.scrollTop ?? 0,
     });
     if (!start) return;
+    // A mouse dragging the top line does not select its text; its click
+    // still comes.
+    if (e.pointerType === "mouse") e.preventDefault();
     drag.current = {
       pointerId: e.pointerId,
       startY: e.clientY,
@@ -326,7 +334,7 @@ function DockRegion({ children }: { children: ReactNode }) {
     if (!d.moved) {
       const down = e.clientY - d.startY;
       if (Math.abs(down) < DRAG_SLOP_PX) return;
-      // Going up from the top of the full screen list scrolls the list.
+      // Going up from the top of the list scrolls the list.
       if (d.downOnly && down < 0) {
         drag.current = null;
         return;
@@ -429,46 +437,45 @@ function DockRegion({ children }: { children: ReactNode }) {
       className={cn(
         CHAT_GUTTER,
         "flex min-h-0 min-w-0 flex-col has-[[data-dock-column]:empty]:hidden",
-        // Below full a finger anywhere moves the region; at full the list scrolls.
-        !full && "touch-none",
-        dragPx !== null ? "shrink-0" : SNAP_CLASS[snap],
+        dragPx !== null ? "shrink-0 cursor-row-resize select-none" : SNAP_CLASS[snap],
         capped && (dragPx === null && snap === "half" ? "max-h-[min(50%,var(--dock-keyboard-cap))]" : "max-h-(--dock-keyboard-cap)"),
         lifted && "relative z-sticky -translate-y-(--dock-keyboard-lift) bg-background",
       )}
     >
-      <div data-dock-top-row className={cn(CHAT_COLUMN, "flex h-8 shrink-0 cursor-row-resize touch-none items-center select-none")}>
-        <span aria-hidden className="size-8 shrink-0" />
-        <div
-          role="separator"
-          tabIndex={0}
-          aria-orientation="horizontal"
-          aria-label={t(($) => $.dock.handle)}
-          aria-controls={columnId}
-          aria-valuemin={0}
-          aria-valuemax={DOCK_SNAPS.length - 1}
-          aria-valuenow={DOCK_SNAPS.indexOf(snap)}
-          aria-valuetext={snapLabel}
-          data-dock-handle
-          onKeyDown={onKeyDown}
-          className="flex h-full min-w-0 flex-1 items-center justify-center rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          {/* A hint that the region moves; the whole region takes the drag. */}
-          <span aria-hidden className="h-0.5 w-8 rounded-full bg-muted-foreground/30" />
+      {/* For the keyboard and screen readers only: unseen until focused. */}
+      <div data-dock-keys className="sr-only shrink-0 has-[:focus-visible]:not-sr-only">
+        <div className={cn(CHAT_COLUMN, "flex items-center justify-end gap-1 pt-1.5")}>
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="horizontal"
+            aria-label={t(($) => $.dock.handle)}
+            aria-controls={columnId}
+            aria-valuemin={0}
+            aria-valuemax={DOCK_SNAPS.length - 1}
+            aria-valuenow={DOCK_SNAPS.indexOf(snap)}
+            aria-valuetext={snapLabel}
+            data-dock-handle
+            onKeyDown={onKeyDown}
+            className="rounded-sm px-2 text-muted-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <span aria-hidden>{snapLabel}</span>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="shrink-0 text-muted-foreground"
+            aria-label={full ? t(($) => $.dock.restore) : t(($) => $.dock.full)}
+            aria-keyshortcuts={full ? "Escape" : undefined}
+            aria-controls={columnId}
+            disabled={!full && highest !== "full"}
+            data-dock-full-toggle
+            onClick={() => (full ? restore() : setSnap("full"))}
+          >
+            {full ? <Minimize2 aria-hidden /> : <Maximize2 aria-hidden />}
+          </Button>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0 text-muted-foreground"
-          aria-label={full ? t(($) => $.dock.restore) : t(($) => $.dock.full)}
-          aria-keyshortcuts={full ? "Escape" : undefined}
-          aria-controls={columnId}
-          disabled={!full && highest !== "full"}
-          data-dock-full-toggle
-          onClick={() => (full ? restore() : setSnap("full"))}
-        >
-          {full ? <Minimize2 aria-hidden /> : <Maximize2 aria-hidden />}
-        </Button>
       </div>
       <div
         id={columnId}
@@ -477,9 +484,7 @@ function DockRegion({ children }: { children: ReactNode }) {
         className={cn(
           CHAT_COLUMN,
           DOCKED_UPSTREAM,
-          "flex min-h-0 flex-auto flex-col gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain pb-1.5 wrap-anywhere empty:hidden",
-          // A scroller would take a finger's pan whatever the region says.
-          !full && "touch-none",
+          "flex min-h-0 flex-auto flex-col gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain py-1.5 wrap-anywhere empty:hidden",
         )}
       >
         <DockFullProvider value={full}>{children}</DockFullProvider>
