@@ -1,18 +1,18 @@
-// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged anywhere on it (M-946).
+// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged by its top line (M-946, M-952).
 //
 // The region (RouterChatDock) stops at one of three heights: collapsed (one
 // line), half (at most half the conversation, as tall as its content) and
-// full (over the whole conversation). The owner drags it between them, or
-// uses the full screen / restore button, Esc or the arrow keys; a drag snaps
-// to the nearest height on release, and a deliberate drag of SNAP_FLING_PX
-// goes at least one step its way. The last height is kept on this device, for
-// every chat.
+// full (over the whole conversation). The owner drags it between them by its
+// top line, or uses Esc, the arrow keys or the restore control kept for the
+// keyboard and screen readers; a drag snaps to the nearest height on release,
+// and a deliberate drag of SNAP_FLING_PX goes at least one step its way. The
+// last height is kept on this device, for every chat.
 //
-// Who takes a press (dockDragStart): below full, a finger anywhere on the
-// region moves the region and the list does not scroll; at full, the list
-// scrolls, and a finger pulling down from the top of the list moves the
-// region back down. A mouse drags only the region's top row, leaving text in
-// the list to select.
+// Who takes a press (dockDragStart): its top DOCK_GRIP_PX (the first line,
+// usually the to-do bar's summary row) moves the region, for any pointer and
+// at any height. Below it the list scrolls under a finger at every height,
+// and a finger pulling down from the top of the list moves the region down
+// one step at most (snapAfterDrag's oneStepDown); a mouse there selects text.
 //
 // The pure parts live here so they can be tested without a layout; the
 // region renders them.
@@ -28,10 +28,17 @@ export type DockSnap = (typeof DOCK_SNAPS)[number];
 export const DEFAULT_DOCK_SNAP: DockSnap = "half";
 
 /**
- * Collapsed: the drag handle (h-8, 32px) and one 44px line of the column
- * under it, with the column's bottom padding.
+ * Collapsed: one 44px line of the column, with the column's padding above
+ * and below it (pt-1.5, pb-1.5).
  */
-export const DOCK_COLLAPSED_PX = 84;
+export const DOCK_COLLAPSED_PX = 56;
+
+/**
+ * The region's top this many pixels takes a drag, whatever is under it: the
+ * first line, a 44px row under the column's top padding. A press there that
+ * does not move is still a tap on what is under it.
+ */
+export const DOCK_GRIP_PX = 48;
 
 /** A drag at least this long goes at least one step in its direction. */
 export const SNAP_FLING_PX = 56;
@@ -95,6 +102,7 @@ export function snapAfterDrag({
   endPx,
   fullPx,
   highest = "full",
+  oneStepDown = false,
 }: {
   from: DockSnap;
   movedPx: number;
@@ -106,7 +114,18 @@ export function snapAfterDrag({
    * input the owner is typing in.
    */
   highest?: DockSnap;
+  /**
+   * A pull from the top of the list: it only comes down, and at most one
+   * step, however far it went; it never goes up, even back above its start.
+   */
+  oneStepDown?: boolean;
 }): DockSnap {
+  if (oneStepDown) {
+    const landed = landAfterDrag(from, Math.min(0, movedPx), endPx, fullPx);
+    const lowest = stepDockSnap(from, -1);
+    if (DOCK_SNAPS.indexOf(landed) > DOCK_SNAPS.indexOf(from)) return from;
+    return DOCK_SNAPS.indexOf(landed) < DOCK_SNAPS.indexOf(lowest) ? lowest : landed;
+  }
   const landed = landAfterDrag(from, movedPx, endPx, fullPx);
   return landed !== from && DOCK_SNAPS.indexOf(landed) > DOCK_SNAPS.indexOf(highest) ? highest : landed;
 }
@@ -157,33 +176,33 @@ export function measureDockFullPx(dock: HTMLElement): number {
 
 /**
  * How a press on the region may drag it: "any" follows the pointer both
- * ways; "down" only once it has gone down (a finger at the top of the full
- * screen list: going up scrolls the list instead); null leaves the press to
- * what is under it.
+ * ways; "down" only once it has gone down (a finger at the top of the list:
+ * going up scrolls the list instead); null leaves the press to what is under
+ * it.
  */
 export type DockDragStart = "any" | "down" | null;
 
 export function dockDragStart({
   pointerType,
-  onTopRow,
+  inGrip,
   onField,
-  full,
   listScrollTop,
 }: {
   /** The PointerEvent's pointerType: "mouse", "touch" or "pen". */
   pointerType: string;
-  /** Pressed on the region's top row, above the list. */
-  onTopRow: boolean;
+  /** Pressed within the region's top DOCK_GRIP_PX. */
+  inGrip: boolean;
   /** Pressed on a text field, which keeps its own touch and selection. */
   onField: boolean;
-  full: boolean;
-  /** How far the list is scrolled down. */
+  /** How far the list is scrolled down; below 0 while it bounces at the top. */
   listScrollTop: number;
 }): DockDragStart {
-  if (onTopRow) return "any";
+  if (onField) return null;
+  if (inGrip) return "any";
   // A mouse selects text in the list and scrolls it with the wheel.
-  if (pointerType === "mouse" || onField) return null;
-  if (!full) return "any";
+  if (pointerType === "mouse") return null;
+  // Decided once, as the press starts: a list scrolled away from its top
+  // keeps the whole gesture, so nothing is handed over mid-way.
   return listScrollTop <= 0 ? "down" : null;
 }
 

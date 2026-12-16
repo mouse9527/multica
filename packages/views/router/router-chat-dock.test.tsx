@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938), anywhere on it and never sideways (M-946).
+// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938), never sideways (M-946), by its top line (M-952).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen } from "@testing-library/react";
 import type { OwnerTodoBook } from "@multica/core/router";
@@ -140,37 +140,58 @@ const handle = () => screen.getByRole("separator", { name: en.dock.handle });
 const fullButton = () => screen.getByRole("button", { name: en.dock.full });
 const restoreButton = () => screen.getByRole("button", { name: en.dock.restore });
 
+/** Where the region's top edge is laid out; its top line is TOP..TOP + 48. */
+const TOP = 400;
+/** A press on the region's top line. */
+const LINE = TOP + 20;
+/** A press in the list, below the top line. */
+const LIST = TOP + 100;
+
 /**
- * Lays the region out as a browser would: it is startPx tall and can grow to
- * fullPx, the conversation column it sits in having nothing else that holds
- * its height.
+ * Lays the region out as a browser would: it is startPx tall, its top edge
+ * at top (unless the test lays it out itself), and can grow to fullPx, the
+ * conversation column it sits in having nothing else that holds its height.
  */
-function layout(region: HTMLElement, startPx: number, fullPx: number) {
+function layout(region: HTMLElement, startPx: number, fullPx: number, top: number | null = TOP) {
   Object.defineProperty(region, "offsetHeight", { configurable: true, value: startPx });
   Object.defineProperty(region.parentElement!, "clientHeight", { configurable: true, value: fullPx });
-}
-
-// jsdom's PointerEvent support is inconsistent; MouseEvent carries clientY and
-// React dispatches by event type, so the handlers receive what they need.
-function pointerOn(el: Element, type: string, clientY: number, pointerType = "mouse") {
-  act(() => {
-    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY });
-    Object.defineProperty(event, "pointerType", { value: pointerType });
-    el.dispatchEvent(event);
+  if (top === null) return;
+  Object.defineProperty(region, "getBoundingClientRect", {
+    configurable: true,
+    value: () => ({ top, bottom: top + startPx, left: 0, right: 0, width: 0, height: startPx, x: 0, y: top, toJSON: () => ({}) }),
   });
 }
 
+// jsdom's PointerEvent support is inconsistent; MouseEvent carries clientY and
+// buttons, and React and the window listeners dispatch by event type, so the
+// handlers receive what they need. The button is held until pointerup unless
+// told otherwise.
+function pointerOn(el: Element | Window, type: string, clientY: number, pointerType = "mouse", buttons = type === "pointerup" ? 0 : 1) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY, buttons });
+  Object.defineProperty(event, "pointerType", { value: pointerType });
+  act(() => {
+    el.dispatchEvent(event);
+  });
+  return event;
+}
+
+/** A mouse on what the region holds. */
 function pointer(type: string, clientY: number) {
-  pointerOn(handle(), type, clientY);
+  pointerOn(screen.getByTestId("bars"), type, clientY);
 }
 
 describe("the region's three heights (M-938)", () => {
-  it("starts at half with a handle on its top edge and a full screen button", () => {
+  it("starts at half with no handle or button in view; the keyboard's are unseen until focused", () => {
     const { region } = docked();
     expect(region()).toHaveAttribute("data-dock-snap", "half");
+    expect(region().querySelector("[data-dock-top-row]")).toBeNull();
+    const keys = region().querySelector("[data-dock-keys]")!;
+    expect(keys.className).toMatch(/(^|\s)sr-only(\s|$)/);
+    expect(keys.className).toContain("has-[:focus-visible]:not-sr-only");
+    expect(keys).toContainElement(handle());
+    expect(keys).toContainElement(fullButton());
     expect(handle()).toHaveAttribute("aria-valuetext", en.dock.snap_half);
     expect(handle()).toHaveAttribute("tabindex", "0");
-    expect(fullButton()).toBeInTheDocument();
   });
 
   it("goes full screen from the button, tells the bars, and comes back with the button or Esc", () => {
@@ -224,16 +245,17 @@ describe("the region's three heights (M-938)", () => {
     expect(region()).toHaveAttribute("data-dock-snap", "half");
   });
 
-  it("follows a drag on the handle and snaps to the nearest height on release", () => {
+  it("follows a drag on the top line and snaps to the nearest height on release", () => {
     const { region } = docked();
     layout(region(), 300, 800);
 
     // Up 400px from 300px: the region follows to 700px, and lands full.
-    pointer("pointerdown", 500);
-    pointer("pointermove", 100);
+    pointer("pointerdown", LINE);
+    pointer("pointermove", LINE - 400);
     expect(region()).toHaveAttribute("data-dock-dragging", "true");
+    expect(region().className).toMatch(/\bselect-none\b/);
     expect(region().style.height).toBe("700px");
-    pointer("pointerup", 100);
+    pointer("pointerup", LINE - 400);
     expect(region()).toHaveAttribute("data-dock-snap", "full");
     expect(region()).not.toHaveAttribute("data-dock-dragging");
     expect(region().style.height).toBe("");
@@ -241,42 +263,42 @@ describe("the region's three heights (M-938)", () => {
 
     // Down to 120px from full: nearest collapsed.
     layout(region(), 800, 800);
-    pointer("pointerdown", 100);
-    pointer("pointermove", 780);
-    pointer("pointerup", 780);
+    pointer("pointerdown", LINE);
+    pointer("pointermove", LINE + 680);
+    pointer("pointerup", LINE + 680);
     expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
 
     // Up to 420px from collapsed: nearest half.
-    layout(region(), 84, 800);
-    pointer("pointerdown", 700);
-    pointer("pointermove", 364);
-    pointer("pointerup", 364);
+    layout(region(), 56, 800);
+    pointer("pointerdown", LINE);
+    pointer("pointermove", LINE - 364);
+    pointer("pointerup", LINE - 364);
     expect(region()).toHaveAttribute("data-dock-snap", "half");
   });
 
   it("keeps a drag within the column and the collapsed line", () => {
     const { region } = docked();
     layout(region(), 300, 800);
-    pointer("pointerdown", 500);
-    pointer("pointermove", -900);
+    pointer("pointerdown", LINE);
+    pointer("pointermove", LINE - 1400);
     expect(region().style.height).toBe("800px");
-    pointer("pointermove", 1400);
-    expect(region().style.height).toBe("84px");
-    pointer("pointerup", 1400);
+    pointer("pointermove", LINE + 900);
+    expect(region().style.height).toBe("56px");
+    pointer("pointerup", LINE + 900);
     expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
   });
 
   it("keeps its height after a press that does not move, or a drag the browser cancels", () => {
     const { region } = docked();
     layout(region(), 300, 800);
-    pointer("pointerdown", 500);
-    pointer("pointermove", 498);
-    pointer("pointerup", 498);
+    pointer("pointerdown", LINE);
+    pointer("pointermove", LINE - 2);
+    pointer("pointerup", LINE - 2);
     expect(region()).toHaveAttribute("data-dock-snap", "half");
 
-    pointer("pointerdown", 500);
-    pointer("pointermove", 100);
-    pointer("pointercancel", 100);
+    pointer("pointerdown", LINE);
+    pointer("pointermove", LINE - 400);
+    pointer("pointercancel", LINE - 400);
     expect(region()).toHaveAttribute("data-dock-snap", "half");
     expect(region().style.height).toBe("");
   });
@@ -300,11 +322,11 @@ describe("the region's three heights (M-938)", () => {
   it("lands collapsed when pulled down from a half as short as collapsed", () => {
     // Only a folded bar: half is one line tall, so the height cannot follow the pull.
     const { region } = docked();
-    layout(region(), 84, 800);
-    pointer("pointerdown", 500);
-    pointer("pointermove", 700);
-    expect(region().style.height).toBe("84px");
-    pointer("pointerup", 700);
+    layout(region(), 56, 800);
+    pointer("pointerdown", LINE);
+    pointer("pointermove", LINE + 200);
+    expect(region().style.height).toBe("56px");
+    pointer("pointerup", LINE + 200);
     expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
   });
 
@@ -331,65 +353,163 @@ function touchMove(el: Element, clientY: number) {
   return event;
 }
 
-describe("dragging the region anywhere on it (M-946)", () => {
-  it("below full, takes a finger anywhere on it and keeps the list from scrolling", () => {
+describe("dragging the region by its top line (M-952)", () => {
+  it("leaves the list to scroll under a finger at every height", () => {
+    for (const snap of ["collapsed", "half", "full"] as const) {
+      localStorage.setItem(DOCK_SNAP_STORAGE_KEY, snap);
+      const view = docked();
+      expect(view.region().className).not.toMatch(/\btouch-none\b/);
+      expect(listOf(view.region()).className).not.toMatch(/\btouch-none\b/);
+      view.unmount();
+    }
+  });
+
+  it("takes a finger on the top line at every height, however far the list is scrolled", () => {
     const { region } = docked();
     layout(region(), 300, 800);
-    expect(region().className).toMatch(/\btouch-none\b/);
-    expect(listOf(region()).className).toMatch(/\btouch-none\b/);
-    const bars = screen.getByTestId("bars");
-    pointerOn(bars, "pointerdown", 500, "touch");
-    pointerOn(bars, "pointermove", 100, "touch");
-    expect(region()).toHaveAttribute("data-dock-dragging", "true");
-    expect(region().style.height).toBe("700px");
-    pointerOn(bars, "pointerup", 100, "touch");
-    expect(region()).toHaveAttribute("data-dock-snap", "full");
-    // At full the list scrolls under a finger.
-    expect(region().className).not.toMatch(/\btouch-none\b/);
-    expect(listOf(region()).className).not.toMatch(/\btouch-none\b/);
-  });
-
-  it("leaves a mouse in the list to select text; the top row drags with a mouse", () => {
-    const { region } = docked();
-    layout(region(), 300, 800);
-    const bars = screen.getByTestId("bars");
-    pointerOn(bars, "pointerdown", 500);
-    pointerOn(bars, "pointermove", 100);
-    expect(region()).not.toHaveAttribute("data-dock-dragging");
-    pointerOn(bars, "pointerup", 100);
-    expect(region()).toHaveAttribute("data-dock-snap", "half");
-  });
-
-  it("at full, leaves the list to scroll, and comes down when pulled down from the list's top", () => {
-    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
-    const { region } = docked();
-    layout(region(), 800, 800);
-    const bars = screen.getByTestId("bars");
-    // Up from the top scrolls the list.
-    pointerOn(bars, "pointerdown", 400, "touch");
-    pointerOn(bars, "pointermove", 300, "touch");
-    pointerOn(bars, "pointermove", 600, "touch");
-    expect(region()).not.toHaveAttribute("data-dock-dragging");
-    pointerOn(bars, "pointerup", 600, "touch");
-    expect(region()).toHaveAttribute("data-dock-snap", "full");
-    // Down from the top brings the region down.
-    pointerOn(bars, "pointerdown", 100, "touch");
-    pointerOn(bars, "pointermove", 400, "touch");
-    expect(region().style.height).toBe("500px");
-    pointerOn(bars, "pointerup", 400, "touch");
-    expect(region()).toHaveAttribute("data-dock-snap", "half");
-  });
-
-  it("at full, leaves a pull down to the list while it is scrolled", () => {
-    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
-    const { region } = docked();
-    layout(region(), 800, 800);
     Object.defineProperty(listOf(region()), "scrollTop", { configurable: true, value: 120 });
     const bars = screen.getByTestId("bars");
-    pointerOn(bars, "pointerdown", 100, "touch");
-    pointerOn(bars, "pointermove", 400, "touch");
+    // Half: up 400px goes full.
+    pointerOn(bars, "pointerdown", LINE, "touch");
+    pointerOn(bars, "pointermove", LINE - 400, "touch");
+    expect(region()).toHaveAttribute("data-dock-dragging", "true");
+    expect(region().style.height).toBe("700px");
+    pointerOn(bars, "pointerup", LINE - 400, "touch");
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    // Full: up again follows (and stays full); down 60px goes back a step.
+    layout(region(), 800, 800);
+    pointerOn(bars, "pointerdown", LINE, "touch");
+    pointerOn(bars, "pointermove", LINE - 100, "touch");
+    expect(region()).toHaveAttribute("data-dock-dragging", "true");
+    pointerOn(bars, "pointerup", LINE - 100, "touch");
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    pointerOn(bars, "pointerdown", LINE, "touch");
+    pointerOn(bars, "pointermove", LINE + 60, "touch");
+    pointerOn(bars, "pointerup", LINE + 60, "touch");
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+  });
+
+  it("leaves a finger going up in the list to the list, at half and at full", () => {
+    for (const snap of ["half", "full"] as const) {
+      localStorage.setItem(DOCK_SNAP_STORAGE_KEY, snap);
+      const view = docked();
+      layout(view.region(), snap === "full" ? 800 : 300, 800);
+      const bars = screen.getByTestId("bars");
+      pointerOn(bars, "pointerdown", LIST, "touch");
+      pointerOn(bars, "pointermove", LIST - 100, "touch");
+      // Coming back down in the same press is still the list's.
+      pointerOn(bars, "pointermove", LIST + 200, "touch");
+      expect(view.region()).not.toHaveAttribute("data-dock-dragging");
+      pointerOn(bars, "pointerup", LIST + 200, "touch");
+      expect(view.region()).toHaveAttribute("data-dock-snap", snap);
+      view.unmount();
+    }
+  });
+
+  it("follows a mouse flung off the region and let go over the conversation", () => {
+    const { region } = docked();
+    layout(region(), 300, 800);
+    pointer("pointerdown", LINE);
+    // The first move is already above the region, over the conversation.
+    pointerOn(document.body, "pointermove", LINE - 400);
+    expect(region()).toHaveAttribute("data-dock-dragging", "true");
+    expect(region().style.height).toBe("700px");
+    pointerOn(document.body, "pointerup", LINE - 400);
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
     expect(region()).not.toHaveAttribute("data-dock-dragging");
-    pointerOn(bars, "pointerup", 400, "touch");
+    // Coming back over the region with no button held drags nothing.
+    pointerOn(screen.getByTestId("bars"), "pointermove", LINE + 300, "mouse", 0);
+    expect(region()).not.toHaveAttribute("data-dock-dragging");
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+  });
+
+  it("drops a mouse drag whose release it never saw", () => {
+    const { region } = docked();
+    layout(region(), 300, 800);
+    pointer("pointerdown", LINE);
+    pointer("pointermove", LINE - 100);
+    expect(region()).toHaveAttribute("data-dock-dragging", "true");
+    // Let go outside the window: the next move has no button held.
+    pointerOn(window, "pointermove", LINE - 300, "mouse", 0);
+    expect(region()).not.toHaveAttribute("data-dock-dragging");
+    expect(region().style.height).toBe("");
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    pointer("pointermove", LINE - 400);
+    expect(region()).not.toHaveAttribute("data-dock-dragging");
+  });
+
+  it("comes down one step at most when pulled down from the top of the list", () => {
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+    const { region } = docked();
+    layout(region(), 800, 800);
+    const bars = screen.getByTestId("bars");
+    // A long pull from full: the height stops at half and it lands half,
+    // never collapsed.
+    pointerOn(bars, "pointerdown", LIST, "touch");
+    pointerOn(bars, "pointermove", LIST + 600, "touch");
+    expect(region().style.height).toBe("400px");
+    pointerOn(bars, "pointerup", LIST + 600, "touch");
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    // Pulled down then back up past where it started: no higher than it was.
+    layout(region(), 300, 800);
+    pointerOn(bars, "pointerdown", LIST, "touch");
+    pointerOn(bars, "pointermove", LIST + 100, "touch");
+    pointerOn(bars, "pointermove", LIST - 300, "touch");
+    expect(region().style.height).toBe("300px");
+    pointerOn(bars, "pointerup", LIST - 300, "touch");
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+  });
+
+  it("comes down a step when pulled down from the top of the list, at half and at full", () => {
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+    const { region } = docked();
+    layout(region(), 800, 800);
+    const bars = screen.getByTestId("bars");
+    pointerOn(bars, "pointerdown", LIST, "touch");
+    pointerOn(bars, "pointermove", LIST + 300, "touch");
+    expect(region().style.height).toBe("500px");
+    pointerOn(bars, "pointerup", LIST + 300, "touch");
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+
+    layout(region(), 300, 800);
+    pointerOn(bars, "pointerdown", LIST, "touch");
+    pointerOn(bars, "pointermove", LIST + 60, "touch");
+    pointerOn(bars, "pointerup", LIST + 60, "touch");
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+  });
+
+  it("leaves a pull down in the list to the list while it is scrolled", () => {
+    for (const snap of ["half", "full"] as const) {
+      localStorage.setItem(DOCK_SNAP_STORAGE_KEY, snap);
+      const view = docked();
+      layout(view.region(), snap === "full" ? 800 : 300, 800);
+      Object.defineProperty(listOf(view.region()), "scrollTop", { configurable: true, value: 120 });
+      const bars = screen.getByTestId("bars");
+      pointerOn(bars, "pointerdown", LIST, "touch");
+      pointerOn(bars, "pointermove", LIST + 300, "touch");
+      expect(view.region()).not.toHaveAttribute("data-dock-dragging");
+      pointerOn(bars, "pointerup", LIST + 300, "touch");
+      expect(view.region()).toHaveAttribute("data-dock-snap", snap);
+      view.unmount();
+    }
+  });
+
+  it("leaves a mouse in the list to select text; the top line drags with a mouse, selecting nothing", () => {
+    const { region } = docked();
+    layout(region(), 300, 800);
+    const bars = screen.getByTestId("bars");
+    const inList = pointerOn(bars, "pointerdown", LIST);
+    expect(inList.defaultPrevented).toBe(false);
+    pointerOn(bars, "pointermove", LIST - 400);
+    expect(region()).not.toHaveAttribute("data-dock-dragging");
+    pointerOn(bars, "pointerup", LIST - 400);
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+
+    const onLine = pointerOn(bars, "pointerdown", LINE);
+    expect(onLine.defaultPrevented).toBe(true);
+    pointerOn(bars, "pointermove", LINE - 400);
+    expect(region()).toHaveAttribute("data-dock-dragging", "true");
+    pointerOn(bars, "pointerup", LINE - 400);
     expect(region()).toHaveAttribute("data-dock-snap", "full");
   });
 
@@ -398,16 +518,22 @@ describe("dragging the region anywhere on it (M-946)", () => {
     const { region } = docked();
     layout(region(), 800, 800);
     const bars = screen.getByTestId("bars");
-    pointerOn(bars, "pointerdown", 100, "touch");
-    // Going down from the top of the list: the region's, not the list's bounce.
-    expect(touchMove(bars, 102).defaultPrevented).toBe(true);
-    pointerOn(bars, "pointerup", 102, "touch");
+    // On the top line every move is the region's, up or down: the list under
+    // it does not scroll.
+    pointerOn(bars, "pointerdown", LINE, "touch");
+    expect(touchMove(bars, LINE - 2).defaultPrevented).toBe(true);
+    expect(touchMove(bars, LINE + 2).defaultPrevented).toBe(true);
+    pointerOn(bars, "pointerup", LINE + 2, "touch");
+    // From the top of the list, going down: the region's, not the list's bounce.
+    pointerOn(bars, "pointerdown", LIST, "touch");
+    expect(touchMove(bars, LIST + 2).defaultPrevented).toBe(true);
+    pointerOn(bars, "pointerup", LIST + 2, "touch");
     // Going up: the list scrolls.
-    pointerOn(bars, "pointerdown", 100, "touch");
-    expect(touchMove(bars, 98).defaultPrevented).toBe(false);
-    pointerOn(bars, "pointerup", 98, "touch");
+    pointerOn(bars, "pointerdown", LIST, "touch");
+    expect(touchMove(bars, LIST - 2).defaultPrevented).toBe(false);
+    pointerOn(bars, "pointerup", LIST - 2, "touch");
     // No press on the region: nothing is kept.
-    expect(touchMove(bars, 300).defaultPrevented).toBe(false);
+    expect(touchMove(bars, LIST + 300).defaultPrevented).toBe(false);
   });
 
   it("keeps dragging when the part a finger pressed loses its capture to the region", () => {
@@ -424,25 +550,25 @@ describe("dragging the region anywhere on it (M-946)", () => {
       const { region } = docked();
       layout(region(), 300, 800);
       const bars = screen.getByTestId("bars");
-      pointerOn(bars, "pointerdown", 500, "touch");
-      pointerOn(bars, "pointermove", 400, "touch");
+      pointerOn(bars, "pointerdown", LINE, "touch");
+      pointerOn(bars, "pointermove", LINE - 100, "touch");
       expect(taken).toEqual([region()]);
       expect(region()).toHaveAttribute("data-dock-dragging", "true");
-      pointerOn(bars, "pointermove", 100, "touch");
+      pointerOn(bars, "pointermove", LINE - 400, "touch");
       expect(region().style.height).toBe("700px");
-      pointerOn(bars, "pointerup", 100, "touch");
+      pointerOn(bars, "pointerup", LINE - 400, "touch");
       expect(region()).toHaveAttribute("data-dock-snap", "full");
 
       // The region itself losing the capture ends the drag where it was.
       layout(region(), 800, 800);
-      pointerOn(bars, "pointerdown", 100, "touch");
-      pointerOn(bars, "pointermove", 400, "touch");
+      pointerOn(bars, "pointerdown", LINE, "touch");
+      pointerOn(bars, "pointermove", LINE + 300, "touch");
       expect(region()).toHaveAttribute("data-dock-dragging", "true");
       act(() => {
         region().dispatchEvent(new MouseEvent("lostpointercapture", { bubbles: true }));
       });
       expect(region()).not.toHaveAttribute("data-dock-dragging");
-      pointerOn(bars, "pointerup", 400, "touch");
+      pointerOn(bars, "pointerup", LINE + 300, "touch");
       expect(region()).toHaveAttribute("data-dock-snap", "full");
     } finally {
       if (original) Object.defineProperty(proto, "setPointerCapture", original);
@@ -450,31 +576,31 @@ describe("dragging the region anywhere on it (M-946)", () => {
     }
   });
 
-  it("leaves a text field its own touch", () => {
+  it("leaves a text field its own touch, even on the top line", () => {
     state.field = true;
     const { region } = docked();
     layout(region(), 300, 800);
     const field = screen.getByTestId("field");
-    pointerOn(field, "pointerdown", 500, "touch");
-    pointerOn(field, "pointermove", 100, "touch");
+    pointerOn(field, "pointerdown", LINE, "touch");
+    pointerOn(field, "pointermove", LINE - 400, "touch");
     expect(region()).not.toHaveAttribute("data-dock-dragging");
-    pointerOn(field, "pointerup", 100, "touch");
+    pointerOn(field, "pointerup", LINE - 400, "touch");
     expect(region()).toHaveAttribute("data-dock-snap", "half");
   });
 
-  it("lets a press that does not move tap what is under it, and keeps the click a drag ends from it", () => {
+  it("lets a press on the top line that does not move tap what is under it, and keeps the click a drag ends from it", () => {
     const { region } = docked();
     layout(region(), 300, 800);
     // A tap on the full screen button.
-    pointerOn(fullButton(), "pointerdown", 500, "touch");
-    pointerOn(fullButton(), "pointerup", 500, "touch");
+    pointerOn(fullButton(), "pointerdown", LINE, "touch");
+    pointerOn(fullButton(), "pointerup", LINE, "touch");
     fireEvent.click(fullButton(), { detail: 1 });
     expect(region()).toHaveAttribute("data-dock-snap", "full");
     // A drag down from the restore button: the click that follows is not a tap.
     layout(region(), 800, 800);
-    pointerOn(restoreButton(), "pointerdown", 100, "touch");
-    pointerOn(restoreButton(), "pointermove", 160, "touch");
-    pointerOn(restoreButton(), "pointerup", 160, "touch");
+    pointerOn(restoreButton(), "pointerdown", LINE, "touch");
+    pointerOn(restoreButton(), "pointermove", LINE + 60, "touch");
+    pointerOn(restoreButton(), "pointerup", LINE + 60, "touch");
     expect(region()).toHaveAttribute("data-dock-snap", "half");
     fireEvent.click(fullButton(), { detail: 1 });
     expect(region()).toHaveAttribute("data-dock-snap", "half");
@@ -486,9 +612,9 @@ describe("dragging the region anywhere on it (M-946)", () => {
   it("lets a click from the keyboard through right after a drag", () => {
     const { region } = docked();
     layout(region(), 300, 800);
-    pointer("pointerdown", 500);
-    pointer("pointermove", 560);
-    pointer("pointerup", 560);
+    pointer("pointerdown", LINE);
+    pointer("pointermove", LINE + 60);
+    pointer("pointerup", LINE + 60);
     expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
     fireEvent.click(fullButton(), { detail: 0 });
     expect(region()).toHaveAttribute("data-dock-snap", "full");
@@ -627,10 +753,12 @@ describe("the region with the soft keyboard up (M-938)", () => {
   it("goes no higher than half, by a drag, the button or the keys, leaving the input in view", () => {
     keyboardUp({ occludedBottom: 300, viewportHeight: 400 }, 900);
     const { region } = docked();
-    layout(region(), 300, 800);
+    // Lifted 200px, the region's top edge is at 400: a press at 420 is on its top line.
+    layout(region(), 300, 800, null);
     const bars = screen.getByTestId("bars");
-    pointerOn(bars, "pointerdown", 500, "touch");
+    pointerOn(bars, "pointerdown", 420, "touch");
     pointerOn(bars, "pointermove", 0, "touch");
+    expect(region()).toHaveAttribute("data-dock-dragging", "true");
     pointerOn(bars, "pointerup", 0, "touch");
     expect(region()).toHaveAttribute("data-dock-snap", "half");
     // The full screen button cannot be pressed.
