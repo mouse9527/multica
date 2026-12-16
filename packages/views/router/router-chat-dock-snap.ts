@@ -1,12 +1,18 @@
-// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938).
+// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged anywhere on it (M-946).
 //
 // The region (RouterChatDock) stops at one of three heights: collapsed (one
 // line), half (at most half the conversation, as tall as its content) and
-// full (over the whole conversation). The owner drags its top edge between
-// them, or uses the full screen / restore button, Esc or the arrow keys; a
-// drag snaps to the nearest height on release, and a deliberate drag of
-// SNAP_FLING_PX goes at least one step its way. The last height is kept on
-// this device, for every chat.
+// full (over the whole conversation). The owner drags it between them, or
+// uses the full screen / restore button, Esc or the arrow keys; a drag snaps
+// to the nearest height on release, and a deliberate drag of SNAP_FLING_PX
+// goes at least one step its way. The last height is kept on this device, for
+// every chat.
+//
+// Who takes a press (dockDragStart): below full, a finger anywhere on the
+// region moves the region and the list does not scroll; at full, the list
+// scrolls, and a finger pulling down from the top of the list moves the
+// region back down. A mouse drags only the region's top row, leaving text in
+// the list to select.
 //
 // The pure parts live here so they can be tested without a layout; the
 // region renders them.
@@ -88,12 +94,24 @@ export function snapAfterDrag({
   movedPx,
   endPx,
   fullPx,
+  highest = "full",
 }: {
   from: DockSnap;
   movedPx: number;
   endPx: number;
   fullPx: number;
+  /**
+   * The highest stop a drag may land on unless it started there: half while
+   * the soft keyboard is up, so a drag never covers the conversation and the
+   * input the owner is typing in.
+   */
+  highest?: DockSnap;
 }): DockSnap {
+  const landed = landAfterDrag(from, movedPx, endPx, fullPx);
+  return landed !== from && DOCK_SNAPS.indexOf(landed) > DOCK_SNAPS.indexOf(highest) ? highest : landed;
+}
+
+function landAfterDrag(from: DockSnap, movedPx: number, endPx: number, fullPx: number): DockSnap {
   const moved = movedPx;
   if (Math.abs(moved) < DRAG_SLOP_PX) return from;
   const heights = dockSnapHeights(fullPx);
@@ -135,6 +153,38 @@ export function measureDockFullPx(dock: HTMLElement): number {
     fixed += child.offsetHeight;
   }
   return Math.max(DOCK_COLLAPSED_PX, column.clientHeight - fixed);
+}
+
+/**
+ * How a press on the region may drag it: "any" follows the pointer both
+ * ways; "down" only once it has gone down (a finger at the top of the full
+ * screen list: going up scrolls the list instead); null leaves the press to
+ * what is under it.
+ */
+export type DockDragStart = "any" | "down" | null;
+
+export function dockDragStart({
+  pointerType,
+  onTopRow,
+  onField,
+  full,
+  listScrollTop,
+}: {
+  /** The PointerEvent's pointerType: "mouse", "touch" or "pen". */
+  pointerType: string;
+  /** Pressed on the region's top row, above the list. */
+  onTopRow: boolean;
+  /** Pressed on a text field, which keeps its own touch and selection. */
+  onField: boolean;
+  full: boolean;
+  /** How far the list is scrolled down. */
+  listScrollTop: number;
+}): DockDragStart {
+  if (onTopRow) return "any";
+  // A mouse selects text in the list and scrolls it with the wheel.
+  if (pointerType === "mouse" || onField) return null;
+  if (!full) return "any";
+  return listScrollTop <= 0 ? "down" : null;
 }
 
 /** Whether the region the content sits in is at full height. */

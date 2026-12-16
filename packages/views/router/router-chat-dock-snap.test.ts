@@ -1,11 +1,12 @@
 // @vitest-environment node
-// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938).
+// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged anywhere on it (M-946).
 import { describe, expect, it } from "vitest";
 import type { StorageAdapter } from "@multica/core/types";
 import {
   DEFAULT_DOCK_SNAP,
   DOCK_COLLAPSED_PX,
   DOCK_SNAP_STORAGE_KEY,
+  dockDragStart,
   dockSnapHeights,
   readDockSnap,
   snapAfterDrag,
@@ -77,6 +78,48 @@ describe("where a drag lands", () => {
     expect(snapAfterDrag({ from: "half", movedPx: 530, endPx: 650, fullPx: FULL })).toBe("full");
     // Pulled 50px up it stays.
     expect(snapAfterDrag({ from: "half", movedPx: 50, endPx: 170, fullPx: FULL })).toBe("half");
+  });
+});
+
+describe("a drag with the soft keyboard up", () => {
+  it("lands no higher than half, so the input stays in view", () => {
+    expect(snapAfterDrag({ from: "half", movedPx: 300, endPx: 700, fullPx: FULL, highest: "half" })).toBe("half");
+    expect(snapAfterDrag({ from: "collapsed", movedPx: 700, endPx: 784, fullPx: FULL, highest: "half" })).toBe("half");
+    expect(snapAfterDrag({ from: "collapsed", movedPx: 60, endPx: 144, fullPx: FULL, highest: "half" })).toBe("half");
+  });
+
+  it("still comes down, and stays full when it was full and did not move", () => {
+    expect(snapAfterDrag({ from: "full", movedPx: -60, endPx: 740, fullPx: FULL, highest: "half" })).toBe("half");
+    expect(snapAfterDrag({ from: "full", movedPx: -700, endPx: 100, fullPx: FULL, highest: "half" })).toBe("collapsed");
+    expect(snapAfterDrag({ from: "full", movedPx: 30, endPx: FULL, fullPx: FULL, highest: "half" })).toBe("full");
+    expect(snapAfterDrag({ from: "half", movedPx: -200, endPx: 200, fullPx: FULL, highest: "half" })).toBe("collapsed");
+  });
+});
+
+describe("who takes a press on the region", () => {
+  const press = { pointerType: "touch", onTopRow: false, onField: false, full: false, listScrollTop: 0 };
+
+  it("lets a finger drag it from anywhere below full, however far the list is scrolled", () => {
+    expect(dockDragStart(press)).toBe("any");
+    expect(dockDragStart({ ...press, listScrollTop: 200 })).toBe("any");
+    expect(dockDragStart({ ...press, pointerType: "pen" })).toBe("any");
+  });
+
+  it("leaves the full screen list to scroll, but takes a pull down from its top", () => {
+    expect(dockDragStart({ ...press, full: true })).toBe("down");
+    expect(dockDragStart({ ...press, full: true, listScrollTop: 1 })).toBeNull();
+  });
+
+  it("takes the top row from any pointer, full or not", () => {
+    expect(dockDragStart({ ...press, onTopRow: true, full: true, listScrollTop: 300 })).toBe("any");
+    expect(dockDragStart({ ...press, onTopRow: true, pointerType: "mouse" })).toBe("any");
+  });
+
+  it("leaves a mouse in the list to select text, and text fields their own touch", () => {
+    expect(dockDragStart({ ...press, pointerType: "mouse" })).toBeNull();
+    expect(dockDragStart({ ...press, pointerType: "mouse", full: true })).toBeNull();
+    expect(dockDragStart({ ...press, onField: true })).toBeNull();
+    expect(dockDragStart({ ...press, onField: true, full: true })).toBeNull();
   });
 });
 
