@@ -1,0 +1,151 @@
+// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938).
+//
+// The region (RouterChatDock) stops at one of three heights: collapsed (one
+// line), half (at most half the conversation, as tall as its content) and
+// full (over the whole conversation). The owner drags its top edge between
+// them, or uses the full screen / restore button, Esc or the arrow keys; a
+// drag snaps to the nearest height on release, and a deliberate drag of
+// SNAP_FLING_PX goes at least one step its way. The last height is kept on
+// this device, for every chat.
+//
+// The pure parts live here so they can be tested without a layout; the
+// region renders them.
+
+import { createContext, useContext } from "react";
+import { defaultStorage } from "@multica/core/platform";
+import type { StorageAdapter } from "@multica/core/types";
+
+export const DOCK_SNAPS = ["collapsed", "half", "full"] as const;
+export type DockSnap = (typeof DOCK_SNAPS)[number];
+
+/** The height the region takes when nothing is kept yet. */
+export const DEFAULT_DOCK_SNAP: DockSnap = "half";
+
+/**
+ * Collapsed: the drag handle (h-8, 32px) and one 44px line of the column
+ * under it, with the column's bottom padding.
+ */
+export const DOCK_COLLAPSED_PX = 84;
+
+/** A drag at least this long goes at least one step in its direction. */
+export const SNAP_FLING_PX = 56;
+
+/** A press that moves less than this is not a drag: the height stays. */
+export const DRAG_SLOP_PX = 4;
+
+/**
+ * With the soft keyboard up, the region keeps this much of the visible height
+ * for the chat's input under it.
+ */
+export const KEYBOARD_RESERVE_PX = 160;
+
+export const DOCK_SNAP_STORAGE_KEY = "multica:router-chat-dock:snap";
+
+export function isDockSnap(value: unknown): value is DockSnap {
+  return typeof value === "string" && (DOCK_SNAPS as readonly string[]).includes(value);
+}
+
+/** The kept height, or the default when none is kept or storage is out of reach. */
+export function readDockSnap(storage: StorageAdapter = defaultStorage): DockSnap {
+  try {
+    const value = storage.getItem(DOCK_SNAP_STORAGE_KEY);
+    return isDockSnap(value) ? value : DEFAULT_DOCK_SNAP;
+  } catch {
+    return DEFAULT_DOCK_SNAP;
+  }
+}
+
+export function writeDockSnap(snap: DockSnap, storage: StorageAdapter = defaultStorage): void {
+  try {
+    storage.setItem(DOCK_SNAP_STORAGE_KEY, snap);
+  } catch {
+    // Storage full or disabled: the height holds for this page only.
+  }
+}
+
+/** One step up (+1) or down (-1), stopping at the ends. */
+export function stepDockSnap(snap: DockSnap, step: 1 | -1): DockSnap {
+  const i = DOCK_SNAPS.indexOf(snap) + step;
+  return DOCK_SNAPS[Math.min(DOCK_SNAPS.length - 1, Math.max(0, i))]!;
+}
+
+/** The pixel height of each stop, for a region that can grow to fullPx. */
+export function dockSnapHeights(fullPx: number): Record<DockSnap, number> {
+  const full = Math.max(DOCK_COLLAPSED_PX, fullPx);
+  return {
+    collapsed: DOCK_COLLAPSED_PX,
+    half: Math.max(DOCK_COLLAPSED_PX, Math.round(full / 2)),
+    full,
+  };
+}
+
+/**
+ * Where a drag lands on release: the stop nearest the height it was let go
+ * at, but a drag of SNAP_FLING_PX or more always moves at least one step its
+ * way from where it started, so a short deliberate pull is enough on a phone.
+ */
+export function snapAfterDrag({
+  from,
+  startPx,
+  endPx,
+  fullPx,
+}: {
+  from: DockSnap;
+  startPx: number;
+  endPx: number;
+  fullPx: number;
+}): DockSnap {
+  const moved = endPx - startPx;
+  if (Math.abs(moved) < DRAG_SLOP_PX) return from;
+  const heights = dockSnapHeights(fullPx);
+  let nearest: DockSnap = from;
+  let best = Number.POSITIVE_INFINITY;
+  for (const snap of DOCK_SNAPS) {
+    const d = Math.abs(heights[snap] - endPx);
+    if (d < best) {
+      best = d;
+      nearest = snap;
+    }
+  }
+  const at = DOCK_SNAPS.indexOf(from);
+  const to = DOCK_SNAPS.indexOf(nearest);
+  if (Math.abs(moved) < SNAP_FLING_PX) {
+    // A short pull never lands the other way (a half shorter than halfway,
+    // pulled up a little, is still nearer collapsed).
+    if ((moved > 0 && to < at) || (moved < 0 && to > at)) return from;
+    return nearest;
+  }
+  if (moved > 0 && to <= at) return stepDockSnap(from, 1);
+  if (moved < 0 && to >= at) return stepDockSnap(from, -1);
+  return nearest;
+}
+
+/**
+ * The height the region can take at most: the column it sits in, less every
+ * other part of it that does not give way (the header, banners, the input).
+ * The conversation, which grows into the space left, gives way.
+ */
+export function measureDockFullPx(dock: HTMLElement): number {
+  const column = dock.parentElement;
+  if (!column) return dock.offsetHeight;
+  let fixed = 0;
+  for (const child of Array.from(column.children)) {
+    if (child === dock || !(child instanceof HTMLElement)) continue;
+    const grow = Number.parseFloat(getComputedStyle(child).flexGrow || "0");
+    if (grow > 0) continue;
+    fixed += child.offsetHeight;
+  }
+  return Math.max(DOCK_COLLAPSED_PX, column.clientHeight - fixed);
+}
+
+/** Whether the region the content sits in is at full height. */
+const DockFullContext = createContext(false);
+export const DockFullProvider = DockFullContext.Provider;
+
+/**
+ * True inside a region at full height. The to-do bar then shows every open
+ * card whole, as there is room for all of them.
+ */
+export function useDockFull(): boolean {
+  return useContext(DockFullContext);
+}

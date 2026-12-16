@@ -239,5 +239,13 @@
     "placeholder": "Issue key, e.g. MUL-12",
     "add": "Exclude",
     "remove": "Take back {{issue}}"
+  },
+  "dock": {
+    "handle": "Panel height",
+    "full": "Full screen",
+    "restore": "Restore",
+    "snap_collapsed": "Collapsed",
+    "snap_half": "Half screen",
+    "snap_full": "Full screen"
   }
 }

@@ -6,6 +6,7 @@ import type { OwnerTodo, OwnerTodoBook, OwnerTodoDecision } from "@multica/core/
 import { renderWithI18n } from "../test/i18n";
 import en from "../locales/en/router.json";
 import { OwnerTodoBar } from "./owner-todo-bar";
+import { DockFullProvider } from "./router-chat-dock-snap";
 
 type DecideInput = { todoId: string; optionKey: string; revision: number; note?: string };
 
@@ -399,6 +400,31 @@ describe("owner to-do bar", () => {
     toggleCard("Deploy M-700?");
     expect(deploy).toHaveAttribute("data-owner-todo-layout", "whole");
     expect(merge).toHaveAttribute("data-owner-todo-layout", "row");
+  });
+
+  // M-938: full screen has room for every card whole.
+  it("opens the bar with every open card whole while the region is full screen", () => {
+    state.book = twoOpen();
+    const inRegion = (full: boolean) => (
+      <DockFullProvider value={full}>
+        <OwnerTodoBar sessionId="chat-1" />
+      </DockFullProvider>
+    );
+    const { rerender } = renderWithI18n(inRegion(false));
+    toggleBar();
+    expect(screen.queryByRole("region", { name: "Merge the release PR?" })).not.toBeInTheDocument();
+
+    rerender(inRegion(true));
+    for (const title of ["Merge the release PR?", "Deploy M-700?"]) {
+      expect(card(title)).toHaveAttribute("data-owner-todo-layout", "whole");
+      expect(within(card(title)).getByRole("button", { name: /A: Merge now/ })).toHaveTextContent("Ships today");
+    }
+    expect(within(card("Merge the release PR?")).getByText("The release waits on it")).toBeInTheDocument();
+
+    // Back from full screen, the cards are rows again.
+    rerender(inRegion(false));
+    expect(card("Merge the release PR?")).toHaveAttribute("data-owner-todo-layout", "row");
+    expect(card("Deploy M-700?")).toHaveAttribute("data-owner-todo-layout", "row");
   });
 
   it("decides with one press, approvals included, at the revision it showed", async () => {

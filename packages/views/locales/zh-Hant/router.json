@@ -239,5 +239,13 @@
     "placeholder": "任務編號，例如 MUL-12",
     "add": "排除",
     "remove": "撤銷排除 {{issue}}"
+  },
+  "dock": {
+    "handle": "面板高度",
+    "full": "全螢幕",
+    "restore": "還原",
+    "snap_collapsed": "收起",
+    "snap_half": "半螢幕",
+    "snap_full": "全螢幕"
   }
 }

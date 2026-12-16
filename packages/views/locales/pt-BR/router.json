@@ -239,5 +239,13 @@
     "placeholder": "Chave da issue, ex. MUL-12",
     "add": "Excluir",
     "remove": "Incluir {{issue}} de volta"
+  },
+  "dock": {
+    "handle": "Altura do painel",
+    "full": "Tela cheia",
+    "restore": "Restaurar",
+    "snap_collapsed": "Recolhido",
+    "snap_half": "Meia tela",
+    "snap_full": "Tela cheia"
   }
 }

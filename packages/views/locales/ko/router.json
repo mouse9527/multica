@@ -239,5 +239,13 @@
     "placeholder": "이슈 키(예: MUL-12)",
     "add": "제외",
     "remove": "{{issue}} 제외 취소"
+  },
+  "dock": {
+    "handle": "패널 높이",
+    "full": "전체 화면",
+    "restore": "복원",
+    "snap_collapsed": "접기",
+    "snap_half": "절반",
+    "snap_full": "전체 화면"
   }
 }
