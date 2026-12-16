@@ -38,9 +38,10 @@ vi.mock("./router-chat-pending", async () => {
   const { useDockFull } = await import("./router-chat-dock-snap");
   return {
     RouterChatPendingBar: (props: { sessionId: string | null | undefined; agentName?: string | null }) => {
+      const full = useDockFull();
       state.bars.push({ sessionId: props.sessionId, agentName: props.agentName });
       if (state.empty) return null;
-      return <div data-testid="bars" data-full={String(useDockFull())} />;
+      return <div data-testid="bars" data-full={String(full)} />;
     },
   };
 });

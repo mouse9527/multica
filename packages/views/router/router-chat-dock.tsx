@@ -169,17 +169,18 @@ type KeyboardFit = { lift: number; cap: number };
  * region, laid out above the input at the bottom of the layout, can sit
  * partly or wholly behind it. lift moves it up onto the visible bottom; cap
  * is the visible height above that edge, never under collapsed. Measured
- * after every render, and again whenever anything in the column the region
- * sits in changes size or comes and goes: the input under it grows with a
- * multi-line draft on its own, moving the region's bottom edge while the
- * keyboard stays as it is. Nothing while the keyboard is down.
+ * when the keyboard moves and whenever anything in the column the region
+ * sits in (the region included) changes size or comes and goes: the input
+ * under it grows with a multi-line draft on its own, moving the region's
+ * bottom edge while the keyboard stays as it is. Nothing while the keyboard
+ * is down.
  */
 function useKeyboardFit(
   dockRef: RefObject<HTMLDivElement | null>,
   keyboard: VisualViewportKeyboard | null,
 ): KeyboardFit | null {
   const [fit, setFit] = useState<KeyboardFit | null>(null);
-  const [, setLayoutChanges] = useState(0);
+  const [layoutChanges, setLayoutChanges] = useState(0);
   const up = keyboard !== null;
   useEffect(() => {
     const column = dockRef.current?.parentElement;
@@ -203,6 +204,7 @@ function useKeyboardFit(
       children.disconnect();
     };
   }, [dockRef, up]);
+  const appliedLift = fit?.lift ?? 0;
   useLayoutEffect(() => {
     const dock = dockRef.current;
     if (!keyboard || !dock) {
@@ -211,12 +213,12 @@ function useKeyboardFit(
     }
     const visibleBottom = document.documentElement.clientHeight - keyboard.occludedBottom;
     const visibleTop = visibleBottom - keyboard.viewportHeight;
-    // Where the bottom edge is laid out, before this render's lift.
-    const bottom = dock.getBoundingClientRect().bottom + (fit?.lift ?? 0);
+    // Where the bottom edge is laid out, before the lift now applied.
+    const bottom = dock.getBoundingClientRect().bottom + appliedLift;
     const lift = Math.max(0, Math.round(bottom - visibleBottom));
     const cap = Math.max(DOCK_COLLAPSED_PX, Math.round(Math.min(bottom, visibleBottom) - visibleTop));
     setFit((prev) => (prev && prev.lift === lift && prev.cap === cap ? prev : { lift, cap }));
-  });
+  }, [dockRef, keyboard, appliedLift, layoutChanges]);
   return keyboard ? fit : null;
 }
 
