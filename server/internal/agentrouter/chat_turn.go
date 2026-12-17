@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the create warning (M-194), the reply format (M-206), wakeups on issues in scope (M-208), its short form (M-423), lettered options (M-686), numbering 需要你处理 from 1 in every reply (M-696), the owner's to-do book in place of 需要你处理 (M-714), and the owner's own words with a choice (M-795).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), the create warning (M-194), the reply format (M-206), wakeups on issues in scope (M-208), its short form (M-423), lettered options (M-686), numbering 需要你处理 from 1 in every reply (M-696), the owner's to-do book in place of 需要你处理 (M-714), the owner's own words with a choice (M-795), and a card for every step that is the owner's turn (M-963).
 
 package agentrouter
 
@@ -138,12 +138,16 @@ const (
 // so a reply no longer ends with the numbered 「需要你处理」 list, a "2B" names
 // the second open card on the owner's bar instead of an item of such a list, and a batch is quiet when it
 // brings no new card and no new decision. A reply names a to-do by what it
-// decides, not by its number on the bar, which tells the owner nothing (M-746). These replace turnOwnerDecisions
+// decides, not by its number on the bar, which tells the owner nothing (M-746). Every step that is the
+// owner's turn gets a card, not only decisions: a step left in an issue
+// comment never reached the owner, who saw the work stop (M-963). These replace turnOwnerDecisions
 // and turnReplyFormat there; off the book's rules the chat gets those again.
 const (
 	turnOwnerDecisionsBook = "This chat has the owner's to-do book: every decision or approval you ask of the owner, merging and deploying included, " +
 		"goes into it as a card (`multica todo add`), one matter per card, never only in a reply. " +
-		"Each card stands on its own: what is decided and why the owner decides it, each option with its consequence (never bare letters), " +
+		"So does everything in the issues you follow that is the owner's turn now, steps only the owner can take included, " +
+		"such as doing something themselves, giving missing information or confirming that an issue can be closed: never only in a reply or an issue comment. " +
+		"Each card stands on its own: what the owner decides or does and why it is theirs, each option with its consequence (never bare letters), " +
 		"your recommendation, what the approval does not cover, and its scope; name the issue (`--issue`), " +
 		"and make a merge or deploy approval `--kind merge` or `--kind deploy` with the HEAD it approves (`--head`). " +
 		"When the owner answers by typing a plain choice in this chat (\"2B\": the card's place among the open cards, 1, 2, 3 as the to-do bar and `multica todo list` show it, " +
@@ -161,7 +165,7 @@ const (
 		"the to-do bar shows every open card; say in one line of the body when you add, change or withdraw one. " +
 		"To the owner these are 「待办」 (to-dos), never 「卡」 (cards): name each by its title or the matter it decides (「prod 换镜像这条待办」), " +
 		"never by its number on the to-do bar; when you write a decision into an issue's 「## 已定决定」, say which issue, never which entry. " +
-		"Steps that are not the owner's turn yet get no card until they are; notices belong in the body. " +
+		"Steps that are not the owner's turn yet, while they wait on another agent, another issue or someone else, get no card until they are; notices belong in the body. " +
 		"A batch that leads to no new or changed card and brings no new decision of the owner's must not alert them (the batch says how, e.g. a first line `" + QuietReplyMarker + "`). " +
 		"Write times in the owner's time zone. Merged is not fixed: until it is deployed, say so and ask for deploying with a card. " +
 		"Before relaying an issue, read its current status and latest comments, in a turn a wakeup starts too.\n"

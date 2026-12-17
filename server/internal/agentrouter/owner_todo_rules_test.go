@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the rules of a chat with the owner's to-do book (M-714).
+// Added by the mouse9527/multica fork: the rules of a chat with the owner's to-do book (M-714), with every step that is the owner's turn as a card (M-963).
 
 package agentrouter
 
@@ -17,6 +17,15 @@ var bookRules = []string{
 	"merging and deploying included",
 	"`multica todo add`",
 	"one matter per card, never only in a reply",
+	// Every decision or approval stays a card wherever it comes from, issue
+	// or not; on top of that every step in the issues followed that is the
+	// owner's turn is a card too, and an issue comment does not reach the
+	// owner; steps waiting on someone else get none (M-963).
+	"every decision or approval you ask of the owner, merging and deploying included, goes into it as a card",
+	"So does everything in the issues you follow that is the owner's turn now, steps only the owner can take included",
+	"doing something themselves, giving missing information or confirming that an issue can be closed: never only in a reply or an issue comment",
+	"what the owner decides or does and why it is theirs",
+	"Steps that are not the owner's turn yet, while they wait on another agent, another issue or someone else, get no card until they are",
 	"each option with its consequence (never bare letters)",
 	"what the approval does not cover",
 	"`--kind merge` or `--kind deploy` with the HEAD it approves (`--head`)",

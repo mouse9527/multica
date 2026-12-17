@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), recording the owner's typed choices and approval cards (M-714). Naming to-dos by what they decide (M-746).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), recording the owner's typed choices and approval cards (M-714). Naming to-dos by what they decide (M-746). Every step that is the owner's turn in the book (M-963).
 
 package main
 
@@ -61,6 +61,33 @@ func TestRouterGuideExplainsTheOwnerTodoBook(t *testing.T) {
 		if !strings.Contains(section, want) {
 			t.Errorf("owner to-do section lacks %q", want)
 		}
+	}
+}
+
+// Every decision or approval stays a to-do whether or not an issue is
+// behind it; on top of that every other step in the issues followed that is
+// the owner's turn goes into the book, and a step only written in an issue
+// comment does not count; steps still waiting on someone else get no to-do
+// (M-963).
+func TestRouterGuidePutsEveryOwnerTurnInTheBook(t *testing.T) {
+	guide := runRouterGuide(t)
+	intro := guide[strings.Index(guide, "## 有待办账本的 chat"):strings.Index(guide, "## Super Agent 的边界")]
+	book := guide[strings.Index(guide, "## Owner 待办账本"):]
+	if !strings.Contains(intro, "- 要 Owner 决定、批准或回答的事，一律写进账本") {
+		t.Error("intro section no longer puts every decision in the book")
+	}
+	if !strings.Contains(book, "一是每一件要 Owner 决定、批准或回答的事，不管有没有关联 issue") {
+		t.Error("book section no longer puts every decision in the book")
+	}
+	for name, section := range map[string]string{"intro": intro, "book": book} {
+		for _, want := range []string{"跟进的 issue 里其他轮到 Owner 的事", "本人动手", "补信息", "确认能关闭", "不要只在回复或 issue 评论里写"} {
+			if !strings.Contains(section, want) {
+				t.Errorf("%s section lacks %q", name, want)
+			}
+		}
+	}
+	if !strings.Contains(book, "还没轮到 Owner 的步骤（在等别的智能体、别的 issue 或别人）不写待办") {
+		t.Error("book section does not keep steps waiting on someone else out of the book")
 	}
 }
 
