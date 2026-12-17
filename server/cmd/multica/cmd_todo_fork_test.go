@@ -64,15 +64,23 @@ func TestRouterGuideExplainsTheOwnerTodoBook(t *testing.T) {
 	}
 }
 
-// Every step that is the owner's turn goes into the book, not only
-// decisions, and a step only written in an issue comment does not count;
-// steps still waiting on someone else get no to-do (M-963).
+// Every decision or approval stays a to-do whether or not an issue is
+// behind it; on top of that every other step in the issues followed that is
+// the owner's turn goes into the book, and a step only written in an issue
+// comment does not count; steps still waiting on someone else get no to-do
+// (M-963).
 func TestRouterGuidePutsEveryOwnerTurnInTheBook(t *testing.T) {
 	guide := runRouterGuide(t)
 	intro := guide[strings.Index(guide, "## 有待办账本的 chat"):strings.Index(guide, "## Super Agent 的边界")]
 	book := guide[strings.Index(guide, "## Owner 待办账本"):]
+	if !strings.Contains(intro, "- 要 Owner 决定、批准或回答的事，一律写进账本") {
+		t.Error("intro section no longer puts every decision in the book")
+	}
+	if !strings.Contains(book, "一是每一件要 Owner 决定、批准或回答的事，不管有没有关联 issue") {
+		t.Error("book section no longer puts every decision in the book")
+	}
 	for name, section := range map[string]string{"intro": intro, "book": book} {
-		for _, want := range []string{"轮到 Owner 的事", "本人动手", "补信息", "确认能关闭", "不要只在回复或 issue 评论里写"} {
+		for _, want := range []string{"跟进的 issue 里其他轮到 Owner 的事", "本人动手", "补信息", "确认能关闭", "不要只在回复或 issue 评论里写"} {
 			if !strings.Contains(section, want) {
 				t.Errorf("%s section lacks %q", name, want)
 			}

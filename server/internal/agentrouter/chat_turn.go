@@ -143,9 +143,10 @@ const (
 // comment never reached the owner, who saw the work stop (M-963). These replace turnOwnerDecisions
 // and turnReplyFormat there; off the book's rules the chat gets those again.
 const (
-	turnOwnerDecisionsBook = "This chat has the owner's to-do book: everything in the issues you follow that is the owner's turn now goes into it as a card (`multica todo add`), " +
-		"one matter per card, never only in a reply or an issue comment: every decision or approval you ask of the owner, merging and deploying included, " +
-		"and every step only the owner can take, such as doing something themselves, giving missing information or confirming that an issue can be closed. " +
+	turnOwnerDecisionsBook = "This chat has the owner's to-do book: every decision or approval you ask of the owner, merging and deploying included, " +
+		"goes into it as a card (`multica todo add`), one matter per card, never only in a reply. " +
+		"So does everything in the issues you follow that is the owner's turn now, steps only the owner can take included, " +
+		"such as doing something themselves, giving missing information or confirming that an issue can be closed: never only in a reply or an issue comment. " +
 		"Each card stands on its own: what the owner decides or does and why it is theirs, each option with its consequence (never bare letters), " +
 		"your recommendation, what the approval does not cover, and its scope; name the issue (`--issue`), " +
 		"and make a merge or deploy approval `--kind merge` or `--kind deploy` with the HEAD it approves (`--head`). " +
