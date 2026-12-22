@@ -22,6 +22,7 @@ import {
 import { useFeatureEnabled } from "@multica/core/config";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import type { Workspace } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
 import { workspaceKeys, workspaceListOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -163,6 +164,7 @@ function ThresholdRow({
           }}
           onBlur={commit}
           onKeyDown={(event) => {
+            if (isImeComposing(event)) return;
             if (event.key === "Enter") commit();
           }}
           className="tabular-nums"
