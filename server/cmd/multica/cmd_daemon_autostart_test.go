@@ -139,13 +139,22 @@ func TestLaunchAgentPlistContent(t *testing.T) {
 		"<key>PATH</key>",
 		"<string>/usr/bin:/opt/homebrew/bin</string>",
 		"<key>ProcessType</key>",
+		// The binary-update handoff contract: runDaemonForeground exits with
+		// daemonHandoffExitStatus under this job and launchd must restart
+		// the new binary — but not after a clean `daemon stop`.
+		"<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>",
+		// ...and the daemon only takes that path when the LOADED job says so.
+		"<key>" + launchAgentJobEnv + "</key>\n\t<string>ai.multica.daemon.staging</string>",
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("plist missing %q:\n%s", want, content)
 		}
 	}
-	// Modified by the mouse9527/multica fork: KeepAlive is pinned in
-	// cmd_daemon_launchd_handoff_test.go.
+	// The handoff marker does not depend on a PATH snapshot being present.
+	noPath := launchAgentPlistContent(autostartSpec{Exe: spec.Exe, Args: spec.Args}, label)
+	if !strings.Contains(noPath, "<key>"+launchAgentJobEnv+"</key>") || strings.Contains(noPath, "<key>PATH</key>") {
+		t.Errorf("plist without a PATH snapshot must still carry the handoff marker and no PATH:\n%s", noPath)
+	}
 
 	if !launchAgentManaged([]byte(content)) {
 		t.Errorf("launchAgentManaged() = false for a plist we just wrote")
@@ -193,7 +202,7 @@ func TestSystemdUnitContent(t *testing.T) {
 		"RestartSec=10",
 		// The binary-update handoff contract: runDaemonForeground exits with
 		// this status under our unit and systemd must restart the new binary.
-		"RestartForceExitStatus=" + strconv.Itoa(daemonSystemdHandoffExitStatus),
+		"RestartForceExitStatus=" + strconv.Itoa(daemonHandoffExitStatus),
 		// Bounded retries: enough for a boot racing the network, few enough
 		// that a persistent failure stops instead of spinning.
 		"StartLimitIntervalSec=120",

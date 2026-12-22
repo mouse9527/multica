@@ -6,6 +6,15 @@ import { setWorkspaceSlugLookup } from "./paths/workspace-slugs";
 import { workspaceKeys } from "./workspace/queries";
 import type { Workspace } from "./types";
 
+/**
+ * One retry for a failed read, except a 429: the server said when to come back
+ * (Retry-After), and asking again at once only spends more of the same rate
+ * limit. The cached data stays on screen either way.
+ */
+export function defaultQueryRetry(failureCount: number, error: unknown): boolean {
+  return failureCount < 1 && (error as { status?: unknown } | null)?.status !== 429;
+}
+
 export function createQueryClient(): QueryClient {
   const client = new QueryClient({
     defaultOptions: {
@@ -18,7 +27,7 @@ export function createQueryClient(): QueryClient {
         gcTime: isServer ? Infinity : 10 * 60 * 1000,
         refetchOnWindowFocus: false,
         refetchOnReconnect: true,
-        retry: 1,
+        retry: defaultQueryRetry,
       },
       mutations: {
         retry: false,

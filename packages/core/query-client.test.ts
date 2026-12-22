@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createQueryClient } from "./query-client";
+import { createQueryClient, defaultQueryRetry } from "./query-client";
 
 describe("createQueryClient on the server", () => {
   afterEach(() => {
@@ -19,5 +19,18 @@ describe("createQueryClient on the server", () => {
 
     expect(client.getQueryData(["ssr"])).toBe("value");
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("defaultQueryRetry", () => {
+  it("retries a failed read once", () => {
+    const error = { status: 500 };
+    expect(defaultQueryRetry(0, error)).toBe(true);
+    expect(defaultQueryRetry(1, error)).toBe(false);
+    expect(defaultQueryRetry(0, new TypeError("fetch failed"))).toBe(true);
+  });
+
+  it("never retries a rate-limited read", () => {
+    expect(defaultQueryRetry(0, { status: 429, retryAfterMs: 30_000 })).toBe(false);
   });
 });
