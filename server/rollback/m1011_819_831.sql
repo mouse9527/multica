@@ -29,6 +29,10 @@
 --     finishes the rollback. To go forward instead, first drop a leftover
 --     agent_workspace_name_unique index (see the procedure), then migrate up.
 --
+--   * Running it on a database already back at 818 changes nothing, repeats the
+--     final verification and reports success. So when the connection was lost
+--     and it is unclear whether the last step committed, run it again.
+--
 -- psql stops at the first error and exits non-zero. The rollback is complete
 -- only when it printed the final "rolled back 819-831" line.
 
@@ -54,11 +58,11 @@ BEGIN
         RAISE EXCEPTION 'later upstream migrations are applied (%); undo them before 819-831', newer;
     END IF;
 
-    IF to_regclass('cli_login_code') IS NULL AND NOT EXISTS (
-        SELECT 1 FROM schema_migrations
-         WHERE substring(version FROM '^[0-9]+')::int BETWEEN 819 AND 831
-    ) THEN
-        RAISE EXCEPTION 'none of 819-831 is applied; nothing to roll back';
+    -- Not a refusal when none of 819-831 is recorded: an earlier run may have
+    -- finished without its success line reaching the operator. A database that
+    -- never got to 818 is another matter.
+    IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '818_lark_app_connection_auth_version') THEN
+        RAISE EXCEPTION 'migration 818_lark_app_connection_auth_version is not applied; this is not a database the v0.16.0 sync upgraded';
     END IF;
 
     SELECT string_agg(format('%s "%s": %s', workspace_id, name, ids), '; ') INTO conflicts
@@ -76,7 +80,8 @@ END
 $rollback_checks$;
 
 -- bound: the last step to undo, one past the last recorded version. Step 7 is
--- 825 and 8 is 826; they are undone together.
+-- 825 and 8 is 826; they are undone together. With none recorded this undoes
+-- 819 again, which does nothing when its table is already gone.
 SELECT CASE WHEN last_recorded = 6 THEN 8 ELSE least(last_recorded + 1, 13) END AS bound
   FROM (
       SELECT coalesce(max(v.step), 0) AS last_recorded
@@ -197,6 +202,15 @@ BEGIN
            AND convalidated
     ) THEN
         RAISE EXCEPTION 'the constraint agent_workspace_name_unique was not restored';
+    END IF;
+
+    -- 821 reads each dirty hour through a dirty_hours CTE, 755 does not have it.
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_proc
+         WHERE oid = to_regprocedure('rollup_task_usage_hourly_window(timestamptz, timestamptz)')
+           AND prosrc NOT LIKE '%dirty_hours%'
+    ) THEN
+        RAISE EXCEPTION 'rollup_task_usage_hourly_window is not the version from before 821';
     END IF;
 
     SELECT string_agg(name, ', ') INTO leftover

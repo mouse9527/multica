@@ -15,6 +15,11 @@
 #   3. an agent name reused after archiving: the script refuses and changes
 #      nothing, then succeeds once one agent is renamed, also over the INVALID
 #      index a failed 826 down leaves, and the old constraint is enforced.
+#   4. the script itself cut off after every statement that changes something,
+#      the last one included: running it again finishes and reports success,
+#      and the documented way forward instead reaches the upgraded schema;
+#   5. a database already at 818: the script verifies it and reports success,
+#      and still fails when that database is not what the previous image needs.
 # Each rollback must leave the schema and schema_migrations of a database that
 # never had 819-831, and migrating up again must give the upgraded schema.
 #
@@ -28,13 +33,34 @@ M1011_LAST=831
 M1011_FORK_LAST=9039
 
 m1011_psql() {
-  ${pg_client[@]+"${pg_client[@]}"} psql -X -q -v ON_ERROR_STOP=1 -U "$PGUSER" -d "$1"
+  ${pg_client[@]+"${pg_client[@]}"} psql -X -q -v ON_ERROR_STOP=1 -U "$PGUSER" -d "$@"
 }
 
 # The script includes the down files with \ir, so this psql must see the
 # checkout: the local client over TCP, not the one in the server's container.
 m1011_rollback() {
   psql "${DB_URL_PREFIX}$1${DB_URL_QUERY}" -X -q -f "$head_repo/server/rollback/m1011_819_831.sql"
+}
+
+# A rollback counts only when it exits 0 and prints the line the procedure
+# tells the operator to wait for.
+m1011_rollback_succeeds() {
+  m1011_quiet m1011_rollback "$1" || return 1
+  if ! grep -q '^rolled back 819-831' "$work_dir/m1011.log"; then
+    echo "exit 0 without the final line"
+    return 1
+  fi
+}
+
+# m1011_rollback_fails <label> <db> <expected message>
+m1011_rollback_fails() {
+  if m1011_rollback "$2" >"$work_dir/m1011.log" 2>&1 || ! grep -qF "$3" "$work_dir/m1011.log" ||
+    grep -q '^rolled back 819-831' "$work_dir/m1011.log"; then
+    cat "$work_dir/m1011.log"
+    m1011_fail "$1: want a failure saying: $3"
+  else
+    echo "PASS  $1"
+  fi
 }
 
 m1011_fail() {
@@ -78,7 +104,7 @@ m1011_check_up() {
 }
 
 check_rollback_m1011() {
-  local version number index label db versions=()
+  local version number label db script line cut cuts=() versions=()
 
   if ! command -v psql >/dev/null; then
     m1011_fail "m1011: no local psql to run server/rollback/m1011_819_831.sql with"
@@ -125,9 +151,7 @@ check_rollback_m1011() {
 
   # 2. The rollback script from every point an upgrade can stop at.
   cp -R "$work_dir/m1011-before" "$work_dir/m1011-partial"
-  index=0
   for version in "${versions[@]}"; do
-    index=$((index + 1))
     cp "$head_migrations/$version.up.sql" "$work_dir/m1011-partial/migrations/"
     for state in recorded unrecorded; do
       label="m1011-stopped-at-${version%%_*}-$state"
@@ -136,7 +160,7 @@ check_rollback_m1011() {
       if [ "$state" = unrecorded ]; then
         echo "DELETE FROM schema_migrations WHERE version = '$version';" | m1011_psql "$db"
       fi
-      if m1011_quiet m1011_rollback "$db"; then
+      if m1011_rollback_succeeds "$db"; then
         m1011_check_down "$label" "$db"
         m1011_check_up "$label" "$db"
       else
@@ -178,7 +202,7 @@ SQL
     m1011_fail "m1011-name-conflict: the old unique index was built over a duplicate"
   fi
   echo "UPDATE agent SET name = 'Reused (archived)' WHERE id = '00000000-0000-0000-0000-000000000c01';" | m1011_psql "$db"
-  if m1011_quiet m1011_rollback "$db"; then
+  if m1011_rollback_succeeds "$db"; then
     m1011_check_down m1011-name-conflict-renamed "$db"
     if echo "UPDATE agent SET name = 'Reused' WHERE id = '00000000-0000-0000-0000-000000000c01';" |
       m1011_psql "$db" >"$work_dir/m1011.log" 2>&1; then
@@ -194,12 +218,62 @@ SQL
     m1011_fail "m1011-name-conflict-renamed"
   fi
 
-  # A database without 819-831 has nothing to roll back.
-  if m1011_rollback m1011_before >"$work_dir/m1011.log" 2>&1 ||
-    ! grep -q 'nothing to roll back' "$work_dir/m1011.log"; then
-    cat "$work_dir/m1011.log"
-    m1011_fail "m1011-not-upgraded: the script did not refuse"
-  else
-    echo "PASS  m1011-not-upgraded-refused"
+  # 4. The rollback cut off after each statement that changes something. A cut
+  # copy ends in \quit, so an open transaction rolls back as it does when the
+  # connection is lost. It sits next to a migrations link because \ir resolves
+  # relative to the script.
+  script="$head_repo/server/rollback/m1011_819_831.sql"
+  mkdir -p "$work_dir/m1011-cut/rollback"
+  ln -s "$(CDPATH="" cd -- "$head_migrations" && pwd)" "$work_dir/m1011-cut/migrations"
+  # Read up front: `docker exec -i` in the loop would consume its stdin.
+  mapfile -t cuts < <(grep -nE '^(DELETE FROM schema_migrations |\\ir |COMMIT;)' "$script" | cut -d: -f1)
+  cut=0
+  for line in "${cuts[@]}"; do
+    cut=$((cut + 1))
+    label="m1011-cut-$(printf '%02d' "$cut")-line-$line"
+    {
+      head -n "$line" "$script"
+      echo '\quit'
+    } >"$work_dir/m1011-cut/rollback/cut.sql"
+    m1011_clone m1011_upgraded "$db"
+    if ! m1011_quiet psql "${DB_URL_PREFIX}$db${DB_URL_QUERY}" -X -q -f "$work_dir/m1011-cut/rollback/cut.sql"; then
+      m1011_fail "$label"
+      continue
+    fi
+    m1011_clone "$db" m1011_forward
+
+    if m1011_rollback_succeeds "$db"; then
+      m1011_check_down "$label-rerun" "$db"
+    else
+      m1011_fail "$label-rerun"
+    fi
+
+    # Going forward instead, as docs/fork-upstream-sync.md describes.
+    if [ "$(echo "SELECT count(*) FROM pg_constraint WHERE conname = 'agent_workspace_name_unique';" | m1011_psql m1011_forward -At)" = 0 ]; then
+      echo "DROP INDEX CONCURRENTLY IF EXISTS agent_workspace_name_unique;" | m1011_psql m1011_forward 2>/dev/null
+    fi
+    m1011_check_up "$label-forward" m1011_forward
+  done
+  # 13 records removed, 13 down files, one COMMIT.
+  if [ "$cut" -ne 27 ]; then
+    m1011_fail "m1011-cut: $cut cut points, want 27"
   fi
+
+  # 5. Already at 818: verified, unchanged, reported as success; and the
+  # verification is real.
+  m1011_clone m1011_before "$db"
+  if m1011_rollback_succeeds "$db"; then
+    echo "PASS  m1011-already-at-818"
+    m1011_check_down m1011-already-at-818 "$db"
+  else
+    m1011_fail "m1011-already-at-818"
+  fi
+  echo "ALTER TABLE agent DROP CONSTRAINT agent_workspace_name_unique;" | m1011_psql "$db"
+  m1011_rollback_fails m1011-at-818-without-constraint "$db" 'agent_workspace_name_unique was not restored'
+  m1011_clone m1011_before "$db"
+  m1011_psql "$db" <"$head_migrations/821_task_usage_hourly_rollup_hour_range.up.sql"
+  m1011_rollback_fails m1011-at-818-with-821-function "$db" 'is not the version from before 821'
+  m1011_clone m1011_before "$db"
+  echo "DELETE FROM schema_migrations WHERE version = '818_lark_app_connection_auth_version';" | m1011_psql "$db"
+  m1011_rollback_fails m1011-before-818-refused "$db" 'this is not a database the v0.16.0 sync upgraded'
 }
