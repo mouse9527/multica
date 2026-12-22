@@ -272,6 +272,17 @@ func TestIterateRefusesChannelAndBusyChats(t *testing.T) {
 		t.Errorf("channel chat: %v, want ErrChannelChat", err)
 	}
 
+	main := e.chat(testutil.Cols{"is_project_main": true})
+	if _, err := e.iterate(main); !errors.Is(err, ErrProjectMainChat) {
+		t.Errorf("project main chat: %v, want ErrProjectMainChat", err)
+	}
+	if e.status(main) != "active" {
+		t.Error("a project's main chat was archived by a refused iteration")
+	}
+	if _, ok, err := e.svc.activeWebChat(e.ctx, util.MustParseUUID(main)); err != nil || ok {
+		t.Errorf("automatic iteration applies to a project's main chat: %v, %v", ok, err)
+	}
+
 	busy := e.chat()
 	sub := e.superAgent(busy)
 	e.run(busy, "running", "")

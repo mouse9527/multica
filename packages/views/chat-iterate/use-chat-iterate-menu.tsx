@@ -3,8 +3,8 @@
 // The chat header's "Continue in a new chat" action: a menu item and its
 // confirmation. While `chat_iterate_v1` is off it renders nothing and touches
 // no query, so the header behaves as upstream. Only the chat's creator can
-// continue an active chat; the server refuses channel chats and chats with a
-// turn in flight, and the refusal is shown as a toast. Success shows none.
+// continue an active chat, and a project's main chat stays with its project; the
+// server refuses channel chats and chats with a turn in flight, and the refusal is shown as a toast. Success shows none.
 
 import { useState } from "react";
 import { toast } from "sonner";
@@ -40,7 +40,7 @@ export function useChatIterateMenu(session: ChatSession) {
 function ChatIterateMenuItem({ session, onSelect }: { session: ChatSession; onSelect: () => void }) {
   const { t } = useT("router");
   const userId = useAuthStore((s) => s.user?.id);
-  if (session.status === "archived" || !userId || session.creator_id !== userId) return null;
+  if (session.status === "archived" || session.is_project_main || !userId || session.creator_id !== userId) return null;
   return (
     <DropdownMenuItem onClick={onSelect}>
       <MessageSquarePlus className="h-4 w-4" />

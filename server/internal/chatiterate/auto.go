@@ -167,11 +167,12 @@ func (s *Service) fresh(ctx context.Context, chat db.ChatSession, trigger string
 }
 
 func isRefusal(err error) bool {
-	return errors.Is(err, ErrBusy) || errors.Is(err, ErrArchived) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrChannelChat)
+	return errors.Is(err, ErrBusy) || errors.Is(err, ErrArchived) || errors.Is(err, ErrNotFound) ||
+		errors.Is(err, ErrChannelChat) || errors.Is(err, ErrProjectMainChat)
 }
 
-// activeWebChat loads a chat that iteration applies to: active and not
-// connected to a channel.
+// activeWebChat loads a chat that iteration applies to: active, not connected
+// to a channel, and not a project's main chat.
 func (s *Service) activeWebChat(ctx context.Context, id pgtype.UUID) (db.ChatSession, bool, error) {
 	chat, err := s.Queries.GetChatSession(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -180,7 +181,7 @@ func (s *Service) activeWebChat(ctx context.Context, id pgtype.UUID) (db.ChatSes
 	if err != nil {
 		return db.ChatSession{}, false, fmt.Errorf("load chat session: %w", err)
 	}
-	if chat.Status != "active" {
+	if chat.Status != "active" || chat.IsProjectMain {
 		return db.ChatSession{}, false, nil
 	}
 	channel, err := IsChannelChat(ctx, s.DB, chat.ID)

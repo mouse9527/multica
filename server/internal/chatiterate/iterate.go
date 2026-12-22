@@ -35,6 +35,9 @@ var (
 	ErrArchived    = errors.New("chat session is archived")
 	ErrChannelChat = errors.New("a chat connected to an external channel cannot be iterated; start a new context there instead")
 	ErrBusy        = errors.New("the chat has a turn running; wait for it to finish")
+	// ErrProjectMainChat: the project points at this chat (upstream MUL-11612),
+	// so a new chat would leave the project with an archived one.
+	ErrProjectMainChat = errors.New("a project's main chat cannot be continued in a new chat")
 )
 
 // Querier is the slice of a pgx pool or transaction the package reads with.
@@ -117,8 +120,8 @@ var testHookBeforeCommit func() error
 //
 //  1. active chat wakeups of the old chat move to the new chat;
 //  2. Router subscriptions bound to the old chat are rebound to the new chat;
-//  3. the old chat is checked: active, not a channel chat, no turn running
-//     or claimed (other than ClaimingTaskID);
+//  3. the old chat is checked: active, not a channel chat or a project's main
+//     chat, no turn running or claimed (other than ClaimingTaskID);
 //  4. the new chat is created with the same agent, creator, project and work
 //     directory, titled with a continuation number, pinned when the old one
 //     was, and unread from its carryover on;
@@ -200,6 +203,9 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	}
 	if old.Status != "active" {
 		return Result{}, ErrArchived
+	}
+	if old.IsProjectMain {
+		return Result{}, ErrProjectMainChat
 	}
 	if channel, err := IsChannelChat(ctx, tx, old.ID); err != nil {
 		return Result{}, err
