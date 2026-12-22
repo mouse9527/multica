@@ -1804,9 +1804,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// PKCE verifier only that CLI holds.
 	r.With(authVerifyRL).Post("/auth/cli-login", h.ExchangeCLILoginCode)
 	r.Post("/auth/logout", h.Logout)
-	// Modified for the mouse9527/multica fork: password login (M-41).
-	// Registers nothing unless MULTICA_PASSWORD_AUTH_ENABLED is on.
-	h.MountPasswordAuth(r, middleware.Auth(queries, patCache, cfSigner), trustedProxies)
 	// Modified for the mouse9527/multica fork: OIDC login (M-881).
 	// Registers nothing unless MULTICA_OIDC_ENABLED is on.
 	h.MountOIDCAuth(r, authRL)
@@ -2009,6 +2006,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		apiRateLimitRedis = rdb
 	}
 	apiRateLimiter := newAPIRateLimiter(apiRateLimitConfigFromEnv(trustedProxies), apiRateLimitRedis, queries, entitlementClient, opts.BusinessMetrics)
+
+	// Modified for the mouse9527/multica fork: password login (M-41).
+	// Registers nothing unless MULTICA_PASSWORD_AUTH_ENABLED is on. Its
+	// signed-in routes pass the API rate limiter like the groups below.
+	h.MountPasswordAuth(r, func(next http.Handler) http.Handler {
+		return apiRateLimiter.AuthFailures(middleware.Auth(queries, patCache, cfSigner)(apiRateLimiter.Middleware(next)))
+	}, trustedProxies)
 
 	// Browser-session relay for sandboxed plugin surfaces. The iframe talks to
 	// the host over MessagePort; the host calls this internal route with the
