@@ -281,6 +281,73 @@
 - daemon（改变默认行为）：`MULTICA_REPO_PARTIAL_CLONE`（默认 true，新建的缓存是部分克隆，设 `false` 保持旧行为）、`MULTICA_GC_MAX_BYTES`（默认 50GiB 配额，超出按 LRU 淘汰，`0` 关闭）、`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`（默认 24h，删未关闭 issue 上干净、只读的 checkout）、`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`（默认 7d）、`MULTICA_GC_CLAUDE_SESSION_TTL`（默认 14d，删孤儿 Claude 会话记录）、`MULTICA_GC_REPO_PRUNE_AGE`（7d）、`MULTICA_GC_ARTIFACT_PATTERNS` 默认列表扩充（`dist`、`build`、`out`、`target`、`.venv`、`.cache` 等，已跟踪文件和嵌套仓库受保护）。另有可选的 `MULTICA_CA_BUNDLE`、`MULTICA_LARK_CLI_PATH`（受默认关闭的开关控制）。
 - 镜像：运行时基础镜像 `alpine:3.24`；`Dockerfile.web` 构建时 `NODE_OPTIONS=--max-old-space-size=6144`；复制 `server/ee/LICENSE`、`packages/ee/LICENSE`。
 
+## 2026-12-22 同步第 1 段：v0.16.0（M-1011）
+
+合并基 `21f0fdd36`（M-898），上游 tag `v0.16.0`（`122478446`），48 个提交。从这次起按上游版本分段同步，一段一个 PR，只合到 tag，不带 tag 之后的提交。合并提交 `b37dc5a30` 只解决文本冲突，语义修复是之后的单独提交。
+
+**文本冲突 7 个文件，每个 1 处，都是两边保留**：
+
+| 文件 | 解法 |
+|---|---|
+| `server/internal/daemon/client.go` | 能力列表并存：上游 `DaemonCapabilityLarkCLIAutoInstallV1`，fork 的 `DaemonCapabilityMCPOAuthProxyV1`（M-230）、`DaemonCapabilityMCPOAuthProxyHeadersV1`（M-820） |
+| `apps/docs/content/docs/environment-variables.{mdx,fr,ja,ko,zh,zh-Hant}`（6 个） | 同一行表格的 6 种语言：fork 加的 `MULTICA_CLAUDE_API_RETRY_FAIL_AFTER` 行（M-312）保留，下一行 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 取上游改写后的说明（Codex `clock.sleep`） |
+
+**文本合并不报、需要单独修的**：
+
+- **新 lint 规则 `multica-ime/composition-guard`**（上游 #12766）：文本框的 `onKeyDown` 处理 Enter / Escape 前必须先过 `isImeComposing`。fork 的 `packages/views/chat-iterate/chat-iterate-threshold-section.tsx` 没有，补上。以后 fork 新写的文本框都要带。
+- **lean brief**：跟上游这次的 brief 改动，`TestLeanBriefFollowsUpstreamSync1222` 检查：
+  - Mentions：已有 workflow 交接或指派覆盖下一步时不再提及（MUL-11231），否则同一步会跑两次；
+  - Output：提及链接写错时允许补一条只含更正的评论（MUL-11229）。共享的多线程回复说明和内置 skill 都指向这一条，lean 版必须有；
+  - `--no-sparse` 的适用范围改成「创建或重建 checkout 时」（MUL-11234）；
+  - 第 2 步的豁免条件改成「没有**其他**新评论」。
+
+**看过、不用改的**：
+
+- **双方都改过的文件**：Go、TS 和 `en` locale 文件逐个比对，合并带进来的改动与上游原始 diff 逐行一致（冲突的 7 个文件除外，见上表；`client.go` 的增删行也一致）。同包重名声明、上游删掉而 fork 仍引用的符号、签名变化后只有 fork 在调用的函数、各语言 locale key 是否齐全，都用脚本查过，没有发现。
+- **认证**：新增 `multica login --remote`。`POST /api/cli-login-code`（要登录，`RequireHumanActor`，拒绝绑定工作区的 PAT）签发绑定 PKCE 挑战的一次性码，`POST /auth/cli-login`（公开，按 IP 限流）凭码加 verifier 换会话 JWT；兑换时再查 `ACCESS_ALLOWED_EMAILS`、停用和已删除账号。**没有开关，始终挂载**。`middleware/` 没有改动，`Auth` / `DaemonAuth` 的 fork 钩子不受影响；`IssueCliToken` 的检查抽成 `requireSessionMintingUser`，条件不变。未登录打开 `/cli/authorize` 会跳 `/login?next=...`，密码登录和 OIDC（`features/auth/oidc-login.ts`）都保留 `next`，能走回授权页。
+- **GitHub Managed Bot 令牌**：安装授予了 Actions write 时，智能体令牌现在带 `actions: write`（以前最多 read），能重跑、取消 workflow。只影响用 GitHub App Managed Bot 的实例。
+- **`activity_log`**：上游不再写 `task_completed` / `task_failed`，读时间线时也过滤掉旧行。fork 的 Evolution 指标和 run dedup 只读 `status_changed`、`assignee_changed` 等，不读这两种；Super Agent 的 `task_failed` 是自己的事件类型和收件箱类型，不来自 `activity_log`。
+- **智能体重名**：名字只在未归档的智能体之间唯一。fork 没有按名字查智能体的代码。
+- **委派失败恢复**：从每个副本各跑一遍改成调度器任务 `delegated_failure_recovery`（每 5 分钟，全局一份），扫描改回主库。
+- **lark-cli**：daemon 注册时会在本机找 `lark-cli` 并执行 `--version`，上报到 runtime 元数据；只有智能体启用了飞书应用、用户在界面点安装、或运行带飞书应用的任务时才下载（固定版本，校验 SHA256，存到 `~/.multica/bin`）。新的可选变量 `MULTICA_LARK_CLI_DOWNLOAD_BASE_URL`。
+- **其他**：CORS 预检缓存从 300 秒改成 7200 秒；没有新的必填变量，`featureflags/keys.go` 没改；`pnpm-lock.yaml`、`go.mod`、工作流文件没改。
+
+**迁移 819–831（上游）**：与 fork 的 9000 段不冲突，不改 fork 的表。但**不是只加表**：825 去掉 `agent` 上的一个约束，821 替换一个函数。
+
+| 迁移 | 内容 | 存量数据 |
+|---|---|---|
+| 819、827 | 新表 `cli_login_code`，加可空 `consumed_at` | 新表 |
+| 828–831 | `cli_login_code` 的 4 个索引 | 新表 |
+| 820 | `issue_wakeup` 部分索引 | 不改数据 |
+| 821 | 替换函数 `rollup_task_usage_hourly_window`：只重算有变化的小时，结果与 755 相同（上游的说明） | 不改数据 |
+| 822、823 | `github_pull_request`、`github_pull_request_check_run` 部分索引 | 不改数据 |
+| 824 | `agent (workspace_id, name) WHERE archived_at IS NULL` 唯一索引 | 原约束更严，存量必然满足 |
+| 825 | 去掉 046 的约束 `agent_workspace_name_unique` | 不改数据；要 `agent` 的 ACCESS EXCLUSIVE 锁，`lock_timeout` 2 秒，拿不到就失败，重跑即可 |
+| 826 | up 什么都不做，down 重建旧唯一索引 | 不改数据 |
+
+索引都是单语句 `CREATE INDEX CONCURRENTLY`，都登记了中断后的清理。
+
+**回滚**（审查 R1 后补）。分两种，先选第一种：
+
+- **只换回旧镜像，不动数据库**：旧镜像不读新表和新索引，能正常运行。要接受的差别是：数据库里**没有**恢复原来的约束，归档智能体的名字仍可被复用（只有未归档的不能重名，由 824 的索引保证）；重名时旧代码只认原约束名，会答 500 而不是 409。以后再升级不用做额外处理。
+- **连数据库一起退回 818**（要恢复原约束时）：用 `server/rollback/m1011_819_831.sql`，不要用迁移器的 `migrate down`。后者会回滚全部迁移，而且跳过没登记的版本：升级停在「825 已登记、826 没登记」时，825 的 down 因为缺 826 重建的索引而失败；停在「825 已执行、还没登记」时两个都跳过，约束没恢复也不报错。
+
+脚本的步骤：
+
+1. **停掉全部新版实例**，确认没有一个在运行，也不要在做完之前启动（新版启动会重新 `up`）。
+2. **在主库执行**（用这次合并的代码，任何目录都可以）：`psql "$DATABASE_URL" -X -f server/rollback/m1011_819_831.sql`。脚本按 `schema_migrations` 判断升级走到哪一步，并多撤销一步（可能执行了但没登记），825 总是和 826 一起处理，所以**升级中断后也直接跑它**，不用先补完升级。它拿迁移器的同一把锁。
+3. **报 `agents share a name` 时**：有归档智能体的名字已被复用，原约束容不下。这时什么都没改，报错里列出工作区、名字和智能体 ID。给其中一个改名（一般改归档的那个）：启动新版，执行 `multica agent update <id> --name <新名字>`，停掉新版，再跑脚本。
+4. **中途失败、断线，或者没看到最后一行**（例如 825 的 down 2 秒内拿不到 `agent` 的锁）：直接重跑，会从断点接着做，也会清掉没建完的索引。每个版本都是先删登记再执行 down，所以停在任何一步，重跑都成立。最后一步其实已经提交、只是没收到结果时也一样：库已经回到 818，重跑不改任何东西，重新做一遍最终校验，再打印成功行。
+5. **打印出最后一行 `rolled back 819-831: …` 并以 0 退出，才启动旧镜像。**
+
+如果中途失败后决定不回滚、改为继续用新版：先确认约束没有恢复（`SELECT 1 FROM pg_constraint WHERE conname = 'agent_workspace_name_unique'` 没有结果），再执行 `DROP INDEX CONCURRENTLY IF EXISTS agent_workspace_name_unique` 去掉残留的索引，然后 `migrate up`；不去掉的话，归档智能体的名字仍然不能复用。约束已经恢复时直接 `migrate up`，825 会去掉它。
+
+最终校验包括：原约束已恢复且有效、821 的函数已换回、新表和新索引都不在、819–831 没有登记。库没有登记过 818 时脚本拒绝执行（不是这次同步升级过的库）。
+
+撤销会删掉 `cli_login_code`，里面只有 `multica login --remote` 的一次性码和 24 小时内的已用标记，已经签发的令牌不受影响。脚本拒绝在已经合入后面几段（编号 832–8999）的库上执行。
+
+CI 的 `migrations-roundtrip` 执行的就是这个脚本（`scripts/fork-rollback-m1011.sh`）：13 个版本各停一次，分「已登记」和「已执行、没登记」两种，共 26 个断点；再加迁移器自己的 down / up、名字被复用时拒绝和改名后成功、索引建失败后的恢复；**回滚脚本自己**在每条会改东西的语句之后各断一次（27 处，含最后一步），分别验证重跑能完成，以及按上面的办法改为继续用新版能回到升级后的结构；已经在 818 的库重跑得到成功，但约束或函数不对时仍会失败。每次都比对结构和登记与 818 时一致，并验证能重新升级。CI 用的是几乎空的库，锁等待和耗时要在数据库副本上演练。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：
