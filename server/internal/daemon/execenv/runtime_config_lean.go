@@ -68,7 +68,7 @@ func buildMetaSkillContentLean(provider string, ctx TaskContextForEnv) string {
 	kind := classifyTask(ctx)
 
 	writeHeader(&b)
-	writeBackgroundTaskSafetyLean(&b)
+	writeBackgroundTaskSafetyLean(&b, provider)
 	writeAgentIdentity(&b, ctx)
 	writeRequestingUser(&b, ctx)
 	writeWorkspaceContext(&b, ctx)
@@ -132,12 +132,18 @@ func buildMetaSkillContentLean(provider string, ctx TaskContextForEnv) string {
 // writeBackgroundTaskSafetyLean keeps the four hard rules of the upstream
 // section — turn exit is terminal, no background-and-yield, no CI watch or
 // poll except the one foreground exception, never kill multica by name — and
-// shortens the persistent-service paragraph to a pointer. Antigravity, whose
+// shortens the persistent-service paragraph to a pointer. Claude has its own
+// first rule, as upstream (MUL-10453): the backend holds the run open for the
+// background tasks Claude Code tracks. Antigravity, whose
 // process-lifetime rules differ, never gets the lean brief: InjectRuntimeConfig
 // writes its brief as rule files from the upstream assembler (MUL-10124).
-func writeBackgroundTaskSafetyLean(b *strings.Builder) {
+func writeBackgroundTaskSafetyLean(b *strings.Builder, provider string) {
 	b.WriteString("## Background Task Safety\n\n")
-	b.WriteString("Multica marks the task terminal the moment your top-level turn exits: run-owned work still active is orphaned and the final comment you meant to post never sends. There is no background-completion wakeup, whatever a tool response promises (an issue or chat wakeup, `multica issue wakeup create` / `multica chat wakeup create`, is different: it is stored and starts a later run). Never background-and-yield: collect required results in foreground calls that block to completion, and never end a turn \"standing by\".\n\n")
+	if provider == "claude" {
+		b.WriteString("Multica marks the task terminal once your run's work has settled. A background task Claude Code itself tracks (`run_in_background`, a background agent, Monitor) keeps the run open until it ends and its report is handled; one that never ends, such as a dev server or file watcher, holds the run until the idle watchdog fails it, so stop it before you finish or use the persistent-service handoff below. Anything you start outside that tracking (`&`, `nohup`, `setsid`) is orphaned when the run ends and the final comment you meant to post never sends. There is no background-completion wakeup for such work, whatever a tool response promises (an issue or chat wakeup, `multica issue wakeup create` / `multica chat wakeup create`, is different: it is stored and starts a later run). Never background-and-yield untracked work: collect required results in foreground calls that block to completion, and never end a turn \"standing by\".\n\n")
+	} else {
+		b.WriteString("Multica marks the task terminal the moment your top-level turn exits: run-owned work still active is orphaned and the final comment you meant to post never sends. There is no background-completion wakeup, whatever a tool response promises (an issue or chat wakeup, `multica issue wakeup create` / `multica chat wakeup create`, is different: it is stored and starts a later run). Never background-and-yield: collect required results in foreground calls that block to completion, and never end a turn \"standing by\".\n\n")
+	}
 	b.WriteString("CI and other external systems your completed actions trigger are not run-owned: do not wait for them — no `gh pr checks --watch`, `gh run watch`, or sleep/retry polls. A repo's merge gate is NOT your acceptance criteria; \"Local tests pass; CI running: <PR link>\" is a complete hand-off. The one exception: when the trigger comment or the issue's acceptance criteria explicitly ask for the CI result, collect it as ONE foreground blocking call (`gh pr checks <pr> --watch`) inside this same turn.\n\n")
 	b.WriteString("A local service the user explicitly wants kept running after the turn is a persistent-service handoff, not background-and-yield: detach its lifecycle, verify readiness, and reply with URL, logs and how to stop it (services declared in `.multica/environments.toml`: `multica env start <name>`).\n\n")
 	b.WriteString("Never terminate `multica` or `multica.exe` by executable name — it may be the workspace daemon. Kill only the exact child PID you started, after checking it is not the daemon PID from `multica daemon status --output json`.\n\n")
