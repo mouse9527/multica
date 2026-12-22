@@ -59,6 +59,7 @@ func forkDedupCommentRun(t *testing.T, agentID, runtimeID, issueID, createdAt st
 	t.Helper()
 	commentID := dbfx.Comment(t, issueID, "please take it from here", testutil.Cols{
 		"created_at": testutil.Raw(createdAt),
+		"updated_at": testutil.Raw(createdAt),
 	})
 	return dbfx.Task(t, agentID, testutil.Cols{
 		"runtime_id":              runtimeID,
@@ -233,6 +234,80 @@ func TestForkRunDedup_CommentBeforeClaimFoldsIntoRun(t *testing.T) {
 	}
 	if n := pendingTaskCountForAgentIssue(t, issueID, agentID); n != 0 {
 		t.Fatalf("expected no pending run after the fold, got %d", n)
+	}
+}
+
+// forkDedupObligation records that agentID still owes an answer to taskID's
+// trigger comment, accepted at inputAt (a SQL expression), as upstream's
+// comment delivery does before it queues the comment's run.
+func forkDedupObligation(t *testing.T, taskID, inputAt string) {
+	t.Helper()
+	dbfx.Exec(t, `
+		INSERT INTO comment_delivery_obligation (
+			workspace_id, issue_id, comment_id, agent_id, comment_revision,
+			comment_content, input_updated_at, actor_type, actor_id, next_attempt_at)
+		SELECT c.workspace_id, c.issue_id, c.id, t.agent_id, c.revision, c.content, `+inputAt+`,
+		       'member', c.author_id, now() + interval '1 hour'
+		FROM agent_task_queue t JOIN comment c ON c.id = t.trigger_comment_id
+		WHERE t.id = $1
+	`, taskID)
+	dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE comment_id = (SELECT trigger_comment_id FROM agent_task_queue WHERE id = $1)`, taskID)
+}
+
+func forkDedupObligations(t *testing.T, taskID string) int {
+	t.Helper()
+	return dbfx.Count(t, `
+		SELECT count(*) FROM comment_delivery_obligation o
+		JOIN agent_task_queue t ON t.trigger_comment_id = o.comment_id AND t.agent_id = o.agent_id
+		WHERE t.id = $1`, taskID)
+}
+
+// Folding a comment's run also settles what upstream still owes for the
+// comment: its sweeper would otherwise find a cancelled run without a receipt
+// and queue the comment again, undoing the fold (M-1009).
+func TestForkRunDedup_FoldSettlesCommentObligation(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.RunDedupV1, true)
+	agentID, runtimeID := forkDedupAgent(t)
+	issueID := forkDedupIssue(t, "run dedup: fold settles obligation", "in_review", agentID)
+
+	first := forkDedupRun(t, agentID, runtimeID, issueID, "in_review", "now() - interval '60 seconds'", "now() - interval '50 seconds'")
+	second := forkDedupCommentRun(t, agentID, runtimeID, issueID, "now() - interval '55 seconds'")
+	forkDedupObligation(t, second, "now() - interval '55 seconds'")
+
+	forkDedupComplete(t, first)
+
+	if status, reason := forkDedupTaskState(t, second); status != "cancelled" || reason != service.ForkFoldFailureReason {
+		t.Fatalf("comment run: got status %q reason %q, want cancelled %q", status, reason, service.ForkFoldFailureReason)
+	}
+	if n := forkDedupObligations(t, second); n != 0 {
+		t.Fatalf("the folded comment is still owed (%d obligations): the sweeper would queue it again", n)
+	}
+}
+
+// A comment edited after the claim is input the run never read, even though the
+// comment itself is older: its run and what is owed for it both stay (M-1009).
+func TestForkRunDedup_CommentEditedAfterClaimKeepsItsRun(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.RunDedupV1, true)
+	agentID, runtimeID := forkDedupAgent(t)
+	issueID := forkDedupIssue(t, "run dedup: edited after claim", "in_review", agentID)
+
+	first := forkDedupRun(t, agentID, runtimeID, issueID, "in_review", "now() - interval '60 seconds'", "now() - interval '50 seconds'")
+	second := forkDedupCommentRun(t, agentID, runtimeID, issueID, "now() - interval '55 seconds'")
+	forkDedupObligation(t, second, "now() - interval '40 seconds'")
+
+	forkDedupComplete(t, first)
+
+	if status, _ := forkDedupTaskState(t, second); status != "queued" {
+		t.Fatalf("run of a comment edited after the claim: got status %q, want queued", status)
+	}
+	if n := forkDedupObligations(t, second); n != 1 {
+		t.Fatalf("obligations for the edited comment = %d, want 1", n)
 	}
 }
 

@@ -72,6 +72,12 @@ WHERE b.issue_id = done.issue_id
              OR c.created_at > done.dispatched_at)
   )
   AND NOT EXISTS (
+      SELECT 1 FROM comment_delivery_obligation o
+      WHERE o.agent_id = b.agent_id
+        AND o.comment_id = ANY(array_append(b.coalesced_comment_ids, b.trigger_comment_id))
+        AND o.input_updated_at > done.dispatched_at
+  )
+  AND NOT EXISTS (
       SELECT 1 FROM activity_log al
       WHERE al.issue_id = done.issue_id
         AND al.action IN ('status_changed', 'assignee_changed', 'title_changed', 'description_updated')
@@ -102,7 +108,9 @@ type ForkFoldCoveredQueuedRunsParams struct {
 //   - it is bound to no other workflow step or handoff revision than the
 //     run's. A handoff after the claim rebinds an unclaimed run to the new
 //     step and makes it that step's run (MUL-10597); it is not an input of
-//     the run that completed.
+//     the run that completed;
+//   - none of its comments was edited after the claim: the accepted input
+//     (comment_delivery_obligation) is then newer than what the run read.
 //
 // The checks run in the UPDATE itself, so a comment merged into the queued run
 // concurrently is re-checked against the row it lands on.
@@ -313,4 +321,44 @@ func (q *Queries) ForkListSupersededStepRuns(ctx context.Context, arg ForkListSu
 		return nil, err
 	}
 	return items, nil
+}
+
+const forkLockCommentObligations = `-- name: ForkLockCommentObligations :exec
+SELECT 1 FROM comment_delivery_obligation
+WHERE agent_id = $1 AND issue_id = $2
+ORDER BY comment_id
+FOR UPDATE
+`
+
+type ForkLockCommentObligationsParams struct {
+	AgentID pgtype.UUID `json:"agent_id"`
+	IssueID pgtype.UUID `json:"issue_id"`
+}
+
+// Locks what the agent still owes on the issue (upstream's accepted comment
+// inputs, comment_delivery_obligation) before a fold touches its runs. Upstream
+// takes the obligation before the task everywhere, so the fold does too.
+func (q *Queries) ForkLockCommentObligations(ctx context.Context, arg ForkLockCommentObligationsParams) error {
+	_, err := q.db.Exec(ctx, forkLockCommentObligations, arg.AgentID, arg.IssueID)
+	return err
+}
+
+const forkSettleFoldedCommentObligations = `-- name: ForkSettleFoldedCommentObligations :execrows
+DELETE FROM comment_delivery_obligation o
+USING agent_task_queue t
+WHERE t.id = ANY($1::uuid[])
+  AND o.issue_id = t.issue_id
+  AND o.agent_id = t.agent_id
+  AND (o.comment_id = t.trigger_comment_id OR o.comment_id = ANY(t.coalesced_comment_ids))
+`
+
+// The folded runs' comments reached the run that completed, so nothing is owed
+// for them. Left in place, upstream's sweeper would see a cancelled run without
+// a receipt and queue the comment again.
+func (q *Queries) ForkSettleFoldedCommentObligations(ctx context.Context, foldedTaskIds []pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, forkSettleFoldedCommentObligations, foldedTaskIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
