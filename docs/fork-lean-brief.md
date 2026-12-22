@@ -4,7 +4,7 @@
 
 ## 是什么
 
-daemon 每次运行都会把一份运行时 brief 写进工作目录（Claude 是 `CLAUDE.md`，Codex 等是 `AGENTS.md`）。lean 版是同一份 brief 的精简写法：段落标题、段落顺序、各任务类型（issue / chat / quick-create / autopilot）带哪些段都和上游一致，只把最长的几段改短，规则本身不删。
+daemon 每次运行都会把一份运行时 brief 写进工作目录（Claude 是 `CLAUDE.md`，Codex 等是 `AGENTS.md`）。lean 版是同一份 brief 的精简写法：段落标题、段落顺序、各任务类型（issue / chat / quick-create / autopilot）带哪些段都和上游一致（v0.17.1 起 quick-create 只带命令、Shell Safety、Issue Body Formatting、Workflow、Always Use CLI 和 Output），只把最长的几段改短，规则本身不删。
 
 - 代码：`server/internal/daemon/execenv/runtime_config_lean.go`。上游文件只有 `runtime_config.go` 的 `buildMetaSkillContent` 里一处钩子。
 - 改短的段：Background Task Safety、Available Commands（含 quick-create 版）、Shell Safety、Issue Body Formatting、Comment Formatting、Workflow 的 step 1、2、4 和内置状态规则、Sub-issue Creation、Mentions、Attachments、Always Use CLI，以及 issue 类的 Output。

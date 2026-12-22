@@ -501,6 +501,110 @@ CI 的 `migrations-roundtrip` 执行这个脚本（`scripts/fork-rollback-m1008.
 
 CI 的 `migrations-roundtrip` 执行这个脚本（`scripts/fork-rollback-m1009.sh`）：19 个版本各停一次，分已登记和已执行没登记，共 38 个断点；脚本自己在每条会改东西的语句之后各断一次，共 38 处，分别验证重跑和改为继续升级；另外覆盖受限 skill 的拒绝、已在 832、有更新的迁移、没到 832，以及连着退到 818 再升级回来。CI 用的是几乎空的库，建索引和锁等待要在数据库副本上看。
 
+## 2026-12-23 同步第 4 段：v0.17.1（M-1010）
+
+合并基 `1d0a81802`（v0.17.0，M-1009），上游 tag `v0.17.1`（`bfdc2dcd8`），126 个提交，不带 tag 之后的提交。合并提交 `6f21a7a63` 只解决文本冲突，语义修复是之后的单独提交。
+
+**文本冲突 22 个文件、29 处**（`git merge-tree` 重放的冲突块数；按 `diff3` 风格数是 30 处）。没有舍弃 fork 功能，也没有改上游行为：
+
+| 文件 | 处数 | 解法 |
+|---|---|---|
+| `packages/core/api/client.ts` | 1 | `sendChatMessage` 取上游的 `ChatSendOptions`，加上 fork 的 `submissionId`（M-714） |
+| `packages/core/api/schemas.ts` | 1 | 消息种类并存：上游的 `project_*`，fork 的 `router_batch`、`chat_iteration*` |
+| `packages/core/api/schemas.test.ts`、`realtime/use-realtime-sync-ws-instance.test.tsx`、`packages/views/chat/chat-page.tsx` | 各 1 | 两边都留 |
+| `packages/views/chat/components/chat-message-list.tsx` | 1 | 上游多过滤 `project_kickoff`，外面仍包 fork 的 `hideSilentRouterTurns` |
+| `packages/views/chat/components/stick-to-bottom.ts` | 1 | 见下 |
+| `packages/views/common/date-only-picker.test.tsx` | 2 | 取 fork 的固定时钟，上游新用例自己再设时间 |
+| `packages/views/issues/components/issue-mention-card.tsx` | 3 | 参数并存：上游的 `anchorKey`，fork 的 `identifier`（M-772） |
+| `packages/views/settings/components/settings-page.tsx` | 1 | 见下 |
+| `server/cmd/multica/cmd_daemon.go` | 3 | 取上游的双日志去向；是否当作终端仍由 fork 的 `daemonLogsToTerminal` 判断；重启条件保留 `underOwnLaunchAgent` |
+| `server/cmd/server/main.go` | 1 | 两边都留 |
+| `server/go.mod`、`go.sum` | 各 1 | 取上游的新版本，加 fork 的 `x/oauth2`；另见下面 `x/crypto` |
+| `server/internal/daemon/client.go` | 1 | 能力列表并存 |
+| `server/internal/daemon/daemon.go` | 1 | 见下 |
+| `server/internal/handler/chat.go` | 1 | 隐藏的消息种类并存 |
+| `server/internal/handler/daemon.go` | 1 | fork 的两层说明（M-135、M-175）保留，skill 加载取上游的「快速创建不带 skill」 |
+| `server/internal/service/task.go` | 3 | 取上游的 `ChatSupplementSettlement`，fork 的草稿恢复（M-312）接在后面 |
+| `server/pkg/agent/claude.go` | 1 | 字段并存 |
+| `server/pkg/db/generated/chat.sql.go` | 1 | 用 sqlc v1.31.1 重新生成 |
+| `server/pkg/remotemcp/client.go` | 1 | 上游把公网地址检查收进 `internal/publicip`；fork 的放行（M-230）改为和 dev origin 走同一条不检查公网的解析分支，主机钉住、HTTPS、证书校验不变 |
+
+三处要多说一句：
+
+- **OAuth MCP 的挂载点（M-230）**：上游把远程 MCP、插件工具和 Connected Apps 收进一个常驻的会话代理，配置在代理接管前复制一份当底稿，温启动时还会从底稿重算。`mountMCPOAuthServers` 因此移到底稿复制**之前**；放在原来的位置，温启动重算出来的配置会丢掉 OAuth 条目，同名条目也不再摘除。快速创建不挂任何 MCP，OAuth 条目也不挂。远程 MCP 和插件的条目现在在 OAuth 之后才加进来。
+- **设置页**：上游把可见标签页抽成 `use-settings-tabs.ts`，设置页和 ⌘K 共用。fork 的「Router」「进化」两页在那里登记，`use-router-settings-tabs.tsx`、`use-evolution-settings-tabs.tsx` 只返回标签信息，页面内容在 `settings-page.tsx` 的 `renderTabContent` 里渲染。开关打开时 ⌘K 也能搜到这两页。
+- **触摸跟随（M-555）**：上游把滚动判断提到边缘处理之前。手势还没结算时不进上游的判断，结算仍在边缘处理之后。
+
+**文本合并不报、需要单独修的**：
+
+- **`golang.org/x/crypto`**：上游没有直接依赖它，升级 `x/net` 到 v0.64.0 后要求 crypto 至少 v0.60.0，fork 原来写的 v0.58.0 会让构建报 `go.mod` 需要更新。跟着升到 v0.60.0。以后上游升 `golang.org/x/*`，都要对一下 fork 的 `x/crypto`、`x/oauth2`。
+- **去外键后的写入栅栏**：上游删掉了 51 个外键，改由每条插入语句先锁住工作区，`TestWorkspaceScopedTablesHaveNoRawInserts` 禁止在 `pkg/db/queries` 之外直接插入这些表。Evolution 建标签的那条 SQL 改用 `CreateLabel`。以后 fork 往 `workspaceFencedTables` 里的表写数据，都要走带栅栏的查询。
+- **恢复 chat 草稿（M-312）**：上游的输入锁现在也会返回「重试时保留下来的补充消息」。沿用旧写法会把它们一起删掉，却只恢复第一条。改成每条各写一份草稿恢复，按发送顺序。`TestFailTask_APIRetryGaveUp_RestoresRetainedGuidance` 覆盖。
+- **项目主会话不能迭代（M-353）**：上游的项目工作台让项目指向一个主会话。迭代会把它归档，项目就指着一个归档的会话。手动、按阈值、领取时三条路径都排除，菜单也不显示。
+- **远程重启的回执**：上游新增从「运行时」页面重启 daemon，新进程要读上一个进程留下的回执才能确认成功，条件是环境里还有 LaunchAgent 标记。fork 启动时就清掉了标记（M-1009），macOS 上会一直确认不了。条件加上 `underOwnLaunchAgent`。
+- **lean brief**：快速创建只带一条命令；第 1、2 步接受领取时已经读好的 issue 和「没有评论」；第 4 步指向提问卡片；项目主会话带 Lead Agent 约定；外部应用统一走 `multica app`。`TestLeanBriefFollowsUpstreamSync1223V0171` 检查。快速创建能省的只剩约 720 字节，下限从 1300 调到 600。
+- **签名变化**：`settleTerminalTaskState` 变成方法，`SendDirectChatMessageWithSubmission` 改收 `ChatSendMode`。
+- **测试清理**：`TestCrossWorkspaceRead` 删工作区改用 `testutil.DeleteWorkspaceByID`。没有外键以后，直接 `DELETE FROM workspace` 会留下成员、智能体等行。
+
+**看过、不用改的**：
+
+- **双方都改过的 109 个文件**：除上面改到的外，合并带进来的增删行与上游原始 diff 逐行一致；只有上游改过的 1550 个文件，除 `use-settings-tabs.ts` 外与 tag 完全相同。Go 的重名声明和两个方向上被删或改了签名的符号、TS 的导入导出都用脚本查过。
+- **评论的交付义务与去重（M-280）**：上游给等待中的评论加了退避，运行结束时再叫醒。并入时已经结清的评论不在表里，不受影响。
+- **跨工作区只读（M-307）**：新的读接口都不在白名单里。
+- **必需检查**：job 名没变。上游让 PR 只跑受影响的 Go 包和前端用例，完整的留给 merge queue；fork 没有 merge queue。Go 由 fork 的 `backend-db-no-skip` 在每个 PR 上跑全部非 agent 的包，不受影响；**`packages/views` 的完整用例只在合入 `main` 之后和定时任务里跑**，PR 上只跑相关的。
+
+**两个安全修复**：
+
+- **MCP OAuth 回调地址（#13237）**：登记和授权时都拒绝带用户名密码、带 `#`（哪怕是空的）、指向非公网 IP 的 `https` 回调，包括浏览器会解析成内网 IPv4 的写法；回环地址仍可用。以前登记过的不合规地址在同意页和批准时会被拒绝，返回 400 `unsupported_redirect_uri`，客户端要重新登记。只影响把 Multica 当 MCP 服务器用的客户端，fork 的 OAuth MCP（M-230）是另一个方向，不经过这里。
+- **评论只能由作者编辑（#13335）**：工作区 owner / admin 不能再改别人的评论（包括智能体的），返回 403 `comment_author_required`；仍然可以删除。fork 没有代替他人编辑评论的功能。
+
+**认证**：没有新的登录入口，`Auth` / `DaemonAuth` 没改。新增一个不需要登录的接口 `POST /api/github/setup/bind`，只认服务端签发、10 分钟有效的 HMAC 凭证，用来绑定已有的 GitHub App 安装。
+
+**行为变化（release notes 只是提交列表，没有标出破坏性变更）**：
+
+- 快速创建不再带智能体的说明、skill、项目和工作区说明，也不挂 MCP。
+- 回复进行中再发消息，默认是补充当前回合；要排队用 Alt+发送、右键或长按发送。
+- daemon 把 `gh` 换成自己的代理（`MULTICA_GH_PATH`）：GitHub App 覆盖的仓库用 App 令牌，其余在个人运行时上退回本机 `gh`。用本机 `gh` 建的 PR 也会同步到侧栏，有这种未合并 PR 时每 90 秒查一次。
+- 可以在「运行时」页面重启命令行启动的 daemon，要等它空闲。
+- 外部应用（飞书 CLI 等）改为用到时才连接，命令是 `multica app …`。
+- 自动化 webhook 的排队有了上限：以前无限排队，现在超出时答 429 和 `Retry-After`。
+- 内置主题只剩 Default；正在用 Pop、GitHub、Blueprint、Notion 的设备会把那个主题转成已安装的主题，外观不变。
+- 项目工作台（Lead Agent、主会话、定时检查）在 `multica_v1` 开关后面，默认关闭。
+- **保存评论时扫描密钥，自建实例默认打开**：代码在 `server/ee/secretscan`，上游只在云端套餐里限制它，自建的 ee 构建（fork 的镜像就是）一直可用。默认是「提醒」：评论照常保存，作者和管理员在评论上看到提示；可以在「设置 → 安全」改成自动打码。读不到这个设置时，会先把密钥打码再保存。它不写收件箱，Super Agent 收不到。
+
+没有必填的新变量。新开关 `multica_v1`（`FF_MULTICA_V1`）。
+
+**迁移 858–963（上游，90 个，中间有跳号）**：与 fork 的 9000 段不冲突，不改 fork 的表。**不是只加表**：
+
+| 迁移 | 内容 | 存量数据 |
+|---|---|---|
+| 858–861 | 新表 `secret_finding`、`secret_scan_setting` 及 3 个索引 | 新表 |
+| 862、869–872、885–903 | 删 24 个多余的索引。870–872 只在 `pg_bigm` 索引可用时才删 | 不改数据 |
+| 868、873、904、905、951、954、955、962、963 | 建 9 个索引 | 不改数据 |
+| 906、908–950 | 删 51 个外键：指向工作区的 28 个、指向用户的 15 个、其他 8 个 | 不改数据；清理改由应用代码做 |
+| 907、956、957 | 用量汇总改成分批，`task_usage_hourly_dirty` 加 `first_enqueued_at` | 已有行填迁移时间 |
+| 952、959 | 新表 `issue_notify_sweep_state`、`chat_session_agent_state` | 新表 |
+| 953 | `project` 加 17 列（工作台） | 空或默认值 |
+| 958 | `chat_session` 加 `is_project_main`，默认 false | 不变 |
+| 960、961 | `autopilot` 加 `target_chat_session_id`，执行方式的 CHECK 多一种 `chat_turn` | 不变 |
+
+索引都是单语句 `CONCURRENTLY`。删外键每条都要短暂锁住子表和父表（`workspace`、`"user"` 等），`lock_timeout` 2 秒，拿不到就失败，下次启动重试；上游建议在低峰期先手工逐条执行，语句在 `server/cmd/migrate/README.md`。
+
+**回滚**：
+
+**只换回旧镜像、不动数据库不行**：旧版删工作区时靠外键级联清理成员、智能体、令牌等，外键没了，这些行会留下来；上游的 down 文件故意不恢复外键。所以两条路径都要先停新版、再跑脚本，不能滚动切换：
+
+1. 停掉全部新版实例，等请求结束，确认不会被自动拉起。
+2. 过第 3 段的「共同前置门禁」只在要退到 v0.16.1 或更早时需要；v0.17.0 的镜像认识受限的 skill。
+3. 二选一：
+   - **数据库留在新版**：执行 `psql "$DATABASE_URL" -X -f server/rollback/m1010_foreign_keys.sql`，看到最后一行 `restored the 51 foreign keys …` 再启动旧镜像。以后再升级，`migrate up` 会重新删掉这些外键。如果用过项目工作台，旧版会把主会话当成普通会话显示，隐藏的开场消息也会露出来；往主会话发消息的自动化在旧版上不会正确执行，要先暂停。
+   - **数据库也退到 857**：执行 `psql "$DATABASE_URL" -X -f server/rollback/m1010_858_963.sql`，看到最后一行 `rolled back 858-963: …` 再启动旧镜像。它包含上一条。还有启用中的、往主会话发消息的自动化时拒绝执行，什么都不改。会丢掉密钥扫描记录、项目的 Lead Agent 和定时检查设置；会话和消息都在。
+4. 再往前退：接着执行 `m1009_833_857.sql`、`m1008_832.sql`、`m1011_819_831.sql`，旧镜像更早时按各段的门禁来。
+
+恢复外键时，父行已经不在的子行按原外键的规则处理：级联的删掉，置空的清空，并打印条数；不允许删父行的那几个（创建人、所有者）则停下来报出是哪个外键，人工改好再跑。两个脚本中断、断线后都可以直接重跑，也可以改为 `migrate up` 继续升级。重建 24 个索引、校验 51 个外键在大库上要一些时间，上线前在副本上量。
+
+CI 的 `migrations-roundtrip` 执行这两个脚本（`scripts/fork-rollback-m1010.sh`）：90 个版本各停一次（已执行没登记，每 10 个再测一次已登记）；两个脚本各抽样断开（24 处、16 处），分别验证重跑和改为继续升级；另外覆盖孤儿行的三种处理、恢复后级联删除生效、启用中的自动化被拒绝、已在 857、有更新的迁移、没到 857，以及连着退到 818 再升级回来。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：
@@ -579,10 +683,10 @@ CI 的 `migrations-roundtrip` 执行这个脚本（`scripts/fork-rollback-m1009.
 - `packages/core/package.json`：`./chat-iterate` 导出。
 - `packages/views/chat/chat-page.tsx`、`packages/views/chat/components/chat-window.tsx`（M-473）：各一行导入、一行 `chatIteratedBanner(...)` 调用，状态横幅的三元链最前面多了 `iteratedBanner ? iteratedBanner :`。
 - `server/internal/handler/chat.go`（M-498）：`visibleChatMessages` 里跳过 onboarding kickoff 的判断多了一个条件，也跳过 `protocol.ChatMessageKindChatIterationHandoff`（新 chat 第一轮的隐藏输入）。
-- `server/pkg/db/queries/chat.sql`（以及生成的 `chat.sql.go`，M-498）：`ListChatSessionsByCreator`、`ListAllChatSessionsByCreator` 取最新消息的子查询在 fork 已有的 Router 批次过滤之后多一行 `AND m.message_kind != 'chat_iteration_handoff'`；`DeleteUserChatMessageByTask` 在排除 `wakeup` 之后多一行排除 `chat_iteration_handoff`，停止一轮时不会把交接输入当成草稿还给 Owner。上游改了这两处的过滤条件，这几行跟着挪。
+- `server/pkg/db/queries/chat.sql`（以及生成的 `chat.sql.go`，M-498）：`ListChatSessionsByCreator`、`ListAllChatSessionsByCreator` 取最新消息的子查询在 fork 已有的 Router 批次过滤之后多一行 `AND m.message_kind != 'chat_iteration_handoff'`；`LockUserChatInputByTask`（v0.17.1 之前是 `DeleteUserChatMessageByTask`）在排除 `wakeup` 之后多一行排除 `chat_iteration_handoff`，停止一轮时不会把交接输入当成草稿还给 Owner。上游改了这两处的过滤条件，这几行跟着挪。
 - `packages/views/chat/components/use-chat-controller.ts`（M-473）：一行导入、一行 `useChatArchivedSendFailure(wsId)`，`handleSend` 里 `sendChatMessage` 失败的 `catch` 开头一行 `if (handleArchivedSend(err)) return false;`，以及 `handleSend` 依赖数组里的 `handleArchivedSend`。上游改了发送失败的处理位置，钩子跟着挪。
 
-同步时要看的语义点：`chatiterate` 手写 SQL 直接读写 `chat_session`（`status`、`session_id`、`work_dir`、`last_read_at`、`pinned_at`、`created_at`）、`chat_message`（`message_kind`、`created_at`；`lastActivity` 照抄了 `ListChatSessionsByCreator` 里取最新消息的过滤条件，上游改了会话列表的排序或这个过滤，要跟着改）、`chat_wakeup`（`status`、`updated_at`）、`agent_task_queue`（非终态取值 `queued`、`deferred`、`dispatched`、`waiting_local_directory`、`running`，`chat_input_task_id`）、`task_usage`、`task_message.type`（`tool_result` 之后出现 `text` / `thinking` / `tool_use` 算一次新的模型请求）、`channel_chat_session_binding`、`lark_chat_session_binding`。上游给任务加了新的非终态、改了 wakeup 触发时的加锁顺序（目前是 wakeup 行 → chat 行）或 `fire` 的快照比较字段，要对照 `Iterate` 的加锁顺序和「忙」判断；上游给 chat 加了新的挂载对象（按 `chat_session_id` 指向会话的表），要决定是否随迭代迁移。
+同步时要看的语义点：`chatiterate` 手写 SQL 直接读写 `chat_session`（`status`、`session_id`、`work_dir`、`last_read_at`、`pinned_at`、`created_at`）、`chat_message`（`message_kind`、`created_at`；`lastActivity` 照抄了 `ListChatSessionsByCreator` 里取最新消息的过滤条件，上游改了会话列表的排序或这个过滤，要跟着改）、`chat_wakeup`（`status`、`updated_at`）、`agent_task_queue`（非终态取值 `queued`、`deferred`、`dispatched`、`waiting_local_directory`、`running`，`chat_input_task_id`）、`task_usage`、`task_message.type`（`tool_result` 之后出现 `text` / `thinking` / `tool_use` 算一次新的模型请求）、`channel_chat_session_binding`、`lark_chat_session_binding`。上游给任务加了新的非终态、改了 wakeup 触发时的加锁顺序（目前是 wakeup 行 → chat 行）或 `fire` 的快照比较字段，要对照 `Iterate` 的加锁顺序和「忙」判断；上游给 chat 加了新的挂载对象（按 `chat_session_id` 指向会话的表），要决定是否随迭代迁移。项目的主会话（`is_project_main`，v0.17.1 起）不迭代，因为项目和往主会话发消息的自动化都指着它。
 
 ## Windows 自启动改为无窗口后台启动（M-564）
 
