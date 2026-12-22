@@ -17,9 +17,10 @@
 #   4. the foreign keys alone, for a rollback that changes only the image: rows
 #      without a parent get what the key would have done, a key that would have
 #      kept the parent stops the script, and migrating up drops the keys again;
-#   5. a project that used the workbench: hidden prompts in its main chat, and a
-#      paused autopilot that targets it, stop both scripts with schema and data
-#      unchanged; its settings alone stop only the full rollback;
+#   5. a project that used the workbench stops both scripts, with schema and
+#      data unchanged, for each thing it leaves behind on its own: hidden
+#      prompts, a paused autopilot that targets the main chat, a main chat
+#      without prompts, and Lead Agent settings without a main chat;
 #   6. secret scanning findings and automatic redaction: they stop the full
 #      rollback, and the documented backup puts them back after migrating up;
 #   7. a database already at 857: success, nothing changed;
@@ -314,17 +315,20 @@ SQL
   m1010_refused m1010-paused-chat-turn-stops-keys m1010_restore_keys "$db" '"Daily check" (paused)'
   m1010_refused m1010-paused-chat-turn-stops-rollback m1010_rollback "$db" '"Daily check" (paused)'
   echo "DELETE FROM autopilot;" | m1011_psql "$db"
-  m1010_refused m1010-workbench-settings-stop-rollback m1010_rollback "$db" 'some projects have workbench settings'
-  m1010_data "$db" m1010-workbench-keys-before
-  if m1010_restore_keys_succeeds "$db"; then
-    m1010_data "$db" m1010-workbench-keys-after
-    compare m1010-workbench-settings-kept-by-keys m1010-workbench-keys-before m1010-workbench-keys-after
-  else
-    m1011_fail "m1010-workbench-settings-kept-by-keys"
-  fi
-  m1010_check_up m1010-workbench-keys "$db"
+  # No prompt and no autopilot is left: what a project whose Lead Agent was
+  # offline looks like.
+  m1010_refused m1010-main-chat-stops-keys m1010_restore_keys "$db" 'some projects have workbench settings'
+  m1010_refused m1010-main-chat-stops-rollback m1010_rollback "$db" 'some projects have workbench settings'
+  m1011_clone "$db" m1010_forward
   echo "UPDATE project SET lead_agent_id = NULL, chat_session_id = NULL, checkin_enabled = FALSE, checkin_interval_seconds = 14400;" | m1011_psql "$db"
-  m1010_refused m1010-main-chat-stops-rollback m1010_rollback "$db" "some chats are a project's main chat"
+  m1010_refused m1010-unbound-main-chat-stops-keys m1010_restore_keys "$db" "some chats are a project's main chat"
+  m1010_refused m1010-unbound-main-chat-stops-rollback m1010_rollback "$db" "some chats are a project's main chat"
+  m1011_psql m1010_forward <<'SQL'
+UPDATE project SET chat_session_id = NULL, checkin_enabled = FALSE, checkin_interval_seconds = 14400;
+UPDATE chat_session SET is_project_main = FALSE;
+SQL
+  m1010_refused m1010-lead-agent-stops-keys m1010_restore_keys m1010_forward 'some projects have workbench settings'
+  m1010_refused m1010-lead-agent-stops-rollback m1010_rollback m1010_forward 'some projects have workbench settings'
 
   # 6. Secret scanning, with the backup the procedure describes.
   m1011_clone m1010_seeded "$db"
