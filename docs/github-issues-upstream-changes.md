@@ -13,8 +13,9 @@
 | 文件 | 任务 | 改动 | 文件内说明 |
 |---|---|---|---|
 | `.github/workflows/release.yml` | M-58 | `verify` 只在 `multica-ai` 运行，整个上游发布在 fork 上不跑（fork 用 `release-fork.yml`） | 有 |
-| `server/cmd/multica/cmd_daemon.go` | M-125 | `runDaemonForeground` 启动时读取并清除 LaunchAgent 标记（一行调用）；升级重启时，若是由我们自己的 LaunchAgent 启动的，以退出码 42 退出，交给 launchd 重新拉起，不再 spawn 后继进程（一个 `if`）。逻辑在 `cmd_daemon_launchd_handoff.go` | 有 |
-| `server/cmd/multica/cmd_daemon_autostart.go` | M-101、M-125、M-265 | macOS LaunchAgent 的 `ProcessType` 默认 `Standard`（上游写死 `Background`），可用 `MULTICA_DAEMON_PROCESS_TYPE` 改；非默认值同时写进 plist 的 `EnvironmentVariables`。M-125：plist 加 `KeepAlive {SuccessfulExit=false}`，`EnvironmentVariables` 固定写入标记 `MULTICA_DAEMON_LAUNCH_AGENT=<label>`（因此这个 dict 总会写出）。M-265：`launchAgentPlistContent` 加一行调用，进程环境里有 `MULTICA_BRIEF_LEAN_AGENTS` 时写进 `EnvironmentVariables`，逻辑在 `cmd_daemon_autostart_lean_brief.go` | 有 |
+| `server/cmd/multica/cmd_daemon.go` | M-125 | `runDaemonForeground` 启动时读取并清除 LaunchAgent 标记（一行调用），升级重启的判断里加上它的结果（一个条件）；退出码和 plist 从 v0.17.0（M-1009）起用上游的。逻辑在 `cmd_daemon_launchd_handoff.go` | 有 |
+| `server/cmd/multica/cmd_daemon_autostart.go` | M-101、M-125、M-265 | macOS LaunchAgent 的 `ProcessType` 默认 `Standard`（上游写死 `Background`），可用 `MULTICA_DAEMON_PROCESS_TYPE` 改；非默认值同时写进 plist 的 `EnvironmentVariables`。M-125 的 `KeepAlive` 和标记从 v0.17.0（M-1009）起由上游自己写。M-265：`launchAgentPlistContent` 加一行调用，进程环境里有 `MULTICA_BRIEF_LEAN_AGENTS` 时写进 `EnvironmentVariables`，逻辑在 `cmd_daemon_autostart_lean_brief.go` | 有 |
+| `server/internal/handler/comment_delivery_obligation.go` | M-1009 | `commentDeliveryReader` 的精简 `Handler` 带上 `FeatureFlags`（一行），重放评论时 `handoff_reply_wake` 的路由才算得出来 | 有 |
 | `server/cmd/multica/cmd_update.go` | M-58 | Homebrew 安装且更新源不是上游时报错，不跑 `brew upgrade` | 有 |
 | `server/cmd/server/activity_listeners.go` | M-118 | 交接写状态活动行时调用 `agentrouter.AnnotateHandoffActivity`，写指派活动行时调用 `agentrouter.AnnotateAssigneeActivity`（各一行）：`router_inbox_resolve` 打开、且负载说明了原指派人时，分别在 details 里加 `handoff_from_type` / `handoff_from_id` 和 `router_from_type` / `router_from_id`，供收件箱对账判断是否从 Owner 手里移走；关闭时什么都不加，与上游一致 | 有 |
 | `server/internal/handler/issue.go` | M-118、M-194 | 批量更新发布 `issue:updated` 前调用 `agentrouter.AnnotateBatchUpdate`（一行加 import）：`router_inbox_resolve` 打开时在负载里加 fork 自己的 `router_prev_assignee_type` / `router_prev_assignee_id`（批量负载原本没有原指派人；不用上游的 `prev_assignee_*`，以免改变上游的「取消指派」通知）；关闭时什么都不加；M-194：`CreateIssueResponse` 加字段 `super_agent_scope`（`omitempty`），`CreateIssue` 写响应时调用 `superAgentCreatedIssueScope`（一处）：`router_chat` 打开且请求来自 Super Agent 的 chat 运行时，告诉它新 issue 归不归这个 chat；其他情况没有这个字段，与上游一致 | 有 |
@@ -70,7 +71,6 @@
 
 | 文件 | 任务 | 改动 | 文件内说明 |
 |---|---|---|---|
-| `server/cmd/multica/cmd_daemon_autostart_test.go` | M-125 | 去掉「plist 不得含 KeepAlive」的断言，改由 fork 的 `cmd_daemon_launchd_handoff_test.go` 覆盖 | 有 |
 | `server/internal/cli/update_source_test.go` | M-58 | 适配可配置的 Release 仓库 | 有 |
 | `server/internal/handler/workspace_delete_manifest_test.go` | M-20、M-85、M-86、M-96、M-97、M-40、M-136、M-891 | 登记迁移 9000 的 5 张表、迁移 9004 的 4 张表、迁移 9008 的 3 张表、迁移 9014 的 1 张表、迁移 9015 的 1 张表、迁移 9018 的 `user_credential`（`keep`：密码属于账号，删工作区不动它），以及迁移 9019 的 2 张表；M-891 紧挨 `user_credential` 登记迁移 9037 的 `user_oidc_identity`（`keep`，理由相同） | 有 |
 | `server/internal/handler/autopilot_subscriber_test.go` | M-24 | 删触发器的 DDL 改走 `testutil.ExecDDL` | 有 |

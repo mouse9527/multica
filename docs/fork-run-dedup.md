@@ -41,6 +41,10 @@
 - **领取时 issue 和排队运行创建时一样**：从完成运行创建到它被领取，没有状态、指派人、标题、描述变更（`activity_log`）。
 - **排队运行没有换到别的步骤**：它的 `workflow_step` 为空或与完成运行相同，并且没有带另一个交接版本（`context.workflow_handoff_revision`）。上游 MUL-10597 在运行进行中发生工作流交接时，会把还没领取的指派运行改到新步骤，当作新步骤的运行；这条运行不是完成运行的输入，不能并掉（M-898）。
 
+- **评论在领取之后没有被编辑过**：上游记下的已接受输入（`comment_delivery_obligation.input_updated_at`）不晚于领取时间。编辑过的内容完成运行没读到，运行保留（M-1009）。
+
+并入的同一事务里还要结清这些评论的交付义务（`ForkSettleFoldedCommentObligations`）：上游从 v0.17.0 起会把没有送达回执的评论重新排队，不结清的话，刚并掉的运行几十秒后又会出现。加锁顺序和上游一致，先锁义务、后改任务（M-1009）。
+
 条件检查写在同一条 `UPDATE` 里（`ForkFoldCoveredQueuedRuns`），排队运行如果同时被并入一条新评论，会按新的行重新判断。
 
 **不会被取消或并掉的**：领取后才到的评论的运行（包括上游完成补发出来的）；在别的评论线程里的运行；领取超过 3 秒的运行；运行失败或被取消时它覆盖的排队运行；别的智能体、别的 issue 的运行。
@@ -58,7 +62,7 @@
 | 文件 | 内容 |
 |---|---|
 | `server/internal/service/fork_run_dedup.go` | 规则、窗口常量、取代和并入的执行 |
-| `server/pkg/db/queries/fork_run_dedup.sql` | 四条查询 |
+| `server/pkg/db/queries/fork_run_dedup.sql` | 五条查询 |
 | `server/internal/handler/fork_run_dedup.go` | 三个钩子的开关判断 |
 | `server/internal/featureflags/run_dedup_fork.go` | 开关 |
 | `server/internal/handler/issue_trigger.go` | 钩子：`dispatchIssueRun` 的 `case "agent":` 第一行 |

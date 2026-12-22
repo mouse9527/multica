@@ -406,6 +406,90 @@ CI 的 `migrations-roundtrip` 执行的就是这个脚本（`scripts/fork-rollba
 
 CI 的 `migrations-roundtrip` 执行这个脚本（`scripts/fork-rollback-m1008.sh`）：已登记、已执行没登记、已登记但索引不在三种状态，迁移器自己的 down / up，已在 831 时重跑，有更新的上游迁移或没到 831 时拒绝，以及接着用第 1 段的脚本退到 818 再升级回来。每次都比对结构和登记。CI 用的是几乎空的库，建索引的耗时要在数据库副本上看。
 
+## 2026-12-22 同步第 3 段：v0.17.0（M-1009）
+
+合并基 `c0409c266`（v0.16.1，M-1008），上游 tag `v0.17.0`（`1d0a81802`），115 个提交，不带 tag 之后的提交。合并提交 `0f13d26fe` 只解决文本冲突，语义修复是之后的单独提交。
+
+**文本冲突 11 个文件、14 处**（`git merge-tree` 重放的冲突块数，以后各段都用这个口径；按 `diff3` 风格数是 16 处）：
+
+| 文件 | 处数 | 解法 |
+|---|---|---|
+| `packages/core/query-client.test.ts` | 1 | 两边各自新建了这个文件，用例都保留 |
+| `server/cmd/multica/cmd_daemon_autostart.go` | 2 | 上游自己做了「升级后由 launchd 重启」（见下），取上游的渲染；fork 的 `ProcessType`、lean brief 变量保留 |
+| `server/cmd/multica/cmd_daemon_autostart_test.go` | 1 | 取上游 |
+| `server/cmd/multica/cmd_issue.go` | 1 | fork 的 Super Agent 范围提示（M-194）与上游的 `reportIssueRunOutcome` 并存 |
+| `server/cmd/server/router.go` | 1 | fork 的 `WithCrossWorkspaceRead`（M-307）放在最外层，`AuthFailures`、`Auth`、限流保持相邻（`TestAPIRateLimitCoversRESTRoutes` 要求） |
+| `server/go.sum` | 1 | 依赖并存 |
+| `server/internal/daemon/client.go` | 1 | 能力列表并存 |
+| `server/internal/daemon/config.go` | 1 | fork 的 M-312、M-822 与上游的 `MULTICA_CODEX_INHERIT_USER_HOOKS` 并存 |
+| `server/internal/daemon/daemon.go` | 3 | 变量、`ExecOptions` 字段、运行开头的提示各自并存 |
+| `server/internal/handler/comment.go` | 1 | 取上游的新签名，前面保留 fork 的 `forkSupersedeForComment`（M-280） |
+| `server/internal/handler/issue.go` | 1 | 上游的 `RunOutcome` 与 fork 的 `SuperAgentScope`（M-194）并存 |
+
+生成文件（`db/generated`）自动合并后用 sqlc v1.31.1 重新生成，逐字一致。
+
+**文本合并不报、需要单独修的**：
+
+- **评论的交付义务与运行去重（M-280）**（`a93ecbdba`）：上游 #13077 新增 `comment_delivery_obligation`，评论被接受后一直记着，直到某个运行确实收到它；后台每 5 秒扫一次，把没有运行覆盖的评论重新排队。fork 并掉排队运行时把它取消，但它没有送达回执，扫描会在约 30 秒内把同一条评论再排成一次运行，去重失效。现在并入的同一事务里结清这些评论（`ForkSettleFoldedCommentObligations`）；加锁按上游的顺序，先义务、后任务（`ForkLockCommentObligations`）。另外，评论在领取之后又被编辑过的，不再并入。`TestForkRunDedup_FoldSettlesCommentObligation`、`TestForkRunDedup_CommentEditedAfterClaimKeepsItsRun` 覆盖。
+- **义务重放与 `handoff_reply_wake`（M-89）**（`882b56b46`）：重放时用一个只带数据库的精简 `Handler` 重新算收件人，没有功能开关，fork 的「交还给人时，成员评论也叫醒处理人」算不出来，评论会被当作作废。`commentDeliveryReader` 加一行带上 `FeatureFlags`，`TestHandoffReplyWakeSurvivesDeliveryReplay` 覆盖。以后 fork 在 `computeCommentAgentTriggers` 里再用到 `Handler` 的别的字段，这里也要带上。
+- **launchd 重启**（`11b2a1a38`）：上游 #13085 做了 fork M-125 的同一件事（`KeepAlive`、退出码 42），还会在强制停止前先 `launchctl bootout`。删掉 fork 的重复实现，只留两点：标记在启动时读一次就从环境里清掉，并核对 `XPC_SERVICE_NAME`（否则智能体在自己的 shell 里 `daemon start` 会继承标记，退出后没人拉起）；继续认旧标记 `MULTICA_DAEMON_LAUNCH_AGENT`，因为已装载的旧 plist 要到下次登录才换。新 plist 只写上游的 `MULTICA_DAEMON_LAUNCHD_JOB`。
+- **lean brief**（`c3945f56f`）：跟上「向人提问」（命令行加一段，直接用上游的 writer）、chat 里提及链接的说明、每个工作区可配置的停放状态、Claude 后台任务只在上报会话状态时才保持运行、`issue get --compact`、父 issue 的读取规则、提及写错时可以就地编辑、`--no-sparse` 的说法，以及单次挂载的 skill 不进 brief。`TestLeanBriefFollowsUpstreamSync1222V0170`、`TestLeanBriefParkedStatuses` 检查。
+- **签名变化**（`148c388e8`）：`attachAgentSkills` 改收 `*http.Request`（按读者过滤 skill），Evolution 跟着改。
+- **密码登录的 `/api/me/password`**（`c85fbb36a`）：它单独挂 `Auth`，不在上游的限流组里，挂载点移到限流器之后并接上。
+
+**看过、不用改的**：
+
+- **双方都改过的 107 个文件**：除上面改到的几个外，合并带进来的增删行与上游原始 diff 逐行一致；只有上游改过的 1043 个文件，除 `comment_delivery_obligation.go` 那一行外，与 tag 完全相同。同包重名声明、两个方向上被删或改了签名的符号、TS 导出、各语言 locale key 都用脚本查过。
+- **OAuth MCP（M-230）**：上游让「只加了 Connected Apps」的 Claude 运行不再用严格 MCP 模式。有 OAuth 条目时服务端给的配置至少是空对象，不会走这条路，名字的摘除照样生效。
+- **跨工作区只读（M-307）**：`GET /api/skills/*` 对「仅指定成员可见」的 skill，只读身份不是成员，拿到 403；列表里看不到。新的 `GET /api/runtimes/rate-limits` 不在白名单里。
+- **Super Agent 收件箱**：新类型 `agent_question` 的级别是 `action_required`，按现有规则判给 owner。
+- **Evolution**：提案建在 `backlog` 且不指派，新工作区的 `backlog` 会自动开工也不影响它。
+- **必需检查**：job 名没变。上游新增 `.github/workflows/actions.lock`，只列上游的 workflow，fork 自己的不在里面。
+
+**已知局限**：
+
+- 跨工作区只读的请求在限流里按「登录会话」计，不按智能体运行计：只设 `RATE_LIMIT_API_TASK_PER_HOUR` 时不受限。这些限制默认都是 0（不限）。
+- 由 `handoff_reply_wake` 叫醒处理人的评论，如果没能马上排上运行，而且重放前 issue 已经离开「交还给人」的状态，重放时不再叫醒。
+- 刚领取、还没写下送达回执的运行被取代时（毫秒级窗口），它的评论可能多跑一次，不会丢。
+
+**认证**：没有新的登录入口，`Auth` / `DaemonAuth` 没改。认证后的 REST 接口加了按调用者的限流（见下），默认不限。
+
+**行为变化（release notes 只是提交列表，没有标出破坏性变更）**：
+
+- **智能体可以向人提结构化问题**，没有开关，所有人可用：`multica issue question ask` 发一张带选项的卡片并结束本轮，成员点选后作为回复叫醒它。收件箱多一种 `agent_question`。
+- **每个状态可以设置是否自动开工**。已有工作区不变（只有 `backlog` 停放）；**新建的工作区 `backlog` 默认自动开工**。已完成、已关闭类状态上指派智能体不再开工。
+- **评论不再因为运行槽位被占而丢失**，会在之后补跑。
+- **skill 可以只给指定成员看**；成员在评论或 chat 里用 `$skill` 可以把没绑定的 skill 挂到这一次运行。
+- daemon 启动时先停掉上一个崩溃的 daemon 留下的智能体进程；`daemon stop --force` 也会停掉它们，在 macOS 上会先把 LaunchAgent 移出 launchd（plist 还在，下次登录照常启动）。
+- daemon 每 10 分钟调用本机的 Codex、Antigravity、Grok CLI 查一次剩余额度，显示在底栏。
+- 界面上可以请本机 daemon 用已登录的 `gh` 给上游仓库点 star：点 star 只在本人点击时执行，是否已点过由 daemon 用 `gh` 查询。
+- 自建 Git 实例的地址不能是回环、链路本地或云元数据地址，内网地址仍可用。
+- 请求路径上的 Redis 缓存改用 250 毫秒超时的独立连接，Redis 慢时直接查库。连接数会多两组。
+
+**新设置，都不必填**：`RATE_LIMIT_API_{PAT,SESSION,TASK,UNAUTHENTICATED}_PER_HOUR`（默认 0，不限，需要 `REDIS_URL`）、`RATE_LIMIT_API_ACTION`、`MULTICA_AUTOPILOT_SCHEDULE_JITTER`（默认 0）、`MULTICA_CODEX_INHERIT_USER_HOOKS`（默认关）。`featureflags/keys.go` 没改；`go.mod` 新增 `redis_rate`。
+
+**迁移 833–857（上游，19 个，843–846、854、855 是上游跳过的号）**：与 fork 的 9000 段不冲突，不改 fork 的表。**不是只加表**，改了 4 张现有表：
+
+| 迁移 | 内容 | 存量数据 |
+|---|---|---|
+| 833–838、840、847、851 | 现有表上的 9 个索引 | 不改数据 |
+| 839 | `comment` 加 4 个可空列（提问和回答） | 都为 NULL |
+| 841 | `skill` 加 `visibility`（默认 `workspace`）、`visible_to`（默认空）及一个 CHECK | 都是全员可见，和原来一样 |
+| 842、853 | `issue_status` 加 `parks_agent`、`parks_agent_disabled_at` 两个可空列、一个函数和一个触发器 | NULL 表示沿用原来的规则。触发器只在改 `parks_agent` 时执行，会清掉该状态下已到期的等待唤醒 |
+| 848–850、856、857 | 新表 `comment_delivery_obligation` 及 4 个索引 | 新表，存评论正文的副本，随评论、issue、智能体和工作区删除 |
+| 852 | `autopilot_trigger` 加可空列 `schedule_changed_at` | 都为 NULL |
+
+索引都是单语句 `CREATE INDEX CONCURRENTLY`，登记了中断后的清理。加列要短暂的 ACCESS EXCLUSIVE 锁；842、853 设了 2 秒 `lock_timeout`，拿不到就失败，重跑即可。
+
+**回滚**：
+
+- **先处理「仅指定成员可见」的 skill。** 旧镜像不认识这个设置，**只换回旧镜像、不动数据库，也会让全工作区看到它们**。换镜像之前用 `SELECT id, workspace_id, name FROM skill WHERE visibility = 'members'` 查，有的话删掉，或由创建者确认可以公开。
+- **只换回旧镜像，不动数据库**（一般用这个）：旧镜像不读新列和新表，能正常运行。差别是：自定义的停放状态失效，只有 `backlog` 停放；提问卡片显示成普通评论；还没送达的评论不会补跑，再升级后继续。
+- **数据库也要退到 832**：停掉全部新版实例，执行 `psql "$DATABASE_URL" -X -f server/rollback/m1009_833_857.sql`，看到最后一行 `rolled back 833-857: …` 再启动旧镜像。有「仅指定成员可见」的 skill 时脚本拒绝执行，什么都不改。升级停在哪一步都可以直接跑；中断、断线后重跑即可；要继续往前就重新 `migrate up`。会丢掉停放设置、提问和回答的结构（评论正文还在）、还没送达的评论记录。
+- **再往前退到 818**：接着依次执行 `m1008_832.sql`、`m1011_819_831.sql`。
+
+CI 的 `migrations-roundtrip` 执行这个脚本（`scripts/fork-rollback-m1009.sh`）：19 个版本各停一次，分已登记和已执行没登记，共 38 个断点；脚本自己在每条会改东西的语句之后各断一次，共 38 处，分别验证重跑和改为继续升级；另外覆盖受限 skill 的拒绝、已在 832、有更新的迁移、没到 832，以及连着退到 818 再升级回来。CI 用的是几乎空的库，建索引和锁等待要在数据库副本上看。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：
