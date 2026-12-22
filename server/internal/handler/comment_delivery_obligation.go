@@ -233,7 +233,9 @@ func (r commentDeliveryReadRows) Err() error {
 func (h *Handler) commentDeliveryReader() (*Handler, *commentDeliveryReads) {
 	reads := &commentDeliveryReads{dbExecutor: h.DB}
 	q := db.New(reads)
-	return &Handler{Queries: q, TaskService: &service.TaskService{Queries: q}, Metrics: h.Metrics}, reads
+	return &Handler{Queries: q, TaskService: &service.TaskService{Queries: q}, Metrics: h.Metrics,
+		FeatureFlags: h.FeatureFlags, // mouse9527/multica fork (M-1009): a replay resolves the flagged handoff_reply_wake route too
+	}, reads
 }
 
 func commentDeliveryInputMatches(obligation db.CommentDeliveryObligation, comment db.Comment) bool {
