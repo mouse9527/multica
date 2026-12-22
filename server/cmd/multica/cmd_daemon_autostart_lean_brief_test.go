@@ -18,8 +18,8 @@ func leanBriefTestSpec() autostartSpec {
 	}
 }
 
-// launchAgentPlistBeforeM265 is the plist the default spec rendered before
-// M-265. Without MULTICA_BRIEF_LEAN_AGENTS the output must stay exactly this.
+// launchAgentPlistBeforeM265 is the plist the default spec renders without
+// M-265; the marker entry is upstream's since the v0.17.0 sync. Without MULTICA_BRIEF_LEAN_AGENTS the output must stay exactly this.
 const launchAgentPlistBeforeM265 = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -37,10 +37,10 @@ const launchAgentPlistBeforeM265 = `<?xml version="1.0" encoding="UTF-8"?>
 	</array>
 	<key>EnvironmentVariables</key>
 	<dict>
+	<key>MULTICA_DAEMON_LAUNCHD_JOB</key>
+	<string>ai.multica.daemon</string>
 	<key>PATH</key>
 	<string>/usr/bin</string>
-	<key>MULTICA_DAEMON_LAUNCH_AGENT</key>
-	<string>ai.multica.daemon</string>
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>
@@ -75,10 +75,10 @@ func TestLaunchAgentPlistRecordsLeanBriefAgents(t *testing.T) {
 	got := launchAgentPlistContent(leanBriefTestSpec(), launchAgentLabel(""))
 
 	// The only difference is the one entry, inside EnvironmentVariables,
-	// ahead of the LaunchAgent marker.
-	marker := "\t<key>" + launchAgentSupervisorEnv + "</key>\n"
-	want := strings.Replace(launchAgentPlistBeforeM265, marker,
-		leanBriefPlistEntry(leanBriefTestAgents)+marker, 1)
+	// after the PATH snapshot.
+	const path = "\t<key>PATH</key>\n\t<string>/usr/bin</string>\n"
+	want := strings.Replace(launchAgentPlistBeforeM265, path,
+		path+leanBriefPlistEntry(leanBriefTestAgents), 1)
 	if got != want {
 		t.Errorf("plist with %s:\n got:\n%s\nwant:\n%s", execenv.LeanBriefAgentsEnv, got, want)
 	}

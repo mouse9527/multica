@@ -1303,17 +1303,12 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		// instead; both generated entries restart on it, from the registered
 		// stable path. Anything else (no supervisor, someone else's) keeps
 		// the portable spawn handoff below.
-		if daemonUnderOwnSupervisor(profile) {
+		// Modified by the mouse9527/multica fork: under our own LaunchAgent the
+		// marker was read and cleared at start (cmd_daemon_launchd_handoff.go).
+		if underOwnLaunchAgent || daemonUnderOwnSupervisor(profile) {
 			logger.Info("handing off to the autostart supervisor for the updated binary",
 				"path", restartBin, "exit_code", daemonHandoffExitStatus)
 			os.Exit(daemonHandoffExitStatus)
-		}
-		// Modified by the mouse9527/multica fork: the same exit handoff under
-		// our own LaunchAgent (see cmd_daemon_launchd_handoff.go).
-		if underOwnLaunchAgent {
-			logger.Info("handing off to launchd for the updated binary",
-				"path", restartBin, "exit_code", daemonLaunchdHandoffExitStatus)
-			os.Exit(daemonLaunchdHandoffExitStatus)
 		}
 
 		args := buildDaemonStartArgs(cmd)
