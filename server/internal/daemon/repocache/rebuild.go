@@ -22,7 +22,10 @@
 //     checkout request and the retry finds them;
 //   - a ref case conflict is a warning, not a failure, and so is a failed
 //     fetch right after a complete clone;
-//   - the waits of one checkout request share one budget (WithWaitDeadline).
+//   - the waits of one checkout request share one budget (WithWaitDeadline);
+//   - a job sends the remote credentials of the request that started it
+//     (WithRemoteAuth, upstream's Managed Bot mode), and a request holding
+//     credentials does not settle for the failure of a job without them.
 package repocache
 
 import (
@@ -145,22 +148,50 @@ type buildJob struct {
 	done    chan struct{}
 	err     error
 	started time.Time
+	// remoteAuth: the request that started the job had a RemoteAuthFunc.
+	remoteAuth bool
+}
+
+// jobContext is what a cache-owned job runs on: nothing of the request that
+// started it except its RemoteAuthFunc, so the job outlives the request and
+// still authenticates to the remote (M-1008).
+func jobContext(ctx context.Context) context.Context {
+	fn, _ := ctx.Value(remoteAuthFuncKey{}).(RemoteAuthFunc)
+	return WithRemoteAuth(context.Background(), fn)
+}
+
+func hasRemoteAuth(ctx context.Context) bool {
+	fn, _ := ctx.Value(remoteAuthFuncKey{}).(RemoteAuthFunc)
+	return fn != nil
+}
+
+// retryWithRemoteAuth reports whether a request on ctx should start the work
+// of a finished job over: it failed without credentials, and ctx has some.
+// The background workspace sync starts such jobs, and in Managed Bot mode the
+// host may be unable to read the repository on its own.
+func (job *buildJob) retryWithRemoteAuth(ctx context.Context) bool {
+	return job.err != nil && !job.remoteAuth && hasRemoteAuth(ctx) && ctx.Err() == nil
 }
 
 // BuildContext makes sure the cache for repoURL exists, starting a build or
 // joining the one in flight. The build belongs to the Cache: when ctx ends
 // first, BuildContext returns a BuildPendingError and the build carries on.
 func (c *Cache) BuildContext(ctx context.Context, workspaceID, repoURL string) error {
-	job := c.startBuild(workspaceID, repoURL)
-	select {
-	case <-job.done:
-		return job.err
-	case <-ctx.Done():
-		return &BuildPendingError{URL: repoURL, Running: time.Since(job.started), Cause: context.Cause(ctx)}
+	for {
+		job := c.startBuild(ctx, workspaceID, repoURL)
+		select {
+		case <-job.done:
+			if job.retryWithRemoteAuth(ctx) {
+				continue
+			}
+			return job.err
+		case <-ctx.Done():
+			return &BuildPendingError{URL: repoURL, Running: time.Since(job.started), Cause: context.Cause(ctx)}
+		}
 	}
 }
 
-func (c *Cache) startBuild(workspaceID, repoURL string) *buildJob {
+func (c *Cache) startBuild(ctx context.Context, workspaceID, repoURL string) *buildJob {
 	key := workspaceID + "\x00" + legacyBareDirName(repoURL)
 	c.builds.mu.Lock()
 	defer c.builds.mu.Unlock()
@@ -170,10 +201,11 @@ func (c *Cache) startBuild(workspaceID, repoURL string) *buildJob {
 	if c.builds.jobs == nil {
 		c.builds.jobs = make(map[string]*buildJob)
 	}
-	job := &buildJob{done: make(chan struct{}), started: time.Now()}
+	job := &buildJob{done: make(chan struct{}), started: time.Now(), remoteAuth: hasRemoteAuth(ctx)}
 	c.builds.jobs[key] = job
+	jobCtx := jobContext(ctx)
 	go func() {
-		err := c.runBuild(workspaceID, repoURL)
+		err := c.runBuild(jobCtx, workspaceID, repoURL)
 		c.builds.mu.Lock()
 		delete(c.builds.jobs, key)
 		c.builds.mu.Unlock()
@@ -183,9 +215,9 @@ func (c *Cache) startBuild(workspaceID, repoURL string) *buildJob {
 	return job
 }
 
-func (c *Cache) runBuild(workspaceID, repoURL string) error {
+func (c *Cache) runBuild(ctx context.Context, workspaceID, repoURL string) error {
 	timeout := cloneTimeout()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	unlock, err := c.lockRepoURLContext(ctx, workspaceID, repoURL)
@@ -227,7 +259,7 @@ func (c *Cache) runBuild(workspaceID, repoURL string) error {
 			c.logger.Warn("repo cache: clone kept despite a fetch warning", "url", repoURL, "error", err)
 		},
 	}
-	if err := cloneBareContext(ctx, repoURL, stage, opts); err != nil {
+	if err := cloneBareContext(withRemoteAuthFor(ctx, repoURL), repoURL, stage, opts); err != nil {
 		c.logger.Error("repo cache: clone failed", "url", repoURL, "error", err)
 		return err
 	}
@@ -467,9 +499,10 @@ var runGitFetchOutput = runGitFetchOutputContext
 func runGitFetchOutputContext(ctx context.Context, barePath string) ([]byte, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, repoCacheGitTimeout)
 	defer cancel()
-	cmd := newGitCommand("-C", barePath, "fetch", "--prune", "origin")
+	cmd := newGitCommandContext(cmdCtx, "-C", barePath, "fetch", "--prune", "origin")
 	cmd.Env = append(cmd.Env, "LC_ALL=C", "LANGUAGE=")
 	out, err := processtree.CombinedOutput(cmdCtx, cmd, 5*time.Second)
+	out = scrubRemoteAuth(cmdCtx, out)
 	if cmdCtx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("git command timed out after %s: %w", repoCacheGitTimeout, cmdCtx.Err())
 	}
@@ -607,20 +640,25 @@ func (c *Cache) ensureCheckoutBlobsContext(ctx context.Context, repoURL, barePat
 		c.markCompleteBlobs(barePath, commit)
 		return nil
 	}
-	job := c.startBlobFetch(barePath, commit)
 	waitCtx, cancel := WaitContext(ctx, checkoutBlobWaitBudget)
 	defer cancel()
-	select {
-	case <-job.done:
-		if job.err != nil {
-			return fmt.Errorf("download files of %s into the repository cache: %w", ref, job.err)
+	for {
+		job := c.startBlobFetch(ctx, barePath, commit)
+		select {
+		case <-job.done:
+			if job.retryWithRemoteAuth(waitCtx) {
+				continue
+			}
+			if job.err != nil {
+				return fmt.Errorf("download files of %s into the repository cache: %w", ref, job.err)
+			}
+			return nil
+		case <-waitCtx.Done():
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			return &BlobsPendingError{URL: repoURL, Ref: ref, Running: time.Since(job.started), Cause: context.Cause(waitCtx)}
 		}
-		return nil
-	case <-waitCtx.Done():
-		if ctx.Err() != nil {
-			return context.Cause(ctx)
-		}
-		return &BlobsPendingError{URL: repoURL, Ref: ref, Running: time.Since(job.started), Cause: context.Cause(waitCtx)}
 	}
 }
 
@@ -639,14 +677,14 @@ func (c *Cache) prefetchDefaultBranchInBackground(ctx context.Context, barePath 
 	if err != nil || c.hasCompleteBlobs(barePath, commit) {
 		return
 	}
-	c.startBlobFetch(barePath, commit)
+	c.startBlobFetch(ctx, barePath, commit)
 }
 
 // startBlobFetch starts, or joins, the job fetching commit's missing files
 // into barePath. The job does not take the repository lock: it only adds
 // objects, which Git writes atomically, and a checkout waiting for it holds
 // that lock. Automatic maintenance is off so it never repacks under others.
-func (c *Cache) startBlobFetch(barePath, commit string) *buildJob {
+func (c *Cache) startBlobFetch(ctx context.Context, barePath, commit string) *buildJob {
 	key := barePath + "\x00" + commit
 	c.builds.mu.Lock()
 	defer c.builds.mu.Unlock()
@@ -656,12 +694,13 @@ func (c *Cache) startBlobFetch(barePath, commit string) *buildJob {
 	if c.builds.blobJobs == nil {
 		c.builds.blobJobs = make(map[string]*buildJob)
 	}
-	job := &buildJob{done: make(chan struct{}), started: time.Now()}
+	job := &buildJob{done: make(chan struct{}), started: time.Now(), remoteAuth: hasRemoteAuth(ctx)}
 	c.builds.blobJobs[key] = job
+	jobCtx := jobContext(ctx)
 	go func() {
 		timeout := cloneTimeout()
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		err := fetchMissingObjectsContext(ctx, barePath, commit, timeout)
+		ctx, cancel := context.WithTimeout(jobCtx, timeout)
+		err := fetchMissingObjectsContext(withRemoteAuthForCache(ctx, barePath), barePath, commit, timeout)
 		cancel()
 		if err != nil {
 			c.logger.Warn("repo cache: file download failed", "path", barePath, "commit", commit, "error", err)
@@ -751,7 +790,7 @@ func runBlobFetchContext(ctx context.Context, barePath string, oids []string, ti
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// The same request Git makes for a lazy fetch, for all objects at once.
-	cmd := newGitCommand("-C", barePath,
+	cmd := newGitCommandContext(cmdCtx, "-C", barePath,
 		"-c", "fetch.negotiationAlgorithm=noop",
 		"-c", "http.lowSpeedLimit="+cloneLowSpeedLimit,
 		"-c", "http.lowSpeedTime="+cloneLowSpeedTime,
@@ -761,6 +800,7 @@ func runBlobFetchContext(ctx context.Context, barePath string, oids []string, ti
 		"--filter="+partialCloneFilter, "--stdin")
 	cmd.Stdin = strings.NewReader(strings.Join(oids, "\n") + "\n")
 	out, err := processtree.CombinedOutput(cmdCtx, cmd, 5*time.Second)
+	out = scrubRemoteAuth(cmdCtx, out)
 	if cmdCtx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("git command timed out after %s: %w", timeout, cmdCtx.Err())
 	}

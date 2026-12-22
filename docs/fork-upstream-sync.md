@@ -348,6 +348,64 @@
 
 CI 的 `migrations-roundtrip` 执行的就是这个脚本（`scripts/fork-rollback-m1011.sh`）：13 个版本各停一次，分「已登记」和「已执行、没登记」两种，共 26 个断点；再加迁移器自己的 down / up、名字被复用时拒绝和改名后成功、索引建失败后的恢复；**回滚脚本自己**在每条会改东西的语句之后各断一次（27 处，含最后一步），分别验证重跑能完成，以及按上面的办法改为继续用新版能回到升级后的结构；已经在 818 的库重跑得到成功，但约束或函数不对时仍会失败。每次都比对结构和登记与 818 时一致，并验证能重新升级。CI 用的是几乎空的库，锁等待和耗时要在数据库副本上演练。
 
+## 2026-12-22 同步第 2 段：v0.16.1（M-1008）
+
+合并基 `122478446`（v0.16.0，M-1011），上游 tag `v0.16.1`（`c0409c266`），63 个提交，不带 tag 之后的提交。合并提交 `be5f23826` 只解决文本冲突，语义修复是之后的单独提交。
+
+**文本冲突 10 个文件、16 处**，都是两边保留，没有舍弃 fork 功能，也没有改上游行为：
+
+| 文件 | 处数 | 解法 |
+|---|---|---|
+| `packages/core/api/client.ts` | 1 | `sendChatMessage` 的选项并存：fork 的 `submissionId`（M-714）、上游的 `workspace`（MUL-11094） |
+| `packages/views/chat/components/use-chat-controller.ts` | 2 | 取上游的单一调用（总是带发送时的工作区），有待办回报时再加 `submissionId`；fork 的回报本来就按 `wsId` 发 |
+| `packages/core/realtime/use-realtime-sync-ws-instance.test.tsx` | 1 | import 并存 |
+| `packages/views/common/task-transcript/transcript-follow.ts` | 3 | 取上游的 `checkReaderReturn`（在底部边缘内回到底部也恢复跟随），返回值保留 fork 的 `readerRests`（M-555） |
+| `server/cmd/server/main.go` | 1 | 上游的 `runTaskTranscriptWatchRefresher` 与 fork 的 `RunOwnerTodoHandOvers`（M-741）并存 |
+| `server/internal/daemon/daemon.go` | 2 | fork 的 `flushNow` 和上游新的 `requestFlush` 是同一件事，删掉前者；重试行改用 `requestFlush`，仍不占用首次可见输出的那次刷新（M-316） |
+| `server/internal/daemon/health.go` | 2 | 上游的 `checkoutCtx`（Managed Bot 凭据）建在 fork 带共享等待上限的 ctx（M-168）上；非 bot 模式退回的也是这个 ctx，不是 `r.Context()` |
+| `server/internal/daemon/repocache/cache.go` | 1 | 保留 fork 的后台构建；上游加在同步克隆上的凭据移进构建任务（见下） |
+| `server/internal/handler/daemon.go` | 1 | 领取响应字段并存：fork 的 OAuth MCP（M-230）、上游的 `AppsOverlayMerged` / `McpConfigWithoutApps` |
+| `server/pkg/agent/claude.go` | 2 | fork 的 `api_retry` 处理（M-312）在上游的后台任务状态处理之前返回，它不改变后台状态；结果里先判 fork 的放弃原因，再判上游的 `promptDropped` |
+
+**文本合并不报、需要单独修的**：
+
+- **仓库缓存的 Managed Bot 凭据**（`bf95bed88`）：上游 #12730 让缓存的克隆和拉取带上 GitHub App 令牌，令牌放在请求的 ctx 里。fork 的克隆和文件下载在 `rebuild.go` 的后台任务里跑（M-161），用的是干净的 ctx，直接合并会**不报错地丢掉令牌**，没有本机 GitHub 凭据的机器克隆私有仓库会失败。
+  - `jobContext` 只把 `RemoteAuthFunc` 带进任务，不带请求的取消和期限；`runBuild`、`startBlobFetch` 各自解析凭据。
+  - fork 自己拼的两条 `git fetch`（`runGitFetchOutputContext`、`runBlobFetchContext`）改用 `newGitCommandContext`，输出经过 `scrubRemoteAuth`。以后 fork 再加会连远端的 git 命令，都要这样写。
+  - 带凭据的请求如果并入了一个不带凭据的任务（后台工作区同步起的），那个任务失败后会带凭据重做，不直接报失败（`retryWithRemoteAuth`）。
+  - `rebuild_remoteauth_test.go` 覆盖；上游的 `TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials` 也会走 fork 的任务。上游测试调用的 `gitCloneBareFullContext` 在 fork 里已经没有，作为测试辅助函数补在这个文件里。
+- **lean brief**（`2b362e1c5`）：上游 MUL-10453 起，Claude 的运行会等 Claude Code 自己跟踪的后台任务结束，brief 里只对 Claude 改了 Background Task Safety 的第一段。lean 版按 provider 分开写，`TestLeanBriefFollowsUpstreamSync1222V0161` 检查。上游这次的其他 brief 改动在共享的 `BuildConnectedAppsBlock` 里，自动跟上。
+
+**看过、不用改的**：
+
+- **双方都改过的 66 个文件**：除上表里 5 个文件（`client.ts`、`use-chat-controller.ts`、`daemon.go`、`health.go`、`cache.go`）外，合并带进来的增删行与上游原始 diff 逐行一致；只有上游改过的文件与 tag 完全相同。同包重名声明、两个方向上被删或改了签名的符号、TS 导出、各语言 locale key 都用脚本查过，除上面的 `gitCloneBareFullContext` 外没有发现。
+- **OAuth MCP（M-230）**：上游给不支持托管 MCP 的运行时改用 `McpConfigWithoutApps`。服务端在 `applyMCPOAuthServers` 之后才取它，daemon 的 `mountMCPOAuthServers` 处理的是选定之后的有效配置，所以 OAuth 条目的摘除和代理在这条路径上照样生效。
+- **跨工作区只读（M-307）**：`GET /api/issues/{id}` 新增 `?include=pinned_comments`，只读身份因此能在详情里看到置顶评论；它本来就能读 `/comments`，不扩大范围。新接口 `GET /api/attachments/{id}/preview-binary` 不在白名单里，默认拒绝。详情改成一次批量读取，隐藏项目仍由 `hiddenProjects` 判断，只是同一请求内缓存。
+- **运行记录的实时推送**：新客户端只收自己打开的 issue 运行的 `task:message`，chat 的不过滤。fork 的 Super Agent、chat 迭代、Evolution 都不订阅这个事件。
+- **认证**：`middleware/`、`internal/auth/`、登录页都没有改动，没有新的登录入口。公开 MCP 新增只读工具 `list_members`，以调用者的身份读成员列表（姓名、邮箱、角色），访客按原有规则过滤。退役自定义运行时实例只允许 owner / admin 本人，拒绝机器凭据。
+- **必需检查**：上游把 `backend-tests` 里的 `internal/handler` 和 `cmd/migrate` 拆成 `backend-handler-tests`、`backend-migrate-tests`，views 从两片变三片。汇总检查 `backend`、`frontend` 的名字没变，都已把新 job 列进依赖，ruleset 不用改。`backend-db-no-skip` 仍然跑全部非 agent 的包。
+- **开关和启动前提**：`featureflags/keys.go`、`go.mod` 没改；没有必填的新变量。
+
+**行为变化（release notes 只是提交列表，没有标出破坏性变更）**：
+
+- Claude 的运行在它跟踪的后台任务结束、报告处理完之前不算完成。永不结束的后台任务（开发服务器、watcher）会让运行一直开着，直到空闲看门狗（默认 2 小时）判失败；以前在结果出来时就结束。需要 Claude Code 上报会话状态，旧版本不上报时行为不变。
+- 配了 `REDIS_URL` 时，没人打开的 issue 运行每 2 秒上报一次记录（`MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL`，设 `150ms` 恢复原样）；有人打开的和 chat 仍是 150 毫秒。上报失败会重试，以前直接丢。
+- daemon 清理工作目录前会检查嵌套仓库、子模块和 stash，发现没推送的工作就保留；磁盘配额淘汰也一样，所以可能占用更多磁盘。
+- HTTP 心跳改成每个 daemon 一次批量请求，旧服务端自动退回逐个发送。
+- 归档小队改成一个事务，任何一步转移失败就整体失败，以前会部分成功。
+- 离线且没有任务的自定义运行时实例可以单独删除。
+- SMTP 服务器只提供 LOGIN 时直接用 LOGIN。`MULTICA_LLM_BASE_URL` 指向 `api.deepseek.com` 时自动关闭思考模式。
+- 前端新增依赖 `dompurify`、`fflate`、`mammoth`、`read-excel-file`（附件预览）。
+
+**迁移 832（上游）**：给 `activity_log` 加部分索引 `idx_activity_log_status_changed (issue_id, created_at) WHERE action = 'status_changed'`，单语句 `CREATE INDEX CONCURRENTLY`，登记了中断后的清理。不改表结构和存量数据，与 fork 的 9000 段不冲突。`activity_log` 大的库上建索引要一些时间，不阻塞写入；fork 的 Evolution 指标读同一类行，也可能用上它。
+
+**回滚**：
+
+- **只换回旧镜像，不动数据库**（一般用这个）：旧镜像不受多出的索引影响，以后再升级不用额外处理。
+- **数据库也要退**：只有想继续退到 818（见第 1 段）时才需要，因为 `m1011_819_831.sql` 拒绝在有后续上游迁移的库上执行。停掉全部新版实例后先执行 `psql "$DATABASE_URL" -X -f server/rollback/m1008_832.sql`，看到最后一行 `rolled back 832: …` 再执行第 1 段的脚本。中断、断线后直接重跑；已经在 831 的库上重跑不改任何东西，也报成功。
+
+CI 的 `migrations-roundtrip` 执行这个脚本（`scripts/fork-rollback-m1008.sh`）：已登记、已执行没登记、已登记但索引不在三种状态，迁移器自己的 down / up，已在 831 时重跑，有更新的上游迁移或没到 831 时拒绝，以及接着用第 1 段的脚本退到 818 再升级回来。每次都比对结构和登记。CI 用的是几乎空的库，建索引的耗时要在数据库副本上看。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：

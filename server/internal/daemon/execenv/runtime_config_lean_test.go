@@ -158,7 +158,7 @@ func TestLeanBriefKeepsHardRules(t *testing.T) {
 	t.Parallel()
 	brief := buildMetaSkillContentLean("claude", leanTestIssueContext())
 	rules := []struct{ rule, phrase string }{
-		{"turn exit is terminal", "Multica marks the task terminal the moment your top-level turn exits"},
+		{"a settled run is terminal", "Multica marks the task terminal once your run's work has settled"},
 		{"final comment is lost after exit", "the final comment you meant to post never sends"},
 		{"no background-and-yield", "Never background-and-yield"},
 		{"no standing by", "never end a turn \"standing by\""},
@@ -661,6 +661,37 @@ func TestLeanBriefFollowsUpstreamSync1222(t *testing.T) {
 	}
 	if strings.Contains(brief, "first checkout") {
 		t.Error("lean sparse guidance still ties --no-sparse to the first checkout")
+	}
+}
+
+// TestLeanBriefFollowsUpstreamSync1222V0161 checks the rule the v0.16.1 sync
+// changed inside Background Task Safety (M-1008): the Claude backend holds a run
+// open for the background tasks Claude Code tracks (MUL-10453), so only Claude
+// is told so; every other provider still loses background work at turn exit.
+func TestLeanBriefFollowsUpstreamSync1222V0161(t *testing.T) {
+	t.Parallel()
+	const exits = "Multica marks the task terminal the moment your top-level turn exits"
+	tracked := []string{
+		"keeps the run open until it ends and its report is handled",
+		"holds the run until the idle watchdog fails it, so stop it before you finish",
+		"Anything you start outside that tracking (`&`, `nohup`, `setsid`) is orphaned when the run ends",
+		"Never background-and-yield untracked work",
+	}
+	claude := buildMetaSkillContentLean("claude", leanTestIssueContext())
+	codex := buildMetaSkillContentLean("codex", leanTestIssueContext())
+	for _, want := range tracked {
+		if !strings.Contains(claude, want) {
+			t.Errorf("lean claude brief lacks %q", want)
+		}
+		if strings.Contains(codex, want) {
+			t.Errorf("lean codex brief carries the Claude-only rule %q", want)
+		}
+	}
+	if strings.Contains(claude, exits) {
+		t.Error("lean claude brief still says background work ends with the turn")
+	}
+	if !strings.Contains(codex, exits) || !strings.Contains(codex, "Never background-and-yield: collect") {
+		t.Error("lean codex brief lost the turn-exit rule")
 	}
 }
 
