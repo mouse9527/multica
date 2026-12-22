@@ -8,11 +8,17 @@
 --
 --   psql "$DATABASE_URL" -X -f server/rollback/m1010_858_963.sql
 --
--- What is lost: secret scanning findings and settings, project Lead Agents,
--- main chats and check-in settings (the chats and their messages stay as
--- ordinary chats), and each chat's per-agent resume state. Autopilots that post
--- into a project's main chat become run_only ones, so it refuses while one is
--- active: pause or delete it first.
+-- It refuses, before changing anything, data the previous image would mishandle
+-- (m1010_gate.sql) and data it would drop for good, because migrating up again
+-- brings the columns and tables back empty:
+--
+--   * project workbench settings: Lead Agents, main chats, check-ins;
+--   * secret scanning findings and workspaces set to automatic redaction. These
+--     can be backed up, removed and put back; the procedure has the commands.
+--
+-- What it does drop is rebuilt or only restarts a count: the resume state of
+-- agents a chat no longer uses, projects' description revisions and update
+-- times, the notification sweep's position and the usage queue's wait times.
 --
 -- It rebuilds 24 indexes and validates 51 foreign keys, which takes time on a
 -- large database. Each version leaves schema_migrations before its down file
@@ -30,7 +36,6 @@ SELECT pg_advisory_lock(7244554146635925501) \g /dev/null
 DO $rollback_checks$
 DECLARE
     newer TEXT;
-    active TEXT;
 BEGIN
     IF to_regclass('schema_migrations') IS NULL THEN
         RAISE EXCEPTION 'schema_migrations does not exist; this is not a migrated database';
@@ -46,14 +51,52 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '857_comment_delivery_obligation_agent_idx') THEN
         RAISE EXCEPTION 'migration 857_comment_delivery_obligation_agent_idx is not applied; this is not a database the v0.17.1 sync upgraded';
     END IF;
-
-    SELECT string_agg(format('%s "%s": %s', workspace_id, title, id), '; ' ORDER BY workspace_id, title) INTO active
-      FROM autopilot WHERE execution_mode = 'chat_turn' AND status = 'active';
-    IF active IS NOT NULL THEN
-        RAISE EXCEPTION 'some active autopilots post into a project''s main chat, and the previous image would run them on their own instead; pause or delete them, then run this again. Nothing was changed. %', active;
-    END IF;
 END
 $rollback_checks$;
+
+\ir m1010_gate.sql
+
+-- Dynamic, because these columns and tables are absent when the upgrade stopped
+-- early or an earlier run already dropped them.
+DO $rollback_irrecoverable$
+DECLARE
+    found TEXT;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_attribute
+                WHERE attrelid = 'project'::regclass AND attname = 'checkin_enabled' AND NOT attisdropped) THEN
+        EXECUTE $q$SELECT string_agg(format('%s "%s": %s', workspace_id, title, id), '; ' ORDER BY workspace_id, title)
+                     FROM project
+                    WHERE lead_agent_id IS NOT NULL OR chat_session_id IS NOT NULL OR checkin_enabled
+                       OR checkin_paused_reason IS NOT NULL OR checkin_interval_seconds <> 14400$q$ INTO found;
+        IF found IS NOT NULL THEN
+            RAISE EXCEPTION 'some projects have workbench settings (Lead Agent, main chat or check-ins), which this rollback would drop for good. Nothing was changed. %', found;
+        END IF;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM pg_attribute
+                WHERE attrelid = 'chat_session'::regclass AND attname = 'is_project_main' AND NOT attisdropped) THEN
+        EXECUTE 'SELECT string_agg(id::text, '', '' ORDER BY id) FROM chat_session WHERE is_project_main' INTO found;
+        IF found IS NOT NULL THEN
+            RAISE EXCEPTION 'some chats are a project''s main chat, which this rollback would forget for good. Nothing was changed. %', found;
+        END IF;
+    END IF;
+
+    IF to_regclass('secret_scan_setting') IS NOT NULL THEN
+        EXECUTE $q$SELECT string_agg(workspace_id::text, ', ' ORDER BY workspace_id)
+                     FROM secret_scan_setting WHERE mode = 'redact'$q$ INTO found;
+        IF found IS NOT NULL THEN
+            RAISE EXCEPTION 'some workspaces redact secrets automatically, and after this rollback a later upgrade would only notify. Back up secret_scan_setting and secret_finding and empty them first (see the procedure). Nothing was changed. %', found;
+        END IF;
+    END IF;
+
+    IF to_regclass('secret_finding') IS NOT NULL THEN
+        EXECUTE 'SELECT nullif(count(*), 0)::text FROM secret_finding' INTO found;
+        IF found IS NOT NULL THEN
+            RAISE EXCEPTION '% secret scanning finding(s) would be dropped for good. Back up secret_scan_setting and secret_finding and empty them first (see the procedure). Nothing was changed.', found;
+        END IF;
+    END IF;
+END
+$rollback_irrecoverable$;
 
 -- An index build this script was cut off in leaves an INVALID index, which the
 -- down files' IF NOT EXISTS would keep.

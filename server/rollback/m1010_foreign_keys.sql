@@ -10,6 +10,10 @@
 --
 --   psql "$DATABASE_URL" -X -f server/rollback/m1010_foreign_keys.sql
 --
+-- It refuses, before changing anything, data the previous image would mishandle
+-- (m1010_gate.sql). The previous image may start only after the final
+-- "restored the 51 foreign keys" line.
+--
 -- Each key is one transaction. A row whose parent no longer exists gets what
 -- the key would have done when the parent was deleted: CASCADE deletes it, SET
 -- NULL clears the column. For RESTRICT and NO ACTION keys, which would have
@@ -25,6 +29,8 @@
 -- The migration runner's advisory lock (migrationAdvisoryLockKey). Taking it
 -- twice in one session, as when m1010_858_963.sql includes this file, is fine.
 SELECT pg_advisory_lock(7244554146635925501) \g /dev/null
+
+\ir m1010_gate.sql
 
 CREATE OR REPLACE FUNCTION pg_temp.m1010_restore_key(child TEXT, col TEXT, parent TEXT, action TEXT)
 RETURNS VOID LANGUAGE plpgsql AS $m1010$

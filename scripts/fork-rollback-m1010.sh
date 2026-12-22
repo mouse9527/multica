@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fork-only (not present upstream), M-1010: checks rolling back the migrations
 # of the upstream v0.17.1 sync (90, numbered 858-963) with
-# server/rollback/m1010_858_963.sql and the m1010_foreign_keys.sql it includes,
-# through a real psql. Sourced by scripts/fork-migrations-roundtrip.sh after
+# server/rollback/m1010_858_963.sql and the m1010_foreign_keys.sql and
+# m1010_gate.sql it includes, through a real psql. Sourced by scripts/fork-migrations-roundtrip.sh after
 # the scripts of the earlier syncs, whose helpers and m1009_upgraded database
 # (at 857) it uses. See docs/fork-ci.md.
 #
@@ -13,15 +13,18 @@
 #      recorded as well;
 #   3. both files cut off after a sample of the statements that change
 #      something: running the script again finishes, and migrating up instead
-#      completes the upgrade;
+#      completes the upgrade with the projects, autopilots and chats it had;
 #   4. the foreign keys alone, for a rollback that changes only the image: rows
 #      without a parent get what the key would have done, a key that would have
 #      kept the parent stops the script, and migrating up drops the keys again;
-#   5. an active autopilot that posts into a project's main chat: refused with
-#      nothing changed, then accepted once it is paused;
-#   6. a database already at 857: success, nothing changed;
-#   7. a later upstream migration, or a database not at 857: refused;
-#   8. 858-963, then the previous syncs' scripts down to 818.
+#   5. a project that used the workbench: hidden prompts in its main chat, and a
+#      paused autopilot that targets it, stop both scripts with schema and data
+#      unchanged; its settings alone stop only the full rollback;
+#   6. secret scanning findings and automatic redaction: they stop the full
+#      rollback, and the documented backup puts them back after migrating up;
+#   7. a database already at 857: success, nothing changed;
+#   8. a later upstream migration, or a database not at 857: refused;
+#   9. 858-963, then the previous syncs' scripts down to 818.
 # Each rollback must leave the schema and schema_migrations of a database that
 # never had 858-963, and migrating up again must give the upgraded schema.
 
@@ -99,6 +102,36 @@ m1010_check_up() {
   compare "$1-up" m1010-upgraded m1010-reup
 }
 
+# m1010_data <db> <name>: the rows a rollback and a new upgrade must keep. Left
+# out are the project columns the rollback documents as starting over.
+m1010_data() {
+  m1011_psql "$1" -A -t >"$out_dir/$2.sql" <<'SQL'
+SELECT kind || ' ' || row_data::text FROM (
+    SELECT 'autopilot' AS kind, to_jsonb(a) AS row_data FROM autopilot a
+    UNION ALL
+    SELECT 'project', to_jsonb(p) - 'description_revision' - 'overview_updated_at' - 'resources_updated_at' FROM project p
+    UNION ALL SELECT 'chat_session', to_jsonb(c) FROM chat_session c
+    UNION ALL SELECT 'chat_message', to_jsonb(m) FROM chat_message m
+    UNION ALL SELECT 'secret_scan_setting', to_jsonb(s) FROM secret_scan_setting s
+    UNION ALL SELECT 'secret_finding', to_jsonb(f) FROM secret_finding f
+) kept ORDER BY 1;
+SQL
+}
+
+# m1010_refused <label> <function> <db> <expected message>: the script refuses,
+# and neither the schema, the recorded versions nor the data change.
+m1010_refused() {
+  m1011_recorded "$3" m1010-refused-before
+  m1010_data "$3" m1010-refused-data-before
+  m1010_fails "$1" "$2" "$3" "$4"
+  dump_schema "$3" m1010-refused
+  m1011_recorded "$3" m1010-refused-after
+  m1010_data "$3" m1010-refused-data-after
+  compare "$1-schema-unchanged" m1010-upgraded m1010-refused
+  compare "$1-recorded-unchanged" m1010-refused-before-recorded m1010-refused-after-recorded
+  compare "$1-data-unchanged" m1010-refused-data-before m1010-refused-data-after
+}
+
 # m1010_check_cuts <file> <pattern> <step> <expected statements>: cuts the file
 # off after every <step>th statement matching the pattern, the last included.
 m1010_check_cuts() {
@@ -118,7 +151,7 @@ m1010_check_cuts() {
       head -n "$line" "$head_repo/server/rollback/$file.sql"
       echo '\quit'
     } >"$work_dir/m1010-cut/rollback/cut.sql"
-    m1011_clone m1010_upgraded "$db"
+    m1011_clone m1010_seeded "$db"
     if ! m1011_quiet m1010_psql_file "$db" "$work_dir/m1010-cut/rollback/cut.sql"; then
       m1011_fail "$label"
       continue
@@ -130,6 +163,8 @@ m1010_check_cuts() {
       m1011_fail "$label-rerun"
     fi
     m1010_check_up "$label-forward" m1010_forward
+    m1010_data m1010_forward m1010-forward-data
+    compare "$label-forward-data" m1010-seeded-data m1010-forward-data
   done
 }
 
@@ -198,10 +233,31 @@ check_rollback_m1010() {
 
   # 3. Both files cut off (see scripts/fork-rollback-m1011.sh for how a cut
   # copy works). The main file includes the other one.
+  m1011_clone m1010_upgraded m1010_seeded
+  m1011_psql m1010_seeded <<'SQL'
+INSERT INTO "user" (id, name, email)
+VALUES ('00000000-0000-0000-0000-000000000b10', 'Rollback', 'rollback-m1010@example.test');
+INSERT INTO workspace (id, name, slug)
+VALUES ('00000000-0000-0000-0000-000000000a10', 'Rollback', 'rollback-m1010');
+INSERT INTO agent_runtime (id, workspace_id, name, runtime_mode, provider, owner_id)
+VALUES ('00000000-0000-0000-0000-000000000c10', '00000000-0000-0000-0000-000000000a10', 'Rollback', 'local', 'claude', '00000000-0000-0000-0000-000000000b10');
+INSERT INTO agent (id, workspace_id, name, runtime_mode, runtime_id, owner_id)
+VALUES ('00000000-0000-0000-0000-000000000e10', '00000000-0000-0000-0000-000000000a10', 'Lead', 'local', '00000000-0000-0000-0000-000000000c10', '00000000-0000-0000-0000-000000000b10');
+INSERT INTO project (id, workspace_id, title, description, description_revision)
+VALUES ('00000000-0000-0000-0000-000000000910', '00000000-0000-0000-0000-000000000a10', 'Project', 'kept', 3);
+INSERT INTO chat_session (id, workspace_id, agent_id, creator_id, title, session_id)
+VALUES ('00000000-0000-0000-0000-000000000810', '00000000-0000-0000-0000-000000000a10', '00000000-0000-0000-0000-000000000e10', '00000000-0000-0000-0000-000000000b10', 'Chat', 'session');
+INSERT INTO chat_message (chat_session_id, role, content)
+VALUES ('00000000-0000-0000-0000-000000000810', 'user', 'hello');
+INSERT INTO autopilot (id, workspace_id, project_id, title, assignee_id, execution_mode, created_by_type, created_by_id)
+VALUES ('00000000-0000-0000-0000-000000000f10', '00000000-0000-0000-0000-000000000a10', '00000000-0000-0000-0000-000000000910', 'Daily check', '00000000-0000-0000-0000-000000000e10', 'run_only', 'member', '00000000-0000-0000-0000-000000000b10');
+SQL
+  m1010_data m1010_seeded m1010-seeded-data
   mkdir -p "$work_dir/m1010-cut/rollback"
   ln -s "$(CDPATH="" cd -- "$head_migrations" && pwd)" "$work_dir/m1010-cut/migrations"
-  cp "$head_repo/server/rollback/m1010_foreign_keys.sql" "$work_dir/m1010-cut/rollback/"
-  m1010_check_cuts m1010_858_963 '^(DELETE FROM schema_migrations |\\ir )' 4 93
+  cp "$head_repo/server/rollback/m1010_foreign_keys.sql" "$head_repo/server/rollback/m1010_gate.sql" \
+    "$work_dir/m1010-cut/rollback/"
+  m1010_check_cuts m1010_858_963 '^(DELETE FROM schema_migrations |\\ir )' 4 94
   m1010_check_cuts m1010_foreign_keys '^(DELETE FROM schema_migrations |SELECT pg_temp\.)' 6 95
 
   # 4. The foreign keys alone, on rows whose parents are gone.
@@ -232,35 +288,72 @@ SQL
     m1011_fail "m1010-keys-alone"
   fi
 
-  # 5. An active autopilot the previous image would run on its own.
-  m1011_clone m1010_upgraded "$db"
+  # 5. The project workbench, with a real main chat as the autopilot's target.
+  m1011_clone m1010_seeded "$db"
   m1011_psql "$db" <<'SQL'
-INSERT INTO "user" (id, name, email)
-VALUES ('00000000-0000-0000-0000-000000000b10', 'Rollback', 'rollback-m1010@example.test');
-INSERT INTO workspace (id, name, slug)
-VALUES ('00000000-0000-0000-0000-000000000a10', 'Rollback', 'rollback-m1010');
-INSERT INTO agent_runtime (id, workspace_id, name, runtime_mode, provider, owner_id)
-VALUES ('00000000-0000-0000-0000-000000000c10', '00000000-0000-0000-0000-000000000a10', 'Rollback', 'local', 'claude', '00000000-0000-0000-0000-000000000b10');
-INSERT INTO agent (id, workspace_id, name, runtime_mode, runtime_id, owner_id)
-VALUES ('00000000-0000-0000-0000-000000000e10', '00000000-0000-0000-0000-000000000a10', 'Lead', 'local', '00000000-0000-0000-0000-000000000c10', '00000000-0000-0000-0000-000000000b10');
-INSERT INTO autopilot (id, workspace_id, title, assignee_id, execution_mode, created_by_type, created_by_id)
-VALUES ('00000000-0000-0000-0000-000000000f10', '00000000-0000-0000-0000-000000000a10', 'Daily check', '00000000-0000-0000-0000-000000000e10', 'chat_turn', 'member', '00000000-0000-0000-0000-000000000b10');
+UPDATE chat_session SET is_project_main = TRUE, project_id = '00000000-0000-0000-0000-000000000910';
+UPDATE project SET lead_agent_id = '00000000-0000-0000-0000-000000000e10',
+                   chat_session_id = '00000000-0000-0000-0000-000000000810',
+                   checkin_enabled = TRUE, checkin_interval_seconds = 3600;
+UPDATE autopilot SET execution_mode = 'chat_turn', status = 'paused',
+                     target_chat_session_id = '00000000-0000-0000-0000-000000000810';
+INSERT INTO chat_message (id, chat_session_id, role, content, message_kind)
+VALUES ('00000000-0000-0000-0000-000000000710', '00000000-0000-0000-0000-000000000810', 'user', 'hidden', 'project_kickoff'),
+       ('00000000-0000-0000-0000-000000000711', '00000000-0000-0000-0000-000000000810', 'user', 'hidden', 'project_checkin');
 SQL
-  m1011_recorded "$db" m1010-chat-turn-before
-  m1010_fails m1010-active-chat-turn-refused m1010_rollback "$db" '"Daily check": 00000000-0000-0000-0000-000000000f10'
-  dump_schema "$db" m1010-chat-turn
-  m1011_recorded "$db" m1010-chat-turn-after
-  compare m1010-active-chat-turn-schema-unchanged m1010-upgraded m1010-chat-turn
-  compare m1010-active-chat-turn-recorded-unchanged m1010-chat-turn-before-recorded m1010-chat-turn-after-recorded
-  echo "UPDATE autopilot SET status = 'paused' WHERE id = '00000000-0000-0000-0000-000000000f10';" | m1011_psql "$db"
-  if m1010_rollback_succeeds "$db"; then
-    m1010_check_down m1010-paused-chat-turn "$db"
-    m1010_query m1010-paused-chat-turn-converted "$db" 'run_only paused' "SELECT execution_mode || ' ' || status FROM autopilot;"
+  m1010_data "$db" m1010-workbench-data
+  m1010_refused m1010-hidden-prompts-stop-keys m1010_restore_keys "$db" 'hidden project prompts'
+  m1010_refused m1010-hidden-prompts-stop-rollback m1010_rollback "$db" '00000000-0000-0000-0000-000000000810 (2)'
+  # Giving the rollback up means starting the new version, which migrates up.
+  m1010_check_up m1010-workbench-given-up "$db"
+  m1010_data "$db" m1010-workbench-given-up-data
+  compare m1010-workbench-given-up-data m1010-workbench-data m1010-workbench-given-up-data
+  echo "DELETE FROM chat_message WHERE message_kind = 'project_kickoff';" | m1011_psql "$db"
+  m1010_refused m1010-checkin-prompt-stops-keys m1010_restore_keys "$db" 'hidden project prompts'
+  echo "DELETE FROM chat_message WHERE message_kind = 'project_checkin';" | m1011_psql "$db"
+  m1010_refused m1010-paused-chat-turn-stops-keys m1010_restore_keys "$db" '"Daily check" (paused)'
+  m1010_refused m1010-paused-chat-turn-stops-rollback m1010_rollback "$db" '"Daily check" (paused)'
+  echo "DELETE FROM autopilot;" | m1011_psql "$db"
+  m1010_refused m1010-workbench-settings-stop-rollback m1010_rollback "$db" 'some projects have workbench settings'
+  m1010_data "$db" m1010-workbench-keys-before
+  if m1010_restore_keys_succeeds "$db"; then
+    m1010_data "$db" m1010-workbench-keys-after
+    compare m1010-workbench-settings-kept-by-keys m1010-workbench-keys-before m1010-workbench-keys-after
   else
-    m1011_fail "m1010-paused-chat-turn"
+    m1011_fail "m1010-workbench-settings-kept-by-keys"
+  fi
+  m1010_check_up m1010-workbench-keys "$db"
+  echo "UPDATE project SET lead_agent_id = NULL, chat_session_id = NULL, checkin_enabled = FALSE, checkin_interval_seconds = 14400;" | m1011_psql "$db"
+  m1010_refused m1010-main-chat-stops-rollback m1010_rollback "$db" "some chats are a project's main chat"
+
+  # 6. Secret scanning, with the backup the procedure describes.
+  m1011_clone m1010_seeded "$db"
+  m1011_psql "$db" <<'SQL'
+INSERT INTO secret_scan_setting (workspace_id, mode) VALUES ('00000000-0000-0000-0000-000000000a10', 'redact');
+SQL
+  m1010_refused m1010-redact-setting-stops-rollback m1010_rollback "$db" 'some workspaces redact secrets automatically'
+  m1011_psql "$db" <<'SQL'
+UPDATE secret_scan_setting SET mode = 'notify';
+INSERT INTO secret_finding (workspace_id, issue_id, comment_id, author_type, author_id, rule, masked, fingerprint)
+VALUES ('00000000-0000-0000-0000-000000000a10', gen_random_uuid(), gen_random_uuid(), 'member', '00000000-0000-0000-0000-000000000b10', 'rule', 'abc***', 'fingerprint');
+SQL
+  m1010_refused m1010-finding-stops-rollback m1010_rollback "$db" '1 secret scanning finding(s)'
+  echo "UPDATE secret_scan_setting SET mode = 'redact';" | m1011_psql "$db"
+  m1010_data "$db" m1010-secret-data
+  ${pg_client[@]+"${pg_client[@]}"} pg_dump --data-only -t secret_scan_setting -t secret_finding -U "$PGUSER" -d "$db" \
+    >"$work_dir/m1010-secret-backup.sql"
+  echo "DELETE FROM secret_finding; DELETE FROM secret_scan_setting;" | m1011_psql "$db"
+  if m1010_rollback_succeeds "$db"; then
+    m1010_check_down m1010-secret-backed-up "$db"
+    m1010_check_up m1010-secret-backed-up "$db"
+    m1011_psql "$db" >/dev/null <"$work_dir/m1010-secret-backup.sql"
+    m1010_data "$db" m1010-secret-restored
+    compare m1010-secret-backup-restored m1010-secret-data m1010-secret-restored
+  else
+    m1011_fail "m1010-secret-backed-up"
   fi
 
-  # 6. Already at 857.
+  # 7. Already at 857.
   m1011_clone m1009_upgraded "$db"
   if m1010_rollback_succeeds "$db"; then
     m1010_check_down m1010-already-at-857 "$db"
@@ -268,14 +361,14 @@ SQL
     m1011_fail "m1010-already-at-857"
   fi
 
-  # 7. Refusals.
+  # 8. Refusals.
   m1011_clone m1010_upgraded "$db"
   echo "INSERT INTO schema_migrations (version) VALUES ('964_later_upstream');" | m1011_psql "$db"
   m1010_fails m1010-later-migration-refused m1010_rollback "$db" 'later upstream migrations are applied (964_later_upstream)'
   m1011_clone m1008_upgraded "$db"
   m1010_fails m1010-before-857-refused m1010_rollback "$db" 'this is not a database the v0.17.1 sync upgraded'
 
-  # 8. All the way back to 818. The previous script refuses until 858-963 are
+  # 9. All the way back to 818. The previous script refuses until 858-963 are
   # gone.
   m1011_clone m1010_upgraded "$db"
   m1010_fails m1010-m1009-needs-858-963-undone m1009_rollback "$db" 'later upstream migrations are applied'
