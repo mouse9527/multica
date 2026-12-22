@@ -83,6 +83,8 @@ func leanTestContexts() map[string]TaskContextForEnv {
 	questions := docs
 	questions.AgentQuestionsEnabled = true
 
+	projectMain := TaskContextForEnv{ChatSessionID: "chat-1", IsProjectMainChat: true, AgentID: leanTestAgentID, AgentName: "Dev", ProjectID: "proj-1", ProjectTitle: "app"}
+
 	return map[string]TaskContextForEnv{
 		"issue-project-workflow":  issue,
 		"issue-builtin-statuses":  builtinStatuses,
@@ -97,6 +99,7 @@ func leanTestContexts() map[string]TaskContextForEnv {
 		"doc-comment":             {DocID: "doc-1", DocsEnabled: true, AgentID: leanTestAgentID, AgentName: "Dev", Repos: leanTestRepos(2), AgentSkills: []SkillContextForEnv{platformSkillFixture()}},
 		"chat-web":                {ChatSessionID: "chat-1", AgentID: leanTestAgentID, AgentName: "Dev", Repos: leanTestRepos(2), AgentSkills: []SkillContextForEnv{platformSkillFixture()}},
 		"chat-slack":              {ChatSessionID: "chat-1", ChatChannelType: ChannelTypeSlack, AgentID: leanTestAgentID, AgentName: "Dev"},
+		"chat-project-main":       projectMain,
 		"quick-create":            {QuickCreatePrompt: "make an issue", AgentID: leanTestAgentID, AgentName: "Dev", Repos: leanTestRepos(2), ProjectID: "proj-1", ProjectTitle: "app"},
 		"autopilot":               {AutopilotRunID: "run-1", AutopilotID: "ap-1", AgentID: leanTestAgentID, AgentName: "Dev", Repos: leanTestRepos(2)},
 	}
@@ -354,7 +357,8 @@ func TestBuildMetaSkillContentLeanSwitch(t *testing.T) {
 // task kinds the rollout compares, plus the issue run with Docs on (run with
 // -v to see the numbers), and fails if a kind stops saving a meaningful
 // amount. The floors sit 15–20% under the first CI measurement (issue 6191,
-// chat 3106, quick-create 1631 bytes).
+// chat 3106 bytes). Quick-create's is lower since upstream stripped it to its
+// one command (MUL-11485), which leaves about 720 bytes to save.
 func TestLeanBriefByteComparison(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -364,7 +368,7 @@ func TestLeanBriefByteComparison(t *testing.T) {
 	}{
 		{"issue", leanTestIssueContext(), 5000},
 		{"chat", leanTestContexts()["chat-web"], 2500},
-		{"quick-create", leanTestContexts()["quick-create"], 1300},
+		{"quick-create", leanTestContexts()["quick-create"], 600},
 		// Docs are on for every workspace since upstream #11882, so this is
 		// the issue run a current server sends.
 		{"issue-docs", leanTestContexts()["issue-docs"], 5000},
@@ -746,6 +750,66 @@ func TestLeanBriefFollowsUpstreamSync1222V0170(t *testing.T) {
 		SkillContextForEnv{Name: "one-off", Description: "d", Content: "c", Ephemeral: true})
 	if got := buildMetaSkillContentLean("claude", ephemeral); got != issue {
 		t.Error("an ephemeral skill changed the lean brief")
+	}
+}
+
+// TestLeanBriefFollowsUpstreamSync1223V0171 checks the upstream brief changes
+// of the v0.17.1 sync (M-1010) that live inside sections, where the heading
+// guard cannot see them.
+func TestLeanBriefFollowsUpstreamSync1223V0171(t *testing.T) {
+	t.Parallel()
+	contexts := leanTestContexts()
+	issue := buildMetaSkillContentLean("claude", leanTestIssueContext())
+	for _, want := range []string{
+		// The claim can answer steps 1 and 2 with what the server read
+		// (MUL-11508).
+		"or the issue record the server read when it handed you this run",
+		"that the issue has no comments yet",
+		"group the first one with your first work command",
+		// The managed app CLI replaces raw lark-cli (MUL-11662).
+		"`multica app list` / `multica app feishu <args...>`",
+		"never run raw `lark-cli` from `PATH`",
+		// Any wakeup run may check in, not only a scheduled one (MUL-11617).
+		"A wakeup run whose `[WAKEUP]` block offers `multica issue wakeup checkin`",
+	} {
+		if !strings.Contains(issue, want) {
+			t.Errorf("lean issue brief lacks %q", want)
+		}
+	}
+
+	// Step 4 points at the question card (MUL-11705), only when questions are on.
+	questions := buildMetaSkillContentLean("claude", contexts["issue-questions"])
+	step4, step5 := strings.Index(questions, "4. **Post your final results"), strings.Index(questions, "5. Before exiting")
+	if at := strings.Index(questions, askQuestionStep4Line); at < step4 || at > step5 {
+		t.Error("lean step 4 does not point at the question card")
+	}
+	if strings.Contains(issue, askQuestionStep4Line) {
+		t.Error("lean step 4 mentions question cards although the server did not offer them")
+	}
+
+	// Quick-create carries none of the agent's execution context (MUL-11485).
+	quickCtx := contexts["quick-create"]
+	quickCtx.AgentInstructions = "You are the developer agent."
+	quickCtx.WorkspaceContext = "Workspace rules."
+	quickCtx.ProjectDescription = "Project rules live here."
+	quickCtx.AgentSkills = []SkillContextForEnv{platformSkillFixture()}
+	quick := buildMetaSkillContentLean("claude", quickCtx)
+	for _, absent := range []string{
+		"## Background Task Safety", "## Agent Identity", "## Workspace Context", "## Project Context", "## Skills",
+		quickCtx.AgentInstructions, quickCtx.WorkspaceContext, quickCtx.ProjectDescription,
+	} {
+		if strings.Contains(quick, absent) {
+			t.Errorf("lean quick-create brief carries %q", absent)
+		}
+	}
+
+	// A project's main chat gets the Lead Agent contract, other chats do not
+	// (MUL-11612).
+	if !strings.Contains(buildMetaSkillContentLean("claude", contexts["chat-project-main"]), "### Project Lead Agent Contract") {
+		t.Error("lean project main chat brief lacks the Lead Agent contract")
+	}
+	if strings.Contains(buildMetaSkillContentLean("claude", contexts["chat-web"]), "Project Lead Agent Contract") {
+		t.Error("lean chat brief carries the Lead Agent contract outside a project main chat")
 	}
 }
 
