@@ -803,6 +803,7 @@ func main() {
 	go inboxTrimmer.Run(sweepCtx)
 	go runEnvironmentLogSweeper(sweepCtx, queries)
 	go runCommentIdempotencySweeper(sweepCtx, queries)
+	go runTaskTranscriptWatchRefresher(sweepCtx, hub, h, handler.TaskTranscriptWatchRefreshInterval)
 	// mouse9527/multica fork: hands over the owner to-do decisions a stopped
 	// server had scheduled (M-741). Inert unless owner_todo_v1 is on.
 	go h.RunOwnerTodoHandOvers(sweepCtx)
