@@ -151,7 +151,7 @@ func (s *TaskService) ForkFoldCoveredRuns(ctx context.Context, completed db.Agen
 		// Every terminal write settles supplements and recovery receipts in
 		// the same transaction (see settleTerminalTaskState). A folded run was
 		// never claimed, so both are normally empty and nothing is requeued.
-		if _, err := settleTerminalTaskState(ctx, qtx, rows...); err != nil {
+		if _, err := s.settleTerminalTaskState(ctx, qtx, rows...); err != nil {
 			return err
 		}
 		if len(rows) > 0 {
