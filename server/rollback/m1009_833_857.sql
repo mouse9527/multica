@@ -8,8 +8,10 @@
 -- example before the scripts of earlier syncs, which refuse a database with
 -- later upstream migrations.
 --
--- Run it with psql, from any directory, after every instance of the new image
--- has stopped:
+-- Run it with psql, from any directory, after the gate both ways back share
+-- (see the procedure): stop and drain every instance of the new image, then
+-- check on the primary that no skill is limited to specific members, and call
+-- the switch off if one is:
 --
 --   psql "$DATABASE_URL" -X -f server/rollback/m1009_833_857.sql
 --
@@ -18,9 +20,10 @@
 -- but not delivered to a run yet.
 --
 -- It refuses, before changing anything, while a skill is limited to specific
--- members: without the column every member could read it. The previous image
--- does not know the column either, so settle those skills before starting that
--- image, whether or not the database goes back.
+-- members: without the column every member could read it. That is a backstop, not
+-- the gate: this script cannot tell whether a new instance is still running and
+-- limits another skill after the check. The previous image does not know the
+-- column either, so the gate applies when only the image goes back, too.
 --
 -- Every down file is DROP ... IF EXISTS, so this undoes all of them whatever
 -- point the upgrade stopped at. Each version leaves schema_migrations before
