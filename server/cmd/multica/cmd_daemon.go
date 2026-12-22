@@ -1262,7 +1262,9 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 	// Consume the one-shot receipt while holding the same lock as the
 	// predecessor. An ordinary interactive start never inherits a receipt.
 	var previous *daemon.RestartHandoff
-	if handoff || daemonUnderOwnSupervisor(profile) {
+	// Modified by the mouse9527/multica fork: under our own LaunchAgent the
+	// marker is already cleared (cmd_daemon_launchd_handoff.go).
+	if handoff || underOwnLaunchAgent || daemonUnderOwnSupervisor(profile) {
 		if last, err := readDaemonShutdownResult(profile); err == nil {
 			previous = last.Restart
 		}
