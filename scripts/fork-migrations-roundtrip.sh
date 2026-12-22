@@ -11,7 +11,9 @@
 #   3. the upstream v0.16.0 migrations (819-831) can be rolled back from every
 #      point an upgrade can stop at (scripts/fork-rollback-m1011.sh);
 #   4. so can the upstream v0.16.1 migration (832), alone and followed by
-#      819-831 (scripts/fork-rollback-m1008.sh).
+#      819-831 (scripts/fork-rollback-m1008.sh);
+#   5. so can the upstream v0.17.0 migrations (833-857), alone and followed by
+#      832 and 819-831 (scripts/fork-rollback-m1009.sh).
 #
 # Fork migrations are the versions numbered FORK_MIGRATION_FLOOR and above.
 # Upstream ships forward-only migrations whose down files raise on purpose, so
@@ -198,6 +200,10 @@ check_rollback_m1011
 # shellcheck source=scripts/fork-rollback-m1008.sh
 source "$head_repo/scripts/fork-rollback-m1008.sh"
 check_rollback_m1008
+
+# shellcheck source=scripts/fork-rollback-m1009.sh
+source "$head_repo/scripts/fork-rollback-m1009.sh"
+check_rollback_m1009
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures comparison(s) failed"
