@@ -133,7 +133,13 @@ func TestHandoffReplyWake(t *testing.T) {
 			reply := dbfx.Comment(t, f.issueID, "approved", testutil.Cols{"parent_id": uuidToString(f.assigneeComment.ID)})
 			triggers, _ := testHandler.computeCommentAgentTriggers(ctx, issue, "approved", &f.assigneeComment, "member", testUserID,
 				commentTriggerComputeOptions{ExcludeTriggerCommentID: parseUUID(reply)})
-			testHandler.enqueueCommentAgentTriggers(ctx, issue, parseUUID(reply), triggers)
+			replyComment, err := testHandler.Queries.GetComment(ctx, parseUUID(reply))
+			if err != nil {
+				t.Fatal(err)
+			}
+			testHandler.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySource{
+				Comment: replyComment, ActorType: "member", ActorID: testUserID, OriginatorUserID: testUserID,
+			}, triggers)
 			var queued int
 			if err := testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2`,
 				f.issueID, f.assignee).Scan(&queued); err != nil {
