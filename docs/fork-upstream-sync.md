@@ -435,11 +435,12 @@ CI 的 `migrations-roundtrip` 执行这个脚本（`scripts/fork-rollback-m1008.
 - **launchd 重启**（`11b2a1a38`）：上游 #13085 做了 fork M-125 的同一件事（`KeepAlive`、退出码 42），还会在强制停止前先 `launchctl bootout`。删掉 fork 的重复实现，只留两点：标记在启动时读一次就从环境里清掉，并核对 `XPC_SERVICE_NAME`（否则智能体在自己的 shell 里 `daemon start` 会继承标记，退出后没人拉起）；继续认旧标记 `MULTICA_DAEMON_LAUNCH_AGENT`，因为已装载的旧 plist 要到下次登录才换。新 plist 只写上游的 `MULTICA_DAEMON_LAUNCHD_JOB`。
 - **lean brief**（`c3945f56f`）：跟上「向人提问」（命令行加一段，直接用上游的 writer）、chat 里提及链接的说明、每个工作区可配置的停放状态、Claude 后台任务只在上报会话状态时才保持运行、`issue get --compact`、父 issue 的读取规则、提及写错时可以就地编辑、`--no-sparse` 的说法，以及单次挂载的 skill 不进 brief。`TestLeanBriefFollowsUpstreamSync1222V0170`、`TestLeanBriefParkedStatuses` 检查。
 - **签名变化**（`148c388e8`）：`attachAgentSkills` 改收 `*http.Request`（按读者过滤 skill），Evolution 跟着改。
+- **`apps/web/app/text-contrast.test.ts` 超时**：这条用例要解析全部界面源码，上一段 3.4 秒，这次在 CI 上超过默认的 5 秒（`main` 的 push CI 以前也因它红过）。单独放宽到 20 秒，断言没动。
 - **密码登录的 `/api/me/password`**（`c85fbb36a`）：它单独挂 `Auth`，不在上游的限流组里，挂载点移到限流器之后并接上。
 
 **看过、不用改的**：
 
-- **双方都改过的 107 个文件**：除上面改到的几个外，合并带进来的增删行与上游原始 diff 逐行一致；只有上游改过的 1043 个文件，除 `comment_delivery_obligation.go` 那一行外，与 tag 完全相同。同包重名声明、两个方向上被删或改了签名的符号、TS 导出、各语言 locale key 都用脚本查过。
+- **双方都改过的 107 个文件**：除上面改到的几个外，合并带进来的增删行与上游原始 diff 逐行一致；只有上游改过的 1043 个文件，除 `comment_delivery_obligation.go` 和 `text-contrast.test.ts` 各一处外，与 tag 完全相同。同包重名声明、两个方向上被删或改了签名的符号、TS 导出、各语言 locale key 都用脚本查过。
 - **OAuth MCP（M-230）**：上游让「只加了 Connected Apps」的 Claude 运行不再用严格 MCP 模式。有 OAuth 条目时服务端给的配置至少是空对象，不会走这条路，名字的摘除照样生效。
 - **跨工作区只读（M-307）**：`GET /api/skills/*` 对「仅指定成员可见」的 skill，只读身份不是成员，拿到 403；列表里看不到。新的 `GET /api/runtimes/rate-limits` 不在白名单里。
 - **Super Agent 收件箱**：新类型 `agent_question` 的级别是 `action_required`，按现有规则判给 owner。

@@ -71,6 +71,7 @@
 
 | 文件 | 任务 | 改动 | 文件内说明 |
 |---|---|---|---|
+| `apps/web/app/text-contrast.test.ts` | M-1009 | 扫描全部界面源码的那条用例，超时从默认 5 秒放宽到 20 秒 | 有 |
 | `server/internal/cli/update_source_test.go` | M-58 | 适配可配置的 Release 仓库 | 有 |
 | `server/internal/handler/workspace_delete_manifest_test.go` | M-20、M-85、M-86、M-96、M-97、M-40、M-136、M-891 | 登记迁移 9000 的 5 张表、迁移 9004 的 4 张表、迁移 9008 的 3 张表、迁移 9014 的 1 张表、迁移 9015 的 1 张表、迁移 9018 的 `user_credential`（`keep`：密码属于账号，删工作区不动它），以及迁移 9019 的 2 张表；M-891 紧挨 `user_credential` 登记迁移 9037 的 `user_oidc_identity`（`keep`，理由相同） | 有 |
 | `server/internal/handler/autopilot_subscriber_test.go` | M-24 | 删触发器的 DDL 改走 `testutil.ExecDDL` | 有 |
