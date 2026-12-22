@@ -7,7 +7,9 @@
 #      has exactly the schema of a fresh head database;
 #   2. round trip: rolling back every fork migration leaves exactly the
 #      schema of a head database that never applied them, and applying them
-#      again restores the fresh head schema.
+#      again restores the fresh head schema;
+#   3. the upstream v0.16.0 migrations (819-831) can be rolled back from every
+#      point an upgrade can stop at (scripts/fork-rollback-m1011.sh).
 #
 # Fork migrations are the versions numbered FORK_MIGRATION_FLOOR and above.
 # Upstream ships forward-only migrations whose down files raise on purpose, so
@@ -186,6 +188,10 @@ if [ -s "$out_dir/roundtrip-versions.txt" ]; then
 else
   echo "SKIP  round trip: no fork migrations"
 fi
+
+# shellcheck source=scripts/fork-rollback-m1011.sh
+source "$head_repo/scripts/fork-rollback-m1011.sh"
+check_rollback_m1011
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures comparison(s) failed"
