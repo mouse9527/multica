@@ -341,13 +341,22 @@ export function useStickToBottom(
     const onScroll = () => {
       if (!activeRef.current) return;
       const nowAtEdge = isAtLiveEnd(scrollEl);
+      // The list itself moved: this is what promotes staged input. Judge it
+      // before the edge handler runs: re-engaging follow clears the staged
+      // budget, so a reader's own step into the edge zone would otherwise be
+      // pinned straight to the bottom.
+      const distance = distanceFromBottom(scrollEl);
+      // mouse9527/multica fork (M-555): a touch gesture's scrolls never reach
+      // the latch while the gesture is pending.
+      const touchPending = touchFollow.inFlight() || touchFollow.settleIn() !== null;
+      const shouldPin = !touchPending && follow.onScroll(distance);
       if (nowAtEdge !== atEdge) {
         atEdge = nowAtEdge;
         follow.onAtEdgeChange(nowAtEdge);
       }
-      if (touchOwnsList()) return;
-      // The list itself moved: this is what promotes staged input.
-      if (follow.onScroll(distanceFromBottom(scrollEl))) pin();
+      // mouse9527/multica fork (M-555): settling a gesture reads the latch the
+      // edge handler may just have re-engaged, so it stays after it.
+      if (touchPending ? !touchOwnsList() && follow.onScroll(distance) : shouldPin) pin();
     };
 
     // The composer growing (or banners appearing) shrinks the container's box
