@@ -578,7 +578,6 @@ func TestLeanBriefFollowsUpstreamSync1214(t *testing.T) {
 	for _, want := range []string{
 		"Before posting, ask who needs to act next",
 		"a notification or thread reply alone does not restart the delegating agent",
-		"name the next step unless a squad rule or wakeup already covers it",
 		"saving a comment alone does not guarantee delivery",
 		"If the result itself finishes the work, stop there.",
 	} {
@@ -616,7 +615,6 @@ func TestLeanBriefFollowsUpstreamSync1214(t *testing.T) {
 		"- https://github.com/org/mono (sparse paths: `server`, `apps/web`)",
 		"`git sparse-checkout add <dir>`",
 		"`git sparse-checkout disable`",
-		"`--no-sparse` only applies to a repository's first checkout in this task",
 	} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("lean sparse repository lacks %q", want)
@@ -624,6 +622,45 @@ func TestLeanBriefFollowsUpstreamSync1214(t *testing.T) {
 	}
 	if strings.Contains(issue, "sparse-checkout") {
 		t.Error("lean brief explains sparse checkouts without a sparse repository")
+	}
+}
+
+// TestLeanBriefFollowsUpstreamSync1222 checks the upstream brief changes of
+// the 2026-12-22 sync (M-1011, v0.16.0) that live inside sections, where the
+// heading guard cannot see them.
+func TestLeanBriefFollowsUpstreamSync1222(t *testing.T) {
+	t.Parallel()
+	issue := buildMetaSkillContentLean("claude", leanTestIssueContext())
+
+	for _, want := range []string{
+		// A workflow handoff or an assignment already starts the next run, so
+		// a mention on top would run the step twice (MUL-11231).
+		"If another agent must act and no workflow handoff, assignment, squad rule or wakeup already covers the next step, mention that agent and name that step",
+		// The multi-thread reply block and the platform skill both point at
+		// this Output exception (MUL-11229).
+		"if a mention link in your comment was wrong (malformed, or a UUID not on the roster) and that agent still needs to act, post one follow-up in the same thread with only the corrected mention",
+		"a blocked target is reported with its `reason_code`, never mentioned again",
+		// The trigger itself arrived, so only "no other comment" waives the scan.
+		"that no other comment arrived on this issue since your last run",
+	} {
+		if !strings.Contains(issue, want) {
+			t.Errorf("lean issue brief lacks %q", want)
+		}
+	}
+	if output := strings.Index(issue, "## Output"); strings.Index(issue, "One exception: if a mention link") < output {
+		t.Error("lean corrected-mention exception sits outside ## Output")
+	}
+
+	// --no-sparse applies whenever a checkout is created or recreated
+	// (MUL-11234).
+	sparse := leanTestIssueContext()
+	sparse.Repos = []RepoContextForEnv{{URL: "https://github.com/org/mono", SparsePaths: []string{"server"}}}
+	brief := buildMetaSkillContentLean("claude", sparse)
+	if !strings.Contains(brief, "`--no-sparse` takes effect only when `multica repo checkout` creates or recreates a checkout; a checkout it keeps stays sparse.") {
+		t.Error("lean sparse guidance does not scope --no-sparse to created or recreated checkouts")
+	}
+	if strings.Contains(brief, "first checkout") {
+		t.Error("lean sparse guidance still ties --no-sparse to the first checkout")
 	}
 }
 
