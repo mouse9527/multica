@@ -15,17 +15,17 @@ PR 上有两个工作流：
 |---|---|---|
 | Go 编译（`go build ./...`） | `backend-tests` | `go build -race ./...`，整个模块 |
 | `go vet` | `backend-tests` | `go vet -race -tags agentintegration ./...`，整个模块（打了 tag 的文件也查） |
-| 单元测试和集成测试（含 `DATABASE_URL` 的数据库用例） | `backend-tests`、`backend-agent-tests` | 全量 `go test`，`-count=1`；CI 先在 Postgres 17（pgvector 镜像）上 `migrate up` 再跑 |
+| 单元测试和集成测试（含 `DATABASE_URL` 的数据库用例） | `backend-tests`、`backend-handler-tests`、`backend-migrate-tests`、`backend-agent-tests` | 全量 `go test`，`-count=1`；CI 先在 Postgres 17（pgvector 镜像）上 `migrate up` 再跑 |
 | 数据库用例**没有被 skip** | **`backend-db-no-skip`**（新增） | 见下文。上游没有这项：数据库连不上时，用例 skip、包照样显示 `ok` |
-| `-race` | `backend-tests`、`backend-agent-tests`、`backend-db-no-skip` | 都开 `-race` |
+| `-race` | `backend-tests`、`backend-handler-tests`、`backend-migrate-tests`、`backend-agent-tests`、`backend-db-no-skip` | 都开 `-race` |
 | sqlc 一致性（`make sqlc` 后无差异） | `sqlc-check` | 只在改了 `server/pkg/db/queries`、`generated`、`server/migrations`、`sqlc.yaml` 等路径时跑；没跑时 `backend` 汇总会确认它本来就不该跑 |
 | 迁移从头 `up` | `backend-tests`（`Run migrations` 步骤）、`migrations-roundtrip` | |
 | 迁移 up → down → up 往返，全新库和「旧 main 先 up、再补跑新迁移」两条路径，`pg_dump -s` 比对 | **`migrations-roundtrip`**（新增） | 见下文。原来只有 `internal/migrations` 里的 Go 测试在沙箱 schema 里做往返，不比对完整结构 |
-| 迁移测试（`go test ./internal/migrations ./cmd/migrate`） | `backend-tests` | 全量测试的一部分 |
+| 迁移测试（`go test ./internal/migrations ./cmd/migrate`） | `backend-tests`、`backend-migrate-tests` | 前者跑 `internal/migrations`，后者跑 `cmd/migrate`（上游 v0.16.1 起拆开） |
 | 真实 HTTP 端到端的 Go 测试（`cmd/server` 的 `TestRouter*` 等） | `backend-tests` | 同上 |
 | 前端 typecheck、lint、build | `frontend-build` | `turbo build typecheck lint`（不含 docs、mobile） |
 | 前端 knip、脚本测试、依赖 catalog | `frontend-build`（只改质量相关路径时是 `frontend-quality`） | 共用 `.github/actions/frontend-quality` |
-| vitest | `frontend-test`、`frontend-views-test (1/2)`、`frontend-views-test (2/2)` | views 分两片 |
+| vitest | `frontend-test`、`frontend-views-test (1/3)` 到 `(3/3)` | views 分三片 |
 | mobile lint、typecheck | `mobile`（`Mobile Verify` 工作流） | 只在改了 mobile 依赖的路径时出现 |
 | `git diff --check` | 没有 | 不用编译，本机跑就行 |
 
@@ -39,6 +39,7 @@ PR 上有两个工作流：
 - **升级路径**：库 A 用 base 的迁移 `up`，再用 head 的迁移 `up`；库 B 用 head 从头 `up`。A 和 B 的结构必须一致（`upgrade-matches-fresh`）。上游同步带来的新迁移也由这一项覆盖。
 - **往返**：只对 fork 的迁移做（编号 ≥ 9000；上游有故意不可回滚的迁移，例如 494），而且每次都覆盖**全部** fork 迁移，不只是 PR 新增的（空库上只要几秒，后来的改动也可能弄坏旧的 down 文件）。fork 迁移在库 B 上全部 `down`，结构必须等于「head 去掉这些迁移后从头 `up`」的库（`down-matches-without`）；再 `up`，结构必须回到库 B（`reup-matches-fresh`）。fork 迁移没有 down 文件也算失败。
 - **上游 v0.16.0 的迁移 819–831**（M-1011）：825 改了现有表的约束，所以单独检查回滚。`scripts/fork-rollback-m1011.sh` 用真实的 `psql` 执行 `server/rollback/m1011_819_831.sql`，覆盖升级可能停下的 26 个断点、回滚脚本自己可能断开的 27 处、名字冲突和重新升级。迁移集合固定在这次同步的范围（上游到 831、fork 到 9039），以后的同步不影响它。
+- **上游 v0.16.1 的迁移 832**（M-1008）：`scripts/fork-rollback-m1008.sh` 用真实的 `psql` 执行 `server/rollback/m1008_832.sql`，并验证接着执行上一条的脚本能退到 818。
 - 失败时，结构 dump 和 diff 作为构件 `migrations-roundtrip` 上传，保留 7 天。日志开头列出新增迁移、被改动的已有迁移、参与往返的迁移。
 - 不加迁移的 PR 上，升级路径的 base 和 head 迁移相同，这一项只是空跑。要用真的新迁移跑一遍升级路径，手动触发 `CI (fork)` 并填 `base`（例如某个更早的 `main` 提交）：`gh workflow run ci-fork.yml -f base=<commit>`。手动触发要求工作流已经在 `main` 上。
 
@@ -56,7 +57,7 @@ DB_URL_PREFIX=postgres://multica:multica@localhost:5432/ \
 
 ## `backend-db-no-skip`
 
-在 Postgres 和 Redis 就绪、`migrate up` 之后，用 `go test -race -json` 跑和 `backend-tests` 相同的包（不含不读数据库的 `pkg/agent`），再由 `scripts/fork-go-test-skips.mjs` 读 JSON：
+在 Postgres 和 Redis 就绪、`migrate up` 之后，用 `go test -race -json` 跑 `backend-tests`、`backend-handler-tests`、`backend-migrate-tests` 三个检查的包（不含不读数据库的 `pkg/agent`），再由 `scripts/fork-go-test-skips.mjs` 读 JSON：
 
 - 任何 skip 原因提到数据库（`database`、`postgres`、`DATABASE_URL`、`DB`、`not migrated`）就失败；唯一放行的是 pgvector 镜像没有的 `pg_bigm` 扩展。
 - 包的 `TestMain` 连不上数据库时会打印 `Skipping … database not reachable` 后直接退出，这种也失败；包级输出里其他提到 skip 又带数据库原因的行（例如 `SKIP: DATABASE_URL not set`）同样算。
