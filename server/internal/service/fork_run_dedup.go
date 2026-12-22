@@ -134,6 +134,12 @@ func (s *TaskService) ForkFoldCoveredRuns(ctx context.Context, completed db.Agen
 	}
 	var folded []db.AgentTaskQueue
 	err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		if err := qtx.ForkLockCommentObligations(ctx, db.ForkLockCommentObligationsParams{
+			AgentID: completed.AgentID,
+			IssueID: completed.IssueID,
+		}); err != nil {
+			return err
+		}
 		rows, err := qtx.ForkFoldCoveredQueuedRuns(ctx, db.ForkFoldCoveredQueuedRunsParams{
 			FailureReason:   ForkFoldFailureReason,
 			LeadSeconds:     forkRunFoldLead.Seconds(),
@@ -147,6 +153,15 @@ func (s *TaskService) ForkFoldCoveredRuns(ctx context.Context, completed db.Agen
 		// never claimed, so both are normally empty and nothing is requeued.
 		if _, err := settleTerminalTaskState(ctx, qtx, rows...); err != nil {
 			return err
+		}
+		if len(rows) > 0 {
+			ids := make([]pgtype.UUID, 0, len(rows))
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			if _, err := qtx.ForkSettleFoldedCommentObligations(ctx, ids); err != nil {
+				return err
+			}
 		}
 		folded = rows
 		return nil

@@ -133,7 +133,13 @@ func TestHandoffReplyWake(t *testing.T) {
 			reply := dbfx.Comment(t, f.issueID, "approved", testutil.Cols{"parent_id": uuidToString(f.assigneeComment.ID)})
 			triggers, _ := testHandler.computeCommentAgentTriggers(ctx, issue, "approved", &f.assigneeComment, "member", testUserID,
 				commentTriggerComputeOptions{ExcludeTriggerCommentID: parseUUID(reply)})
-			testHandler.enqueueCommentAgentTriggers(ctx, issue, parseUUID(reply), triggers)
+			replyComment, err := testHandler.Queries.GetComment(ctx, parseUUID(reply))
+			if err != nil {
+				t.Fatal(err)
+			}
+			testHandler.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySource{
+				Comment: replyComment, ActorType: "member", ActorID: testUserID, OriginatorUserID: testUserID,
+			}, triggers)
 			var queued int
 			if err := testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2`,
 				f.issueID, f.assignee).Scan(&queued); err != nil {
@@ -205,4 +211,44 @@ func customStartedStatus(t *testing.T) string {
 		testPool.Exec(context.Background(), `DELETE FROM issue_status WHERE id = $1`, entry.ID)
 	})
 	return entry.Key
+}
+
+// A member comment that only handoff_reply_wake routes to the assignee stays
+// owed to the assignee when its run could not be queued at once. The replay
+// resolves the route again on a reduced handler; without the flags there it
+// finds no recipient and drops the comment (M-1009).
+func TestHandoffReplyWakeSurvivesDeliveryReplay(t *testing.T) {
+	f := newHandoffWakeFixture(t)
+	ctx := context.Background()
+	withFeatureFlag(t, testHandler, featureflags.HandoffReplyWake, true)
+	f.issueIn(t, issuestatus.InReview)
+	dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id = $1`, f.issueID)
+
+	reply, err := testHandler.Queries.GetComment(ctx, parseUUID(dbfx.Comment(t, f.issueID, "approved",
+		testutil.Cols{"parent_id": uuidToString(f.reviewerComment.ID)})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	owed, err := testHandler.Queries.UpsertCommentDeliveryObligation(ctx, db.UpsertCommentDeliveryObligationParams{
+		WorkspaceID: reply.WorkspaceID, CommentID: reply.ID, AgentID: parseUUID(f.assignee),
+		SourceRevision: reply.Revision, SourceContent: reply.Content,
+		ActorType: "member", ActorID: parseUUID(testUserID), OriginatorUserID: parseUUID(testUserID),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owed, err = testHandler.Queries.TryClaimCommentDeliveryObligation(ctx, db.TryClaimCommentDeliveryObligationParams{
+		WorkspaceID: owed.WorkspaceID, CommentID: owed.CommentID, AgentID: owed.AgentID, CommentRevision: owed.CommentRevision,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testHandler.drainCommentDeliveryObligation(ctx, owed); err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if n := dbfx.Count(t,
+		`SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued' AND trigger_comment_id = $3`,
+		f.issueID, f.assignee, uuidToString(reply.ID)); n != 1 {
+		t.Fatalf("queued runs for the replayed comment = %d, want 1", n)
+	}
 }

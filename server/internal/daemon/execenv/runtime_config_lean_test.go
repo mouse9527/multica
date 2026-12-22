@@ -80,6 +80,9 @@ func leanTestContexts() map[string]TaskContextForEnv {
 	docs := issue
 	docs.DocsEnabled = true
 
+	questions := docs
+	questions.AgentQuestionsEnabled = true
+
 	return map[string]TaskContextForEnv{
 		"issue-project-workflow":  issue,
 		"issue-builtin-statuses":  builtinStatuses,
@@ -90,6 +93,7 @@ func leanTestContexts() map[string]TaskContextForEnv {
 		"issue-status-map":        statusMap,
 		"issue-status-map-leader": statusMapLeader,
 		"issue-docs":              docs,
+		"issue-questions":         questions,
 		"doc-comment":             {DocID: "doc-1", DocsEnabled: true, AgentID: leanTestAgentID, AgentName: "Dev", Repos: leanTestRepos(2), AgentSkills: []SkillContextForEnv{platformSkillFixture()}},
 		"chat-web":                {ChatSessionID: "chat-1", AgentID: leanTestAgentID, AgentName: "Dev", Repos: leanTestRepos(2), AgentSkills: []SkillContextForEnv{platformSkillFixture()}},
 		"chat-slack":              {ChatSessionID: "chat-1", ChatChannelType: ChannelTypeSlack, AgentID: leanTestAgentID, AgentName: "Dev"},
@@ -656,7 +660,7 @@ func TestLeanBriefFollowsUpstreamSync1222(t *testing.T) {
 	sparse := leanTestIssueContext()
 	sparse.Repos = []RepoContextForEnv{{URL: "https://github.com/org/mono", SparsePaths: []string{"server"}}}
 	brief := buildMetaSkillContentLean("claude", sparse)
-	if !strings.Contains(brief, "`--no-sparse` takes effect only when `multica repo checkout` creates or recreates a checkout; a checkout it keeps stays sparse.") {
+	if !strings.Contains(brief, "`--no-sparse` applies only when `multica repo checkout` creates or recreates a checkout; a kept checkout retains its current sparse or full state.") {
 		t.Error("lean sparse guidance does not scope --no-sparse to created or recreated checkouts")
 	}
 	if strings.Contains(brief, "first checkout") {
@@ -692,6 +696,87 @@ func TestLeanBriefFollowsUpstreamSync1222V0161(t *testing.T) {
 	}
 	if !strings.Contains(codex, exits) || !strings.Contains(codex, "Never background-and-yield: collect") {
 		t.Error("lean codex brief lost the turn-exit rule")
+	}
+}
+
+// TestLeanBriefFollowsUpstreamSync1222V0170 checks the upstream brief changes
+// of the v0.17.0 sync (M-1009) that live inside sections, where the heading
+// guard cannot see them.
+func TestLeanBriefFollowsUpstreamSync1222V0170(t *testing.T) {
+	t.Parallel()
+	contexts := leanTestContexts()
+	issue := buildMetaSkillContentLean("claude", leanTestIssueContext())
+	for _, want := range []string{
+		// The hold needs the CLI to report session state (MUL-11389).
+		"When Claude Code reports session state, a non-ambient background task it tracks itself",
+		"Without session state, the run ends at your first result and fails if such a task is still running",
+		// Compact issue reads (#13069).
+		"`multica issue get <id> --compact --output json`",
+		// The per-turn block owns the parent read policy (#12881).
+		"For sub-issues, follow the `[Parent issue]` block for parent reads.",
+		// Editing a wrong mention in place, and how to tell (MUL-11391).
+		"or edit the comment in place only when it provably reached no other agent (`references/mentions.md` in the `multica-platform` skill says how to tell); a blocked target",
+	} {
+		if !strings.Contains(issue, want) {
+			t.Errorf("lean issue brief lacks %q", want)
+		}
+	}
+
+	// Agent questions are taught only when the server takes them (MUL-7067).
+	if strings.Contains(issue, "multica issue question ask") {
+		t.Error("lean brief mentions questions although the server did not offer them")
+	}
+	questions := buildMetaSkillContentLean("claude", contexts["issue-questions"])
+	var section strings.Builder
+	writeAskingForDecision(&section)
+	if !strings.Contains(questions, askQuestionCommandLine) || !strings.Contains(questions, section.String()) {
+		t.Error("lean brief lacks the agent question command or section")
+	}
+
+	// Chat mention links are read-only references (MUL-11460).
+	var references strings.Builder
+	writeChatReferences(&references, false)
+	if !strings.Contains(buildMetaSkillContentLean("claude", contexts["chat-web"]), references.String()) {
+		t.Error("lean chat brief lacks the mention reference section")
+	}
+
+	// A skill mounted for one run stays out of the cached brief (MUL-11518).
+	ephemeral := leanTestIssueContext()
+	ephemeral.AgentSkills = append(append([]SkillContextForEnv(nil), ephemeral.AgentSkills...),
+		SkillContextForEnv{Name: "one-off", Description: "d", Content: "c", Ephemeral: true})
+	if got := buildMetaSkillContentLean("claude", ephemeral); got != issue {
+		t.Error("an ephemeral skill changed the lean brief")
+	}
+}
+
+// Which statuses park an agent is per workspace since MUL-11419.
+func TestLeanBriefParkedStatuses(t *testing.T) {
+	t.Parallel()
+	const starts = "starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed"
+	for _, tc := range []struct {
+		name   string
+		parked *[]string
+		want   []string
+		absent string
+	}{
+		{"older server", nil, []string{"`--status backlog` parks it."}, "`--no-start`"},
+		{"nothing parks", &[]string{}, []string{"`backlog`, which auto-starts in this workspace", "create it unassigned in a status without a workflow handoff"}, "parks it"},
+		{"configured", &[]string{"backlog", "on_hold"}, []string{"parked statuses (`backlog`, `on_hold`) hold it for parent review", "`--no-start` only suppresses"}, "auto-starts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := leanTestIssueContext()
+			ctx.ParkedStatusKeys = tc.parked
+			brief := buildMetaSkillContentLean("claude", ctx)
+			for _, want := range append(tc.want, starts, "`--stage <N>` orders stages.") {
+				if !strings.Contains(brief, want) {
+					t.Errorf("lean brief lacks %q", want)
+				}
+			}
+			if strings.Contains(brief, tc.absent) {
+				t.Errorf("lean brief carries %q", tc.absent)
+			}
+		})
 	}
 }
 

@@ -24,7 +24,7 @@ func TestLaunchAgentPlistKeepsAliveOnHandoff(t *testing.T) {
 			for _, want := range []string{
 				"<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>",
 				"<key>EnvironmentVariables</key>",
-				"<key>" + launchAgentSupervisorEnv + "</key>\n\t<string>" + label + "</string>",
+				"<key>" + launchAgentJobEnv + "</key>\n\t<string>" + label + "</string>",
 			} {
 				if !strings.Contains(content, want) {
 					t.Errorf("profile %q PATH %q: plist missing %q:\n%s", profile, pathEnv, want, content)
@@ -35,7 +35,7 @@ func TestLaunchAgentPlistKeepsAliveOnHandoff(t *testing.T) {
 			}
 		}
 	}
-	if daemonLaunchdHandoffExitStatus == 0 {
+	if daemonHandoffExitStatus == 0 {
 		t.Fatal("the handoff status must be non-zero for KeepAlive {SuccessfulExit=false}")
 	}
 }
@@ -81,20 +81,27 @@ func TestTakeLaunchAgentSupervision(t *testing.T) {
 		{name: "started from a terminal", marker: "ai.multica.daemon", xpc: "application.com.mitchellh.ghostty.1", want: false},
 		{name: "another profile's job", profile: "staging", marker: "ai.multica.daemon", xpc: "ai.multica.daemon", want: false},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(launchAgentSupervisorEnv, tc.marker)
-			t.Setenv("XPC_SERVICE_NAME", tc.xpc)
-			if got := takeLaunchAgentSupervision(tc.profile); got != tc.want {
-				t.Errorf("takeLaunchAgentSupervision(%q) = %v, want %v", tc.profile, got, tc.want)
-			}
-			if _, ok := os.LookupEnv(launchAgentSupervisorEnv); ok {
-				t.Errorf("%s must be cleared after the read", launchAgentSupervisorEnv)
-			}
-			// A second read, as a child or a re-check would see it, is false.
-			if takeLaunchAgentSupervision(tc.profile) {
-				t.Error("takeLaunchAgentSupervision = true after the marker was cleared")
-			}
-		})
+	// A job loaded before the v0.17.0 sync carries only the fork's old marker.
+	markers := map[string]string{launchAgentJobEnv: legacyLaunchAgentJobEnv, legacyLaunchAgentJobEnv: launchAgentJobEnv}
+	for env, other := range markers {
+		for _, tc := range cases {
+			t.Run(env+"/"+tc.name, func(t *testing.T) {
+				t.Setenv(other, "")
+				t.Setenv(env, tc.marker)
+				t.Setenv("XPC_SERVICE_NAME", tc.xpc)
+				if got := takeLaunchAgentSupervision(tc.profile); got != tc.want {
+					t.Errorf("takeLaunchAgentSupervision(%q) = %v, want %v", tc.profile, got, tc.want)
+				}
+				for _, name := range []string{env, other} {
+					if _, ok := os.LookupEnv(name); ok {
+						t.Errorf("%s must be cleared after the read", name)
+					}
+				}
+				// A second read, as a child or a re-check would see it, is false.
+				if takeLaunchAgentSupervision(tc.profile) {
+					t.Error("takeLaunchAgentSupervision = true after the marker was cleared")
+				}
+			})
+		}
 	}
 }

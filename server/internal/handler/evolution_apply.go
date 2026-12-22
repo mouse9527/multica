@@ -603,7 +603,7 @@ func (h *Handler) publishEvolutionAgent(r *http.Request, workspaceID, actorID st
 		slog.Warn("evolution: publish agent", "agent_id", uuidToString(agentID), "error", err)
 		return
 	}
-	if err := h.attachAgentSkills(ctx, &resp, agent.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, agent.ID); err != nil {
 		slog.Warn("evolution: publish agent", "agent_id", uuidToString(agentID), "error", err)
 		return
 	}

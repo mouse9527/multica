@@ -53,6 +53,26 @@ WHERE t.issue_id = sqlc.arg(issue_id)
   AND COALESCE(t.context->>'wakeup_id', '') = ''
 ORDER BY t.dispatched_at;
 
+-- name: ForkLockCommentObligations :exec
+-- Locks what the agent still owes on the issue (upstream's accepted comment
+-- inputs, comment_delivery_obligation) before a fold touches its runs. Upstream
+-- takes the obligation before the task everywhere, so the fold does too.
+SELECT 1 FROM comment_delivery_obligation
+WHERE agent_id = sqlc.arg(agent_id) AND issue_id = sqlc.arg(issue_id)
+ORDER BY comment_id
+FOR UPDATE;
+
+-- name: ForkSettleFoldedCommentObligations :execrows
+-- The folded runs' comments reached the run that completed, so nothing is owed
+-- for them. Left in place, upstream's sweeper would see a cancelled run without
+-- a receipt and queue the comment again.
+DELETE FROM comment_delivery_obligation o
+USING agent_task_queue t
+WHERE t.id = ANY(sqlc.arg(folded_task_ids)::uuid[])
+  AND o.issue_id = t.issue_id
+  AND o.agent_id = t.agent_id
+  AND (o.comment_id = t.trigger_comment_id OR o.comment_id = ANY(t.coalesced_comment_ids));
+
 -- name: ForkFoldCoveredQueuedRuns :many
 -- Cancels, as folded into the run that just completed, every queued run of the
 -- same agent on the same issue whose every input provably reached that run:
@@ -69,7 +89,9 @@ ORDER BY t.dispatched_at;
 --   * it is bound to no other workflow step or handoff revision than the
 --     run's. A handoff after the claim rebinds an unclaimed run to the new
 --     step and makes it that step's run (MUL-10597); it is not an input of
---     the run that completed.
+--     the run that completed;
+--   * none of its comments was edited after the claim: the accepted input
+--     (comment_delivery_obligation) is then newer than what the run read.
 --
 -- The checks run in the UPDATE itself, so a comment merged into the queued run
 -- concurrently is re-checked against the row it lands on.
@@ -131,6 +153,12 @@ WHERE b.issue_id = done.issue_id
         AND (c.id IS NULL
              OR c.created_at < done.window_start
              OR c.created_at > done.dispatched_at)
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM comment_delivery_obligation o
+      WHERE o.agent_id = b.agent_id
+        AND o.comment_id = ANY(array_append(b.coalesced_comment_ids, b.trigger_comment_id))
+        AND o.input_updated_at > done.dispatched_at
   )
   AND NOT EXISTS (
       SELECT 1 FROM activity_log al

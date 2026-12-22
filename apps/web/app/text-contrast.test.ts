@@ -584,5 +584,7 @@ describe("text contrast", () => {
       violations,
       `Transparency standing in for a text tone:\n${violations.join("\n")}`,
     ).toEqual([]);
-  });
+    // Modified by the mouse9527/multica fork (M-1009): it parses every UI source
+    // file, which takes close to the default 5s on a loaded CI runner.
+  }, 20_000);
 });

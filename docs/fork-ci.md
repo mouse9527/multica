@@ -40,6 +40,7 @@ PR 上有两个工作流：
 - **往返**：只对 fork 的迁移做（编号 ≥ 9000；上游有故意不可回滚的迁移，例如 494），而且每次都覆盖**全部** fork 迁移，不只是 PR 新增的（空库上只要几秒，后来的改动也可能弄坏旧的 down 文件）。fork 迁移在库 B 上全部 `down`，结构必须等于「head 去掉这些迁移后从头 `up`」的库（`down-matches-without`）；再 `up`，结构必须回到库 B（`reup-matches-fresh`）。fork 迁移没有 down 文件也算失败。
 - **上游 v0.16.0 的迁移 819–831**（M-1011）：825 改了现有表的约束，所以单独检查回滚。`scripts/fork-rollback-m1011.sh` 用真实的 `psql` 执行 `server/rollback/m1011_819_831.sql`，覆盖升级可能停下的 26 个断点、回滚脚本自己可能断开的 27 处、名字冲突和重新升级。迁移集合固定在这次同步的范围（上游到 831、fork 到 9039），以后的同步不影响它。
 - **上游 v0.16.1 的迁移 832**（M-1008）：`scripts/fork-rollback-m1008.sh` 用真实的 `psql` 执行 `server/rollback/m1008_832.sql`，并验证接着执行上一条的脚本能退到 818。
+- **上游 v0.17.0 的迁移 833–857**（M-1009，共 19 个）：`scripts/fork-rollback-m1009.sh` 用真实的 `psql` 执行 `server/rollback/m1009_833_857.sql`，覆盖升级可能停下的 38 个断点、回滚脚本自己可能断开的 38 处、有「仅指定成员可见」的 skill 时拒绝，并验证接着执行前两条的脚本能退到 818。
 - 失败时，结构 dump 和 diff 作为构件 `migrations-roundtrip` 上传，保留 7 天。日志开头列出新增迁移、被改动的已有迁移、参与往返的迁移。
 - 不加迁移的 PR 上，升级路径的 base 和 head 迁移相同，这一项只是空跑。要用真的新迁移跑一遍升级路径，手动触发 `CI (fork)` 并填 `base`（例如某个更早的 `main` 提交）：`gh workflow run ci-fork.yml -f base=<commit>`。手动触发要求工作流已经在 `main` 上。
 
