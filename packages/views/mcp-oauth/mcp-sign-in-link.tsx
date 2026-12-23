@@ -66,7 +66,7 @@ function McpSignInRow({ wsId, agentId, name }: { wsId: string } & McpSignInTarge
   const { t } = useT("mcpoauth");
   // When the sign-in page was last opened in another window, or null.
   const [openedAt, setOpenedAt] = useState<number | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const waiting = openedAt !== null;
   const list = useQuery({
@@ -84,7 +84,7 @@ function McpSignInRow({ wsId, agentId, name }: { wsId: string } & McpSignInTarge
   }, [openedAt]);
 
   const signIn = () => {
-    setFailure(null);
+    setFailed(false);
     actions.connect(
       "entry",
       async (returnTo) => {
@@ -92,7 +92,7 @@ function McpSignInRow({ wsId, agentId, name }: { wsId: string } & McpSignInTarge
         if (isConnected(findEntry((await list.refetch()).data, name))) return null;
         return connect.mutateAsync({ name, returnTo });
       },
-      { onOpened: () => setOpenedAt(Date.now()), onFailed: setFailure },
+      { onOpened: () => setOpenedAt(Date.now()), onFailed: () => setFailed(true) },
     );
   };
 
@@ -138,8 +138,8 @@ function McpSignInRow({ wsId, agentId, name }: { wsId: string } & McpSignInTarge
     } else {
       const pending = actions.pending !== null;
       const hosts = mcpOAuthEndpointHosts(entry);
-      if (failure !== null) {
-        hint = [t(($) => $.chat.open_failed), failure].filter(Boolean).join(" ");
+      if (failed) {
+        hint = t(($) => $.chat.open_failed);
       } else if (waiting) {
         hint = t(($) => $.chat.waiting);
       }

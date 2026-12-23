@@ -37,8 +37,8 @@ export interface McpOAuthConnectHandlers {
    * shows it in a browser of its own, this page stays and has to find out.
    */
   onOpened?: () => void;
-  /** It could not be opened. `message` is the server's reason, if it gave one. */
-  onFailed?: (message: string) => void;
+  /** It could not be opened. */
+  onFailed?: () => void;
 }
 
 /**
@@ -87,7 +87,7 @@ export function useMcpOAuthActions() {
       },
       (error) => {
         setPending(null);
-        if (onFailed) onFailed(errorMessage(error, ""));
+        if (onFailed) onFailed();
         else toast.error(errorMessage(error, t(($) => $.action_failed)));
       },
     );

@@ -156,7 +156,7 @@ describe("McpSignInLink in a chat", () => {
       Response.json({ error: "could not discover the server's OAuth configuration", code: "mcp_oauth_upstream" }, { status: 502 });
     showInChat();
     await userEvent.click(await signInButton());
-    expect(await screen.findByText(/The sign-in page could not be opened\. Try again\./)).toBeInTheDocument();
+    expect(await screen.findByText("The sign-in page could not be opened. Try again.")).toBeInTheDocument();
     expect(platform.openExternal).not.toHaveBeenCalled();
 
     server.connect = () => Response.json({ authorization_url: LOGIN });
