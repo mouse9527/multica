@@ -90,12 +90,28 @@
   "callback": {
     "working": "Connexion du serveur MCP…",
     "failed_title": "Impossible de connecter le serveur MCP",
-    "missing": "Cette page attend le résultat d’une autorisation. Recommencez depuis les paramètres MCP.",
+    "missing": "Cette page attend le résultat d’une autorisation. Relancez la connexion.",
     "denied": "L’autorisation a été annulée.",
-    "expired": "Ce lien a déjà été utilisé ou a expiré. Recommencez depuis les paramètres MCP.",
+    "expired": "Ce lien a déjà été utilisé ou a expiré. Relancez la connexion.",
     "not_allowed": "Vous ne pouvez plus connecter ce serveur MCP.",
-    "sign_in": "Connectez-vous à Multica dans ce navigateur, puis recommencez depuis les paramètres MCP.",
-    "generic": "Le serveur d’autorisation n’a pas terminé la connexion. Réessayez depuis les paramètres MCP.",
-    "go_to_app": "Aller sur Multica"
+    "sign_in": "Connectez-vous à Multica dans ce navigateur, puis relancez la connexion.",
+    "generic": "Le serveur d’autorisation n’a pas terminé la connexion. Réessayez.",
+    "go_to_app": "Aller sur Multica",
+    "go_back": "Revenir et réessayer"
+  },
+  "chat": {
+    "checking": "Vérification de la connexion…",
+    "connected": "{{name}} est connecté",
+    "needs_sign_in_again": "Il faut se reconnecter à {{name}}",
+    "needs_sign_in": "Il faut se connecter à {{name}}",
+    "sign_in_again": "Se reconnecter",
+    "sign_in": "Se connecter",
+    "sign_in_again_aria": "Se reconnecter à {{name}}",
+    "sign_in_aria": "Se connecter à {{name}}",
+    "waiting": "Terminez la connexion dans votre navigateur. L’état se met à jour tout seul.",
+    "open_failed": "Impossible d’ouvrir la page de connexion. Réessayez.",
+    "check_failed": "Impossible de vérifier la connexion.",
+    "check_again": "Vérifier à nouveau",
+    "gone": "Ce serveur MCP n’existe plus ou n’est pas dans cet espace de travail."
   }
 }

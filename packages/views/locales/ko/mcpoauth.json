@@ -90,12 +90,28 @@
   "callback": {
     "working": "MCP 서버에 연결하는 중…",
     "failed_title": "MCP 서버에 연결하지 못했습니다",
-    "missing": "이 페이지에는 승인 결과가 필요합니다. MCP 설정에서 다시 시작하세요.",
+    "missing": "이 페이지에는 승인 결과가 필요합니다. 연결을 다시 시작하세요.",
     "denied": "승인이 취소되었습니다.",
-    "expired": "이 링크는 이미 사용되었거나 만료되었습니다. MCP 설정에서 다시 시작하세요.",
+    "expired": "이 링크는 이미 사용되었거나 만료되었습니다. 연결을 다시 시작하세요.",
     "not_allowed": "더 이상 이 MCP 서버를 연결할 수 없습니다.",
-    "sign_in": "이 브라우저에서 Multica에 로그인한 다음 MCP 설정에서 다시 시작하세요.",
-    "generic": "승인 서버가 연결을 완료하지 않았습니다. MCP 설정에서 다시 시도하세요.",
-    "go_to_app": "Multica로 이동"
+    "sign_in": "이 브라우저에서 Multica에 로그인한 다음 연결을 다시 시작하세요.",
+    "generic": "승인 서버가 연결을 완료하지 않았습니다. 다시 시도하세요.",
+    "go_to_app": "Multica로 이동",
+    "go_back": "돌아가서 다시 시도"
+  },
+  "chat": {
+    "checking": "연결을 확인하는 중…",
+    "connected": "{{name}} 연결됨",
+    "needs_sign_in_again": "{{name}}에 다시 로그인해야 합니다",
+    "needs_sign_in": "{{name}}에 로그인해야 합니다",
+    "sign_in_again": "다시 로그인",
+    "sign_in": "로그인",
+    "sign_in_again_aria": "{{name}}에 다시 로그인",
+    "sign_in_aria": "{{name}}에 로그인",
+    "waiting": "브라우저에서 로그인을 완료하세요. 여기는 자동으로 업데이트됩니다.",
+    "open_failed": "로그인 페이지를 열지 못했습니다. 다시 시도하세요.",
+    "check_failed": "연결을 확인하지 못했습니다.",
+    "check_again": "다시 확인",
+    "gone": "이 MCP 서버는 더 이상 없거나 이 워크스페이스에 속하지 않습니다."
   }
 }

@@ -4,6 +4,7 @@ Use your runtime brief's Mentions section to decide who needs to act next.
 
 - [Choosing the next agent](#choosing-the-next-agent)
 - [A mention link is built from a real UUID](#a-mention-link-is-built-from-a-real-uuid)
+- [An MCP sign-in link for a chat](#an-mcp-sign-in-link-for-a-chat)
 - [Step 1 — look up the UUID](#step-1--look-up-the-uuid)
 - [Step 2 — the four types and what each enqueues](#step-2--the-four-types-and-what-each-enqueues)
 - [Preview and per-comment suppression](#preview-and-per-comment-suppression)
@@ -75,7 +76,7 @@ blockquotes, or `<details>`. A fenced `diff` of agent instructions cannot invoke
 its mention targets. Copy the mention syntax out of code and paste it into
 ordinary prose to trigger it. Prose mentions in blockquotes still count.
 
-Two `mention://` forms deliberately sit OUTSIDE this parser. The first is
+Three `mention://` forms deliberately sit OUTSIDE this parser. The first is
 `[Label](mention://project/<uuid>)`. `project` is absent from the type group
 above, so the backend never parses it and it can enqueue nothing — it is a
 render-only link every client makes navigable (a chip on web and desktop, an
@@ -87,8 +88,32 @@ The second is `[Doc Title](mention://doc/<doc-id>)`:
 `doc` is not in the type group either, so a doc link is render-only and
 enqueues nothing. Read the doc it points at with `multica doc get <doc-id>`.
 
+The third is the MCP sign-in link described next. It enqueues nothing either.
+
 Everything else in this document is about the four types (plus `all`) the
 parser does recognize.
+
+## An MCP sign-in link for a chat
+
+When an MCP server an agent runs with needs its owner to sign in (again), put
+this link on a line of its own in a Multica chat reply:
+
+    [gateway needs signing in again](mention://mcp/<agent-id>/<server-name>)
+
+- The web and desktop chats show it as a line with a sign-in button, which
+  changes to connected once the owner has signed in. The state comes from
+  Multica, so an old message stays right.
+- Only that agent's owner can sign in; anyone else sees why they cannot.
+- Everywhere else (issue comments, to-dos, docs, the mobile app) it shows only
+  its label, so write the label as a full sentence. In a chat carried by
+  another app, such as Slack or Feishu, use words instead of the link.
+- A run that is missing such a server is given the link in its prompt. Copy
+  the target exactly; you may translate the label. When you relay another
+  run's report, copy the link from its comment.
+- To build one: `<agent-id>` is the id of the agent whose run lacked the
+  server (`multica agent list --output json`), and `<server-name>` is the
+  server's name (`multica agent mcp list <agent-id> --output json`).
+- It never carries a URL, a token or a login link; do not add one.
 
 ## Step 1 — look up the UUID
 

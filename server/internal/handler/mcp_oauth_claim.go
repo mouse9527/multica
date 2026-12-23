@@ -4,6 +4,7 @@
 // Modified for the mouse9527/multica fork: grants bound to the entry's pre-registered client (M-295).
 // Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
 // Modified for the mouse9527/multica fork: record refresh results for the background refresh (M-1063).
+// Modified for the mouse9527/multica fork: name the entries that need signing in (M-1070).
 
 package handler
 
@@ -19,6 +20,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/mcpoauth"
+	"github.com/multica-ai/multica/server/internal/mcpsignin"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -90,6 +92,10 @@ type mcpOAuthClaim struct {
 	// Names are the names of all OAuth entries, mounted or not. The daemon
 	// withholds them from the runtime's own MCP config too.
 	Names []string
+	// SignIn lists the entries left out because the agent's owner has to
+	// sign in (again), for the run's prompt. The other reasons for a notice
+	// are not the owner's to fix by signing in, so they are not in it.
+	SignIn []mcpsignin.Server
 }
 
 // applyMCPOAuthServers turns the OAuth entries of the MCP config a claim
@@ -188,6 +194,9 @@ func (h *Handler) applyMCPOAuthServers(ctx context.Context, task *db.AgentTaskQu
 		credential, err := source.Credential(budget, target, ownerID)
 		if err != nil {
 			out.Notices = append(out.Notices, mcpOAuthNotice(entry.Name, err))
+			if state := mcpOAuthSignInState(err); state != "" {
+				out.SignIn = append(out.SignIn, mcpsignin.Server{Name: entry.Name, State: state})
+			}
 			slog.Info("daemon claim: mcp oauth server not mounted", "task_id", uuidToString(task.ID), "server_ref", entry.Ref, "reason", mcpOAuthReason(err))
 			continue
 		}
@@ -257,6 +266,18 @@ func mcpOAuthNotice(name string, err error) string {
 	default:
 		return fmt.Sprintf("MCP server %q was not mounted this time: a current token could not be obtained. The next task will try again.", name)
 	}
+}
+
+// mcpOAuthSignInState is the mcpsignin state for a credential error that only
+// the agent's owner signing in resolves, and "" for any other.
+func mcpOAuthSignInState(err error) string {
+	switch {
+	case errors.Is(err, mcpoauth.ErrNotConnected):
+		return mcpsignin.StateNotConnected
+	case errors.Is(err, mcpoauth.ErrNeedsReconnect):
+		return mcpsignin.StateNeedsReconnect
+	}
+	return ""
 }
 
 // mcpOAuthReason is a fixed code for logs; error text from the network is

@@ -1,7 +1,9 @@
 // Added by the mouse9527/multica fork: server-hosted OAuth 2.1 MCP (M-230).
 // Modified for the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
+// Modified for the mouse9527/multica fork: the connection state a chat message shows (M-1070).
 
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "../api";
 import {
   connectAgentMcpOAuth,
   connectWorkspaceMcpOAuth,
@@ -26,6 +28,25 @@ export function agentMcpOAuthOptions(wsId: string, agentId: string, enabled = tr
     queryKey: [...mcpOAuthKeys.agent(wsId, agentId), version] as const,
     queryFn: () => listAgentMcpOAuth(wsId, agentId),
     enabled: enabled && wsId !== "" && agentId !== "",
+  });
+}
+
+/**
+ * The same list for a chat message naming one of the agent's entries. No
+ * event says that a connection changed, and it can change in another tab or
+ * browser, so it is read again when the message comes into view or the page
+ * does. A refusal (not the owner, no such agent) is an answer, not a failure
+ * to retry.
+ */
+export function agentMcpOAuthStatusOptions(wsId: string, agentId: string) {
+  return queryOptions({
+    queryKey: [...mcpOAuthKeys.agent(wsId, agentId), "status"] as const,
+    queryFn: () => listAgentMcpOAuth(wsId, agentId),
+    enabled: wsId !== "" && agentId !== "",
+    staleTime: 10_000,
+    refetchOnMount: true,
+    refetchOnWindowFocus: "always",
+    retry: (count, error) => count < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
   });
 }
 

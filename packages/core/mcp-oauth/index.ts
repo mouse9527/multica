@@ -3,6 +3,7 @@
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: extra authorization parameters (M-295 stage 3).
 // Modified for the mouse9527/multica fork: idle limit of an entry (M-1063).
+// Modified for the mouse9527/multica fork: the connection state a chat message shows (M-1070).
 
 export * from "./types";
 export {
@@ -22,6 +23,7 @@ export {
 } from "./api";
 export {
   agentMcpOAuthOptions,
+  agentMcpOAuthStatusOptions,
   mcpOAuthKeys,
   useConnectAgentMcpOAuth,
   useConnectWorkspaceMcpOAuth,

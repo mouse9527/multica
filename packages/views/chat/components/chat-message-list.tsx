@@ -46,6 +46,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { isTaskMessageTaskId, taskMessagesOptions } from "@multica/core/chat/queries";
 import { RichContent } from "../../rich-content";
 import { RichContentScrollRootProvider } from "../../rich-content/scroll-root";
+import { McpSignInButtons } from "../../mcp-oauth/mcp-sign-in-link";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { AttachmentList } from "../../issues/components/comment-card";
 import { IssuePeekAnchorScope } from "../../issues/surface/peek-context";
@@ -524,6 +525,7 @@ export function ChatMessageList({
       // "near-viewport" against that element rather than the browser viewport —
       // otherwise a diagram only starts loading once it is already on screen.
       <RichContentScrollRootProvider scrollRoot={scrollContainerEl}>
+      <McpSignInButtons>{/* mouse9527/multica fork (M-1070) */}
       <Virtuoso
         ref={virtuosoRef}
         customScrollParent={scrollContainerEl}
@@ -596,6 +598,7 @@ export function ChatMessageList({
           </div>
         )}
       />
+      </McpSignInButtons>
       </RichContentScrollRootProvider>
       )}
     </div>

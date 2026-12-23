@@ -90,12 +90,28 @@
   "callback": {
     "working": "Conectando el servidor MCP…",
     "failed_title": "No se pudo conectar el servidor MCP",
-    "missing": "Esta página necesita el resultado de una autorización. Vuelve a empezar desde la configuración de MCP.",
+    "missing": "Esta página necesita el resultado de una autorización. Vuelve a iniciar la conexión.",
     "denied": "Se canceló la autorización.",
-    "expired": "Este enlace ya se usó o caducó. Vuelve a empezar desde la configuración de MCP.",
+    "expired": "Este enlace ya se usó o caducó. Vuelve a iniciar la conexión.",
     "not_allowed": "Ya no puedes conectar este servidor MCP.",
-    "sign_in": "Inicia sesión en Multica en este navegador y vuelve a empezar desde la configuración de MCP.",
-    "generic": "El servidor de autorización no completó la conexión. Inténtalo de nuevo desde la configuración de MCP.",
-    "go_to_app": "Ir a Multica"
+    "sign_in": "Inicia sesión en Multica en este navegador y vuelve a iniciar la conexión.",
+    "generic": "El servidor de autorización no completó la conexión. Inténtalo de nuevo.",
+    "go_to_app": "Ir a Multica",
+    "go_back": "Volver e intentarlo de nuevo"
+  },
+  "chat": {
+    "checking": "Comprobando la conexión…",
+    "connected": "{{name}} está conectado",
+    "needs_sign_in_again": "Hay que volver a iniciar sesión en {{name}}",
+    "needs_sign_in": "Hay que iniciar sesión en {{name}}",
+    "sign_in_again": "Volver a iniciar sesión",
+    "sign_in": "Iniciar sesión",
+    "sign_in_again_aria": "Volver a iniciar sesión en {{name}}",
+    "sign_in_aria": "Iniciar sesión en {{name}}",
+    "waiting": "Termina de iniciar sesión en tu navegador. Esto se actualiza solo.",
+    "open_failed": "No se pudo abrir la página de inicio de sesión. Inténtalo de nuevo.",
+    "check_failed": "No se pudo comprobar la conexión.",
+    "check_again": "Volver a comprobar",
+    "gone": "Este servidor MCP ya no existe o no está en este espacio de trabajo."
   }
 }

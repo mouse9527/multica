@@ -2,8 +2,9 @@
 
 // Added by the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
 // Modified for the mouse9527/multica fork: confirm manual endpoint hosts before connecting (M-295 stage 2).
+// Modified for the mouse9527/multica fork: also used by the sign-in button in a chat (M-1070).
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Loader2 } from "@multica/ui/icons";
 import type { McpOAuthConnectionState } from "@multica/core/mcp-oauth";
@@ -23,35 +24,71 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/
 import { useT } from "../i18n";
 import { currentPath, useNavigation } from "../navigation";
 import { isDesktopShell, openExternal } from "../platform";
+import { rememberMcpOAuthReturn } from "./mcp-oauth-return";
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
+}
+
+/** Where a connect's outcome shows; without a handler it is a toast. */
+export interface McpOAuthConnectHandlers {
+  /**
+   * The sign-in page was opened. On desktop, and in an installed web app that
+   * shows it in a browser of its own, this page stays and has to find out.
+   */
+  onOpened?: () => void;
+  /** It could not be opened. `message` is the server's reason, if it gave one. */
+  onFailed?: (message: string) => void;
 }
 
 /**
  * Connect and disconnect for the OAuth entries of one list. `pending` is the
  * key of the entry whose action is running. A connect sends the browser to
  * the authorization server and comes back to the current page; on desktop
- * the system browser opens and this page stays.
+ * the system browser opens and this page stays. `start` may resolve with null
+ * when it finds there is nothing left to connect.
  */
 export function useMcpOAuthActions() {
   const { t } = useT("mcpoauth");
   const navigation = useNavigation();
   const [pending, setPending] = useState<string | null>(null);
 
-  const connect = (key: string, start: (returnTo: string) => Promise<string>) => {
+  // Coming back with the browser's Back button can restore this page as it
+  // was left, with the connect still pending.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setPending(null);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
+
+  const connect = (
+    key: string,
+    start: (returnTo: string) => Promise<string | null>,
+    { onOpened, onFailed }: McpOAuthConnectHandlers = {},
+  ) => {
     setPending(key);
-    start(currentPath({ ...navigation, hash: "" })).then(
+    const returnTo = currentPath({ ...navigation, hash: "" });
+    start(returnTo).then(
       (url) => {
-        openExternal(url, { webTarget: "same-tab" });
-        if (isDesktopShell()) {
+        if (url === null) {
           setPending(null);
-          toast.message(t(($) => $.connect_continue));
+          return;
+        }
+        const desktop = isDesktopShell();
+        if (!desktop) rememberMcpOAuthReturn(returnTo);
+        openExternal(url, { webTarget: "same-tab" });
+        onOpened?.();
+        if (desktop) {
+          setPending(null);
+          if (!onOpened) toast.message(t(($) => $.connect_continue));
         }
       },
       (error) => {
         setPending(null);
-        toast.error(errorMessage(error, t(($) => $.action_failed)));
+        if (onFailed) onFailed(errorMessage(error, ""));
+        else toast.error(errorMessage(error, t(($) => $.action_failed)));
       },
     );
   };
@@ -170,33 +207,58 @@ export function McpOAuthConnection({
           {t(($) => $.disconnect)}
         </Button>
       )}
-      {endpointHosts ? (
-        <AlertDialog open={confirming} onOpenChange={setConfirming}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{t(($) => $.endpoints_confirm.title, { name })}</AlertDialogTitle>
-              <AlertDialogDescription>{t(($) => $.endpoints_confirm.description)}</AlertDialogDescription>
-            </AlertDialogHeader>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-body">
-              <dt className="text-muted-foreground">{t(($) => $.endpoints_confirm.authorization)}</dt>
-              <dd className="break-all font-mono">{endpointHosts.authorization}</dd>
-              <dt className="text-muted-foreground">{t(($) => $.endpoints_confirm.token)}</dt>
-              <dd className="break-all font-mono">{endpointHosts.token}</dd>
-            </dl>
-            <AlertDialogFooter>
-              <AlertDialogCancel>{t(($) => $.endpoints_confirm.cancel)}</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={() => {
-                  setConfirming(false);
-                  onConnect();
-                }}
-              >
-                {t(($) => $.endpoints_confirm.continue)}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      ) : null}
+      <McpOAuthEndpointsDialog
+        name={name}
+        hosts={endpointHosts}
+        open={confirming}
+        onOpenChange={setConfirming}
+        onContinue={onConnect}
+      />
     </div>
+  );
+}
+
+/** Asks before connecting to an entry whose endpoints were set by hand; nothing without `hosts`. */
+export function McpOAuthEndpointsDialog({
+  name,
+  hosts,
+  open,
+  onOpenChange,
+  onContinue,
+}: {
+  name: string;
+  hosts: McpOAuthEndpointHosts | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onContinue: () => void;
+}) {
+  const { t } = useT("mcpoauth");
+  if (!hosts) return null;
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t(($) => $.endpoints_confirm.title, { name })}</AlertDialogTitle>
+          <AlertDialogDescription>{t(($) => $.endpoints_confirm.description)}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-body">
+          <dt className="text-muted-foreground">{t(($) => $.endpoints_confirm.authorization)}</dt>
+          <dd className="break-all font-mono">{hosts.authorization}</dd>
+          <dt className="text-muted-foreground">{t(($) => $.endpoints_confirm.token)}</dt>
+          <dd className="break-all font-mono">{hosts.token}</dd>
+        </dl>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t(($) => $.endpoints_confirm.cancel)}</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={() => {
+              onOpenChange(false);
+              onContinue();
+            }}
+          >
+            {t(($) => $.endpoints_confirm.continue)}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

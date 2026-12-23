@@ -90,12 +90,28 @@
   "callback": {
     "working": "Conectando o servidor MCP...",
     "failed_title": "Não foi possível conectar o servidor MCP",
-    "missing": "Esta página precisa do resultado de uma autorização. Comece novamente pelas configurações de MCP.",
+    "missing": "Esta página precisa do resultado de uma autorização. Inicie a conexão novamente.",
     "denied": "A autorização foi cancelada.",
-    "expired": "Este link já foi usado ou expirou. Comece novamente pelas configurações de MCP.",
+    "expired": "Este link já foi usado ou expirou. Inicie a conexão novamente.",
     "not_allowed": "Você não pode mais conectar este servidor MCP.",
-    "sign_in": "Entre no Multica neste navegador e comece novamente pelas configurações de MCP.",
-    "generic": "O servidor de autorização não concluiu a conexão. Tente novamente pelas configurações de MCP.",
-    "go_to_app": "Ir para o Multica"
+    "sign_in": "Entre no Multica neste navegador e inicie a conexão novamente.",
+    "generic": "O servidor de autorização não concluiu a conexão. Tente novamente.",
+    "go_to_app": "Ir para o Multica",
+    "go_back": "Voltar e tentar novamente"
+  },
+  "chat": {
+    "checking": "Verificando a conexão...",
+    "connected": "{{name}} está conectado",
+    "needs_sign_in_again": "É preciso entrar novamente em {{name}}",
+    "needs_sign_in": "É preciso entrar em {{name}}",
+    "sign_in_again": "Entrar novamente",
+    "sign_in": "Entrar",
+    "sign_in_again_aria": "Entrar novamente em {{name}}",
+    "sign_in_aria": "Entrar em {{name}}",
+    "waiting": "Conclua o login no navegador. Isto se atualiza sozinho.",
+    "open_failed": "Não foi possível abrir a página de login. Tente novamente.",
+    "check_failed": "Não foi possível verificar a conexão.",
+    "check_again": "Verificar novamente",
+    "gone": "Este servidor MCP não existe mais ou não está neste workspace."
   }
 }

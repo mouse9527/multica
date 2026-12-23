@@ -90,12 +90,28 @@
   "callback": {
     "working": "正在連線 MCP 伺服器…",
     "failed_title": "無法連線 MCP 伺服器",
-    "missing": "這個頁面需要授權結果。請從 MCP 設定重新開始。",
+    "missing": "這個頁面需要授權結果。請重新開始連線。",
     "denied": "授權已取消。",
-    "expired": "這個連結已使用過或已過期。請從 MCP 設定重新開始。",
+    "expired": "這個連結已使用過或已過期。請重新開始連線。",
     "not_allowed": "你已無法再連線這個 MCP 伺服器。",
-    "sign_in": "請先在這個瀏覽器登入 Multica，再從 MCP 設定重新開始。",
-    "generic": "授權伺服器沒有完成連線。請從 MCP 設定重試。",
-    "go_to_app": "前往 Multica"
+    "sign_in": "請先在這個瀏覽器登入 Multica，再重新開始連線。",
+    "generic": "授權伺服器沒有完成連線。請重試。",
+    "go_to_app": "前往 Multica",
+    "go_back": "返回重試"
+  },
+  "chat": {
+    "checking": "正在檢查連線…",
+    "connected": "{{name}} 已連線",
+    "needs_sign_in_again": "{{name}} 需要重新登入",
+    "needs_sign_in": "{{name}} 需要登入",
+    "sign_in_again": "重新登入",
+    "sign_in": "登入",
+    "sign_in_again_aria": "重新登入 {{name}}",
+    "sign_in_aria": "登入 {{name}}",
+    "waiting": "請在瀏覽器中完成登入，這裡會自動更新。",
+    "open_failed": "無法開啟登入頁面，請再試一次。",
+    "check_failed": "無法查詢連線狀態。",
+    "check_again": "重新檢查",
+    "gone": "這個 MCP 伺服器已不存在，或不屬於目前的工作區。"
   }
 }
