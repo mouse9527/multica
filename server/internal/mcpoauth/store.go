@@ -349,27 +349,34 @@ func (s *Store) ConsumePendingAuthorization(ctx context.Context, state, userID s
 // SaveGrant stores a completed authorization as the user's connection to the
 // entry, replacing any earlier one (a reconnect).
 func (s *Store) SaveGrant(ctx context.Context, g Grant) error {
+	_, err := s.saveGrant(ctx, g)
+	return err
+}
+
+// saveGrant is SaveGrant that returns when the connection was made, as saved
+// (connected_at).
+func (s *Store) saveGrant(ctx context.Context, g Grant) (time.Time, error) {
 	if g.AccessToken.Empty() {
-		return errors.New("grant has no access token")
+		return time.Time{}, errors.New("grant has no access token")
 	}
 	if _, ok := ParseRef(g.ServerRef); !ok {
-		return errors.New("grant has an invalid server ref")
+		return time.Time{}, errors.New("grant has an invalid server ref")
 	}
 	method, err := normalizeAuthMethod(g.Client.TokenEndpointAuthMethod)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	access, err := s.seal(g.AccessToken.Reveal())
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	refresh, err := s.seal(g.RefreshToken.Reveal())
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	clientSecret, err := s.seal(g.Client.Secret.Reveal())
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	now := s.now()
 	_, err = s.db.Exec(ctx, `
@@ -396,7 +403,7 @@ func (s *Store) SaveGrant(ctx context.Context, g Grant) error {
 			updated_at = EXCLUDED.updated_at`,
 		g.ServerRef, g.UserID, g.WorkspaceID, g.ServerURL, g.Resource, g.TokenEndpoint,
 		g.Client.ID, clientSecret, method, access, refresh, expiryArg(now, g.ExpiresIn), g.Scope, now)
-	return err
+	return now, err
 }
 
 func expiryArg(now time.Time, expiresIn int64) any {

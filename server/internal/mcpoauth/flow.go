@@ -191,7 +191,7 @@ func (f Flow) Complete(ctx context.Context, state, code, iss, userID string, che
 	if err != nil {
 		return pending, fmt.Errorf("%w: %w", ErrExchange, err)
 	}
-	err = f.Store.SaveGrant(ctx, Grant{
+	connectedAt, err := f.Store.saveGrant(ctx, Grant{
 		WorkspaceID:   pending.WorkspaceID,
 		ServerRef:     pending.ServerRef,
 		ServerURL:     pending.ServerURL,
@@ -205,7 +205,7 @@ func (f Flow) Complete(ctx context.Context, state, code, iss, userID string, che
 		Scope:         token.Scope,
 	})
 	if err == nil && f.Track {
-		f.Store.recordLifetimes(ctx, slog.Default(), pending.ServerRef, pending.UserID, "connect", token, f.Store.now())
+		f.Store.recordLifetimes(ctx, slog.Default(), pending.ServerRef, pending.UserID, "connect", token, connectedAt)
 	}
 	return pending, err
 }

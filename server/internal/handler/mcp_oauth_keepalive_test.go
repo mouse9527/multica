@@ -312,35 +312,45 @@ func TestKeepAliveChecksAccessOnceItHoldsTheConnection(t *testing.T) {
 	}
 }
 
-// A connection found not worth refreshing is not looked up again on every
-// pass; that is only this server's shortcut, and a new token ends it.
-func TestKeepAlivePassesOverUnfitConnections(t *testing.T) {
+// A connection found not worth refreshing is looked up again on the next pass
+// while its idle limit has not passed, however close that is. Only past the
+// limit is it passed over for a while.
+func TestKeepAlivePassesOverOnlyPastTheLimit(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	f := workspaceKeepAliveFixture(t)
-	loop := &mcpOAuthKeepAliveLoop{h: testHandler}
-	enabled := func(on bool) {
-		dbfx.Exec(t, `UPDATE agent_mcp_server SET enabled = $2 WHERE server_id = $1`, f.serverID, on)
-	}
-	enabled(false)
-	if n := f.passOf(t, loop, nil); n != 0 {
-		t.Fatalf("%d refreshes of a switched-off entry", n)
-	}
-	enabled(true)
-	if n := f.passOf(t, loop, nil); n != 0 {
-		t.Fatalf("%d refreshes: the connection was looked up again at once", n)
-	}
-	for key := range loop.passedOver {
-		loop.passedOver[key] = time.Now().Add(-time.Second)
-	}
-	if n := f.passOf(t, loop, nil); n != 1 {
-		t.Fatalf("%d refreshes once the pause is over, want 1", n)
-	}
-	for key := range loop.passedOver {
-		if key.ref == f.ref {
-			t.Fatal("still passed over after a refresh")
-		}
+	for name, test := range map[string]struct {
+		idle       string
+		passedOver bool
+	}{
+		"just before the limit": {"7 hours 58 minutes", false},
+		"past the limit":        {"8 hours 1 minute", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := workspaceKeepAliveFixture(t)
+			dbfx.Exec(t, `UPDATE mcp_oauth_connection SET connected_at = now() - $2::text::interval WHERE server_ref = $1`, f.ref, test.idle)
+			loop := &mcpOAuthKeepAliveLoop{h: testHandler}
+			enabled := func(on bool) {
+				dbfx.Exec(t, `UPDATE agent_mcp_server SET enabled = $2 WHERE server_id = $1`, f.serverID, on)
+			}
+			enabled(false)
+			if n := f.passOf(t, loop, nil); n != 0 {
+				t.Fatalf("%d refreshes of a switched-off entry", n)
+			}
+			enabled(true)
+			if n := f.passOf(t, loop, nil); (n == 0) != test.passedOver {
+				t.Fatalf("%d refreshes once switched on again, passed over = %v", n, test.passedOver)
+			}
+			if !test.passedOver {
+				return
+			}
+			for key := range loop.passedOver {
+				loop.passedOver[key] = time.Now().Add(-time.Second)
+			}
+			if n := f.passOf(t, loop, nil); n != 1 {
+				t.Fatalf("%d refreshes once the pause is over, want 1", n)
+			}
+		})
 	}
 }
 

@@ -371,6 +371,38 @@ func TestKeepAliveQuickRetrySurvivesARestart(t *testing.T) {
 	}
 }
 
+// A refresh on use whose answer got lost, long before half of the limit: the
+// quick retry comes in time all the same, and if that fails too, the next
+// try waits for half again.
+func TestKeepAliveRetriesALostRefreshOnUse(t *testing.T) {
+	for name, recovers := range map[string]bool{"recovers": true, "stays lost": false} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newKeepAliveHarness(t, time.Hour)
+			h.auth.fail = errors.New("the answer got lost")
+			h.clock.Advance(time.Hour)
+			if _, err := h.credential(t); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("err = %v, want ErrUnavailable", err)
+			}
+			h.clock.Advance(DefaultRetryAfterFailure - time.Second)
+			if due := h.due(t); len(due) != 0 {
+				t.Fatalf("due too soon: %+v", due)
+			}
+			h.clock.Advance(time.Second)
+			due := h.mustDue(t)
+			if recovers {
+				h.auth.fail = nil
+				h.keepAlive(t, due, KeepAliveRenewed)
+				return
+			}
+			h.keepAlive(t, due, KeepAliveFailed)
+			_, next, err := h.store.ListKeepAliveDue(context.Background())
+			if err != nil || !next.Equal(due.IssuedAt.Add(4*time.Hour)) {
+				t.Fatalf("next = %v, err = %v; want half of the limit", next, err)
+			}
+		})
+	}
+}
+
 // A server that listed the connection before another one tried and failed
 // goes by that failure's pause, not by its own list.
 func TestKeepAliveGoesByAnotherServersFailure(t *testing.T) {
@@ -572,6 +604,62 @@ func TestRecordWaitsForADisconnect(t *testing.T) {
 				t.Fatalf("%d records written after the disconnect", n)
 			}
 		})
+	}
+}
+
+// A record that is late, because its user connected again after the token it
+// is about was saved, does not replace what is known about the new token.
+func TestLateRecordsDoNotReachANewConnection(t *testing.T) {
+	h, _ := newKeepAliveHarness(t, time.Hour)
+	ctx := context.Background()
+	old, err := loadConnection(ctx, h.pool, h.target, h.f.ownerID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lateLifetimes := func(issuedAt time.Time) {
+		h.store.recordLifetimes(ctx, h.source.logger, h.target.Ref, h.f.ownerID, "refresh",
+			remotemcp.OAuthTokenResponse{Lifetimes: lifetimesOf("refresh_token_timeout", 86400)}, issuedAt)
+	}
+	h.clock.Advance(time.Minute)
+	oldFailure := h.clock.Now()
+	h.clock.Advance(time.Minute)
+	connectedAt, err := h.store.saveGrant(ctx, h.f.grant(h.target.Ref, "at-new", "rt-1", 3600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.recordLifetimes(ctx, h.source.logger, h.target.Ref, h.f.ownerID, "connect",
+		remotemcp.OAuthTokenResponse{Lifetimes: lifetimesOf("refresh_token_timeout", 600)}, connectedAt)
+
+	lateLifetimes(old.issuedAt)
+	h.source.recordFailure(ctx, h.target, h.f.ownerID, old, errors.New("connection reset"), oldFailure, true)
+	if r := h.record(t); r.lifetimes != `{"refresh_token_timeout": 600}` || r.failedAt != nil {
+		t.Fatalf("record = %+v, want only the new connection's", r)
+	}
+	h.clock.Advance(5 * time.Minute)
+	h.mustDue(t) // half of the new ten minutes
+
+	// The same while the reconnect is being saved: the record waits for it
+	// and is then not written.
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE mcp_oauth_connection SET connected_at = $2 WHERE server_ref = $1`, h.target.Ref, h.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		lateLifetimes(connectedAt)
+	}()
+	waitForBlocked(t, h)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if r := h.record(t); r.lifetimes != `{"refresh_token_timeout": 600}` {
+		t.Fatalf("record = %+v: the late one was written", r)
 	}
 }
 

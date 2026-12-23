@@ -106,6 +106,10 @@ func (d KeepAliveDue) failing() bool {
 // failure; false when it has been failing for too long. It depends only on
 // what is stored, so every server, and one that was just restarted, comes to
 // the same answer.
+//
+// A quick retry does not wait for half of the limit: a refresh on use can
+// fail long before that, and the time the server still accepts the old
+// refresh token runs from then.
 func (d KeepAliveDue) dueAt(now time.Time) (time.Time, bool) {
 	at := d.IssuedAt.Add(d.Limit / 2)
 	if !d.failing() {
@@ -114,11 +118,10 @@ func (d KeepAliveDue) dueAt(now time.Time) (time.Time, bool) {
 	if d.failingSince != nil && now.Sub(*d.failingSince) >= KeepAliveGiveUpAfter {
 		return time.Time{}, false
 	}
-	pause := KeepAliveRetryEvery
 	if d.retrySoon {
-		pause = DefaultRetryAfterFailure
+		return d.failedAt.Add(DefaultRetryAfterFailure), true
 	}
-	if retry := d.failedAt.Add(pause); retry.After(at) {
+	if retry := d.failedAt.Add(KeepAliveRetryEvery); retry.After(at) {
 		at = retry
 	}
 	return at, true
@@ -298,10 +301,19 @@ func (s *TokenSource) KeepAlive(ctx context.Context, due KeepAliveDue, target Ke
 	return KeepAliveFailed, err
 }
 
+// A record is about one token: the one the connection had, or was given, when
+// the request was made. It is written after that token was saved, so the user
+// can have disconnected or connected again by then. Both writes below
+// therefore lock the connection's row and check that it still has that token,
+// known by when it was issued. FOR SHARE, not FOR KEY SHARE: it also holds
+// off the update of a reconnect, which could otherwise save its token and its
+// own record between the check and the write.
+
 // recordLifetimes notes, in the log and in mcp_oauth_keepalive, which
-// lifetime fields a token response had and their seconds. Nothing else of the
-// response is touched. It is best effort: the tokens are already saved.
-func (s *Store) recordLifetimes(ctx context.Context, logger *slog.Logger, ref, userID, event string, response remotemcp.OAuthTokenResponse, at time.Time) {
+// lifetime fields a token response had and their seconds. issuedAt is when
+// the token it gave was issued, as saved. Nothing else of the response is
+// touched. It is best effort: the tokens are already saved.
+func (s *Store) recordLifetimes(ctx context.Context, logger *slog.Logger, ref, userID, event string, response remotemcp.OAuthTokenResponse, issuedAt time.Time) {
 	lifetimes := response.Lifetimes
 	if lifetimes == nil {
 		lifetimes = remotemcp.OAuthLifetimes{}
@@ -316,18 +328,17 @@ func (s *Store) recordLifetimes(ctx context.Context, logger *slog.Logger, ref, u
 		logger.Warn("mcp oauth: the stated idle limit is too short to keep an idle connection reliably", "server_ref", ref,
 			"user_id", userID, "idle_limit_seconds", int64(limit/time.Second))
 	}
-	// The connection's row is held while writing, so a disconnect cannot
-	// leave a record behind; see entryTables.
 	if _, err := s.db.Exec(ctx, `
 		INSERT INTO mcp_oauth_keepalive (server_ref, workspace_id, user_id, lifetimes, lifetimes_at, updated_at)
 		SELECT c.server_ref, c.workspace_id, c.user_id, $3::jsonb, $4::timestamptz, $4::timestamptz
-		FROM mcp_oauth_connection c WHERE c.server_ref = $1 AND c.user_id = $2::uuid
-		FOR KEY SHARE OF c
+		FROM mcp_oauth_connection c
+		WHERE c.server_ref = $1 AND c.user_id = $2::uuid AND COALESCE(c.refreshed_at, c.connected_at) = $4::timestamptz
+		FOR SHARE OF c
 		ON CONFLICT (server_ref, user_id) DO UPDATE SET
 			workspace_id = EXCLUDED.workspace_id,
 			lifetimes = EXCLUDED.lifetimes,
 			lifetimes_at = EXCLUDED.lifetimes_at,
-			updated_at = EXCLUDED.updated_at`, ref, userID, string(stated), at); err != nil {
+			updated_at = EXCLUDED.updated_at`, ref, userID, string(stated), issuedAt); err != nil {
 		logger.Warn("mcp oauth: recording token lifetimes failed", "server_ref", ref, "user_id", userID, "error", err)
 	}
 }
@@ -390,14 +401,14 @@ func (s *TokenSource) recordFailure(ctx context.Context, target Target, userID s
 	s.logger.Warn("mcp oauth: refresh attempt failed", "server_ref", target.Ref, "user_id", userID, "background", background,
 		"error_code", code, "http_status", status, "idle_seconds", idle, "connected_seconds", age)
 	// $8 is when the token was issued: an older streak of failures is over.
-	// The connection's row is held as in recordLifetimes.
 	if _, err := s.store.db.Exec(ctx, `
 		INSERT INTO mcp_oauth_keepalive AS k (server_ref, workspace_id, user_id, failure_code, failure_status,
 			failed_at, failing_since, retry_soon, failure_idle_seconds, failure_age_seconds, updated_at)
 		SELECT c.server_ref, c.workspace_id, c.user_id, $3::text, NULLIF($4::integer, 0),
 			$5::timestamptz, $5::timestamptz, $9::boolean, $6::bigint, $7::bigint, $5::timestamptz
-		FROM mcp_oauth_connection c WHERE c.server_ref = $1 AND c.user_id = $2::uuid
-		FOR KEY SHARE OF c
+		FROM mcp_oauth_connection c
+		WHERE c.server_ref = $1 AND c.user_id = $2::uuid AND COALESCE(c.refreshed_at, c.connected_at) = $8::timestamptz
+		FOR SHARE OF c
 		ON CONFLICT (server_ref, user_id) DO UPDATE SET
 			workspace_id = EXCLUDED.workspace_id,
 			failure_code = EXCLUDED.failure_code,
@@ -407,7 +418,8 @@ func (s *TokenSource) recordFailure(ctx context.Context, target Target, userID s
 			retry_soon = CASE WHEN k.failing_since >= $8::timestamptz THEN $10::boolean AND NOT k.retry_soon ELSE EXCLUDED.retry_soon END,
 			failure_idle_seconds = EXCLUDED.failure_idle_seconds,
 			failure_age_seconds = EXCLUDED.failure_age_seconds,
-			updated_at = EXCLUDED.updated_at`,
+			updated_at = EXCLUDED.updated_at
+		WHERE k.failed_at IS NULL OR k.failed_at <= EXCLUDED.failed_at`,
 		target.Ref, userID, code, status, at, idle, age, row.issuedAt, mayPass(code, status), status == 0); err != nil {
 		s.logger.Warn("mcp oauth: recording a refresh failure failed", "server_ref", target.Ref, "user_id", userID, "error", err)
 	}

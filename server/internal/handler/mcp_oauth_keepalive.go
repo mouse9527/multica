@@ -32,8 +32,9 @@ const (
 	// mcpOAuthKeepAliveUnusedAfter: a connection none of whose agents has been
 	// given a task for this long is left to expire.
 	mcpOAuthKeepAliveUnusedAfter = 7 * 24 * time.Hour
-	// mcpOAuthKeepAliveRecheck bounds how long a connection that is not worth
-	// refreshing is passed over before that is looked up again.
+	// mcpOAuthKeepAliveRecheck is how long a connection that is not worth
+	// refreshing, and is past its idle limit, is passed over before it is
+	// looked up again.
 	mcpOAuthKeepAliveRecheck = 5 * time.Minute
 	// mcpOAuthKeepAliveParallel is how many refreshes one pass runs; each
 	// holds a database connection while the authorization server answers.
@@ -84,8 +85,10 @@ func (h *Handler) StartMCPOAuthKeepAlive(ctx context.Context) (wait func()) {
 type mcpOAuthKeepAliveLoop struct {
 	h *Handler
 	// passedOver holds the due connections found not worth refreshing, until
-	// when. They stay due, and would otherwise be looked up on every pass. It
-	// only saves work: losing it changes nothing.
+	// when. Only those past their idle limit: they stay due for good, and
+	// would otherwise be looked up on every pass. Before the limit every pass
+	// looks again, since a connection put back to use may have little time
+	// left. Losing it changes nothing.
 	passedOver map[mcpOAuthKeepAliveKey]time.Time
 }
 
@@ -129,7 +132,9 @@ func (l *mcpOAuthKeepAliveLoop) pass(ctx context.Context, store *mcpoauth.Store,
 	now := time.Now()
 	passedOver := map[mcpOAuthKeepAliveKey]time.Time{}
 	passOver := func(connection mcpoauth.KeepAliveDue) {
-		passedOver[mcpOAuthKeepAliveKeyOf(connection)] = now.Add(min(mcpOAuthKeepAliveRecheck, connection.Limit/8))
+		if !now.Before(connection.IssuedAt.Add(connection.Limit)) {
+			passedOver[mcpOAuthKeepAliveKeyOf(connection)] = now.Add(mcpOAuthKeepAliveRecheck)
+		}
 	}
 	var batch []mcpoauth.KeepAliveDue
 	more := false
