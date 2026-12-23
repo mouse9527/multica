@@ -483,13 +483,11 @@ func (s *Store) DeleteConnection(ctx context.Context, workspaceID, ref, userID s
 // connects to it in flight. It needs no key, so it can run inside another
 // write's transaction. It reports whether a connection was there.
 func DeleteUserConnection(ctx context.Context, q Querier, workspaceID, ref, userID string) (bool, error) {
-	for _, table := range []string{"mcp_oauth_state", "mcp_oauth_keepalive"} {
-		if _, err := q.Exec(ctx, `
-			DELETE FROM `+table+`
-			WHERE workspace_id = $1::uuid AND server_ref = $2 AND user_id = $3::uuid`,
-			workspaceID, ref, userID); err != nil {
-			return false, err
-		}
+	if _, err := q.Exec(ctx, `
+		DELETE FROM mcp_oauth_state
+		WHERE workspace_id = $1::uuid AND server_ref = $2 AND user_id = $3::uuid`,
+		workspaceID, ref, userID); err != nil {
+		return false, err
 	}
 	tag, err := q.Exec(ctx, `
 		DELETE FROM mcp_oauth_connection
@@ -498,10 +496,21 @@ func DeleteUserConnection(ctx context.Context, q Querier, workspaceID, ref, user
 	if err != nil {
 		return false, err
 	}
+	// After the connection: see entryTables.
+	if _, err := q.Exec(ctx, `
+		DELETE FROM mcp_oauth_keepalive
+		WHERE workspace_id = $1::uuid AND server_ref = $2 AND user_id = $3::uuid`,
+		workspaceID, ref, userID); err != nil {
+		return false, err
+	}
 	return tag.RowsAffected() > 0, nil
 }
 
 // entryTables are the tables that hold rows of one entry, keyed by its ref.
+// mcp_oauth_keepalive comes after mcp_oauth_connection wherever both are
+// deleted: a refresh in flight records its result only while it holds the
+// connection's row (recordLifetimes, recordFailure), so once the connection
+// is deleted no record can follow, and one written before is deleted here.
 var entryTables = []string{"mcp_oauth_state", "mcp_oauth_connection", "mcp_oauth_entry_client", "mcp_oauth_keepalive"}
 
 // DeleteEntryData removes every user's connection to an entry, every connect

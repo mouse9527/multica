@@ -372,8 +372,6 @@ func (s *TokenSource) lockConnection(ctx context.Context, tx pgx.Tx, target Targ
 type refreshFailedError struct {
 	// at is when it failed.
 	at time.Time
-	// retrySoon: see recordFailure.
-	retrySoon bool
 }
 
 func (*refreshFailedError) Error() string { return "the refresh failed; the grant is kept" }
@@ -418,7 +416,8 @@ func (s *TokenSource) exchange(work context.Context, tx pgx.Tx, target Target, u
 		if err := tx.Commit(work); err != nil {
 			return row, err
 		}
-		return row, &refreshFailedError{at: failedAt, retrySoon: s.recordFailure(work, target, userID, row, refreshErr, failedAt, background)}
+		s.recordFailure(work, target, userID, row, refreshErr, failedAt, background)
+		return row, &refreshFailedError{at: failedAt}
 	}
 	if response.AccessToken == "" {
 		return row, ErrUnavailable

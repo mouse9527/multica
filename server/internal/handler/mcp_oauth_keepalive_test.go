@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -78,28 +79,56 @@ func (f keepAliveFixture) connectIdle(t *testing.T) {
 
 func (f keepAliveFixture) ranAgo(t *testing.T, ago time.Duration) {
 	t.Helper()
-	dbfx.Task(t, f.agentID, testutil.Cols{"status": "completed", "dispatched_at": time.Now().Add(-ago)})
+	at := time.Now().Add(-ago)
+	dbfx.Task(t, f.agentID, testutil.Cols{
+		"status": "completed", "runtime_id": handlerTestRuntimeID(t), "dispatched_at": at, "started_at": at, "completed_at": at,
+	})
 }
 
-// pass runs one pass with a token endpoint that answers with fail, one error
-// per call, and then with new tokens. It returns how often this fixture's
-// refresh token was sent; other tests' connections do not count.
-func (f keepAliveFixture) pass(t *testing.T, fail ...error) int {
-	t.Helper()
-	var calls atomic.Int32
+// source refreshes with a token endpoint that answers fail, or new tokens when
+// that is nil, and counts how often this fixture's refresh token was sent;
+// other tests' connections do not count.
+func (f keepAliveFixture) source(fail error, calls *atomic.Int32) *mcpoauth.TokenSource {
 	source := mcpoauth.NewTokenSource(f.store, func(_ context.Context, req mcpoauth.RefreshRequest) (remotemcp.OAuthTokenResponse, error) {
 		if req.RefreshToken.Reveal() != "refresh-idle-token" {
 			return remotemcp.OAuthTokenResponse{}, errors.New("another test's connection")
 		}
-		if n := int(calls.Add(1)); n <= len(fail) {
-			return remotemcp.OAuthTokenResponse{}, fail[n-1]
+		calls.Add(1)
+		if fail != nil {
+			return remotemcp.OAuthTokenResponse{}, fail
 		}
 		return remotemcp.OAuthTokenResponse{AccessToken: "renewed-token", TokenType: "Bearer", RefreshToken: "renewed-refresh", ExpiresIn: 3600}, nil
 	}, slog.New(slog.DiscardHandler))
 	source.Track = true
-	source.RetryAfterFailure = 10 * time.Millisecond
-	testHandler.keepMCPOAuthConnectionsAlive(context.Background(), f.store, source)
+	return source
+}
+
+// pass is what a server that was just started does: passes until nothing
+// more is waiting. It returns how often this fixture's refresh token was sent.
+func (f keepAliveFixture) pass(t *testing.T, fail error) int {
+	t.Helper()
+	return f.passOf(t, &mcpOAuthKeepAliveLoop{h: testHandler}, fail)
+}
+
+func (f keepAliveFixture) passOf(t *testing.T, loop *mcpOAuthKeepAliveLoop, fail error) int {
+	t.Helper()
+	var calls atomic.Int32
+	source := f.source(fail, &calls)
+	for range 10 {
+		if loop.pass(t.Context(), f.store, source) != mcpOAuthKeepAlivePause {
+			break
+		}
+	}
 	return int(calls.Load())
+}
+
+// later makes the fixture's last failure d older.
+func (f keepAliveFixture) later(t *testing.T, d time.Duration) {
+	t.Helper()
+	dbfx.Exec(t, `UPDATE mcp_oauth_connection SET updated_at = updated_at - make_interval(secs => $2) WHERE server_ref = $1`, f.ref, d.Seconds())
+	dbfx.Exec(t, `
+		UPDATE mcp_oauth_keepalive SET failed_at = failed_at - make_interval(secs => $2), failing_since = failing_since - make_interval(secs => $2)
+		WHERE server_ref = $1`, f.ref, d.Seconds())
 }
 
 func (f keepAliveFixture) status(t *testing.T) mcpoauth.ConnectionStatus {
@@ -120,13 +149,13 @@ func TestKeepAlivePassRefreshesIdleConnections(t *testing.T) {
 	for name, fixture := range map[string]func(*testing.T) keepAliveFixture{"agent entry": agentKeepAliveFixture, "workspace entry": workspaceKeepAliveFixture} {
 		t.Run(name, func(t *testing.T) {
 			f := fixture(t)
-			if n := f.pass(t); n != 1 {
+			if n := f.pass(t, nil); n != 1 {
 				t.Fatalf("%d refreshes, want 1", n)
 			}
 			if status := f.status(t); status.Status != mcpoauth.StatusConnected || status.RefreshedAt == nil {
 				t.Fatalf("status = %+v", status)
 			}
-			if n := f.pass(t); n != 0 {
+			if n := f.pass(t, nil); n != 0 {
 				t.Fatalf("%d more refreshes right after", n)
 			}
 		})
@@ -183,7 +212,7 @@ func TestKeepAlivePassStops(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := test.fixture(t)
 			test.change(t, f)
-			if n := f.pass(t); n != 0 {
+			if n := f.pass(t, nil); n != 0 {
 				t.Fatalf("%d refreshes, want none", n)
 			}
 			if status := f.status(t); status.Status != mcpoauth.StatusConnected || status.LastError != "" {
@@ -193,15 +222,22 @@ func TestKeepAlivePassStops(t *testing.T) {
 	}
 }
 
-// A lost answer is tried once more within the pass; a refusal of the refresh
-// token is not.
+// A lost answer is tried again after half a minute, by whichever server looks
+// then; a refused refresh token is not tried again.
 func TestKeepAlivePassRetries(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	f := agentKeepAliveFixture(t)
-	if n := f.pass(t, errors.New("connection reset")); n != 2 {
-		t.Fatalf("%d attempts, want 2", n)
+	if n := f.pass(t, errors.New("connection reset")); n != 1 {
+		t.Fatalf("%d attempts, want 1", n)
+	}
+	if n := f.pass(t, nil); n != 0 {
+		t.Fatalf("%d attempts right after a failure", n)
+	}
+	f.later(t, mcpoauth.DefaultRetryAfterFailure)
+	if n := f.pass(t, nil); n != 1 {
+		t.Fatalf("%d attempts half a minute later, want 1", n)
 	}
 	if status := f.status(t); status.RefreshedAt == nil || status.LastError != "" {
 		t.Fatalf("status = %+v", status)
@@ -209,7 +245,7 @@ func TestKeepAlivePassRetries(t *testing.T) {
 
 	f.connectIdle(t)
 	if n := f.pass(t, errors.Join(mcpoauth.ErrGrantRejected, &remotemcp.OAuthError{Status: 400, Code: "invalid_grant"})); n != 1 {
-		t.Fatalf("%d attempts after invalid_grant, want 1", n)
+		t.Fatalf("%d attempts, want 1", n)
 	}
 	if status := f.status(t); status.Status != mcpoauth.StatusNeedsReconnect {
 		t.Fatalf("status = %+v", status)
@@ -218,6 +254,151 @@ func TestKeepAlivePassRetries(t *testing.T) {
 	dbfx.QueryRow(t, `SELECT failure_code FROM mcp_oauth_keepalive WHERE server_ref = $1 AND user_id = $2`, f.ref, f.ownerID).Scan(&code)
 	if code != "invalid_grant" {
 		t.Fatalf("recorded code = %q", code)
+	}
+	f.later(t, time.Hour)
+	if n := f.pass(t, nil); n != 0 {
+		t.Fatalf("%d attempts after invalid_grant", n)
+	}
+}
+
+// A user who loses access while the refresh waits for the connection's row
+// lock gets no refresh.
+func TestKeepAliveChecksAccessOnceItHoldsTheConnection(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	for name, lose := range map[string]string{
+		"removed from the workspace": `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`,
+		"made a guest":               `UPDATE member SET role = 'guest' WHERE workspace_id = $1 AND user_id = $2`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := workspaceKeepAliveFixture(t)
+			tx, err := testPool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			var pid int
+			if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid() FROM mcp_oauth_connection WHERE server_ref = $1 FOR UPDATE`, f.ref).Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			source := f.source(nil, &calls)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				loop := mcpOAuthKeepAliveLoop{h: testHandler}
+				loop.pass(context.Background(), f.store, source)
+			}()
+			for blocked := false; !blocked; {
+				if err := testPool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`, pid).Scan(&blocked); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-done:
+					t.Fatal("the pass did not wait for the connection")
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			dbfx.Exec(t, lose, testWorkspaceID, f.ownerID)
+			if err := tx.Rollback(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			if n := calls.Load(); n != 0 {
+				t.Fatalf("%d refreshes for a user without access", n)
+			}
+		})
+	}
+}
+
+// A connection found not worth refreshing is not looked up again on every
+// pass; that is only this server's shortcut, and a new token ends it.
+func TestKeepAlivePassesOverUnfitConnections(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := workspaceKeepAliveFixture(t)
+	loop := &mcpOAuthKeepAliveLoop{h: testHandler}
+	enabled := func(on bool) {
+		dbfx.Exec(t, `UPDATE agent_mcp_server SET enabled = $2 WHERE server_id = $1`, f.serverID, on)
+	}
+	enabled(false)
+	if n := f.passOf(t, loop, nil); n != 0 {
+		t.Fatalf("%d refreshes of a switched-off entry", n)
+	}
+	enabled(true)
+	if n := f.passOf(t, loop, nil); n != 0 {
+		t.Fatalf("%d refreshes: the connection was looked up again at once", n)
+	}
+	for key := range loop.passedOver {
+		loop.passedOver[key] = time.Now().Add(-time.Second)
+	}
+	if n := f.passOf(t, loop, nil); n != 1 {
+		t.Fatalf("%d refreshes once the pause is over, want 1", n)
+	}
+	for key := range loop.passedOver {
+		if key.ref == f.ref {
+			t.Fatal("still passed over after a refresh")
+		}
+	}
+}
+
+// One pass runs a bounded number of refreshes and asks to be called again for
+// the rest.
+func TestKeepAlivePassIsBounded(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := agentKeepAliveFixture(t)
+	const extra = mcpOAuthKeepAliveParallel
+	entries := []string{`"gateway":` + oauthEntry(f.url)}
+	for i := range extra {
+		name := fmt.Sprintf("more-%d", i)
+		entries = append(entries, `"`+name+`":`+oauthEntry(f.url))
+		more := f
+		more.ref = mcpoauth.AgentRef(f.agentID, name)
+		more.connectIdle(t)
+	}
+	setAgentMcpConfig(t, f.agentID, `{"mcpServers":{`+strings.Join(entries, ",")+`}}`)
+	var calls atomic.Int32
+	source := f.source(nil, &calls)
+	loop := &mcpOAuthKeepAliveLoop{h: testHandler}
+	if pause := loop.pass(t.Context(), f.store, source); pause != mcpOAuthKeepAlivePause {
+		t.Fatalf("pause = %v with more waiting", pause)
+	}
+	if n := calls.Load(); n > mcpOAuthKeepAliveParallel {
+		t.Fatalf("%d refreshes in one pass", n)
+	}
+	for range 10 {
+		loop.pass(t.Context(), f.store, source)
+	}
+	if n := calls.Load(); n != extra+1 {
+		t.Fatalf("%d refreshes in all, want %d", n, extra+1)
+	}
+}
+
+// The loop wakes when the next connection is due and looks at least every
+// mcpOAuthKeepAliveEvery, which is often enough for the shortest limit it
+// promises to keep and for every server to know of a quick retry in time.
+func TestKeepAlivePause(t *testing.T) {
+	now := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
+	for name, test := range map[string]struct {
+		next time.Time
+		want time.Duration
+	}{
+		"nothing scheduled": {time.Time{}, mcpOAuthKeepAliveEvery},
+		"far away":          {now.Add(time.Hour), mcpOAuthKeepAliveEvery},
+		"soon":              {now.Add(7 * time.Second), 7 * time.Second},
+		"now":               {now, mcpOAuthKeepAlivePause},
+		"past":              {now.Add(-time.Minute), mcpOAuthKeepAlivePause},
+	} {
+		if got := mcpOAuthKeepAlivePauseUntil(test.next, now); got != test.want {
+			t.Errorf("%s: pause = %v, want %v", name, got, test.want)
+		}
+	}
+	if mcpOAuthKeepAliveEvery >= mcpoauth.DefaultRetryAfterFailure || mcpOAuthKeepAliveEvery >= mcpoauth.ShortestKeptIdleLimit/2 {
+		t.Errorf("looking every %v is too rare", mcpOAuthKeepAliveEvery)
 	}
 }
 

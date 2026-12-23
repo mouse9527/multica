@@ -20,12 +20,23 @@ import (
 )
 
 const (
-	mcpOAuthKeepAliveEvery = 5 * time.Minute
+	// mcpOAuthKeepAliveEvery is the longest pause between two looks at the
+	// schedule; the loop also wakes when the next connection is due. It is
+	// shorter than mcpoauth.DefaultRetryAfterFailure, so that every server has
+	// seen a failure, whichever had it, before its quick retry is due, and
+	// than half of mcpoauth.ShortestKeptIdleLimit, so that a new connection is
+	// seen before it is due.
+	mcpOAuthKeepAliveEvery = 20 * time.Second
+	// mcpOAuthKeepAlivePause is the shortest one.
+	mcpOAuthKeepAlivePause = time.Second
 	// mcpOAuthKeepAliveUnusedAfter: a connection none of whose agents has been
 	// given a task for this long is left to expire.
 	mcpOAuthKeepAliveUnusedAfter = 7 * 24 * time.Hour
-	// mcpOAuthKeepAliveParallel bounds the refreshes in flight; each holds a
-	// database connection while the authorization server answers.
+	// mcpOAuthKeepAliveRecheck bounds how long a connection that is not worth
+	// refreshing is passed over before that is looked up again.
+	mcpOAuthKeepAliveRecheck = 5 * time.Minute
+	// mcpOAuthKeepAliveParallel is how many refreshes one pass runs; each
+	// holds a database connection while the authorization server answers.
 	mcpOAuthKeepAliveParallel = 4
 	// mcpOAuthKeepAliveStopWait covers a refresh in flight: its request
 	// (mcpoauth.DefaultRefreshTimeout) and saving the answer.
@@ -37,12 +48,12 @@ func (h *Handler) mcpOAuthKeepAliveEnabled(ctx context.Context) bool {
 }
 
 // StartMCPOAuthKeepAlive refreshes idle OAuth MCP connections before their
-// refresh tokens expire (mcpoauth.KeepAlive), now and then every
-// mcpOAuthKeepAliveEvery until ctx ends. It does nothing while
-// mcp_oauth_keepalive_v1 is off. Every server may run it: the connection's row
-// lock keeps a refresh to one. It has its own goroutine rather than a
-// scheduler job, because scheduler jobs run one after another and would all
-// wait for a slow authorization server.
+// refresh tokens expire (mcpoauth.KeepAlive), from now until ctx ends. It does
+// nothing while mcp_oauth_keepalive_v1 is off. Every server may run it: the
+// schedule is in the database, and the connection's row lock keeps a refresh
+// to one. It has its own goroutine rather than a scheduler job, because
+// scheduler jobs run one after another and would all wait for a slow
+// authorization server.
 //
 // The returned function waits for a refresh in flight, so that shutting down
 // does not lose the refresh token it is about to be given.
@@ -50,14 +61,13 @@ func (h *Handler) StartMCPOAuthKeepAlive(ctx context.Context) (wait func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(mcpOAuthKeepAliveEvery)
-		defer ticker.Stop()
+		loop := mcpOAuthKeepAliveLoop{h: h}
 		for {
-			h.runMCPOAuthKeepAlive(ctx)
+			pause := loop.run(ctx)
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-time.After(pause):
 			}
 		}
 	}()
@@ -70,68 +80,123 @@ func (h *Handler) StartMCPOAuthKeepAlive(ctx context.Context) (wait func()) {
 	}
 }
 
-func (h *Handler) runMCPOAuthKeepAlive(ctx context.Context) {
-	if !h.mcpOAuthKeepAliveEnabled(ctx) {
-		return
+// mcpOAuthKeepAliveLoop is one server's loop. It is used by one goroutine.
+type mcpOAuthKeepAliveLoop struct {
+	h *Handler
+	// passedOver holds the due connections found not worth refreshing, until
+	// when. They stay due, and would otherwise be looked up on every pass. It
+	// only saves work: losing it changes nothing.
+	passedOver map[mcpOAuthKeepAliveKey]time.Time
+}
+
+// mcpOAuthKeepAliveKey is a connection with the token it has now.
+type mcpOAuthKeepAliveKey struct {
+	ref, userID string
+	issuedAt    int64
+}
+
+// run is one pass with the server's settings as they are now. It returns how
+// long to pause before the next.
+func (l *mcpOAuthKeepAliveLoop) run(ctx context.Context) time.Duration {
+	if !l.h.mcpOAuthKeepAliveEnabled(ctx) {
+		return mcpOAuthKeepAliveEvery
 	}
 	box, err := mcpOAuthBox()
 	if err != nil {
-		return // no deployment key: there is no connection to refresh
+		return mcpOAuthKeepAliveEvery // no deployment key: there is no connection to refresh
 	}
-	store, err := mcpoauth.NewStore(mcpOAuthDatabase{h.DB, h.TxStarter}, box)
+	store, err := mcpoauth.NewStore(mcpOAuthDatabase{l.h.DB, l.h.TxStarter}, box)
 	if err != nil {
-		return
+		return mcpOAuthKeepAliveEvery
 	}
 	source := mcpoauth.NewTokenSource(store, mcpoauth.Refresh, slog.Default())
 	source.Track = true
-	h.keepMCPOAuthConnectionsAlive(ctx, store, source)
+	return l.pass(ctx, store, source)
 }
 
-// keepMCPOAuthConnectionsAlive is one pass over the connections that are due.
-func (h *Handler) keepMCPOAuthConnectionsAlive(ctx context.Context, store *mcpoauth.Store, source *mcpoauth.TokenSource) {
-	due, err := store.ListKeepAliveDue(ctx)
+// pass refreshes the most urgent connections that are due, at most
+// mcpOAuthKeepAliveParallel, so that one slow authorization server holds up a
+// quick retry that comes due meanwhile by no more than one round. When more
+// are waiting it asks for the shortest pause.
+func (l *mcpOAuthKeepAliveLoop) pass(ctx context.Context, store *mcpoauth.Store, source *mcpoauth.TokenSource) time.Duration {
+	due, next, err := store.ListKeepAliveDue(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("mcp oauth keep-alive: listing connections failed", "error", err)
 		}
-		return
+		return mcpOAuthKeepAliveEvery
 	}
-	var group errgroup.Group
-	group.SetLimit(mcpOAuthKeepAliveParallel)
+	now := time.Now()
+	passedOver := map[mcpOAuthKeepAliveKey]time.Time{}
+	passOver := func(connection mcpoauth.KeepAliveDue) {
+		passedOver[mcpOAuthKeepAliveKeyOf(connection)] = now.Add(min(mcpOAuthKeepAliveRecheck, connection.Limit/8))
+	}
+	var batch []mcpoauth.KeepAliveDue
+	more := false
 	for _, connection := range due {
+		key := mcpOAuthKeepAliveKeyOf(connection)
+		if until, ok := l.passedOver[key]; ok && now.Before(until) {
+			passedOver[key] = until
+			continue
+		}
+		if len(batch) == mcpOAuthKeepAliveParallel {
+			more = true
+			continue
+		}
+		// KeepAlive asks again once it holds the connection; asking first
+		// keeps the ones not worth it from being locked at all.
+		_, ok, err := l.h.mcpOAuthKeepAliveTarget(ctx, l.h.Queries, l.h.DB, connection)
+		if ctx.Err() != nil {
+			return mcpOAuthKeepAliveEvery
+		}
+		if err != nil {
+			slog.Warn("mcp oauth keep-alive: loading the entry failed", "server_ref", connection.Ref, "error", err)
+		}
+		if err != nil || !ok {
+			passOver(connection)
+			continue
+		}
+		batch = append(batch, connection)
+	}
+	targetInTx := func(ctx context.Context, tx pgx.Tx, connection mcpoauth.KeepAliveDue) (mcpoauth.Target, bool, error) {
+		return l.h.mcpOAuthKeepAliveTarget(ctx, l.h.Queries.WithTx(tx), tx, connection)
+	}
+	outcomes := make([]mcpoauth.KeepAliveOutcome, len(batch))
+	var group errgroup.Group
+	for i, connection := range batch {
 		group.Go(func() error {
-			h.keepMCPOAuthConnectionAlive(ctx, source, connection)
+			outcome, err := source.KeepAlive(ctx, connection, targetInTx)
+			if err != nil {
+				slog.Warn("mcp oauth keep-alive: refresh could not be run", "server_ref", connection.Ref, "error", err)
+			}
+			outcomes[i] = outcome
 			return nil
 		})
 	}
 	_ = group.Wait()
-}
-
-func (h *Handler) keepMCPOAuthConnectionAlive(ctx context.Context, source *mcpoauth.TokenSource, due mcpoauth.KeepAliveDue) {
-	for attempt := 1; ctx.Err() == nil; attempt++ {
-		target, ok, err := h.mcpOAuthKeepAliveTarget(ctx, due)
-		if err != nil {
-			if ctx.Err() == nil {
-				slog.Warn("mcp oauth keep-alive: loading the entry failed", "server_ref", due.Ref, "error", err)
-			}
-			return
-		}
-		if !ok {
-			return
-		}
-		outcome, err := source.KeepAlive(ctx, target, due.UserID, due.IssuedAt)
-		if err != nil {
-			slog.Warn("mcp oauth keep-alive: refresh could not be run", "server_ref", due.Ref, "error", err)
-			return
-		}
-		if outcome != mcpoauth.KeepAliveRetrySoon || attempt > 1 {
-			return
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(source.RetryAfterFailure + time.Second):
+	for i, connection := range batch {
+		if outcomes[i] == mcpoauth.KeepAliveUnfit {
+			passOver(connection)
 		}
 	}
+	l.passedOver = passedOver
+	if more {
+		return mcpOAuthKeepAlivePause
+	}
+	return mcpOAuthKeepAlivePauseUntil(next, time.Now())
+}
+
+func mcpOAuthKeepAliveKeyOf(due mcpoauth.KeepAliveDue) mcpOAuthKeepAliveKey {
+	return mcpOAuthKeepAliveKey{ref: due.Ref, userID: due.UserID, issuedAt: due.IssuedAt.UnixNano()}
+}
+
+// mcpOAuthKeepAlivePauseUntil is the pause until next, when the first
+// connection not due yet will be (zero for none), within the two bounds.
+func mcpOAuthKeepAlivePauseUntil(next, now time.Time) time.Duration {
+	if next.IsZero() {
+		return mcpOAuthKeepAliveEvery
+	}
+	return max(mcpOAuthKeepAlivePause, min(mcpOAuthKeepAliveEvery, next.Sub(now)))
 }
 
 // mcpOAuthKeepAliveTarget is the entry a connection is for, as it is now, and
@@ -140,8 +205,9 @@ func (h *Handler) keepMCPOAuthConnectionAlive(ctx context.Context, source *mcpoa
 // claim does, so an entry that is switched off, unbound or shadowed by the
 // agent's own does not count) and was given a task within
 // mcpOAuthKeepAliveUnusedAfter. Every task checks the credential of each OAuth
-// entry it runs with, so that is when the connection was last used.
-func (h *Handler) mcpOAuthKeepAliveTarget(ctx context.Context, due mcpoauth.KeepAliveDue) (mcpoauth.Target, bool, error) {
+// entry it runs with, so that is when the connection was last used. It reads
+// only through queries and q, which are of one transaction or both the pool.
+func (h *Handler) mcpOAuthKeepAliveTarget(ctx context.Context, queries *db.Queries, q mcpoauth.Querier, due mcpoauth.KeepAliveDue) (mcpoauth.Target, bool, error) {
 	ref, ok := mcpoauth.ParseRef(due.Ref)
 	if !ok {
 		return mcpoauth.Target{}, false, nil
@@ -154,7 +220,7 @@ func (h *Handler) mcpOAuthKeepAliveTarget(ctx context.Context, due mcpoauth.Keep
 	if err != nil {
 		return mcpoauth.Target{}, false, err
 	}
-	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: userUUID, WorkspaceID: workspaceUUID})
+	member, err := queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: userUUID, WorkspaceID: workspaceUUID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return mcpoauth.Target{}, false, nil
 	}
@@ -174,18 +240,18 @@ func (h *Handler) mcpOAuthKeepAliveTarget(ctx context.Context, due mcpoauth.Keep
 	if err != nil {
 		return mcpoauth.Target{}, false, err
 	}
-	agents, err := h.recentlyUsedMCPOAuthAgents(ctx, workspaceUUID, userUUID, agentUUID, serverUUID)
+	agents, err := recentlyUsedMCPOAuthAgents(ctx, q, workspaceUUID, userUUID, agentUUID, serverUUID)
 	if err != nil {
 		return mcpoauth.Target{}, false, err
 	}
 	var unreadable error
 	for _, id := range agents {
-		agent, err := h.Queries.GetAgent(ctx, id)
+		agent, err := queries.GetAgent(ctx, id)
 		if err != nil {
 			unreadable = err
 			continue
 		}
-		entries, err := h.agentMCPOAuthEntries(ctx, agent)
+		entries, err := h.agentMCPOAuthEntriesIn(ctx, queries, agent)
 		if err != nil {
 			unreadable = err
 			continue
@@ -201,8 +267,8 @@ func (h *Handler) mcpOAuthKeepAliveTarget(ctx context.Context, due mcpoauth.Keep
 
 // recentlyUsedMCPOAuthAgents are the user's agents in the workspace that are
 // agentID or have serverID enabled, and were given a task recently.
-func (h *Handler) recentlyUsedMCPOAuthAgents(ctx context.Context, workspaceID, userID, agentID, serverID pgtype.UUID) ([]pgtype.UUID, error) {
-	rows, err := h.DB.Query(ctx, `
+func recentlyUsedMCPOAuthAgents(ctx context.Context, q mcpoauth.Querier, workspaceID, userID, agentID, serverID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.Query(ctx, `
 		SELECT a.id FROM agent a
 		WHERE a.workspace_id = $1 AND a.owner_id = $2 AND a.archived_at IS NULL
 			AND (a.id = $3::uuid OR EXISTS (

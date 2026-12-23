@@ -10,8 +10,11 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
 )
@@ -28,11 +31,17 @@ func newKeepAliveHarness(t *testing.T, lifetime time.Duration) (*tokenHarness, *
 
 func (h *tokenHarness) due(t *testing.T) []KeepAliveDue {
 	t.Helper()
-	due, err := h.store.ListKeepAliveDue(context.Background())
+	due, _, err := h.store.ListKeepAliveDue(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return due
+}
+
+// always is a KeepAliveTarget that finds the connection worth refreshing for
+// target.
+func always(target Target) KeepAliveTarget {
+	return func(context.Context, pgx.Tx, KeepAliveDue) (Target, bool, error) { return target, true, nil }
 }
 
 func (h *tokenHarness) mustDue(t *testing.T) KeepAliveDue {
@@ -46,7 +55,7 @@ func (h *tokenHarness) mustDue(t *testing.T) KeepAliveDue {
 
 func (h *tokenHarness) keepAlive(t *testing.T, due KeepAliveDue, want KeepAliveOutcome) {
 	t.Helper()
-	outcome, err := h.source.KeepAlive(context.Background(), h.target, due.UserID, due.IssuedAt)
+	outcome, err := h.source.KeepAlive(context.Background(), due, always(h.target))
 	if err != nil || outcome != want {
 		t.Fatalf("outcome = %v, err = %v; want %v", outcome, err, want)
 	}
@@ -56,6 +65,7 @@ type keepAliveRecord struct {
 	lifetimes, code    string
 	status             *int
 	failedAt, since    *time.Time
+	retrySoon          bool
 	idleSecs, ageSecs  *int64
 	wholeRowForSecrets string
 }
@@ -64,9 +74,9 @@ func (h *tokenHarness) record(t *testing.T) keepAliveRecord {
 	t.Helper()
 	var r keepAliveRecord
 	if err := h.pool.QueryRow(context.Background(), `
-		SELECT lifetimes::text, failure_code, failure_status, failed_at, failing_since, failure_idle_seconds, failure_age_seconds, k::text
+		SELECT lifetimes::text, failure_code, failure_status, failed_at, failing_since, retry_soon, failure_idle_seconds, failure_age_seconds, k::text
 		FROM mcp_oauth_keepalive k WHERE server_ref = $1 AND user_id = $2`, h.target.Ref, h.f.ownerID).Scan(
-		&r.lifetimes, &r.code, &r.status, &r.failedAt, &r.since, &r.idleSecs, &r.ageSecs, &r.wholeRowForSecrets); err != nil {
+		&r.lifetimes, &r.code, &r.status, &r.failedAt, &r.since, &r.retrySoon, &r.idleSecs, &r.ageSecs, &r.wholeRowForSecrets); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -114,7 +124,7 @@ func TestKeepAliveAndUsesRefreshOnce(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			outcomes[i], errs[i] = h.source.KeepAlive(context.Background(), h.target, due.UserID, due.IssuedAt)
+			outcomes[i], errs[i] = h.source.KeepAlive(context.Background(), due, always(h.target))
 		}()
 		go func() {
 			defer wg.Done()
@@ -161,7 +171,7 @@ func TestKeepAliveCancelledMidwaySavesTheRotatedToken(t *testing.T) {
 	due := h.mustDue(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	h.auth.during = cancel
-	outcome, err := h.source.KeepAlive(ctx, h.target, due.UserID, due.IssuedAt)
+	outcome, err := h.source.KeepAlive(ctx, due, always(h.target))
 	if err != nil || outcome != KeepAliveRenewed {
 		t.Fatalf("outcome = %v, err = %v", outcome, err)
 	}
@@ -277,11 +287,18 @@ func TestKeepAliveKeepsTheGrantOnOtherRefusals(t *testing.T) {
 			h, _ := newKeepAliveHarness(t, time.Hour)
 			h.auth.fail = refusal
 			h.clock.Advance(4 * time.Hour)
-			h.keepAlive(t, h.mustDue(t), KeepAliveRetrySoon)
+			h.keepAlive(t, h.mustDue(t), KeepAliveFailed)
 			if status := h.status(t); status.Status != StatusConnected {
 				t.Fatalf("status = %+v", status)
 			}
-			h.clock.Advance(DefaultRetryAfterFailure)
+			// Trying again at once cannot fix a setting: no quick retry, not
+			// even the first time.
+			h.clock.Advance(KeepAliveRetryEvery - time.Second)
+			if due := h.due(t); len(due) != 0 {
+				t.Fatalf("due again before a quarter of an hour: %+v", due)
+			}
+			h.clock.Advance(time.Second)
+			h.mustDue(t)
 			if _, err := h.credential(t); !errors.Is(err, ErrNeedsReconnect) {
 				t.Fatalf("on use: err = %v, want ErrNeedsReconnect", err)
 			}
@@ -291,22 +308,29 @@ func TestKeepAliveKeepsTheGrantOnOtherRefusals(t *testing.T) {
 
 // The first failure is retried soon, later ones every quarter of an hour, and
 // after a day of failures the connection is left alone; a failure without any
-// answer is always retried soon.
+// answer gets its own quick retry.
 func TestKeepAliveRetries(t *testing.T) {
 	h, _ := newKeepAliveHarness(t, time.Hour)
-	h.auth.fail = &remotemcp.OAuthError{Status: 503}
-	h.clock.Advance(4 * time.Hour)
-	due := h.mustDue(t)
-	h.keepAlive(t, due, KeepAliveRetrySoon)
-	h.keepAlive(t, due, KeepAliveSkipped) // someone else's failure a moment ago
-	h.clock.Advance(DefaultRetryAfterFailure)
-	h.keepAlive(t, due, KeepAliveFailed)
-	if len(h.due(t)) != 0 {
-		t.Fatal("due again right after failing")
+	failsAndWaits := func(fail error, pause time.Duration) {
+		t.Helper()
+		h.auth.fail = fail
+		h.keepAlive(t, h.mustDue(t), KeepAliveFailed)
+		h.clock.Advance(pause - time.Second)
+		if due := h.due(t); len(due) != 0 {
+			t.Fatalf("due again before %v", pause)
+		}
+		h.clock.Advance(time.Second)
+		h.mustDue(t)
 	}
-	h.clock.Advance(KeepAliveRetryEvery)
-	h.auth.fail = errors.New("connection reset")
-	h.keepAlive(t, h.mustDue(t), KeepAliveRetrySoon)
+	busy := &remotemcp.OAuthError{Status: 503}
+	lost := errors.New("connection reset")
+	h.clock.Advance(4 * time.Hour)
+	failsAndWaits(busy, DefaultRetryAfterFailure)
+	failsAndWaits(busy, KeepAliveRetryEvery)
+	failsAndWaits(busy, KeepAliveRetryEvery)
+	failsAndWaits(lost, DefaultRetryAfterFailure)
+	failsAndWaits(lost, KeepAliveRetryEvery) // a quick retry is not followed by another
+	failsAndWaits(lost, DefaultRetryAfterFailure)
 	if r := h.record(t); r.code != "other" || r.status != nil {
 		t.Fatalf("record of a failure without an answer = %+v", r)
 	}
@@ -322,6 +346,263 @@ func TestKeepAliveRetries(t *testing.T) {
 	h.keepAlive(t, h.mustDue(t), KeepAliveRenewed)
 }
 
+// The quick retry is in the database: when the server that had the failure is
+// gone, another one, or itself restarted, makes it in time.
+func TestKeepAliveQuickRetrySurvivesARestart(t *testing.T) {
+	h, _ := newKeepAliveHarness(t, time.Hour)
+	h.auth.fail = errors.New("the answer got lost")
+	h.clock.Advance(4 * time.Hour)
+	h.keepAlive(t, h.mustDue(t), KeepAliveFailed)
+	h.auth.fail = nil
+
+	restarted := *h.store
+	source := NewTokenSource(&restarted, h.auth.refresh, slog.New(slog.DiscardHandler))
+	source.Track = true
+	due, next, err := restarted.ListKeepAliveDue(context.Background())
+	if err != nil || len(due) != 0 || !next.Equal(h.clock.Now().Add(DefaultRetryAfterFailure)) {
+		t.Fatalf("after a restart: due %+v, next %v, err %v; want the retry in %v", due, next, err, DefaultRetryAfterFailure)
+	}
+	h.clock.Advance(DefaultRetryAfterFailure)
+	if due, _, err = restarted.ListKeepAliveDue(context.Background()); err != nil || len(due) != 1 {
+		t.Fatalf("due = %+v, err = %v", due, err)
+	}
+	if outcome, err := source.KeepAlive(context.Background(), due[0], always(h.target)); err != nil || outcome != KeepAliveRenewed {
+		t.Fatalf("outcome = %v, err = %v", outcome, err)
+	}
+}
+
+// A server that listed the connection before another one tried and failed
+// goes by that failure's pause, not by its own list.
+func TestKeepAliveGoesByAnotherServersFailure(t *testing.T) {
+	h, _ := newKeepAliveHarness(t, time.Hour)
+	h.auth.fail = oauthRejection(401, "invalid_client")
+	h.clock.Advance(4 * time.Hour)
+	stale := h.mustDue(t)
+	h.keepAlive(t, stale, KeepAliveFailed)
+	h.keepAlive(t, stale, KeepAliveSkipped)
+	h.clock.Advance(time.Minute)
+	h.keepAlive(t, stale, KeepAliveSkipped)
+	if n := h.auth.calls.Load(); n != 1 {
+		t.Fatalf("%d requests, want 1", n)
+	}
+	h.clock.Advance(KeepAliveRetryEvery)
+	h.keepAlive(t, stale, KeepAliveFailed)
+}
+
+// A quick retry goes before connections closer to their limit.
+func TestKeepAliveListsQuickRetriesFirst(t *testing.T) {
+	h, _ := newKeepAliveHarness(t, time.Hour)
+	ctx := context.Background()
+	h.clock.Advance(time.Hour)
+	later := h.f.target("later")
+	if err := h.store.SaveGrant(ctx, h.f.grant(later.Ref, "at-later", "rt-later", 3600)); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(4 * time.Hour)
+	due := h.due(t)
+	if len(due) != 2 || due[0].Ref != h.target.Ref || due[1].Ref != later.Ref {
+		t.Fatalf("due = %+v, want the older one first", due)
+	}
+	h.auth.fail = errors.New("connection reset")
+	if outcome, err := h.source.KeepAlive(ctx, due[1], always(later)); err != nil || outcome != KeepAliveFailed {
+		t.Fatalf("outcome = %v, err = %v", outcome, err)
+	}
+	h.clock.Advance(DefaultRetryAfterFailure)
+	if due := h.due(t); len(due) != 2 || due[0].Ref != later.Ref {
+		t.Fatalf("due = %+v, want the quick retry first", due)
+	}
+}
+
+// waitForBlocked waits until some session of the test's own database waits
+// for another's lock.
+func waitForBlocked(t *testing.T, h *tokenHarness) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var blocked bool
+		if err := h.pool.QueryRow(context.Background(), `
+			SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+				WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0)`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing waits for the lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Whether the connection may still be refreshed is asked once its row is
+// held: what changed during the wait counts.
+func TestKeepAliveAsksAgainOnceItHoldsTheConnection(t *testing.T) {
+	h, _ := newKeepAliveHarness(t, time.Hour)
+	ctx := context.Background()
+	h.clock.Advance(4 * time.Hour)
+	due := h.mustDue(t)
+
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM mcp_oauth_connection WHERE server_ref = $1 FOR UPDATE`, h.target.Ref); err != nil {
+		t.Fatal(err)
+	}
+	var allowed atomic.Bool
+	allowed.Store(true)
+	type result struct {
+		outcome KeepAliveOutcome
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		outcome, err := h.source.KeepAlive(ctx, due, func(context.Context, pgx.Tx, KeepAliveDue) (Target, bool, error) {
+			return h.target, allowed.Load(), nil
+		})
+		done <- result{outcome, err}
+	}()
+	waitForBlocked(t, h)
+	allowed.Store(false)
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || got.outcome != KeepAliveUnfit {
+		t.Fatalf("outcome = %v, err = %v; want unfit", got.outcome, got.err)
+	}
+	if n := h.auth.calls.Load(); n != 0 {
+		t.Fatalf("%d requests for a connection that is not allowed any more", n)
+	}
+	if status := h.status(t); status.Status != StatusConnected {
+		t.Fatalf("status = %+v", status)
+	}
+
+	// Nor is anything sent when the server is stopping, or cannot tell.
+	stopping, stop := context.WithCancel(ctx)
+	stop()
+	if outcome, err := h.source.KeepAlive(stopping, due, always(h.target)); err != nil || outcome != KeepAliveSkipped {
+		t.Fatalf("stopping: outcome = %v, err = %v", outcome, err)
+	}
+	unknown := errors.New("cannot tell")
+	if _, err := h.source.KeepAlive(ctx, due, func(context.Context, pgx.Tx, KeepAliveDue) (Target, bool, error) {
+		return Target{}, false, unknown
+	}); !errors.Is(err, unknown) {
+		t.Fatalf("err = %v", err)
+	}
+	if n := h.auth.calls.Load(); n != 0 {
+		t.Fatalf("%d requests", n)
+	}
+}
+
+// A disconnect while a refresh is in flight leaves no record of the
+// connection, whether the refresh works or not.
+func TestDisconnectDuringARefreshLeavesNoRecord(t *testing.T) {
+	for name, fail := range map[string]error{
+		"refreshed": nil, "failed": errors.New("connection reset"), "rejected": oauthRejection(400, "invalid_grant"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newKeepAliveHarness(t, time.Hour)
+			h.clock.Advance(4 * time.Hour)
+			due := h.mustDue(t)
+			h.auth.fail = fail
+			disconnected := make(chan error, 1)
+			h.auth.during = func() {
+				go func() {
+					disconnected <- h.store.DeleteConnection(context.Background(), h.f.workspaceID, h.target.Ref, h.f.ownerID)
+				}()
+				waitForBlocked(t, h)
+			}
+			if _, err := h.source.KeepAlive(context.Background(), due, always(h.target)); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-disconnected; err != nil {
+				t.Fatalf("disconnect: %v", err)
+			}
+			for _, table := range []string{"mcp_oauth_connection", "mcp_oauth_keepalive"} {
+				if n := rowCount(t, h.pool, table, h.target.Ref); n != 0 {
+					t.Errorf("%s: %d rows left after the disconnect", table, n)
+				}
+			}
+		})
+	}
+}
+
+// The other order: a disconnect that has deleted the connection but not
+// committed yet. The record waits for it, and is then not written.
+func TestRecordWaitsForADisconnect(t *testing.T) {
+	h, _ := newKeepAliveHarness(t, time.Hour)
+	ctx := context.Background()
+	row, err := loadConnection(ctx, h.pool, h.target, h.f.ownerID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, record := range map[string]func(){
+		"lifetimes": func() {
+			h.store.recordLifetimes(ctx, h.source.logger, h.target.Ref, h.f.ownerID, "refresh", remotemcp.OAuthTokenResponse{}, h.clock.Now())
+		},
+		"failure": func() {
+			h.source.recordFailure(ctx, h.target, h.f.ownerID, row, errors.New("connection reset"), h.clock.Now(), true)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := h.store.SaveGrant(ctx, h.f.grant(h.target.Ref, "at-1", "rt-1", 3600)); err != nil {
+				t.Fatal(err)
+			}
+			tx, err := h.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, err := DeleteUserConnection(ctx, tx, h.f.workspaceID, h.target.Ref, h.f.ownerID); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				record()
+			}()
+			waitForBlocked(t, h)
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			if n := rowCount(t, h.pool, "mcp_oauth_keepalive", h.target.Ref); n != 0 {
+				t.Fatalf("%d records written after the disconnect", n)
+			}
+		})
+	}
+}
+
+// A stated limit of minutes is known, and its due time returned, as soon as
+// the connection exists; one too short for the schedule is logged as such.
+func TestKeepAliveShortStatedLimits(t *testing.T) {
+	h, logs := newKeepAliveHarness(t, time.Hour)
+	ctx := context.Background()
+	stated := func(seconds int) {
+		t.Helper()
+		h.store.recordLifetimes(ctx, h.source.logger, h.target.Ref, h.f.ownerID, "connect",
+			remotemcp.OAuthTokenResponse{Lifetimes: lifetimesOf("refresh_token_timeout", seconds)}, h.clock.Now())
+	}
+	const warning = "too short to keep"
+	stated(240)
+	due, next, err := h.store.ListKeepAliveDue(ctx)
+	if err != nil || len(due) != 0 || !next.Equal(h.clock.Now().Add(2*time.Minute)) {
+		t.Fatalf("due %+v, next %v, err %v; want next in two minutes", due, next, err)
+	}
+	stated(120)
+	if strings.Contains(logs.String(), warning) {
+		t.Fatalf("a limit that is kept is logged as too short:\n%s", logs)
+	}
+	h.clock.Advance(time.Minute)
+	h.keepAlive(t, h.mustDue(t), KeepAliveRenewed)
+	stated(119)
+	if !strings.Contains(logs.String(), warning) || !strings.Contains(logs.String(), "idle_limit_seconds=119") {
+		t.Fatalf("a limit that cannot be kept is not logged:\n%s", logs)
+	}
+}
+
 // Nothing is refreshed, and nothing marked, for a connection that was
 // refreshed since, no longer fits its entry, or is gone.
 func TestKeepAliveSkips(t *testing.T) {
@@ -334,12 +615,14 @@ func TestKeepAliveSkips(t *testing.T) {
 	moved.URL = "https://other.example.com/mcp"
 	reclient := h.target
 	reclient.Client = ClientConfig{ID: "another-client", Issuer: "https://auth.example.com"}
-	for name, target := range map[string]Target{"another URL": moved, "another client": reclient, "unknown": h.f.target("missing")} {
-		outcome, err := h.source.KeepAlive(ctx, target, due.UserID, due.IssuedAt)
-		if err != nil || outcome != KeepAliveSkipped {
+	for name, target := range map[string]Target{"another URL": moved, "another client": reclient} {
+		if outcome, err := h.source.KeepAlive(ctx, due, always(target)); err != nil || outcome != KeepAliveUnfit {
 			t.Errorf("%s: outcome = %v, err = %v", name, outcome, err)
 		}
 	}
+	gone := due
+	gone.Ref = h.f.target("missing").Ref
+	h.keepAlive(t, gone, KeepAliveSkipped)
 	if status := h.status(t); status.Status != StatusConnected {
 		t.Fatalf("a skipped refresh marked the connection: %+v", status)
 	}
@@ -372,7 +655,7 @@ func TestKeepAliveRecordsNoSecret(t *testing.T) {
 	h.keepAlive(t, h.mustDue(t), KeepAliveRenewed)
 	h.clock.Advance(4 * time.Hour)
 	h.auth.fail = &remotemcp.OAuthError{Status: 400, Code: "echo-rt-2-at-2"}
-	h.keepAlive(t, h.mustDue(t), KeepAliveRetrySoon)
+	h.keepAlive(t, h.mustDue(t), KeepAliveFailed)
 
 	r := h.record(t)
 	if r.code != "other" || r.lifetimes != `{"refresh_expires_in": null, "refresh_token_timeout": 28800}` {
@@ -516,7 +799,7 @@ func TestKeepAliveOverTheWire(t *testing.T) {
 	source.Track = true
 	mustDue := func() KeepAliveDue {
 		t.Helper()
-		due, err := store.ListKeepAliveDue(ctx)
+		due, _, err := store.ListKeepAliveDue(ctx)
 		if err != nil || len(due) != 1 {
 			t.Fatalf("due = %+v, err = %v", due, err)
 		}
@@ -524,14 +807,14 @@ func TestKeepAliveOverTheWire(t *testing.T) {
 	}
 	clock.Advance(time.Hour) // half of the stated two hours
 	due := mustDue()
-	if outcome, err := source.KeepAlive(ctx, target, f.ownerID, due.IssuedAt); err != nil || outcome != KeepAliveRenewed {
+	if outcome, err := source.KeepAlive(ctx, due, always(target)); err != nil || outcome != KeepAliveRenewed {
 		t.Fatalf("outcome = %v, err = %v", outcome, err)
 	}
 
 	server.setRefreshError(400, "invalid_grant")
 	clock.Advance(time.Hour)
 	due = mustDue()
-	if outcome, err := source.KeepAlive(ctx, target, f.ownerID, due.IssuedAt); err != nil || outcome != KeepAliveRejected {
+	if outcome, err := source.KeepAlive(ctx, due, always(target)); err != nil || outcome != KeepAliveRejected {
 		t.Fatalf("outcome = %v, err = %v", outcome, err)
 	}
 	if _, code := record(); code != "invalid_grant" {

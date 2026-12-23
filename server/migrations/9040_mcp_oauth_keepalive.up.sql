@@ -9,7 +9,8 @@
 --                     know and would stop mounting the entry.
 --   user_id not NULL  what is known about one user's connection to the entry
 --                     (mcp_oauth_connection, 9026): the lifetimes the last
---                     token response stated, and the last failed refresh.
+--                     token response stated, and the last failed refresh
+--                     with when to try again (retry_soon).
 --
 -- No token is stored here, and no text from the authorization server: field
 -- names, numbers, and an error code from a fixed list.
@@ -36,6 +37,7 @@ BEGIN
         failure_status         INTEGER,
         failed_at              TIMESTAMPTZ,
         failing_since          TIMESTAMPTZ,
+        retry_soon             BOOLEAN NOT NULL DEFAULT FALSE,
         failure_idle_seconds   BIGINT,
         failure_age_seconds    BIGINT,
         updated_at             TIMESTAMPTZ NOT NULL DEFAULT now(),

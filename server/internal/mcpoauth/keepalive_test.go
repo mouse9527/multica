@@ -69,26 +69,53 @@ func TestIdleLimitSources(t *testing.T) {
 
 func TestKeepAliveDueSchedule(t *testing.T) {
 	issued := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
-	at := func(d time.Duration) *time.Time { t := issued.Add(d); return &t }
-	const limit = 8 * time.Hour
+	after := func(d time.Duration) *time.Time { t := issued.Add(d); return &t }
+	const half = 4 * time.Hour
 	for name, test := range map[string]struct {
 		now          time.Duration
 		failedAt     *time.Time
 		failingSince *time.Time
-		want         bool
+		retrySoon    bool
+		want         time.Duration
+		never        bool
 	}{
-		"before half":                          {now: 4*time.Hour - time.Second},
-		"at half":                              {now: 4 * time.Hour, want: true},
-		"long after, never tried":              {now: 60 * time.Hour, want: true},
-		"just failed":                          {now: 4*time.Hour + 10*time.Minute, failedAt: at(4 * time.Hour), failingSince: at(4 * time.Hour)},
-		"failed a quarter of an hour ago":      {now: 4*time.Hour + 15*time.Minute, failedAt: at(4 * time.Hour), failingSince: at(4 * time.Hour), want: true},
-		"failing for almost a day":             {now: 27 * time.Hour, failedAt: at(26 * time.Hour), failingSince: at(4 * time.Hour), want: true},
-		"failing for a day":                    {now: 28 * time.Hour, failedAt: at(27 * time.Hour), failingSince: at(4 * time.Hour)},
-		"a failure from before the last token": {now: 4 * time.Hour, failedAt: at(-time.Minute), failingSince: at(-48 * time.Hour), want: true},
+		"never tried":                          {now: 0, want: half},
+		"long after, never tried":              {now: 60 * time.Hour, want: half},
+		"failed":                               {now: half, failedAt: after(half), failingSince: after(half), want: half + 15*time.Minute},
+		"failed, quick retry":                  {now: half, failedAt: after(half), failingSince: after(half), retrySoon: true, want: half + 30*time.Second},
+		"failed on use before half":            {now: time.Hour, failedAt: after(time.Hour), failingSince: after(time.Hour), retrySoon: true, want: half},
+		"failing for almost a day":             {now: 27 * time.Hour, failedAt: after(26 * time.Hour), failingSince: after(half), want: 26*time.Hour + 15*time.Minute},
+		"failing for a day":                    {now: 28 * time.Hour, failedAt: after(27 * time.Hour), failingSince: after(half), never: true},
+		"a failure from before the last token": {now: half, failedAt: after(-time.Minute), failingSince: after(-48 * time.Hour), retrySoon: true, want: half},
 	} {
-		d := KeepAliveDue{IssuedAt: issued, limit: limit, failedAt: test.failedAt, failingSince: test.failingSince}
-		if got := d.due(issued.Add(test.now)); got != test.want {
-			t.Errorf("%s: due = %v, want %v", name, got, test.want)
+		d := KeepAliveDue{IssuedAt: issued, Limit: 2 * half, failedAt: test.failedAt, failingSince: test.failingSince, retrySoon: test.retrySoon}
+		at, ok := d.dueAt(issued.Add(test.now))
+		if ok == test.never || (ok && !at.Equal(issued.Add(test.want))) {
+			t.Errorf("%s: due at %v (%v), want %v (never %v)", name, at.Sub(issued), ok, test.want, test.never)
+		}
+	}
+}
+
+// Only a failure that a second try can fix is worth a quick one.
+func TestMayPass(t *testing.T) {
+	for name, test := range map[string]struct {
+		code   string
+		status int
+		want   bool
+	}{
+		"no answer":               {"other", 0, true},
+		"request timeout":         {"other", 408, true},
+		"too many requests":       {"other", 429, true},
+		"server error":            {"other", 503, true},
+		"server_error":            {"server_error", 400, true},
+		"temporarily_unavailable": {"temporarily_unavailable", 400, true},
+		"invalid_client":          {"invalid_client", 401, false},
+		"unauthorized_client":     {"unauthorized_client", 400, false},
+		"invalid_scope":           {"invalid_scope", 400, false},
+		"a bare 401":              {"other", 401, false},
+	} {
+		if got := mayPass(test.code, test.status); got != test.want {
+			t.Errorf("%s: %v, want %v", name, got, test.want)
 		}
 	}
 }

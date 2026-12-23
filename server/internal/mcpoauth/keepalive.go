@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sort"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
 )
@@ -20,7 +23,7 @@ import (
 // connect again. The server therefore refreshes idle connections itself, once
 // half of the idle limit has passed (ListKeepAliveDue, KeepAlive); the other
 // half is left for retries and downtime. Whose connections still deserve it
-// is the caller's to decide (handler.mcpOAuthKeepAliveTarget).
+// is the caller's to decide (KeepAliveTarget).
 //
 // The idle limit is what the last token response stated or what was set for
 // the entry, the smaller when both are known, and DefaultIdleLimit otherwise.
@@ -30,8 +33,12 @@ const (
 	// entry.
 	MinIdleLimit = 30 * time.Minute
 	MaxIdleLimit = 365 * 24 * time.Hour
-	// KeepAliveRetryEvery is the pause after a failed refresh. The first
-	// retry comes sooner (KeepAliveRetrySoon).
+	// ShortestKeptIdleLimit is the shortest stated limit the schedule is made
+	// for: it leaves a minute between the refresh and the limit. A shorter one
+	// is still tried at its half, and logged as not reliable.
+	ShortestKeptIdleLimit = 2 * time.Minute
+	// KeepAliveRetryEvery is the pause after a failed refresh; for when it is
+	// only DefaultRetryAfterFailure see recordFailure.
 	KeepAliveRetryEvery = 15 * time.Minute
 	// KeepAliveGiveUpAfter is how long a connection may keep failing before it
 	// is left for its next use to decide on.
@@ -81,142 +88,210 @@ type KeepAliveDue struct {
 	// IssuedAt is when its refresh token was last used or issued. KeepAlive
 	// takes it back to tell whether someone refreshed the connection since.
 	IssuedAt time.Time
+	// Limit is its idle limit.
+	Limit time.Duration
 
-	limit        time.Duration
+	// The last failed refresh, as recordFailure left it.
 	failedAt     *time.Time
 	failingSince *time.Time
+	retrySoon    bool
 }
 
-func (d KeepAliveDue) due(now time.Time) bool {
-	if now.Sub(d.IssuedAt) < d.limit/2 {
-		return false
-	}
-	if d.failedAt == nil || d.failedAt.Before(d.IssuedAt) {
-		return true
+// failing reports whether the last refresh since the token was issued failed.
+func (d KeepAliveDue) failing() bool {
+	return d.failedAt != nil && !d.failedAt.Before(d.IssuedAt)
+}
+
+// dueAt is when the connection is to be refreshed, or tried again after a
+// failure; false when it has been failing for too long. It depends only on
+// what is stored, so every server, and one that was just restarted, comes to
+// the same answer.
+func (d KeepAliveDue) dueAt(now time.Time) (time.Time, bool) {
+	at := d.IssuedAt.Add(d.Limit / 2)
+	if !d.failing() {
+		return at, true
 	}
 	if d.failingSince != nil && now.Sub(*d.failingSince) >= KeepAliveGiveUpAfter {
-		return false
+		return time.Time{}, false
 	}
-	return now.Sub(*d.failedAt) >= KeepAliveRetryEvery
+	pause := KeepAliveRetryEvery
+	if d.retrySoon {
+		pause = DefaultRetryAfterFailure
+	}
+	if retry := d.failedAt.Add(pause); retry.After(at) {
+		at = retry
+	}
+	return at, true
 }
 
-// ListKeepAliveDue returns the connections due for a background refresh, the
-// one closest to its idle limit first.
-func (s *Store) ListKeepAliveDue(ctx context.Context) ([]KeepAliveDue, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT c.workspace_id::text, c.server_ref, c.user_id::text, COALESCE(c.refreshed_at, c.connected_at),
-			COALESCE(entry.idle_limit_seconds, 0),
-			-- Lifetimes belong to the token response they came with.
-			CASE WHEN own.lifetimes_at >= COALESCE(c.refreshed_at, c.connected_at) THEN own.lifetimes::text ELSE '{}' END,
-			own.failed_at, own.failing_since
-		FROM mcp_oauth_connection c
-		LEFT JOIN mcp_oauth_keepalive entry
-			ON entry.server_ref = c.server_ref AND entry.workspace_id = c.workspace_id AND entry.user_id IS NULL
-		LEFT JOIN mcp_oauth_keepalive own
-			ON own.server_ref = c.server_ref AND own.user_id = c.user_id
-		WHERE c.status = 'connected' AND c.refresh_token_ciphertext IS NOT NULL`)
+// keepAliveSchedule selects the connections that have a refresh token, with
+// what decides when each is due (scanKeepAliveDue).
+const keepAliveSchedule = `
+	SELECT c.workspace_id::text, c.server_ref, c.user_id::text, COALESCE(c.refreshed_at, c.connected_at),
+		COALESCE(entry.idle_limit_seconds, 0),
+		-- Lifetimes belong to the token response they came with.
+		CASE WHEN own.lifetimes_at >= COALESCE(c.refreshed_at, c.connected_at) THEN own.lifetimes::text ELSE '{}' END,
+		own.failed_at, own.failing_since, COALESCE(own.retry_soon, FALSE)
+	FROM mcp_oauth_connection c
+	LEFT JOIN mcp_oauth_keepalive entry
+		ON entry.server_ref = c.server_ref AND entry.workspace_id = c.workspace_id AND entry.user_id IS NULL
+	LEFT JOIN mcp_oauth_keepalive own
+		ON own.server_ref = c.server_ref AND own.user_id = c.user_id
+	WHERE c.status = 'connected' AND c.refresh_token_ciphertext IS NOT NULL`
+
+func scanKeepAliveDue(row pgx.Row) (KeepAliveDue, error) {
+	var (
+		d          KeepAliveDue
+		configured int64
+		stated     string
+		lifetimes  remotemcp.OAuthLifetimes
+	)
+	if err := row.Scan(&d.WorkspaceID, &d.Ref, &d.UserID, &d.IssuedAt, &configured, &stated, &d.failedAt, &d.failingSince, &d.retrySoon); err != nil {
+		return KeepAliveDue{}, err
+	}
+	if err := json.Unmarshal([]byte(stated), &lifetimes); err != nil {
+		lifetimes = nil
+	}
+	d.Limit = IdleLimit(ReportedIdleLimit(lifetimes), time.Duration(configured)*time.Second)
+	return d, nil
+}
+
+// ListKeepAliveDue returns the connections due for a background refresh:
+// first those whose quick retry is pending, which has the least time, then
+// the one closest to its idle limit. next is when the first of the others
+// will be due, zero when there is none.
+func (s *Store) ListKeepAliveDue(ctx context.Context) (due []KeepAliveDue, next time.Time, err error) {
+	rows, err := s.db.Query(ctx, keepAliveSchedule)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	defer rows.Close()
 	now := s.now()
-	var out []KeepAliveDue
 	for rows.Next() {
-		var (
-			d          KeepAliveDue
-			configured int64
-			stated     string
-			lifetimes  remotemcp.OAuthLifetimes
-		)
-		if err := rows.Scan(&d.WorkspaceID, &d.Ref, &d.UserID, &d.IssuedAt, &configured, &stated, &d.failedAt, &d.failingSince); err != nil {
-			return nil, err
+		d, err := scanKeepAliveDue(rows)
+		if err != nil {
+			return nil, time.Time{}, err
 		}
-		if err := json.Unmarshal([]byte(stated), &lifetimes); err != nil {
-			lifetimes = nil
-		}
-		d.limit = IdleLimit(ReportedIdleLimit(lifetimes), time.Duration(configured)*time.Second)
-		if d.due(now) {
-			out = append(out, d)
+		at, ok := d.dueAt(now)
+		switch {
+		case !ok:
+		case !now.Before(at):
+			due = append(due, d)
+		case next.IsZero() || at.Before(next):
+			next = at
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return out[i].IssuedAt.Add(out[i].limit).Before(out[j].IssuedAt.Add(out[j].limit))
+	sort.SliceStable(due, func(i, j int) bool {
+		a, b := due[i], due[j]
+		if soonA, soonB := a.failing() && a.retrySoon, b.failing() && b.retrySoon; soonA != soonB {
+			return soonA
+		}
+		return a.IssuedAt.Add(a.Limit).Before(b.IssuedAt.Add(b.Limit))
 	})
-	return out, nil
+	return due, next, nil
 }
 
 // KeepAliveOutcome is what KeepAlive did.
 type KeepAliveOutcome int
 
 const (
-	// KeepAliveSkipped: there was nothing to refresh: someone else just did,
-	// or the connection is gone or no longer fits its entry.
+	// KeepAliveSkipped: someone else refreshed it, or just tried, or is busy
+	// with it; or the connection is gone.
 	KeepAliveSkipped KeepAliveOutcome = iota
+	// KeepAliveUnfit: the connection is not worth refreshing (any more), no
+	// longer fits its entry, or its tokens cannot be opened.
+	KeepAliveUnfit
 	KeepAliveRenewed
 	// KeepAliveRejected: the authorization server no longer accepts the
 	// refresh token; the connection is marked as needing a reconnect.
 	KeepAliveRejected
-	// KeepAliveFailed: try again after KeepAliveRetryEvery.
+	// KeepAliveFailed: it stays scheduled; see recordFailure for when.
 	KeepAliveFailed
-	// KeepAliveRetrySoon: try again once RetryAfterFailure has passed. The
-	// server may have rotated the refresh token and its answer got lost, and
-	// servers that allow for that accept the old one only for a short while
-	// (often a minute).
-	KeepAliveRetrySoon
 )
 
-// KeepAlive refreshes userID's connection to target although nobody needs an
-// access token now, and even when the current one is still valid. It takes
-// the same row lock as a refresh on use, and does nothing when the
-// connection was refreshed since issuedAt, so however many servers and tasks
-// refresh at once, a refresh token is used once.
+// KeepAliveTarget says whether a connection is still worth refreshing, and
+// for which entry as it is now. It reads through tx, the transaction that
+// holds the connection's row: taking another database connection here could
+// leave several refreshes waiting for each other's.
+type KeepAliveTarget func(ctx context.Context, tx pgx.Tx, due KeepAliveDue) (Target, bool, error)
+
+// keepAliveCheckTimeout bounds KeepAliveTarget while the row lock is held.
+const keepAliveCheckTimeout = 5 * time.Second
+
+// KeepAlive refreshes a connection although nobody needs an access token now,
+// and even when the current one is still valid. It takes the same row lock as
+// a refresh on use, and everything that decides on the refresh is read again
+// once it holds the lock, since any of it can have changed in the wait: that
+// nobody refreshed the connection, that it is due (another server may have
+// tried and failed), and, by asking target, that its user may still use it.
+// So however many servers and tasks refresh at once, a refresh token is used
+// once.
 //
 // It never marks a connection because of its entry's settings, as a use
 // would: a connection that no longer fits its entry is left as it is.
 //
-// Like a refresh on use it is detached from ctx: stopping halfway could lose
-// a rotated refresh token.
-func (s *TokenSource) KeepAlive(ctx context.Context, target Target, userID string, issuedAt time.Time) (KeepAliveOutcome, error) {
-	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.LockTimeout+s.RefreshTimeout+commitReserve)
+// Once the request is sent, it is detached from ctx, like a refresh on use:
+// stopping halfway could lose a rotated refresh token. A ctx that has ended
+// before that sends nothing.
+func (s *TokenSource) KeepAlive(ctx context.Context, due KeepAliveDue, target KeepAliveTarget) (KeepAliveOutcome, error) {
+	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.LockTimeout+keepAliveCheckTimeout+s.RefreshTimeout+commitReserve)
 	defer cancel()
 	tx, err := s.store.db.Begin(work)
 	if err != nil {
 		return KeepAliveSkipped, err
 	}
 	defer func() { _ = tx.Rollback(work) }()
-	row, err := s.lockConnection(work, tx, target, userID)
+	row, err := s.lockConnection(work, tx, Target{WorkspaceID: due.WorkspaceID, Ref: due.Ref}, due.UserID)
 	if errors.Is(err, ErrNotConnected) || isLockTimeout(err) {
 		return KeepAliveSkipped, nil
 	}
 	if err != nil {
 		return KeepAliveSkipped, err
 	}
+	current, err := scanKeepAliveDue(tx.QueryRow(work, keepAliveSchedule+` AND c.server_ref = $1 AND c.user_id = $2::uuid`, due.Ref, due.UserID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return KeepAliveSkipped, nil // needs a reconnect now
+	}
+	if err != nil {
+		return KeepAliveSkipped, err
+	}
 	now := s.store.now()
-	if row.status != StatusConnected || !row.issuedAt.Equal(issuedAt) || row.recentlyFailed(now, s.RetryAfterFailure) ||
-		row.serverURL != target.URL ||
-		grantMismatch(target.Client, target.Server, row.clientID, row.authMethod, row.tokenEndpoint, row.resource) != "" {
+	at, ok := current.dueAt(now)
+	// recentlyFailed covers a failure whose record is not written yet.
+	if !ok || now.Before(at) || !current.IssuedAt.Equal(due.IssuedAt) || row.recentlyFailed(now, DefaultRetryAfterFailure) {
 		return KeepAliveSkipped, nil
+	}
+	check, cancelCheck := context.WithTimeout(ctx, keepAliveCheckTimeout)
+	entry, ok, err := target(check, tx, due)
+	cancelCheck()
+	if ctx.Err() != nil {
+		return KeepAliveSkipped, nil
+	}
+	if err != nil {
+		return KeepAliveSkipped, err
+	}
+	if !ok || row.serverURL != entry.URL ||
+		grantMismatch(entry.Client, entry.Server, row.clientID, row.authMethod, row.tokenEndpoint, row.resource) != "" {
+		return KeepAliveUnfit, nil
 	}
 	refreshToken, err := s.store.open(row.refresh)
 	if err != nil || refreshToken == "" {
-		return KeepAliveSkipped, nil
+		return KeepAliveUnfit, nil
 	}
 	clientSecret, err := s.store.open(row.clientSecret)
 	if err != nil {
-		return KeepAliveSkipped, nil
+		return KeepAliveUnfit, nil
 	}
-	_, err = s.exchange(work, tx, target, userID, row, now, refreshToken, clientSecret, true)
+	_, err = s.exchange(work, tx, entry, due.UserID, row, s.store.now(), refreshToken, clientSecret, true)
 	var failed *refreshFailedError
 	switch {
 	case err == nil:
 		return KeepAliveRenewed, nil
 	case errors.Is(err, ErrNeedsReconnect):
 		return KeepAliveRejected, nil
-	case errors.As(err, &failed) && failed.retrySoon:
-		return KeepAliveRetrySoon, nil
 	case errors.As(err, &failed):
 		return KeepAliveFailed, nil
 	}
@@ -237,12 +312,17 @@ func (s *Store) recordLifetimes(ctx context.Context, logger *slog.Logger, ref, u
 	}
 	logger.Info("mcp oauth: token lifetimes", "server_ref", ref, "user_id", userID, "event", event,
 		"expires_in", response.ExpiresIn, "refresh_lifetimes", string(stated))
-	// Selecting from the connection keeps a disconnect in between from
-	// leaving a row behind.
+	if limit := ReportedIdleLimit(lifetimes); limit > 0 && limit < ShortestKeptIdleLimit {
+		logger.Warn("mcp oauth: the stated idle limit is too short to keep an idle connection reliably", "server_ref", ref,
+			"user_id", userID, "idle_limit_seconds", int64(limit/time.Second))
+	}
+	// The connection's row is held while writing, so a disconnect cannot
+	// leave a record behind; see entryTables.
 	if _, err := s.db.Exec(ctx, `
 		INSERT INTO mcp_oauth_keepalive (server_ref, workspace_id, user_id, lifetimes, lifetimes_at, updated_at)
 		SELECT c.server_ref, c.workspace_id, c.user_id, $3::jsonb, $4::timestamptz, $4::timestamptz
 		FROM mcp_oauth_connection c WHERE c.server_ref = $1 AND c.user_id = $2::uuid
+		FOR KEY SHARE OF c
 		ON CONFLICT (server_ref, user_id) DO UPDATE SET
 			workspace_id = EXCLUDED.workspace_id,
 			lifetimes = EXCLUDED.lifetimes,
@@ -280,42 +360,57 @@ func isInvalidGrant(err error) bool {
 	return code == "invalid_grant"
 }
 
+// mayPass reports whether a failed refresh can succeed if just tried again:
+// there was no usable answer, or the server said it is its own trouble or too
+// busy. Anything else is about the request or the client, which only a change
+// of settings fixes.
+func mayPass(code string, status int) bool {
+	return status == 0 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 ||
+		code == "server_error" || code == "temporarily_unavailable"
+}
+
 // recordFailure notes, in the log and in mcp_oauth_keepalive, why a refresh
 // failed, how long the refresh token had been unused and how long ago the
 // user connected: the last two tell an idle limit from a total one. The
 // record is kept after a reconnect, until the next failure. Best effort.
 //
-// It reports whether to retry soon (KeepAliveRetrySoon): after the first
-// failure since the last refresh, and whenever there was no answer.
-func (s *TokenSource) recordFailure(ctx context.Context, target Target, userID string, row connectionRow, refreshErr error, at time.Time, background bool) bool {
+// It also stores when to try again. The rule is every KeepAliveRetryEvery;
+// retry_soon makes the next try come after DefaultRetryAfterFailure instead,
+// once: after the first failure since the last refresh if it may pass
+// (mayPass), and after any failure without an answer. In that case the server
+// may have rotated the refresh token and its answer got lost, and servers
+// that allow for that accept the old one only for a short while (often a
+// minute). A quick retry that fails is not followed by another.
+func (s *TokenSource) recordFailure(ctx context.Context, target Target, userID string, row connectionRow, refreshErr error, at time.Time, background bool) {
 	if !s.Track {
-		return false
+		return
 	}
 	code, status := failureCode(refreshErr)
 	idle, age := int64(at.Sub(row.issuedAt)/time.Second), int64(at.Sub(row.connectedAt)/time.Second)
 	s.logger.Warn("mcp oauth: refresh attempt failed", "server_ref", target.Ref, "user_id", userID, "background", background,
 		"error_code", code, "http_status", status, "idle_seconds", idle, "connected_seconds", age)
-	first := true
-	if err := s.store.db.QueryRow(ctx, `
+	// $8 is when the token was issued: an older streak of failures is over.
+	// The connection's row is held as in recordLifetimes.
+	if _, err := s.store.db.Exec(ctx, `
 		INSERT INTO mcp_oauth_keepalive AS k (server_ref, workspace_id, user_id, failure_code, failure_status,
-			failed_at, failing_since, failure_idle_seconds, failure_age_seconds, updated_at)
+			failed_at, failing_since, retry_soon, failure_idle_seconds, failure_age_seconds, updated_at)
 		SELECT c.server_ref, c.workspace_id, c.user_id, $3::text, NULLIF($4::integer, 0),
-			$5::timestamptz, $5::timestamptz, $6::bigint, $7::bigint, $5::timestamptz
+			$5::timestamptz, $5::timestamptz, $9::boolean, $6::bigint, $7::bigint, $5::timestamptz
 		FROM mcp_oauth_connection c WHERE c.server_ref = $1 AND c.user_id = $2::uuid
+		FOR KEY SHARE OF c
 		ON CONFLICT (server_ref, user_id) DO UPDATE SET
 			workspace_id = EXCLUDED.workspace_id,
 			failure_code = EXCLUDED.failure_code,
 			failure_status = EXCLUDED.failure_status,
 			failed_at = EXCLUDED.failed_at,
 			failing_since = CASE WHEN k.failing_since >= $8::timestamptz THEN k.failing_since ELSE EXCLUDED.failing_since END,
+			retry_soon = CASE WHEN k.failing_since >= $8::timestamptz THEN $10::boolean AND NOT k.retry_soon ELSE EXCLUDED.retry_soon END,
 			failure_idle_seconds = EXCLUDED.failure_idle_seconds,
 			failure_age_seconds = EXCLUDED.failure_age_seconds,
-			updated_at = EXCLUDED.updated_at
-		RETURNING k.failing_since = k.failed_at`,
-		target.Ref, userID, code, status, at, idle, age, row.issuedAt).Scan(&first); err != nil {
+			updated_at = EXCLUDED.updated_at`,
+		target.Ref, userID, code, status, at, idle, age, row.issuedAt, mayPass(code, status), status == 0); err != nil {
 		s.logger.Warn("mcp oauth: recording a refresh failure failed", "server_ref", target.Ref, "user_id", userID, "error", err)
 	}
-	return first || status == 0
 }
 
 // ValidateIdleLimit checks an idle limit, in seconds, as it is set for an
