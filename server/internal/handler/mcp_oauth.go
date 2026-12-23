@@ -2,6 +2,7 @@
 // Modified for the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: RFC 9207 iss of the authorization response (M-295 stage 2).
+// Modified for the mouse9527/multica fork: idle limit of an entry (M-1063).
 
 package handler
 
@@ -44,6 +45,8 @@ func (h *Handler) MountAgentMCPOAuth(r chi.Router) {
 	r.With(requireInteractiveSession).Delete("/{name}/connection", h.DisconnectAgentMCPOAuthServer)
 	r.With(requireInteractiveSession).Put("/{name}/client-secret", h.SetAgentMCPOAuthClientSecret)
 	r.With(requireInteractiveSession).Delete("/{name}/client-secret", h.DeleteAgentMCPOAuthClientSecret)
+	r.With(h.requireMCPOAuthKeepAliveV1, requireInteractiveSession).Put("/{name}/idle-limit", h.SetAgentMCPOAuthIdleLimit)
+	r.With(h.requireMCPOAuthKeepAliveV1, requireInteractiveSession).Delete("/{name}/idle-limit", h.DeleteAgentMCPOAuthIdleLimit)
 }
 
 // MountWorkspaceMCPOAuth serves /api/workspaces/{id}/mcp-oauth: the
@@ -57,6 +60,8 @@ func (h *Handler) MountWorkspaceMCPOAuth(r chi.Router) {
 	r.With(requireInteractiveSession).Delete("/{serverId}/connection", h.DisconnectWorkspaceMCPOAuthServer)
 	r.With(requireInteractiveSession).Put("/{serverId}/client-secret", h.SetWorkspaceMCPOAuthClientSecret)
 	r.With(requireInteractiveSession).Delete("/{serverId}/client-secret", h.DeleteWorkspaceMCPOAuthClientSecret)
+	r.With(h.requireMCPOAuthKeepAliveV1, requireInteractiveSession).Put("/{serverId}/idle-limit", h.SetWorkspaceMCPOAuthIdleLimit)
+	r.With(h.requireMCPOAuthKeepAliveV1, requireInteractiveSession).Delete("/{serverId}/idle-limit", h.DeleteWorkspaceMCPOAuthIdleLimit)
 }
 
 // MountMCPOAuth serves /api/mcp-oauth, the user-scoped end of a connect: the
@@ -234,6 +239,9 @@ type mcpOAuthServerResponse struct {
 	// Problem is why the entry cannot be connected; empty when it can.
 	Problem string `json:"problem,omitempty"`
 	mcpOAuthClientResponse
+	// IdleLimitSeconds is the idle limit set for the entry; absent when none
+	// is, and while mcp_oauth_keepalive_v1 is off.
+	IdleLimitSeconds int64 `json:"idle_limit_seconds,omitempty"`
 	// Connection is the agent owner's connection, the one tasks use. Null
 	// until the owner connects.
 	Connection *mcpOAuthConnectionResponse `json:"connection"`
@@ -265,13 +273,13 @@ func (h *Handler) ListAgentMCPOAuthServers(w http.ResponseWriter, r *http.Reques
 	}
 	ownerID := uuidToString(agent.OwnerID)
 	statuses := map[string]mcpoauth.ConnectionStatus{}
-	if agent.OwnerID.Valid {
-		refs := make([]string, 0, len(entries))
-		for _, entry := range entries {
-			if entry.Ref != "" {
-				refs = append(refs, entry.Ref)
-			}
+	refs := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Ref != "" {
+			refs = append(refs, entry.Ref)
 		}
+	}
+	if agent.OwnerID.Valid {
 		if statuses, err = store.ListConnectionStatuses(r.Context(), uuidToString(agent.WorkspaceID), ownerID, refs); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to list MCP OAuth servers")
 			return
@@ -282,12 +290,18 @@ func (h *Handler) ListAgentMCPOAuthServers(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to list MCP OAuth servers")
 		return
 	}
+	idleLimits, err := h.mcpOAuthIdleLimits(r.Context(), uuidToString(agent.WorkspaceID), refs)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list MCP OAuth servers")
+		return
+	}
 	resp := mcpOAuthListResponse{Servers: make([]mcpOAuthServerResponse, 0, len(entries)), CanConnect: agent.OwnerID.Valid && ownerID == requestUserID(r)}
 	for _, entry := range entries {
 		item := mcpOAuthServerResponse{
 			Name: entry.Name, Source: entry.Source, WorkspaceServerID: entry.WorkspaceServerID,
 			Scope: entry.Entry.Scope, Shared: entry.Source == mcpOAuthSourceWorkspace, Problem: mcpOAuthProblem(entry.Err),
 			mcpOAuthClientResponse: mcpOAuthClientJSON(entry.Entry, entry.Ref != "" && secretsSet[entry.Ref]),
+			IdleLimitSeconds:       idleLimits[entry.Ref],
 		}
 		// An invalid entry has no URL to judge a connection against; its
 		// problem is what the settings page shows.
@@ -417,6 +431,8 @@ type workspaceMCPOAuthServerResponse struct {
 	// Problem is why the entry cannot be connected; empty when it can.
 	Problem string `json:"problem,omitempty"`
 	mcpOAuthClientResponse
+	// IdleLimitSeconds: see mcpOAuthServerResponse.
+	IdleLimitSeconds int64 `json:"idle_limit_seconds,omitempty"`
 	// Connection is the caller's own connection, shared by every agent of
 	// theirs the entry is bound to. Null until they connect.
 	Connection *mcpOAuthConnectionResponse `json:"connection"`
@@ -487,11 +503,17 @@ func (h *Handler) ListWorkspaceMCPOAuthServers(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "failed to list MCP OAuth servers")
 		return
 	}
+	idleLimits, err := h.mcpOAuthIdleLimits(r.Context(), workspaceID, refs)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list MCP OAuth servers")
+		return
+	}
 	resp := workspaceMCPOAuthListResponse{Servers: make([]workspaceMCPOAuthServerResponse, 0, len(entries))}
 	for _, entry := range entries {
 		target := entry.target()
 		item := workspaceMCPOAuthServerResponse{
 			ServerID: uuidToString(entry.server.ID), Name: entry.server.Name, Scope: entry.entry.Scope, Problem: mcpOAuthProblem(entry.err),
+			IdleLimitSeconds: idleLimits[target.Ref],
 		}
 		binding, found := secretBindings[target.Ref]
 		item.mcpOAuthClientResponse = mcpOAuthClientJSON(entry.entry, mcpoauth.SecretSetFor(binding, found, entry.entry))
@@ -611,7 +633,7 @@ func (h *Handler) CompleteMCPOAuth(w http.ResponseWriter, r *http.Request) {
 		code = ""
 	}
 	var ref mcpoauth.Ref
-	pending, err := mcpoauth.Flow{Store: store}.Complete(r.Context(), req.State, code, req.ISS, userID, func(p mcpoauth.PendingAuthorization) error {
+	pending, err := mcpoauth.Flow{Store: store, Track: h.mcpOAuthKeepAliveEnabled(r.Context())}.Complete(r.Context(), req.State, code, req.ISS, userID, func(p mcpoauth.PendingAuthorization) error {
 		var err error
 		ref, err = h.mcpOAuthCompletionAllowed(r, p, userID)
 		return err

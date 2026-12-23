@@ -260,6 +260,9 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	// mouse9527/multica fork: pre-registered client secrets (M-295), deleted
 	// by mcpoauth.DeleteWorkspaceData.
 	"mcp_oauth_entry_client": workspaceDelete,
+	// mouse9527/multica fork: idle limits and refresh records (M-1063), deleted
+	// by mcpoauth.DeleteWorkspaceData.
+	"mcp_oauth_keepalive": workspaceDelete,
 	// mouse9527/multica fork: cross-workspace read grants and their audit
 	// (M-307), deleted by crossread.DeleteWorkspaceData for the target and
 	// the source workspace alike.

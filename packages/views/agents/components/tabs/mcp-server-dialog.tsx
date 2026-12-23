@@ -44,9 +44,11 @@ import {
   oauthClientSecretChange,
   oauthFormAuthFromConfig,
   oauthFormError,
+  oauthIdleLimitChange,
   type McpFormAuth,
   type McpOAuthFormValue,
 } from "../../../mcp-oauth/mcp-oauth-auth";
+import type { McpOAuthIdleLimitControls } from "../../../mcp-oauth/mcp-oauth-idle-limit";
 
 type EditorMode = "form" | "json";
 type FormTransport = "stdio" | "http";
@@ -339,6 +341,7 @@ export function McpServerDialog({
   oauthAvailable = false,
   oauthClientSecretSet = false,
   onSaveOAuthClientSecret,
+  oauthIdleLimit,
   onOpenChange,
   onSave,
 }: {
@@ -375,6 +378,11 @@ export function McpServerDialog({
    * offers no secret field.
    */
   onSaveOAuthClientSecret?: (name: string, clientSecret: string | null) => Promise<void>;
+  /**
+   * mouse9527/multica fork (M-1063): the entry's idle limit and how to save it
+   * after the entry itself. Without it the form does not offer the setting.
+   */
+  oauthIdleLimit?: McpOAuthIdleLimitControls;
   onOpenChange: (open: boolean) => void;
   onSave: (name: string, config: Record<string, unknown>) => Promise<void>;
 }) {
@@ -386,9 +394,9 @@ export function McpServerDialog({
   const [jsonText, setJsonText] = useState("{}");
   const [saving, setSaving] = useState(false);
   // mouse9527/multica fork (M-295): the entry this dialog already saved when
-  // its client secret then failed to save. Saving again retries only the
-  // secret; the name now belongs to that entry.
-  const [savedEntry, setSavedEntry] = useState<{ name: string; config: string } | null>(null);
+  // its client secret (or idle limit, M-1063) then failed to save. Saving
+  // again retries only that; the name now belongs to that entry.
+  const [savedEntry, setSavedEntry] = useState<{ name: string; config: string; failed: "secret" | "idle_limit" } | null>(null);
   const [savedEntryChanged, setSavedEntryChanged] = useState(false);
   const [saveAttempted, setSaveAttempted] = useState(false);
   const fieldId = useId();
@@ -539,10 +547,9 @@ export function McpServerDialog({
     else return;
     // mouse9527/multica fork (M-295): the client secret is not part of the
     // entry; it is saved through its own endpoint once the entry exists.
-    const clientSecret =
-      mode === "form" && oauthAvailable && form.transport === "http" && form.auth === "oauth"
-        ? oauthClientSecretChange(form.oauth)
-        : undefined;
+    const savesOAuth = mode === "form" && oauthAvailable && form.transport === "http" && form.auth === "oauth";
+    const clientSecret = savesOAuth ? oauthClientSecretChange(form.oauth) : undefined;
+    const idleLimit = savesOAuth && oauthIdleLimit ? oauthIdleLimitChange(form.oauth, oauthIdleLimit.saved) : undefined;
     // mouse9527/multica fork (M-295): after the entry was saved and its
     // secret was not, an unchanged entry is not saved again. A changed one is
     // an update when editing; a newly added one has to be edited from the
@@ -558,12 +565,22 @@ export function McpServerDialog({
     setSaving(true);
     try {
       if (!entryAlreadySaved) await onSave(submittedName, config);
+      // The idle limit goes first: saving a secret again to retry the limit
+      // would disconnect the entry again.
+      if (idleLimit !== undefined && oauthIdleLimit) {
+        try {
+          await oauthIdleLimit.save(submittedName, idleLimit);
+        } catch {
+          setSavedEntry({ name: submittedName, config: configKey, failed: "idle_limit" });
+          return;
+        }
+      }
       if (clientSecret !== undefined && onSaveOAuthClientSecret) {
         try {
           await onSaveOAuthClientSecret(submittedName, clientSecret);
         } catch {
           // The page has shown why; the dialog stays open to retry.
-          setSavedEntry({ name: submittedName, config: configKey });
+          setSavedEntry({ name: submittedName, config: configKey, failed: "secret" });
           return;
         }
       }
@@ -807,6 +824,7 @@ export function McpServerDialog({
                               error={visibleOAuthError}
                               clientSecretSet={oauthClientSecretSet}
                               clientSecretEditable={onSaveOAuthClientSecret !== undefined}
+                              savedIdleLimit={oauthIdleLimit?.saved}
                               onChange={(auth) => {
                                 setSaveAttempted(false);
                                 setForm((current) => ({ ...current, auth }));
@@ -892,7 +910,7 @@ export function McpServerDialog({
                 data-slot="mcp-dialog-footer"
                 className="flex shrink-0 justify-end gap-2 border-t bg-muted/30 px-6 py-3 sm:px-8"
               >
-                {savedEntry ? <McpOAuthSavedEntryNote changed={savedEntryChanged} /> : null}
+                {savedEntry ? <McpOAuthSavedEntryNote changed={savedEntryChanged} failed={savedEntry.failed} /> : null}
                 <Button
                   type="button"
                   variant="outline"

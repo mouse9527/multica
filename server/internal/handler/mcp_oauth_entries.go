@@ -80,7 +80,7 @@ func mcpOAuthEntriesIn(servers map[string]json.RawMessage) []mcpOAuthEntry {
 // agentMcpBindings loads the workspace entries bound to an agent once, on
 // first use.
 type agentMcpBindings struct {
-	h       *Handler
+	queries *db.Queries
 	agentID pgtype.UUID
 	rows    []db.ListAgentMcpServersRow
 	err     error
@@ -90,7 +90,7 @@ type agentMcpBindings struct {
 func (b *agentMcpBindings) enabled(ctx context.Context) ([]db.ListAgentMcpServersRow, error) {
 	if !b.loaded {
 		b.loaded = true
-		rows, err := b.h.Queries.ListAgentMcpServers(ctx, b.agentID)
+		rows, err := b.queries.ListAgentMcpServers(ctx, b.agentID)
 		if err != nil {
 			b.err = err
 		}
@@ -145,11 +145,17 @@ func resolveMCPOAuthSources(ctx context.Context, agent db.Agent, agentConfig jso
 // runs with — its own mcp_config folded over its enabled workspace entries,
 // as a claim assembles it — with their sources.
 func (h *Handler) agentMCPOAuthEntries(ctx context.Context, agent db.Agent) ([]mcpOAuthEntry, error) {
+	return h.agentMCPOAuthEntriesIn(ctx, h.Queries, agent)
+}
+
+// agentMCPOAuthEntriesIn is agentMCPOAuthEntries reading through queries,
+// which may be a transaction's.
+func (h *Handler) agentMCPOAuthEntriesIn(ctx context.Context, queries *db.Queries, agent db.Agent) ([]mcpOAuthEntry, error) {
 	agentConfig, err := h.agentMcpConfig(agent)
 	if err != nil {
 		return nil, err
 	}
-	bindings := &agentMcpBindings{h: h, agentID: agent.ID}
+	bindings := &agentMcpBindings{queries: queries, agentID: agent.ID}
 	rows, err := bindings.enabled(ctx)
 	if err != nil {
 		return nil, err

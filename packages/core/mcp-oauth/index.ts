@@ -2,6 +2,7 @@
 // Modified for the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: extra authorization parameters (M-295 stage 3).
+// Modified for the mouse9527/multica fork: idle limit of an entry (M-1063).
 
 export * from "./types";
 export {
@@ -14,6 +15,8 @@ export {
   disconnectWorkspaceMcpOAuth,
   listAgentMcpOAuth,
   listWorkspaceMcpOAuth,
+  saveAgentMcpOAuthIdleLimit,
+  saveWorkspaceMcpOAuthIdleLimit,
   setAgentMcpOAuthClientSecret,
   setWorkspaceMcpOAuthClientSecret,
 } from "./api";
@@ -30,6 +33,12 @@ export {
 
 /** Frontend flag: the server's mcp_oauth_v1. */
 export const MCP_OAUTH_FLAG = "mcp_oauth_v1";
+
+/** Frontend flag: the server's mcp_oauth_keepalive_v1, on only together with mcp_oauth_v1. */
+export const MCP_OAUTH_KEEPALIVE_FLAG = "mcp_oauth_keepalive_v1";
+
+/** The idle limits that can be set for an entry, in seconds (server: mcpoauth.MinIdleLimit, MaxIdleLimit). */
+export const MCP_OAUTH_IDLE_LIMIT_SECONDS = { min: 1800, max: 365 * 24 * 3600 } as const;
 
 /** The app page the authorization server returns to (server: mcpoauth.CallbackPath). */
 export const MCP_OAUTH_CALLBACK_PATH = "/oauth/mcp";

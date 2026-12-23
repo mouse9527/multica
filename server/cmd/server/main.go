@@ -853,6 +853,9 @@ func main() {
 	// mouse9527/multica fork: hands over the owner to-do decisions a stopped
 	// server had scheduled (M-741). Inert unless owner_todo_v1 is on.
 	go h.RunOwnerTodoHandOvers(sweepCtx)
+	// mouse9527/multica fork: refreshes idle OAuth MCP connections; returning
+	// waits for one in flight (M-1063). Inert unless mcp_oauth_keepalive_v1 is on.
+	defer h.StartMCPOAuthKeepAlive(sweepCtx)()
 	if h.ConnectedApps != nil {
 		go h.ConnectedApps.RunSweeper(sweepCtx)
 	}

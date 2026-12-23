@@ -79,6 +79,11 @@
     "resource_hint": "Envoyée comme indicateur de ressource à la place de l'URL du serveur.",
     "audience_label": "Audience (facultatif)",
     "audience_hint": "Envoyée avec la demande d'autorisation, pour les serveurs qui l'exigent.",
+    "idle_limit_label": "Limite d'inactivité du jeton d'actualisation (heures, facultatif)",
+    "idle_limit_hint": "Durée pendant laquelle le serveur d'autorisation conserve un jeton d'actualisation inutilisé. Laissez vide pour la déterminer automatiquement.",
+    "idle_limit_invalid": "Saisissez un nombre d'heures compris entre 0,5 et 8760.",
+    "idle_limit_save_failed": "Le serveur a été enregistré, mais pas la limite d'inactivité du jeton d'actualisation : {{error}}",
+    "idle_limit_retry": "Le serveur est enregistré. Enregistrez à nouveau pour réessayer la limite d'inactivité du jeton d'actualisation.",
     "params_label": "Paramètres d'autorisation supplémentaires (facultatif)",
     "params_hint": "Ajoutés à la demande de connexion, pour les serveurs qui en ont besoin, comme access_type=offline pour obtenir un jeton d'actualisation."
   },

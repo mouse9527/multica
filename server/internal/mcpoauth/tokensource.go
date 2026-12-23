@@ -2,6 +2,7 @@
 // Modified for the mouse9527/multica fork: connections keyed by entry ref, bound to its URL (M-269).
 // Modified for the mouse9527/multica fork: grants bound to the entry's pre-registered client (M-295).
 // Modified for the mouse9527/multica fork: manual endpoints, resource and audience (M-295 stage 2).
+// Modified for the mouse9527/multica fork: the exchange is shared with the background refresh (M-1063).
 
 package mcpoauth
 
@@ -94,6 +95,10 @@ type TokenSource struct {
 	LockTimeout time.Duration
 	// RetryAfterFailure: see DefaultRetryAfterFailure.
 	RetryAfterFailure time.Duration
+	// Track records, for the background refresh (keepalive.go), the token
+	// lifetimes the authorization server states and why a refresh failed. Off,
+	// a refresh writes only the connection.
+	Track bool
 }
 
 func NewTokenSource(store *Store, refresh Refresher, logger *slog.Logger) *TokenSource {
@@ -119,6 +124,7 @@ type connectionRow struct {
 	refresh       []byte
 	expiresAt     *time.Time
 	issuedAt      time.Time
+	connectedAt   time.Time
 	lastError     string
 	updatedAt     time.Time
 }
@@ -127,7 +133,7 @@ func loadConnection(ctx context.Context, q Querier, target Target, userID string
 	sql := `
 		SELECT status, server_url, resource, token_endpoint, client_id, client_secret_ciphertext,
 			token_endpoint_auth_method, access_token_ciphertext, refresh_token_ciphertext,
-			expires_at, COALESCE(refreshed_at, connected_at), last_error, updated_at
+			expires_at, COALESCE(refreshed_at, connected_at), connected_at, last_error, updated_at
 		FROM mcp_oauth_connection
 		WHERE workspace_id = $1::uuid AND server_ref = $2 AND user_id = $3::uuid`
 	if forUpdate {
@@ -135,7 +141,7 @@ func loadConnection(ctx context.Context, q Querier, target Target, userID string
 	}
 	var row connectionRow
 	err := q.QueryRow(ctx, sql, target.WorkspaceID, target.Ref, userID).Scan(&row.status, &row.serverURL, &row.resource, &row.tokenEndpoint,
-		&row.clientID, &row.clientSecret, &row.authMethod, &row.access, &row.refresh, &row.expiresAt, &row.issuedAt, &row.lastError, &row.updatedAt)
+		&row.clientID, &row.clientSecret, &row.authMethod, &row.access, &row.refresh, &row.expiresAt, &row.issuedAt, &row.connectedAt, &row.lastError, &row.updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return connectionRow{}, ErrNotConnected
 	}
@@ -288,10 +294,7 @@ func (s *TokenSource) refreshLocked(ctx context.Context, target Target, userID, 
 		return Credential{}, err
 	}
 	defer func() { _ = tx.Rollback(work) }()
-	if _, err := tx.Exec(work, fmt.Sprintf(`SET LOCAL lock_timeout = '%dms'`, s.LockTimeout.Milliseconds())); err != nil {
-		return Credential{}, err
-	}
-	row, err := loadConnection(work, tx, target, userID, true)
+	row, err := s.lockConnection(work, tx, target, userID)
 	if err != nil {
 		return Credential{}, s.unavailableOnLockTimeout(err)
 	}
@@ -341,6 +344,47 @@ func (s *TokenSource) refreshLocked(ctx context.Context, target Target, userID, 
 		return Credential{}, s.markNeedsReconnect(work, tx, target, userID, ReasonUndecryptable)
 	}
 
+	next, err := s.exchange(work, tx, target, userID, row, now, refreshToken, clientSecret, false)
+	var failed *refreshFailedError
+	switch {
+	case errors.As(err, &failed):
+		if row.stillValid(failed.at) {
+			return s.credential(ctx, target, userID, row)
+		}
+		return Credential{}, ErrUnavailable
+	case err != nil:
+		return Credential{}, err
+	}
+	return s.credential(ctx, target, userID, next)
+}
+
+// lockConnection reads the connection under its row lock, waiting at most
+// LockTimeout for another refresh of it.
+func (s *TokenSource) lockConnection(ctx context.Context, tx pgx.Tx, target Target, userID string) (connectionRow, error) {
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = '%dms'`, s.LockTimeout.Milliseconds())); err != nil {
+		return connectionRow{}, err
+	}
+	return loadConnection(ctx, tx, target, userID, true)
+}
+
+// refreshFailedError: the refresh failed for a reason that may pass; the
+// grant is kept.
+type refreshFailedError struct {
+	// at is when it failed.
+	at time.Time
+}
+
+func (*refreshFailedError) Error() string { return "the refresh failed; the grant is kept" }
+
+// exchange sends the locked row's refresh token to the token endpoint, saves
+// the answer in tx and commits. It returns the row with its new access token,
+// ErrNeedsReconnect when the grant was refused, or a refreshFailedError.
+//
+// background: nobody is waiting for a token, so only invalid_grant, which is
+// about the refresh token itself, gives the grant up. Any other refusal
+// (invalid_client, a bare 400 or 401) can be a setting that is being
+// changed; the next use decides on it as before.
+func (s *TokenSource) exchange(work context.Context, tx pgx.Tx, target Target, userID string, row connectionRow, now time.Time, refreshToken, clientSecret string, background bool) (connectionRow, error) {
 	call, cancelCall := context.WithTimeout(work, s.RefreshTimeout)
 	response, refreshErr := s.refresh(call, RefreshRequest{
 		TokenEndpoint: row.tokenEndpoint,
@@ -350,31 +394,33 @@ func (s *TokenSource) refreshLocked(ctx context.Context, target Target, userID, 
 	})
 	cancelCall()
 	if refreshErr != nil {
-		if errors.Is(refreshErr, ErrGrantRejected) {
-			return Credential{}, s.markNeedsReconnect(work, tx, target, userID, ReasonRefreshRejected)
-		}
-		// Transient. The error text is not logged: it comes from the network.
-		s.logger.Warn("mcp oauth: refresh failed; keeping the grant", "server_ref", target.Ref, "user_id", userID)
 		// The call may have taken until RefreshTimeout, so whether the old
 		// token is still usable is judged at the time it failed, not at the
 		// time it started.
 		failedAt := s.store.now()
+		if errors.Is(refreshErr, ErrGrantRejected) && (!background || isInvalidGrant(refreshErr)) {
+			err := s.markNeedsReconnect(work, tx, target, userID, ReasonRefreshRejected)
+			if errors.Is(err, ErrNeedsReconnect) {
+				s.recordFailure(work, target, userID, row, refreshErr, failedAt, background)
+			}
+			return row, err
+		}
+		// Transient. The error text is not logged: it comes from the network.
+		s.logger.Warn("mcp oauth: refresh failed; keeping the grant", "server_ref", target.Ref, "user_id", userID)
 		if _, err := tx.Exec(work, `
 			UPDATE mcp_oauth_connection SET last_error = $4, updated_at = $5
 			WHERE workspace_id = $1::uuid AND server_ref = $2 AND user_id = $3::uuid`,
 			target.WorkspaceID, target.Ref, userID, ReasonRefreshFailed, failedAt); err != nil {
-			return Credential{}, err
+			return row, err
 		}
 		if err := tx.Commit(work); err != nil {
-			return Credential{}, err
+			return row, err
 		}
-		if row.stillValid(failedAt) {
-			return s.credential(ctx, target, userID, row)
-		}
-		return Credential{}, ErrUnavailable
+		s.recordFailure(work, target, userID, row, refreshErr, failedAt, background)
+		return row, &refreshFailedError{at: failedAt}
 	}
 	if response.AccessToken == "" {
-		return Credential{}, ErrUnavailable
+		return row, ErrUnavailable
 	}
 
 	// A server that does not rotate omits refresh_token: keep the old one.
@@ -384,11 +430,11 @@ func (s *TokenSource) refreshLocked(ctx context.Context, target Target, userID, 
 	}
 	access, err := s.store.seal(response.AccessToken)
 	if err != nil {
-		return Credential{}, err
+		return row, err
 	}
 	refreshSealed, err := s.store.seal(nextRefresh)
 	if err != nil {
-		return Credential{}, err
+		return row, err
 	}
 	// The lifetime is counted from before the request was sent, so the
 	// stored expiry is never later than the server's.
@@ -404,10 +450,15 @@ func (s *TokenSource) refreshLocked(ctx context.Context, target Target, userID, 
 			updated_at = $8
 		WHERE workspace_id = $1::uuid AND server_ref = $2 AND user_id = $3::uuid`,
 		target.WorkspaceID, target.Ref, userID, access, refreshSealed, expiry, response.Scope, now); err != nil {
-		return Credential{}, err
+		return row, err
 	}
 	if err := tx.Commit(work); err != nil {
-		return Credential{}, err
+		return row, err
+	}
+	// Recorded only once the new refresh token is safe: a failure to record
+	// must never lose it.
+	if s.Track {
+		s.store.recordLifetimes(work, s.logger, target.Ref, userID, "refresh", response, now)
 	}
 	row.access = access
 	row.issuedAt = now
@@ -415,7 +466,7 @@ func (s *TokenSource) refreshLocked(ctx context.Context, target Target, userID, 
 	if t, ok := expiry.(time.Time); ok {
 		row.expiresAt = &t
 	}
-	return s.credential(ctx, target, userID, row)
+	return row, nil
 }
 
 // afterRecentFailure answers without a refresh while a transient failure is

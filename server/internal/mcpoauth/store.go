@@ -2,6 +2,7 @@
 // Modified for the mouse9527/multica fork: connections keyed by entry ref (M-269).
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: manual endpoints, resource and audience (M-295 stage 2).
+// Modified for the mouse9527/multica fork: keep-alive rows go with their entry, connection and account (M-1063).
 
 package mcpoauth
 
@@ -348,27 +349,34 @@ func (s *Store) ConsumePendingAuthorization(ctx context.Context, state, userID s
 // SaveGrant stores a completed authorization as the user's connection to the
 // entry, replacing any earlier one (a reconnect).
 func (s *Store) SaveGrant(ctx context.Context, g Grant) error {
+	_, err := s.saveGrant(ctx, g)
+	return err
+}
+
+// saveGrant is SaveGrant that returns when the connection was made, as saved
+// (connected_at).
+func (s *Store) saveGrant(ctx context.Context, g Grant) (time.Time, error) {
 	if g.AccessToken.Empty() {
-		return errors.New("grant has no access token")
+		return time.Time{}, errors.New("grant has no access token")
 	}
 	if _, ok := ParseRef(g.ServerRef); !ok {
-		return errors.New("grant has an invalid server ref")
+		return time.Time{}, errors.New("grant has an invalid server ref")
 	}
 	method, err := normalizeAuthMethod(g.Client.TokenEndpointAuthMethod)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	access, err := s.seal(g.AccessToken.Reveal())
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	refresh, err := s.seal(g.RefreshToken.Reveal())
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	clientSecret, err := s.seal(g.Client.Secret.Reveal())
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	now := s.now()
 	_, err = s.db.Exec(ctx, `
@@ -395,7 +403,7 @@ func (s *Store) SaveGrant(ctx context.Context, g Grant) error {
 			updated_at = EXCLUDED.updated_at`,
 		g.ServerRef, g.UserID, g.WorkspaceID, g.ServerURL, g.Resource, g.TokenEndpoint,
 		g.Client.ID, clientSecret, method, access, refresh, expiryArg(now, g.ExpiresIn), g.Scope, now)
-	return err
+	return now, err
 }
 
 func expiryArg(now time.Time, expiresIn int64) any {
@@ -495,11 +503,22 @@ func DeleteUserConnection(ctx context.Context, q Querier, workspaceID, ref, user
 	if err != nil {
 		return false, err
 	}
+	// After the connection: see entryTables.
+	if _, err := q.Exec(ctx, `
+		DELETE FROM mcp_oauth_keepalive
+		WHERE workspace_id = $1::uuid AND server_ref = $2 AND user_id = $3::uuid`,
+		workspaceID, ref, userID); err != nil {
+		return false, err
+	}
 	return tag.RowsAffected() > 0, nil
 }
 
 // entryTables are the tables that hold rows of one entry, keyed by its ref.
-var entryTables = []string{"mcp_oauth_state", "mcp_oauth_connection", "mcp_oauth_entry_client"}
+// mcp_oauth_keepalive comes after mcp_oauth_connection wherever both are
+// deleted: a refresh in flight records its result only while it holds the
+// connection's row (recordLifetimes, recordFailure), so once the connection
+// is deleted no record can follow, and one written before is deleted here.
+var entryTables = []string{"mcp_oauth_state", "mcp_oauth_connection", "mcp_oauth_entry_client", "mcp_oauth_keepalive"}
 
 // DeleteEntryData removes every user's connection to an entry, every connect
 // to it in flight and its client secret: the entry was deleted. Like
@@ -535,10 +554,11 @@ func DeleteAgentEntryDataExcept(ctx context.Context, q Querier, workspaceID, age
 
 // DeleteAccountData removes every connection of a deleted account and its
 // connects in flight, in every workspace: the tokens were granted by that
-// person. Client secrets belong to the entry, not to a user, and stay. It
+// person. Client secrets and idle limits belong to the entry, not to a user,
+// and stay. It
 // needs no key and is safe to repeat (M-644).
 func DeleteAccountData(ctx context.Context, q Querier, userID any) error {
-	for _, table := range []string{"mcp_oauth_state", "mcp_oauth_connection"} {
+	for _, table := range []string{"mcp_oauth_state", "mcp_oauth_connection", "mcp_oauth_keepalive"} {
 		if _, err := q.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1`, userID); err != nil {
 			return fmt.Errorf("delete %s: %w", table, err)
 		}

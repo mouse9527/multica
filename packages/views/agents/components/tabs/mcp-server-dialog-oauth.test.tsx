@@ -3,6 +3,7 @@
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: extra authorization parameters (M-295 stage 3).
 // Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
+// Modified for the mouse9527/multica fork: idle limit of an entry (M-1063).
 
 import type { ComponentProps, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -534,5 +535,95 @@ describe("McpServerDialog pre-registered OAuth client", () => {
     await waitFor(() =>
       expect(onSave).toHaveBeenLastCalledWith("gateway", { type: "http", url: "https://mcp.example.com/mcp", auth: { type: "oauth" } }),
     );
+  });
+});
+
+describe("McpServerDialog refresh token idle limit", () => {
+  const LABEL = "Refresh token idle limit (hours, optional)";
+  const INVALID = "Enter a number of hours from 0.5 to 8760.";
+
+  function renderEdit(saved: number | null, save = vi.fn().mockResolvedValue(undefined)) {
+    const onOpenChange = vi.fn();
+    const { onSave } = renderDialog({
+      server: httpServer(OAUTH_ENTRY),
+      hideNameWhenEditing: true,
+      oauthAvailable: true,
+      oauthIdleLimit: { saved, save },
+      onOpenChange,
+    });
+    return { onSave, onOpenChange, save };
+  }
+
+  it("is not offered where the page cannot save it", async () => {
+    const user = userEvent.setup();
+    renderDialog({ server: httpServer(OAUTH_ENTRY), hideNameWhenEditing: true, oauthAvailable: true });
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    expect(screen.getByLabelText("Audience (optional)")).toBeTruthy();
+    expect(screen.queryByLabelText(LABEL)).toBeNull();
+  });
+
+  it("opens on the saved limit and leaves it alone when untouched", async () => {
+    const user = userEvent.setup();
+    const { onSave, onOpenChange, save } = renderEdit(5400);
+    expect(screen.getByLabelText(LABEL)).toHaveValue("1.5");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(onSave).toHaveBeenCalledWith("gateway", OAUTH_ENTRY);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("saves a typed limit in seconds, after the entry and never in it", async () => {
+    const user = userEvent.setup();
+    const { onSave, save } = renderEdit(null);
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    await user.type(screen.getByLabelText(LABEL), "8");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("gateway", 28800));
+    expect(onSave).toHaveBeenCalledWith("gateway", OAUTH_ENTRY);
+    expect(onSave.mock.invocationCallOrder[0]!).toBeLessThan(save.mock.invocationCallOrder[0]!);
+  });
+
+  it("clears the limit when the field is emptied", async () => {
+    const user = userEvent.setup();
+    const { save } = renderEdit(28800);
+    await user.clear(screen.getByLabelText(LABEL));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("gateway", null));
+  });
+
+  it("takes a decimal comma and refuses what is not a limit", async () => {
+    const user = userEvent.setup();
+    const { onSave, save } = renderEdit(null);
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    const field = screen.getByLabelText(LABEL);
+    for (const invalid of ["0", "0.4", "-8", "8h", "8761"]) {
+      await user.clear(field);
+      await user.type(field, invalid);
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText(INVALID)).toBeTruthy();
+    }
+    expect(onSave).not.toHaveBeenCalled();
+    await user.clear(field);
+    await user.type(field, "0,5");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("gateway", 1800));
+  });
+
+  it("retries only the limit when it failed after the entry was saved", async () => {
+    const user = userEvent.setup();
+    const { onSave, onOpenChange, save } = renderEdit(
+      null,
+      vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined),
+    );
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    await user.type(screen.getByLabelText(LABEL), "2");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("The server is saved. Save again to retry the refresh token idle limit.")).toBeTruthy();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith("gateway", 7200);
   });
 });

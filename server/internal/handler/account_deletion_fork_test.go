@@ -1,5 +1,6 @@
 // Added by the mouse9527/multica fork (M-644): fork data in account deletion.
 // Modified for the mouse9527/multica fork: OIDC bindings (M-891).
+// Modified for the mouse9527/multica fork: OAuth MCP refresh records (M-1063).
 
 package handler
 
@@ -37,6 +38,8 @@ func TestAccountDeletionRemovesForkSecrets(t *testing.T) {
 				'https://mcp.example.test/mcp', 'https://auth.example.test/token', 'client',
 				'https://multica.example.test/cb', '\x01', now() + interval '10 minutes')`, id, ws, ref)
 		dbfx.Cleanup(t, `DELETE FROM mcp_oauth_state WHERE user_id = $1`, id)
+		dbfx.Exec(t, `INSERT INTO mcp_oauth_keepalive (server_ref, workspace_id, user_id) VALUES ($1, $2, $3)`, ref, ws, id)
+		dbfx.Cleanup(t, `DELETE FROM mcp_oauth_keepalive WHERE user_id = $1`, id)
 		dbfx.Exec(t, `
 			INSERT INTO user_oidc_identity (issuer, subject, user_id)
 			VALUES ('https://idp.example.test/', $1, $2)`, "subject-"+id, id)
@@ -46,7 +49,7 @@ func TestAccountDeletionRemovesForkSecrets(t *testing.T) {
 	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
 	testHandler.RunAccountDeletionCleanup(ctx, deletion.ID)
 
-	for _, table := range []string{"user_credential", "mcp_oauth_connection", "mcp_oauth_state", "user_oidc_identity"} {
+	for _, table := range []string{"user_credential", "mcp_oauth_connection", "mcp_oauth_state", "mcp_oauth_keepalive", "user_oidc_identity"} {
 		if n := dbfx.Count(t, `SELECT count(*) FROM `+table+` WHERE user_id = $1`, userID); n != 0 {
 			t.Errorf("%s rows left for the deleted account = %d", table, n)
 		}

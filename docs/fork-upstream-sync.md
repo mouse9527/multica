@@ -201,7 +201,7 @@
   - 9039 的 down 只在「9027 先于 796 应用」的库上执行（读 `schema_migrations.applied_at`；改名后两种库的结构完全相同，只能这样区分）：上游表为空才删，有已注册客户端就拒绝；然后把 fork 的表改回原名。9027 的 down 两个名字都删，但只删 fork 形状（有 `server_ref` 列）的那张，不碰上游的表。
   - 上游 796 的 down 无条件删 `mcp_oauth_client`：9039 回滚后那张表是 fork 的，不要再往下滚过 796。
   - `workspace_delete_manifest_test.go`：fork 那一行改成 `"mcp_oauth_entry_client": workspaceDelete`（原来的键和上游的 `"mcp_oauth_client": workspaceDeleteKeep` 在同一个 map 里重复，编译失败）。
-  - 以后上游再加 `mcp_oauth_*` 的表，先查 fork 有没有同名表（fork 的是 `mcp_oauth_connection`、`mcp_oauth_state`、`mcp_oauth_entry_client`）。
+  - 以后上游再加 `mcp_oauth_*` 的表，先查 fork 有没有同名表（fork 的是 `mcp_oauth_connection`、`mcp_oauth_state`、`mcp_oauth_entry_client`、`mcp_oauth_keepalive`）。
 - **repocache**（`06d7f0a33`）：上游新增部分克隆（`MULTICA_REPO_PARTIAL_CLONE`，默认开，`--filter=blob:none`，远端不支持时退回完整克隆）、按仓库串行克隆（`cloneLocks`）、`fetch --prune`。fork 的缓存不在请求路径上克隆，而是后台 `BuildContext` / `runBuild` 在 staging 目录里建（M-161），上游这三项原本只改了它自己的同步克隆路径。移进 `rebuild.go` 的 `runBuild`：先拿 `cloneLocks`，`blobless := c.partialClone.Load() || bloblessEnabled(repoURL)`，默认分支预取只在部分克隆的仓库上做，`cloneBareContext` 遇到不支持部分克隆的远端删掉目录、改完整克隆重试，被忽略时清 promisor 配置。上游的 `gitCloneBareWithOptionsContext` 等同步克隆函数没有调用方，删掉。`MULTICA_REPO_CACHE_BLOBLESS`（fork）仍可对单个仓库打开，`CLI_AND_DAEMON.md` 写明两者关系。
 - **磁盘用量**（`2badfa275`）：上游把仓库缓存统计抽成 `scanRepoCaches`，循环开头就跳过点目录，fork 统计 `.repos/.partial`（进行中的克隆，M-168）的分支到不了，还引用了不存在的变量。改到跳过之前，计入逻辑和物理两个总数。`TestScanDiskUsageCountsStagingClonesAsBytesOnly` 覆盖。
 - **MCP 配置合并**（`2badfa275`）：`mergeRuntimeAndAgentMcpConfig` 多了 `customEnv` 参数，fork 的 `mountMCPOAuthServers` 跟上游调用点一样传 `sanitizeAgentEnv(task.Agent.CustomEnv)`。
@@ -668,6 +668,18 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 阶段二另外补了规范要求的两项校验，也都在 fork 文件里：`remotemcp.DiscoverOAuthServer`（`oauth_issuer_fork.go`）代替上游 `DiscoverOAuth` 做 OAuth 条目的发现，多了 RFC 8414 §3.3 的 `issuer` 校验，并读出 `authorization_response_iss_parameter_supported`；上游 `DiscoverOAuth` 不动，Plugin 等其他调用方行为不变。上游以后如果自己给 `DiscoverOAuth` 加了 issuer 校验，可以考虑合回去。回调的 RFC 9207 `iss` 校验在 `server/internal/mcpoauth/issuer_response.go`，预期的 issuer 编码在 state 里（存的是整个 state 的哈希），没有给 `mcp_oauth_state` 加列。
 
 阶段三（额外授权参数白名单，M-295）同样只改 fork 文件，新增 `server/internal/mcpoauth/authorization_params.go`，上游文件没有新钩子。白名单键在服务端 `authorizationParamKeys` 和前端 `MCP_OAUTH_AUTHORIZATION_PARAMS` 各一份，要一起改。
+
+## OAuth MCP 闲置连接的后台续期（M-1063）
+
+默认关闭，开关 `mcp_oauth_keepalive_v1`（`FF_MCP_OAUTH_KEEPALIVE_V1`），并且要求 `mcp_oauth_v1` 也开着。逻辑在 fork 文件里：`server/internal/mcpoauth/keepalive.go`、`server/internal/handler/mcp_oauth_keepalive.go`、`server/internal/featureflags/mcp_oauth_keepalive_fork.go`、`server/pkg/remotemcp/oauth_lifetimes_fork.go`、`packages/views/mcp-oauth/mcp-oauth-idle-limit.ts`，迁移 `9040_mcp_oauth_keepalive`（只新增一张表）。上游文件里的钩子：
+
+- `server/pkg/remotemcp/oauth.go`：`OAuthTokenResponse` 多一个 `Lifetimes` 字段，`requestOAuthToken` 的响应结构内嵌 `oauthLifetimeFields`，返回时填 `response.lifetimes()`。上游如果自己开始解析 `refresh_token_timeout` 之类的字段，改用上游的。
+- `server/cmd/server/main.go`：`RunOwnerTodoHandOvers` 之后一行 `defer h.StartMCPOAuthKeepAlive(sweepCtx)()`。必须是 `defer`，并且在 `defer pool.Close()` 之后注册：退出时要等进行中的续期写完，否则会丢掉刚换到的 refresh token。
+- `server/internal/featureflags/keys.go`：对前端公布这个开关。
+- `packages/views/agents/components/tabs/mcp-server-dialog.tsx`：`oauthIdleLimit` prop，以及 `handleSave` 里存条目之后、存 client secret 之前的那一段。`mcp-config-tab.tsx`、`mcp-tab.tsx` 各一个钩子调用和一个 prop。
+- `server/internal/handler/workspace_delete_manifest_test.go`：`mcp_oauth_keepalive` 登记为随工作区删除。
+
+闲置上限存在新表里，不放进条目 JSON 的 `auth`：`mcpoauth.ParseEntry` 拒绝不认识的键，回滚到旧版本后这些条目会挂不上。
 
 ## 跨工作区只读授权（M-307）
 

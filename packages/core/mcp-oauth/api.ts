@@ -1,6 +1,7 @@
 // Added by the mouse9527/multica fork: server-hosted OAuth 2.1 MCP (M-230).
 // Modified for the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
+// Modified for the mouse9527/multica fork: idle limit of an entry (M-1063).
 //
 // Connections to OAuth MCP entries. The entries themselves are ordinary MCP
 // entries (`"auth": {"type": "oauth"}`) saved through the agent's mcp_config
@@ -10,7 +11,9 @@
 //   /api/workspaces/{id}/mcp-oauth      the caller's own, per library entry
 //   /api/mcp-oauth/complete             the end of any connect
 // and write (never read) the client secret of an entry that names a
-// pre-registered client: .../{name or serverId}/client-secret.
+// pre-registered client: .../{name or serverId}/client-secret, and the
+// entry's idle limit: .../{name or serverId}/idle-limit (404 while
+// `mcp_oauth_keepalive_v1` is off).
 // They answer 404 while `mcp_oauth_v1` is off.
 
 import { api, ApiError, parseWithFallback } from "../api";
@@ -132,6 +135,26 @@ export async function setWorkspaceMcpOAuthClientSecret(wsId: string, serverId: s
 
 export async function deleteWorkspaceMcpOAuthClientSecret(wsId: string, serverId: string): Promise<void> {
   await api.request(`${workspaceBase(wsId)}/${encodeURIComponent(serverId)}/client-secret`, scoped(wsId, { method: "DELETE" }));
+}
+
+async function writeIdleLimit(path: string, wsId: string, seconds: number | null): Promise<void> {
+  await api.request(
+    path,
+    scoped(
+      wsId,
+      seconds === null ? { method: "DELETE" } : { method: "PUT", body: JSON.stringify({ idle_limit_seconds: seconds }) },
+    ),
+  );
+}
+
+/** Sets the idle limit of one of the agent's own entries; null goes back to working it out. */
+export function saveAgentMcpOAuthIdleLimit(wsId: string, agentId: string, name: string, seconds: number | null): Promise<void> {
+  return writeIdleLimit(`${agentBase(agentId)}/${encodeURIComponent(name)}/idle-limit`, wsId, seconds);
+}
+
+/** Sets the idle limit of a workspace library entry; null goes back to working it out. */
+export function saveWorkspaceMcpOAuthIdleLimit(wsId: string, serverId: string, seconds: number | null): Promise<void> {
+  return writeIdleLimit(`${workspaceBase(wsId)}/${encodeURIComponent(serverId)}/idle-limit`, wsId, seconds);
 }
 
 /**

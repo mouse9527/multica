@@ -3,6 +3,7 @@
 // Modified for the mouse9527/multica fork: correct what the claim margin promises (M-279).
 // Modified for the mouse9527/multica fork: grants bound to the entry's pre-registered client (M-295).
 // Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
+// Modified for the mouse9527/multica fork: record refresh results for the background refresh (M-1063).
 
 package handler
 
@@ -140,13 +141,14 @@ func (h *Handler) applyMCPOAuthServers(ctx context.Context, task *db.AgentTaskQu
 	// The claim has already opened this config. If it cannot be opened here,
 	// no entry gets a ref: each is reported, none is mounted.
 	if agentConfig, err := h.agentMcpConfig(agent); err == nil {
-		resolveMCPOAuthSources(ctx, agent, agentConfig, &agentMcpBindings{h: h, agentID: agent.ID}, entries)
+		resolveMCPOAuthSources(ctx, agent, agentConfig, &agentMcpBindings{queries: h.Queries, agentID: agent.ID}, entries)
 	}
 
 	var source *mcpoauth.TokenSource
 	if box, err := mcpOAuthBox(); err == nil {
 		if store, err := mcpoauth.NewStore(mcpOAuthDatabase{h.DB, h.TxStarter}, box); err == nil {
 			source = mcpoauth.NewTokenSource(store, mcpoauth.Refresh, slog.Default())
+			source.Track = h.mcpOAuthKeepAliveEnabled(ctx)
 			if !proxy {
 				source.Margin = mcpOAuthClaimMargin
 			}
