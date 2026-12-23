@@ -683,7 +683,7 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 
 ## 聊天里的 MCP「重新登录」按钮（M-1070）
 
-跟着 `mcp_oauth_v1` 走，没有新开关、新接口和迁移。智能体在回复里写 `[…](mention://mcp/<agent id>/<条目名>)`，聊天把它显示成一行状态加按钮；状态、权限和登录地址都来自已有的 `/api/agents/{id}/mcp-oauth`。逻辑在 fork 文件里：`server/internal/mcpsignin/`（链接格式和给智能体的说明，server 与 daemon 共用）、`server/internal/daemon/mcp_sign_in.go`、`packages/views/mcp-oauth/mcp-sign-in-link.tsx`、`mcp-sign-in-href.ts`、`mcp-oauth-return.ts`。链接格式在 Go 的 `mcpsignin.Href` 和前端的 `parseMcpSignInHref` 各一份，要一起改。上游文件里的钩子：
+跟着 `mcp_oauth_v1` 走，没有新开关、新接口和迁移。连接接口的请求体多一个可选的 `confirmed_hosts`（用户看过并确认的手填端点主机）：和条目当前的主机不一致时返回 409 `mcp_oauth_hosts_changed`，不发起登录；旧客户端不带它，不检查。智能体在回复里写 `[…](mention://mcp/<agent id>/<条目名>)`，聊天把它显示成一行状态加按钮；状态、权限和登录地址都来自已有的 `/api/agents/{id}/mcp-oauth`。逻辑在 fork 文件里：`server/internal/mcpsignin/`（链接格式和给智能体的说明，server 与 daemon 共用）、`server/internal/daemon/mcp_sign_in.go`、`packages/views/mcp-oauth/mcp-sign-in-link.tsx`、`mcp-sign-in-href.ts`、`mcp-oauth-return.ts`。链接格式在 Go 的 `mcpsignin.Href` 和前端的 `parseMcpSignInHref` 各一份，要一起改。上游文件里的钩子：
 
 - `packages/views/rich-content/rich-content.tsx`：`RichLink` 在 `isMentionHref` 分支之前认出这种链接。上游如果给 `mention://` 加了 `mcp` 类型，要改名避开。
 - `packages/views/chat/components/chat-message-list.tsx`：`Virtuoso` 外面包一层 `McpSignInButtons`。没有这一层，链接只显示文字（评论、待办都是这样）。

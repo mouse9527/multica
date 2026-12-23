@@ -1,7 +1,9 @@
 // Added by the mouse9527/multica fork: server-hosted OAuth 2.1 MCP (M-230).
 // Modified for the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
+// Modified for the mouse9527/multica fork: a connect is bound to the hosts its user confirmed (M-1070).
 
 import type { z } from "zod";
+import { ApiError } from "../api";
 import type {
   McpOAuthAgentEntrySchema,
   McpOAuthAgentListSchema,
@@ -30,6 +32,20 @@ export type McpOAuthConnectionState = "connected" | "needs_reconnect" | "not_con
 export function mcpOAuthConnectionState(connection: McpOAuthConnection | null): McpOAuthConnectionState {
   if (!connection) return "not_connected";
   return connection.status === "connected" ? "connected" : "needs_reconnect";
+}
+
+/** The hosts of an entry's manual OAuth endpoints, as shown before connecting. */
+export interface McpOAuthEndpointHosts {
+  authorization: string;
+  token: string;
+}
+
+/**
+ * Whether a connect was refused because the entry's hosts are no longer the
+ * ones that were confirmed (server: mcp_oauth_hosts_changed).
+ */
+export function isMcpOAuthHostsChanged(error: unknown): boolean {
+  return error instanceof ApiError && (error.body as { code?: unknown } | undefined)?.code === "mcp_oauth_hosts_changed";
 }
 
 export interface CompleteMcpOAuthInput {

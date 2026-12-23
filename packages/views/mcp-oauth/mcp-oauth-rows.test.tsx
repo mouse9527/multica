@@ -123,7 +123,11 @@ describe("AgentMcpOAuthConnection", () => {
     await waitFor(() =>
       expect(mockOpenExternal).toHaveBeenCalledWith("https://auth.example.com/authorize?state=x", { webTarget: "same-tab" }),
     );
-    expect(mockConnectAgent).toHaveBeenCalledWith({ name: "gateway", returnTo: "/acme/agents/agent-1?view=mcp_config" });
+    expect(mockConnectAgent).toHaveBeenCalledWith({
+      name: "gateway",
+      returnTo: "/acme/agents/agent-1?view=mcp_config",
+      confirmedHosts: null,
+    });
   });
 
   // Stage 2 (M-295): an entry with manual endpoints shows their hosts and
@@ -147,6 +151,10 @@ describe("AgentMcpOAuthConnection", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
     await waitFor(() =>
       expect(mockOpenExternal).toHaveBeenCalledWith("https://login.example.com/authorize?state=x", { webTarget: "same-tab" }),
+    );
+    // The server starts only from an entry that still has them (M-1070).
+    expect(mockConnectAgent).toHaveBeenCalledWith(
+      expect.objectContaining({ confirmedHosts: { authorization: "login.example.com", token: "api.example.com:8443" } }),
     );
   });
 
@@ -240,7 +248,11 @@ describe("WorkspaceMcpOAuthConnection", () => {
     expect(await screen.findByText("Not connected")).toBeTruthy();
     expect(screen.getAllByText("Your connection, shared by all of your agents")).toHaveLength(2);
     await userEvent.click(screen.getByRole("button", { name: "Connect gateway" }));
-    await waitFor(() => expect(mockConnectWorkspace).toHaveBeenCalledWith({ serverId: "srv-1", returnTo: "/acme/agents/agent-1?view=mcp_config" }));
+    await waitFor(() => expect(mockConnectWorkspace).toHaveBeenCalledWith({
+      serverId: "srv-1",
+      returnTo: "/acme/agents/agent-1?view=mcp_config",
+      confirmedHosts: null,
+    }));
     await userEvent.click(screen.getByRole("button", { name: "Disconnect live" }));
     await waitFor(() => expect(mockDisconnectWorkspace).toHaveBeenCalledWith("srv-2"));
   });

@@ -9,10 +9,12 @@ import { useFeatureEnabled } from "@multica/core/config";
 import {
   MCP_OAUTH_FLAG,
   agentMcpOAuthStatusOptions,
+  isMcpOAuthHostsChanged,
   mcpOAuthConnectionState,
   useConnectAgentMcpOAuth,
   type McpOAuthAgentEntry,
   type McpOAuthAgentList,
+  type McpOAuthEndpointHosts,
 } from "@multica/core/mcp-oauth";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { AlertCircle, CheckCircle2, Loader2 } from "@multica/ui/icons";
@@ -23,7 +25,6 @@ import {
   mcpOAuthEndpointHosts,
   sameMcpOAuthEndpointHosts,
   useMcpOAuthActions,
-  type McpOAuthEndpointHosts,
 } from "./mcp-oauth-connection";
 import type { McpSignInTarget } from "./mcp-sign-in-href";
 
@@ -105,25 +106,33 @@ function McpSignInRow({ wsId, agentId, name }: { wsId: string } & McpSignInTarge
    * agreed to; if the entry has others by now, they are asked about again.
    * When the server cannot say, nothing is started.
    */
+  const start = async (returnTo: string, confirmed: McpOAuthEndpointHosts | null): Promise<string | null> => {
+    const read = await list.refetch();
+    if (isRefused(read.error)) return null;
+    if (read.isError || !read.data) throw new StateUnreadError();
+    const fresh = findEntry(read.data, name);
+    // The line already shows why there is nothing to start.
+    if (!fresh || fresh.problem || !read.data.can_connect || isConnected(fresh)) return null;
+    const hosts = mcpOAuthEndpointHosts(fresh);
+    if (hosts && !sameMcpOAuthEndpointHosts(hosts, confirmed)) {
+      setConfirming(hosts);
+      return null;
+    }
+    return connect.mutateAsync({ name, returnTo, confirmedHosts: hosts });
+  };
+
   const signIn = (confirmed: McpOAuthEndpointHosts | null) => {
     setFailure(null);
     setConfirming(null);
     actions.connect(
       "entry",
-      async (returnTo) => {
-        const read = await list.refetch();
-        if (isRefused(read.error)) return null;
-        if (read.isError || !read.data) throw new StateUnreadError();
-        const fresh = findEntry(read.data, name);
-        // The line already shows why there is nothing to start.
-        if (!fresh || fresh.problem || !read.data.can_connect || isConnected(fresh)) return null;
-        const hosts = mcpOAuthEndpointHosts(fresh);
-        if (hosts && !sameMcpOAuthEndpointHosts(hosts, confirmed)) {
-          setConfirming(hosts);
-          return null;
-        }
-        return connect.mutateAsync({ name, returnTo });
-      },
+      (returnTo) =>
+        start(returnTo, confirmed).catch((error: unknown) => {
+          // The entry changed after the read above, and the server refused to
+          // start from it: read it again, and ask about its new hosts.
+          if (isMcpOAuthHostsChanged(error)) return start(returnTo, confirmed);
+          throw error;
+        }),
       {
         onOpened: () => setOpenedAt(Date.now()),
         onFailed: (error) => setFailure(error instanceof StateUnreadError ? "check" : "open"),

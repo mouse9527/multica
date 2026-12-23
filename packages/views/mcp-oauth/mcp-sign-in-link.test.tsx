@@ -112,7 +112,11 @@ describe("McpSignInLink in a chat", () => {
     expect(screen.getByText("gateway needs signing in again")).toBeInTheDocument();
     await waitFor(() => expect(platform.openExternal).toHaveBeenCalledWith(LOGIN, { webTarget: "same-tab" }));
     expect(connects()).toEqual([
-      { method: "POST", url: `${LIST}/gateway/connect`, body: { return_to: "/acme/chat?session=s1" } },
+      {
+        method: "POST",
+        url: `${LIST}/gateway/connect`,
+        body: { return_to: "/acme/chat?session=s1", confirmed_hosts: { authorization: "", token: "" } },
+      },
     ]);
     // Where a failed sign-in leads back to.
     expect(readMcpOAuthReturn()).toBe("/acme/chat?session=s1");
@@ -309,6 +313,37 @@ describe("McpSignInLink in a chat", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(connects()).toHaveLength(1));
+  });
+
+  it.each([
+    ["none were shown", {}],
+    ["others were agreed to", { authorization_host: "login.example.com", token_host: "api.example.com" }],
+  ])("opens nothing when the entry gets other hosts between the check and the connect, and %s", async (_, before) => {
+    serveEntry(before);
+    // As the server does: it starts only from the hosts the entry has then.
+    const hosts = { authorization: "new.example.com", token: "new-api.example.com" };
+    let changed = false;
+    server.connect = () => {
+      const { confirmed_hosts: confirmed } = connects().at(-1)!.body as { confirmed_hosts: typeof hosts };
+      if (!changed) {
+        changed = true;
+        serveEntry({ authorization_host: hosts.authorization, token_host: hosts.token });
+      }
+      return confirmed.authorization === hosts.authorization && confirmed.token === hosts.token
+        ? Response.json({ authorization_url: LOGIN })
+        : Response.json({ error: "x", code: "mcp_oauth_hosts_changed" }, { status: 409 });
+    };
+    showInChat();
+    await userEvent.click(await signInButton());
+    if ("token_host" in before) await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+
+    expect(await screen.findByText("new.example.com")).toBeInTheDocument();
+    expect(connects()).toHaveLength(1);
+    expect(platform.openExternal).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(platform.openExternal).toHaveBeenCalledTimes(1));
+    expect(connects().at(-1)?.body).toMatchObject({ confirmed_hosts: hosts });
   });
 });
 

@@ -3,6 +3,7 @@
 // Added by the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: confirm manual endpoint hosts (M-295 stage 2).
+// Modified for the mouse9527/multica fork: a connect is bound to the hosts its user confirmed (M-1070).
 //
 // The OAuth state of the rows of the two MCP pages. The pages read only the
 // flag (useMcpOAuthAvailable) and render these components into their rows
@@ -107,7 +108,11 @@ export function AgentMcpOAuthConnection({
       canDisconnect={canConnect}
       pending={actions.pending !== null}
       endpointHosts={mcpOAuthEndpointHosts(entry)}
-      onConnect={() => actions.connect("entry", (returnTo) => connect.mutateAsync({ name: entry.name, returnTo }))}
+      onConnect={() =>
+        actions.connect("entry", (returnTo) =>
+          connect.mutateAsync({ name: entry.name, returnTo, confirmedHosts: mcpOAuthEndpointHosts(entry) }),
+        )
+      }
       onDisconnect={() => actions.disconnect("entry", entry.name, () => disconnect.mutateAsync(entry.name))}
     />
   );
@@ -160,7 +165,9 @@ export function WorkspaceMcpOAuthConnection({ wsId, serverId }: { wsId: string; 
       pending={actions.pending !== null}
       endpointHosts={mcpOAuthEndpointHosts(entry)}
       onConnect={() =>
-        actions.connect("entry", (returnTo) => connect.mutateAsync({ serverId: entry.server_id, returnTo }))
+        actions.connect("entry", (returnTo) =>
+          connect.mutateAsync({ serverId: entry.server_id, returnTo, confirmedHosts: mcpOAuthEndpointHosts(entry) }),
+        )
       }
       onDisconnect={() => actions.disconnect("entry", entry.name, () => disconnect.mutateAsync(entry.server_id))}
     />

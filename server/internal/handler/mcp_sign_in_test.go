@@ -130,6 +130,62 @@ func TestMCPSignInLinkOutsideTheWorkspace(t *testing.T) {
 	}
 }
 
+// A connect starts only from an entry that still has the hosts its user
+// confirmed, on the agent's and on the workspace's route: anything else is
+// refused before an authorization is started.
+func TestMCPOAuthConnectIsBoundToTheConfirmedHosts(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withMCPOAuth(t, true)
+	agentID, ownerID, _, sharedID := mcpOAuthAgentFixture(t)
+	// Non-public addresses, saved directly: a connect that passes the check
+	// goes on to the flow, which refuses them with a code of its own.
+	manual := `{"type":"http","url":"` + mcpOAuthTestURL + `","auth":{"type":"oauth","client_id":"pre-1","issuer":"https://auth.example.com",` +
+		`"authorization_endpoint":"https://127.0.0.1:1/authorize","token_endpoint":"https://127.0.0.1:2/token"}}`
+	setAgentMcpConfig(t, agentID, `{"mcpServers":{"gateway":`+manual+`,"discovered":`+oauthEntry("https://127.0.0.1:1/mcp")+`}}`)
+	if _, err := testPool.Exec(context.Background(), `UPDATE workspace_mcp_server SET config = $1 WHERE id = $2`, []byte(manual), sharedID); err != nil {
+		t.Fatal(err)
+	}
+	agentBase := "/api/agents/" + agentID + "/mcp-oauth/"
+	workspaceConnect := "/api/workspaces/" + testWorkspaceID + "/mcp-oauth/" + sharedID + "/connect"
+	hosts := func(authorization, token string) map[string]any {
+		return map[string]any{"return_to": "/", "confirmed_hosts": map[string]string{"authorization": authorization, "token": token}}
+	}
+
+	for _, path := range []string{agentBase + "gateway/connect", workspaceConnect} {
+		for name, body := range map[string]map[string]any{
+			"none were shown":            hosts("", ""),
+			"another authorization host": hosts("login.example.com", "127.0.0.1:2"),
+			"another token host":         hosts("127.0.0.1:1", "api.example.com"),
+		} {
+			resp := mcpOAuthCall(t, ownerID, "POST", path, body).Want(http.StatusConflict)
+			if !strings.Contains(resp.Body.String(), "mcp_oauth_hosts_changed") {
+				t.Errorf("%s, %s: %s", path, name, resp.Body.String())
+			}
+		}
+		for name, body := range map[string]map[string]any{
+			"the confirmed hosts": hosts("127.0.0.1:1", "127.0.0.1:2"),
+			"an older client":     {"return_to": "/"},
+		} {
+			resp := mcpOAuthCall(t, ownerID, "POST", path, body).Want(http.StatusBadRequest)
+			if !strings.Contains(resp.Body.String(), "mcp_oauth_endpoint_not_allowed") {
+				t.Errorf("%s, %s did not reach the flow: %s", path, name, resp.Body.String())
+			}
+		}
+	}
+	// Hosts were confirmed, and the entry has gone back to discovery since.
+	mcpOAuthCall(t, ownerID, "POST", agentBase+"discovered/connect", hosts("127.0.0.1:1", "127.0.0.1:2")).Want(http.StatusConflict)
+
+	var started int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM mcp_oauth_state WHERE user_id = $1`, ownerID).Scan(&started); err != nil {
+		t.Fatal(err)
+	}
+	if started != 0 {
+		t.Fatalf("%d authorizations were started", started)
+	}
+}
+
 // A Super Agent is told to pass on the link another run reported, and only
 // while OAuth MCP is on.
 func TestSuperAgentPassesOnMCPSignInLinks(t *testing.T) {

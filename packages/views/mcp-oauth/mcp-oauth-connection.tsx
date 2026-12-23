@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Loader2 } from "@multica/ui/icons";
-import type { McpOAuthConnectionState } from "@multica/core/mcp-oauth";
+import type { McpOAuthConnectionState, McpOAuthEndpointHosts } from "@multica/core/mcp-oauth";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -113,12 +113,6 @@ export function useMcpOAuthActions() {
   };
 
   return { pending, connect, disconnect };
-}
-
-/** The hosts of an entry's manual OAuth endpoints. */
-export interface McpOAuthEndpointHosts {
-  authorization: string;
-  token: string;
 }
 
 /** The hosts to confirm before connecting, or null for an entry without manual endpoints. */

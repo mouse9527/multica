@@ -12,6 +12,7 @@ import {
   listAgentMcpOAuth,
   listWorkspaceMcpOAuth,
 } from "./api";
+import { isMcpOAuthHostsChanged, type McpOAuthEndpointHosts } from "./types";
 
 export const mcpOAuthKeys = {
   all: (wsId: string) => ["mcp-oauth", wsId] as const,
@@ -85,17 +86,25 @@ export function useDisconnectWorkspaceMcpOAuth(wsId: string) {
   });
 }
 
-/** Starts a connect; resolves with the URL to open. Changes nothing cached. */
+/**
+ * Starts a connect; resolves with the URL to open. Changes nothing cached,
+ * except that a refusal because the entry's hosts changed reads the lists
+ * again, so the next attempt shows the new ones.
+ */
 export function useConnectAgentMcpOAuth(wsId: string, agentId: string) {
+  const invalidate = useInvalidateMcpOAuth(wsId);
   return useMutation({
-    mutationFn: ({ name, returnTo }: { name: string; returnTo: string }) =>
-      connectAgentMcpOAuth(wsId, agentId, name, returnTo),
+    mutationFn: ({ name, returnTo, confirmedHosts }: { name: string; returnTo: string; confirmedHosts: McpOAuthEndpointHosts | null }) =>
+      connectAgentMcpOAuth(wsId, agentId, name, returnTo, confirmedHosts),
+    onError: (error) => (isMcpOAuthHostsChanged(error) ? invalidate() : undefined),
   });
 }
 
 export function useConnectWorkspaceMcpOAuth(wsId: string) {
+  const invalidate = useInvalidateMcpOAuth(wsId);
   return useMutation({
-    mutationFn: ({ serverId, returnTo }: { serverId: string; returnTo: string }) =>
-      connectWorkspaceMcpOAuth(wsId, serverId, returnTo),
+    mutationFn: ({ serverId, returnTo, confirmedHosts }: { serverId: string; returnTo: string; confirmedHosts: McpOAuthEndpointHosts | null }) =>
+      connectWorkspaceMcpOAuth(wsId, serverId, returnTo, confirmedHosts),
+    onError: (error) => (isMcpOAuthHostsChanged(error) ? invalidate() : undefined),
   });
 }
