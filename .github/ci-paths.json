@@ -98,11 +98,7 @@
     "scripts/ci-scope.test.mjs"
   ],
   "processtree": [
-    "server/internal/daemon/processtree/**",
-    ".github/workflows/ci.yml",
-    ".github/ci-paths.json",
-    "scripts/ci-scope.mjs",
-    "scripts/ci-scope.test.mjs"
+    "server/internal/daemon/processtree/**"
   ],
   "quality": [
     ".github/actions/frontend-quality/**",
@@ -189,6 +185,10 @@
     ".github/ci-paths.json",
     "scripts/ci-scope.mjs",
     "scripts/ci-scope.test.mjs"
+  ],
+  "installer_macos": [
+    "scripts/install.sh",
+    "scripts/install.test.sh"
   ],
   "images": [
     "**/*.png",
