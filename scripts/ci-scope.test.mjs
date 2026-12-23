@@ -51,7 +51,8 @@ for (const [name, files, selected] of [
   ["selfhost compose", ["docker-compose.selfhost.yml"], ["backend", "scripts", "installer"]],
   ["local environment config", [".multica/environments.toml"], ["backend", "scripts"]],
   ["plugin example", ["examples/plugins/hello-panel/multica.plugin.json"], ["backend"]],
-  ["shell installer", ["scripts/install.sh"], ["scripts", "installer"]],
+  ["shell installer", ["scripts/install.sh"], ["scripts", "installer", "installer_macos"]],
+  ["shell installer suite", ["scripts/install.test.sh"], ["installer", "installer_macos"]],
   ["PowerShell installer", ["scripts/install.ps1.test.ps1"], ["installer"]],
   ["cleanup script", ["scripts/drop-database.sh"], ["scripts"]],
   ["check script regression tests", ["scripts/check.test.sh"], ["scripts"]],
@@ -88,7 +89,10 @@ for (const [name, files, selected] of [
   ["fake Composio", ["scripts/fake-composio.mjs"], ["quality", "scripts"]],
   ["Composio spec tooling", ["scripts/composio-spec.mjs"], ["quality", "scripts"]],
   ["Composio OpenAPI snapshot", ["server/pkg/composio/composiotest/openapi-v3.1.json"], ["backend", "runtime", "scripts", "e2e"]],
-  ["CI configuration", [".github/ci-paths.json"], Object.keys(filters)],
+  // The macOS-only scopes follow their own sources, not the CI configuration
+  // (mouse9527/multica fork, M-1048).
+  ["CI configuration", [".github/ci-paths.json"],
+    Object.keys(filters).filter((scope) => !["processtree", "installer_macos"].includes(scope))],
 ]) {
   test(`PR and main select only affected scopes: ${name}`, () => {
     for (const event of ["pull_request", "push"]) {
@@ -252,6 +256,70 @@ for (const gate of ["frontend", "backend"]) {
     assert.throws(() => checkGate(extra, mapping), /Unchecked dependency/);
   });
 }
+
+// macOS runners can stay queued for hours, and the backend gate waits for them,
+// so a PR or main push allocates one only for the sources each job protects
+// (mouse9527/multica fork, M-1048).
+function installerRunners(outputs) {
+  const match = jobs.installer.match(
+    /^        os: \$\{\{ fromJSON\(needs\.changes\.outputs\.installer_macos == 'false' && '(\[.+?\])' \|\| '(\[.+?\])'\) \}\}$/m);
+  assert.ok(match, "Missing production installer matrix");
+  return JSON.parse(outputs.installer_macos === "false" ? match[1] : match[2]);
+}
+function macosJobs(outputs) {
+  const results = productionNeeds("backend", outputs);
+  return Object.keys(results).filter((job) => job !== "changes" && results[job].result === "success"
+    && (job === "installer" ? installerRunners(outputs) : [field(jobs[job], /^    runs-on: (.+)$/m)]).includes("macos-latest"));
+}
+
+for (const [files, macos, installer] of [
+  [[".github/workflows/ci.yml"], [], true],
+  [[".github/ci-paths.json"], [], true],
+  [["scripts/ci-scope.mjs"], [], true],
+  [["scripts/ci-scope.test.mjs"], [], true],
+  [[".env.example"], [], true],
+  [["docker-compose.selfhost.yml"], [], true],
+  [["docker-compose.selfhost.build.yml"], [], true],
+  [["scripts/install.ps1"], [], true],
+  [["scripts/install.ps1.test.ps1"], [], true],
+  [["server/internal/daemon/processtree/controller_unix.go"], ["macos-processtree"], false],
+  [["scripts/install.sh"], ["installer"], true],
+  [["scripts/install.test.sh"], ["installer"], true],
+  [[".github/workflows/ci.yml", "scripts/install.sh", "server/internal/daemon/processtree/controller.go"],
+    ["macos-processtree", "installer"], true],
+]) {
+  test(`PR and main allocate macOS runners only for macOS sources: ${files.join(", ")}`, () => {
+    for (const event of ["pull_request", "push"]) {
+      const outputs = decideScopes(event, filterFiles(files));
+      assert.deepEqual(macosJobs(outputs).sort(), [...macos].sort());
+      assert.equal(outputs.installer, String(installer));
+      if (installer) {
+        assert.deepEqual(installerRunners(outputs).filter((os) => os !== "macos-latest"), ["ubuntu-latest", "windows-latest"]);
+      }
+      checkGate(productionNeeds("backend", outputs), productionMapping("backend"));
+    }
+  });
+}
+
+test("full runs and a missing installer_macos output keep macOS in the installer matrix", () => {
+  const everyRunner = ["ubuntu-latest", "macos-latest", "windows-latest"];
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const outputs = decideScopes(event, {});
+    assert.deepEqual(macosJobs(outputs).sort(), ["installer", "macos-processtree", "macos-runtime"]);
+    assert.deepEqual(installerRunners(outputs), everyRunner);
+  }
+  for (const installer_macos of [undefined, "", "unknown"]) {
+    assert.deepEqual(installerRunners({ installer_macos }), everyRunner);
+  }
+});
+
+test("the installer matrix reads a published scope that never outgrows its job", () => {
+  assert.ok(jobs.changes.includes("      installer_macos: ${{ steps.decide.outputs.installer_macos }}\n"));
+  assert.match(jobs.installer, /^    runs-on: \$\{\{ matrix\.os \}\}$/m);
+  // The job condition reads `installer`, so a macOS path outside that group
+  // would select a runner for a job that never starts.
+  assert.deepEqual(filters.installer_macos.filter((path) => !filters.installer.includes(path)), []);
+});
 
 // The gates trust job results, and continue-on-error reports a failed step as
 // a success, so a gate cannot see a failure behind it.

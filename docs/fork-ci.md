@@ -4,7 +4,7 @@
 
 PR 上有两个工作流：
 
-- **`CI`**（`.github/workflows/ci.yml`）：上游的工作流，fork 原则上不改它。唯一的例外是 M-161 在 `macos-runtime` 最后一步加的一行（Owner 2026-11-19 批准），同步上游时这一处可能冲突。多数检查按改动路径选择，`backend`、`frontend` 两个汇总检查会核对「该跑的都跑过、跳过的确实不该跑」。
+- **`CI`**（`.github/workflows/ci.yml`）：上游的工作流，fork 原则上不改它。例外有两处，同步上游时可能冲突：M-161 在 `macos-runtime` 最后一步加的一行（Owner 2026-11-19 批准）；M-1048 收窄两项 macOS 检查的触发条件（见「macOS 检查什么时候跑」）。多数检查按改动路径选择，`backend`、`frontend` 两个汇总检查会核对「该跑的都跑过、跳过的确实不该跑」。
 - **`CI (fork)`**（`.github/workflows/ci-fork.yml`）：fork 补的检查，`migrations-roundtrip`、`backend-db-no-skip`，以及跑 fork 脚本测试和必需检查一致性的 `fork-ci-config`。每个 PR、每次推 `main` 都跑，不按路径跳过；每天定时跑一次，也可以手动触发。
 
 ## 本机验证项和对应的检查
@@ -30,6 +30,19 @@ PR 上有两个工作流：
 | `git diff --check` | 没有 | 不用编译，本机跑就行 |
 
 前端检查只在改了前端路径时跑，后端同理；没跑时看 `frontend`、`backend` 两个汇总检查是否通过。
+
+## macOS 检查什么时候跑
+
+GitHub 的 macOS 机器可能要排队几小时，`backend` 会一直等它。所以 PR 和推 `main` 时，下面两项只在各自保护的代码变了才用 macOS 机器（M-1048，路径在 `.github/ci-paths.json`）：
+
+| 检查 | 路径组 | 触发路径 |
+|---|---|---|
+| `macos-processtree` | `processtree` | `server/internal/daemon/processtree/**` |
+| `installer (macos-latest)` | `installer_macos` | `scripts/install.sh`、`scripts/install.test.sh` |
+
+- `installer` 的 Ubuntu、Windows 两项触发条件与上游相同。`installer_macos` 里的路径必须也在 `installer` 组里，否则整个 job 不会启动（`scripts/ci-scope.test.mjs` 会检查）。
+- 定时和手动运行仍是全量，另外还跑 `macos-runtime`。
+- **取舍**：只改 CI 配置（`ci.yml`、`ci-paths.json`、`ci-scope*.mjs`）的 PR，合并前不再在 macOS 上验证。改到这两个 job 本身时，在 PR 分支上手动跑一次全量补验：`gh workflow run ci.yml --repo mouse9527/multica --ref <分支>`。
 
 ## `migrations-roundtrip`
 
