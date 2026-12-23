@@ -97,6 +97,29 @@ func TestKeepAliveDueSchedule(t *testing.T) {
 	}
 }
 
+func TestQuickRetryPending(t *testing.T) {
+	issued := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
+	failed, before := issued.Add(time.Hour), issued.Add(-time.Second)
+	for name, test := range map[string]struct {
+		failedAt  *time.Time
+		retrySoon bool
+		after     time.Duration
+		want      bool
+	}{
+		"never failed":               {nil, false, 0, false},
+		"just failed":                {&failed, true, 0, true},
+		"due":                        {&failed, true, DefaultRetryAfterFailure, true},
+		"long over":                  {&failed, true, KeepAliveRetryEvery, false},
+		"an ordinary retry":          {&failed, false, 0, false},
+		"failed with an older token": {&before, true, 0, false},
+	} {
+		d := KeepAliveDue{IssuedAt: issued, Limit: DefaultIdleLimit, failedAt: test.failedAt, retrySoon: test.retrySoon}
+		if got := d.QuickRetryPending(failed.Add(test.after)); got != test.want {
+			t.Errorf("%s: %v, want %v", name, got, test.want)
+		}
+	}
+}
+
 // Only a failure that a second try can fix is worth a quick one.
 func TestMayPass(t *testing.T) {
 	for name, test := range map[string]struct {

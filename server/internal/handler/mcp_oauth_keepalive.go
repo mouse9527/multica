@@ -88,7 +88,8 @@ type mcpOAuthKeepAliveLoop struct {
 	// when. Only those past their idle limit: they stay due for good, and
 	// would otherwise be looked up on every pass. Before the limit every pass
 	// looks again, since a connection put back to use may have little time
-	// left. Losing it changes nothing.
+	// left; so it does while a quick retry is pending, whatever was found
+	// before the failure. Losing it changes nothing.
 	passedOver map[mcpOAuthKeepAliveKey]time.Time
 }
 
@@ -140,7 +141,7 @@ func (l *mcpOAuthKeepAliveLoop) pass(ctx context.Context, store *mcpoauth.Store,
 	more := false
 	for _, connection := range due {
 		key := mcpOAuthKeepAliveKeyOf(connection)
-		if until, ok := l.passedOver[key]; ok && now.Before(until) {
+		if until, ok := l.passedOver[key]; ok && now.Before(until) && !connection.QuickRetryPending(now) {
 			passedOver[key] = until
 			continue
 		}

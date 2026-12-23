@@ -102,6 +102,13 @@ func (d KeepAliveDue) failing() bool {
 	return d.failedAt != nil && !d.failedAt.Before(d.IssuedAt)
 }
 
+// QuickRetryPending reports whether the connection waits for the quick retry
+// of a failed refresh, which has little time. After KeepAliveRetryEvery that
+// time is long over, and the retry is one like any other.
+func (d KeepAliveDue) QuickRetryPending(now time.Time) bool {
+	return d.failing() && d.retrySoon && now.Before(d.failedAt.Add(KeepAliveRetryEvery))
+}
+
 // dueAt is when the connection is to be refreshed, or tried again after a
 // failure; false when it has been failing for too long. It depends only on
 // what is stored, so every server, and one that was just restarted, comes to

@@ -354,6 +354,64 @@ func TestKeepAlivePassesOverOnlyPastTheLimit(t *testing.T) {
 	}
 }
 
+// An entry switched off past the limit set for it is passed over. Switched on
+// again, a task's refresh loses its answer: the quick retry is made all the
+// same, though the token and so the passed-over connection are the same, and
+// still only while the entry may be used.
+func TestKeepAliveQuickRetryIsNotPassedOver(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := workspaceKeepAliveFixture(t)
+	if err := mcpoauth.SetIdleLimit(t.Context(), testPool, testWorkspaceID, f.ref, 1800); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Exec(t, `
+		UPDATE mcp_oauth_connection SET connected_at = now() - interval '31 minutes', expires_at = now() - interval '1 minute'
+		WHERE server_ref = $1`, f.ref)
+	loop := &mcpOAuthKeepAliveLoop{h: testHandler}
+	enabled := func(on bool) {
+		dbfx.Exec(t, `UPDATE agent_mcp_server SET enabled = $2 WHERE server_id = $1`, f.serverID, on)
+	}
+	enabled(false)
+	if n := f.passOf(t, loop, nil); n != 0 {
+		t.Fatalf("%d refreshes of a switched-off entry", n)
+	}
+	passedOver := false
+	for key := range loop.passedOver {
+		passedOver = passedOver || key.ref == f.ref
+	}
+	if !passedOver {
+		t.Fatal("the connection is not passed over; this test no longer reproduces the case")
+	}
+
+	enabled(true)
+	var calls atomic.Int32
+	target := mcpoauth.Target{WorkspaceID: testWorkspaceID, Ref: f.ref, URL: f.url}
+	if _, err := f.source(errors.New("the answer got lost"), &calls).Credential(t.Context(), target, f.ownerID); !errors.Is(err, mcpoauth.ErrUnavailable) {
+		t.Fatalf("refresh on use: err = %v, want ErrUnavailable", err)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("%d refreshes on use, want 1", n)
+	}
+	if n := f.passOf(t, loop, nil); n != 0 {
+		t.Fatalf("%d refreshes right after the failure", n)
+	}
+	f.later(t, mcpoauth.DefaultRetryAfterFailure)
+
+	enabled(false)
+	if n := f.passOf(t, loop, nil); n != 0 {
+		t.Fatalf("%d quick retries for a switched-off entry", n)
+	}
+	enabled(true)
+	if n := f.passOf(t, loop, nil); n != 1 {
+		t.Fatalf("%d quick retries, want 1", n)
+	}
+	if status := f.status(t); status.RefreshedAt == nil || status.LastError != "" {
+		t.Fatalf("status = %+v", status)
+	}
+}
+
 // One pass runs a bounded number of refreshes and asks to be called again for
 // the rest.
 func TestKeepAlivePassIsBounded(t *testing.T) {
