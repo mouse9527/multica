@@ -27,6 +27,7 @@ import type {
   CompleteMcpOAuthInput,
   McpOAuthAgentList,
   McpOAuthCompletion,
+  McpOAuthEndpointHosts,
   McpOAuthWorkspaceList,
 } from "./types";
 
@@ -62,8 +63,22 @@ async function requestOrUnavailable(
   }
 }
 
-async function startConnect(path: string, wsId: string, returnTo: string): Promise<string> {
-  const raw = await api.request(path, scoped(wsId, { method: "POST", body: JSON.stringify({ return_to: returnTo }) }));
+/**
+ * `confirmedHosts` are the hosts the user was shown and agreed to, null when
+ * the entry had none to show. The server refuses the connect when the entry
+ * has others by now (isMcpOAuthHostsChanged).
+ */
+async function startConnect(
+  path: string,
+  wsId: string,
+  returnTo: string,
+  confirmedHosts: McpOAuthEndpointHosts | null,
+): Promise<string> {
+  const body = {
+    return_to: returnTo,
+    confirmed_hosts: { authorization: confirmedHosts?.authorization ?? "", token: confirmedHosts?.token ?? "" },
+  };
+  const raw = await api.request(path, scoped(wsId, { method: "POST", body: JSON.stringify(body) }));
   const parsed = McpOAuthConnectSchema.safeParse(raw);
   if (!parsed.success) throw new Error("POST mcp-oauth connect: unexpected response");
   return parsed.data.authorization_url;
@@ -83,8 +98,14 @@ export async function listAgentMcpOAuth(wsId: string, agentId: string): Promise<
  * Starts connecting the agent owner to the entry under `name` and returns the
  * authorization server's URL to open. Only the agent's owner may.
  */
-export function connectAgentMcpOAuth(wsId: string, agentId: string, name: string, returnTo: string): Promise<string> {
-  return startConnect(`${agentBase(agentId)}/${encodeURIComponent(name)}/connect`, wsId, returnTo);
+export function connectAgentMcpOAuth(
+  wsId: string,
+  agentId: string,
+  name: string,
+  returnTo: string,
+  confirmedHosts: McpOAuthEndpointHosts | null,
+): Promise<string> {
+  return startConnect(`${agentBase(agentId)}/${encodeURIComponent(name)}/connect`, wsId, returnTo, confirmedHosts);
 }
 
 export async function disconnectAgentMcpOAuth(wsId: string, agentId: string, name: string): Promise<void> {
@@ -102,8 +123,13 @@ export async function listWorkspaceMcpOAuth(wsId: string): Promise<McpOAuthWorks
 }
 
 /** Starts connecting the caller to a workspace library entry. */
-export function connectWorkspaceMcpOAuth(wsId: string, serverId: string, returnTo: string): Promise<string> {
-  return startConnect(`${workspaceBase(wsId)}/${encodeURIComponent(serverId)}/connect`, wsId, returnTo);
+export function connectWorkspaceMcpOAuth(
+  wsId: string,
+  serverId: string,
+  returnTo: string,
+  confirmedHosts: McpOAuthEndpointHosts | null,
+): Promise<string> {
+  return startConnect(`${workspaceBase(wsId)}/${encodeURIComponent(serverId)}/connect`, wsId, returnTo, confirmedHosts);
 }
 
 export async function disconnectWorkspaceMcpOAuth(wsId: string, serverId: string): Promise<void> {

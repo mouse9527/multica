@@ -2,6 +2,7 @@
 
 // Added by the mouse9527/multica fork: server-hosted OAuth 2.1 MCP (M-230).
 // Modified for the mouse9527/multica fork: RFC 9207 iss of the authorization response (M-295 stage 2).
+// Modified for the mouse9527/multica fork: a failed connect leads back to where it started (M-1070).
 
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2 } from "@multica/ui/icons";
@@ -12,6 +13,7 @@ import { paths } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
+import { forgetMcpOAuthReturn, readMcpOAuthReturn } from "./mcp-oauth-return";
 
 type Failure = "missing" | "denied" | "expired" | "not_allowed" | "sign_in" | "generic";
 
@@ -30,7 +32,9 @@ type Failure = "missing" | "denied" | "expired" | "not_allowed" | "sign_in" | "g
  * connect again instead.
  *
  * Only `return_to` from the server's answer is used to navigate, and only
- * when it is an app path; the query string never chooses where to go.
+ * when it is an app path; the query string never chooses where to go. After a
+ * failure the button leads back to the page this tab started the connect
+ * from, under the same check, or to the app's start when it did not.
  */
 export function McpOAuthCallbackPage() {
   const { t } = useT("mcpoauth");
@@ -60,6 +64,7 @@ export function McpOAuthCallbackPage() {
     started.current = true;
     completeMcpOAuth({ state, code, error, iss }).then(
       (result) => {
+        forgetMcpOAuthReturn();
         navigation.replace(isAppPath(result.return_to) ? result.return_to : paths.root());
       },
       (err: unknown) => setFailure(failureOf(err)),
@@ -67,6 +72,8 @@ export function McpOAuthCallbackPage() {
   }, [code, error, iss, isAuthLoading, navigation, state, user]);
 
   if (failure) {
+    const startedFrom = readMcpOAuthReturn();
+    const back = isAppPath(startedFrom) ? startedFrom : null;
     return (
       <div className="flex min-h-dvh items-center justify-center bg-background p-6">
         <div className="flex max-w-[60ch] flex-col items-start gap-3" role="alert" aria-live="polite">
@@ -75,8 +82,14 @@ export function McpOAuthCallbackPage() {
             <span>{t(($) => $.callback.failed_title)}</span>
           </div>
           <p className="text-caption leading-5 text-muted-foreground">{t(($) => $.callback[failure])}</p>
-          <Button className="h-11" onClick={() => navigation.replace(paths.root())}>
-            {t(($) => $.callback.go_to_app)}
+          <Button
+            className="h-11"
+            onClick={() => {
+              forgetMcpOAuthReturn();
+              navigation.replace(back ?? paths.root());
+            }}
+          >
+            {back ? t(($) => $.callback.go_back) : t(($) => $.callback.go_to_app)}
           </Button>
         </div>
       </div>

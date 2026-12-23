@@ -26,6 +26,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/mcpsignin"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
@@ -928,6 +929,9 @@ type TaskAgentData struct {
 	// mcp_oauth_claim.go.
 	MCPOAuthProxy []MCPOAuthProxyServer `json:"mcp_oauth_proxy,omitempty"`
 	MCPOAuthNames []string              `json:"mcp_oauth_names,omitempty"`
+	// MCPOAuthSignIn (fork, M-1070) lists the servers left out because the
+	// agent's owner has to sign in; the daemon tells the run about them.
+	MCPOAuthSignIn []mcpsignin.Server `json:"mcp_oauth_sign_in,omitempty"`
 	// RuntimeConfig is the agent's saved runtime_config JSON as-is. The
 	// daemon decodes it per-provider — e.g. the openclaw backend reads
 	// `mode` + `gateway.*` to choose between embedded and gateway routing

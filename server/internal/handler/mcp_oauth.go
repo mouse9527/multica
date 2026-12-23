@@ -3,6 +3,7 @@
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: RFC 9207 iss of the authorization response (M-295 stage 2).
 // Modified for the mouse9527/multica fork: idle limit of an entry (M-1063).
+// Modified for the mouse9527/multica fork: a connect is bound to the hosts its user confirmed (M-1070).
 
 package handler
 
@@ -334,6 +335,26 @@ func (h *Handler) agentMCPOAuthEntry(w http.ResponseWriter, r *http.Request, age
 type connectMCPOAuthRequest struct {
 	// ReturnTo is the app path to go back to once connected.
 	ReturnTo string `json:"return_to"`
+	// ConfirmedHosts are the hosts of the entry's manual endpoints as its
+	// user was shown them, both empty when there were none to show. The
+	// connect is refused when the entry it starts from has others by now.
+	// Absent from an older client, which is not checked.
+	ConfirmedHosts *mcpOAuthConfirmedHosts `json:"confirmed_hosts"`
+}
+
+type mcpOAuthConfirmedHosts struct {
+	Authorization string `json:"authorization"`
+	Token         string `json:"token"`
+}
+
+// match reports whether the hosts are those the server settings name. A nil
+// receiver is a client that does not say.
+func (c *mcpOAuthConfirmedHosts) match(server mcpoauth.ServerConfig) bool {
+	if c == nil {
+		return true
+	}
+	authorization, token := server.Hosts()
+	return c.Authorization == authorization && c.Token == token
 }
 
 type connectMCPOAuthResponse struct {
@@ -383,6 +404,12 @@ func (h *Handler) startMCPOAuthConnect(w http.ResponseWriter, r *http.Request, s
 			writeError(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
+	}
+	// target is what Start uses below, so an entry changed since the user
+	// confirmed it cannot slip in between.
+	if !req.ConfirmedHosts.match(target.Server) {
+		writeErrorCode(w, http.StatusConflict, "mcp_oauth_hosts_changed", "the hosts this MCP server signs in with have changed; check them and connect again")
+		return
 	}
 	authorizationURL, err := mcpoauth.Flow{Store: store}.Start(r.Context(), target, userID, redirectURI, safeReturnPath(req.ReturnTo))
 	if err != nil {

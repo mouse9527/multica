@@ -61,6 +61,8 @@ import { IssueMentionCard } from "../issues/components/issue-mention-card";
 import { useResolveIssueIdentifier } from "../issues/hooks";
 import { ProjectMentionCard } from "../projects/components/project-mention-card";
 import { DocMentionCard } from "../docs/components/doc-mention-card";
+import { parseMcpSignInHref } from "../mcp-oauth/mcp-sign-in-href"; // mouse9527/multica fork (M-1070)
+import { McpSignInLink } from "../mcp-oauth/mcp-sign-in-link"; // mouse9527/multica fork (M-1070)
 import { useLinkHover, LinkHoverCard } from "../editor/link-hover-card";
 import {
   openLink,
@@ -280,6 +282,10 @@ function RichLink({ href, children, node }: { href?: string; children?: ReactNod
   // instead, and one the viewer cannot show downloads through the
   // credentialed download hook.
   const isAttachmentLink = href ? !!attachmentLink.resolve(href) : false;
+
+  // mouse9527/multica fork (M-1070): a button in a chat, its label elsewhere.
+  const mcpSignIn = parseMcpSignInHref(href);
+  if (mcpSignIn) return <McpSignInLink target={mcpSignIn}>{children}</McpSignInLink>;
 
   if (isMentionHref(href)) {
     const match = href.match(/^mention:\/\/(member|agent|squad|issue|project|doc|all)\/(.+)$/);

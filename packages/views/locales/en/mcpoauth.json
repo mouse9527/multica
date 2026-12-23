@@ -90,12 +90,28 @@
   "callback": {
     "working": "Connecting the MCP server...",
     "failed_title": "Could not connect the MCP server",
-    "missing": "This page needs the result of an authorization. Start again from the MCP settings.",
+    "missing": "This page needs the result of an authorization. Start the connection again.",
     "denied": "The authorization was cancelled.",
-    "expired": "This link was already used or has expired. Start again from the MCP settings.",
+    "expired": "This link was already used or has expired. Start the connection again.",
     "not_allowed": "You can no longer connect this MCP server.",
-    "sign_in": "Sign in to Multica in this browser, then start again from the MCP settings.",
-    "generic": "The authorization server did not complete the connection. Try again from the MCP settings.",
-    "go_to_app": "Go to Multica"
+    "sign_in": "Sign in to Multica in this browser, then start the connection again.",
+    "generic": "The authorization server did not complete the connection. Try again.",
+    "go_to_app": "Go to Multica",
+    "go_back": "Go back and try again"
+  },
+  "chat": {
+    "checking": "Checking the connection...",
+    "connected": "{{name}} is connected",
+    "needs_sign_in_again": "{{name}} needs signing in again",
+    "needs_sign_in": "{{name}} needs signing in",
+    "sign_in_again": "Sign in again",
+    "sign_in": "Sign in",
+    "sign_in_again_aria": "Sign in to {{name}} again",
+    "sign_in_aria": "Sign in to {{name}}",
+    "waiting": "Finish signing in in your browser. This updates by itself.",
+    "open_failed": "The sign-in page could not be opened. Try again.",
+    "check_failed": "The connection could not be checked. Try again.",
+    "check_again": "Check again",
+    "gone": "This MCP server no longer exists or is not in this workspace."
   }
 }

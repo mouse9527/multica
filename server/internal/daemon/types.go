@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 
+	"github.com/multica-ai/multica/server/internal/mcpsignin"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
@@ -309,6 +310,9 @@ type AgentData struct {
 	MCPOAuthProxy       []MCPOAuthProxyServerData `json:"mcp_oauth_proxy,omitempty"`
 	MCPOAuthNames       []string                  `json:"mcp_oauth_names,omitempty"`
 	MCPOAuthWithholdAll bool                      `json:"mcp_oauth_withhold_all,omitempty"`
+	// MCPOAuthSignIn (fork, M-1070): the OAuth MCP servers left out because
+	// the agent's owner has to sign in, for the run's prompt.
+	MCPOAuthSignIn []mcpsignin.Server `json:"mcp_oauth_sign_in,omitempty"`
 	// RuntimeConfig is the per-provider runtime_config JSON as stored on
 	// the agent record, forwarded verbatim by the claim endpoint. The
 	// daemon decodes provider-specific fields (e.g. openclaw mode +

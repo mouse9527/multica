@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Agent } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -122,7 +123,11 @@ describe("AgentMcpOAuthConnection", () => {
     await waitFor(() =>
       expect(mockOpenExternal).toHaveBeenCalledWith("https://auth.example.com/authorize?state=x", { webTarget: "same-tab" }),
     );
-    expect(mockConnectAgent).toHaveBeenCalledWith({ name: "gateway", returnTo: "/acme/agents/agent-1?view=mcp_config" });
+    expect(mockConnectAgent).toHaveBeenCalledWith({
+      name: "gateway",
+      returnTo: "/acme/agents/agent-1?view=mcp_config",
+      confirmedHosts: null,
+    });
   });
 
   // Stage 2 (M-295): an entry with manual endpoints shows their hosts and
@@ -146,6 +151,10 @@ describe("AgentMcpOAuthConnection", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
     await waitFor(() =>
       expect(mockOpenExternal).toHaveBeenCalledWith("https://login.example.com/authorize?state=x", { webTarget: "same-tab" }),
+    );
+    // The server starts only from an entry that still has them (M-1070).
+    expect(mockConnectAgent).toHaveBeenCalledWith(
+      expect.objectContaining({ confirmedHosts: { authorization: "login.example.com", token: "api.example.com:8443" } }),
     );
   });
 
@@ -209,6 +218,18 @@ describe("AgentMcpOAuthConnection", () => {
 });
 
 describe("WorkspaceMcpOAuthConnection", () => {
+  // M-1070: the desktop shell answers that it could not open the browser.
+  it("says when the sign-in page could not be opened, and can be pressed again", async () => {
+    lists.workspace.servers = [{ server_id: "srv-1", name: "gateway", scope: "", problem: "", connection: null }];
+    mockConnectWorkspace.mockResolvedValue("https://auth.example.com/authorize?state=y");
+    mockOpenExternal.mockRejectedValueOnce(new Error("Error invoking remote method 'shell:openExternal'"));
+    render(<WorkspaceMcpOAuthConnection wsId="ws-1" serverId="srv-1" />, { wrapper: Shell });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Connect gateway" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Something went wrong. Try again."));
+    expect(screen.getByRole("button", { name: "Connect gateway" })).toBeEnabled();
+  });
+
   it("connects and disconnects the viewer's own connection", async () => {
     lists.workspace.servers = [
       { server_id: "srv-1", name: "gateway", scope: "", problem: "", connection: null },
@@ -227,7 +248,14 @@ describe("WorkspaceMcpOAuthConnection", () => {
     expect(await screen.findByText("Not connected")).toBeTruthy();
     expect(screen.getAllByText("Your connection, shared by all of your agents")).toHaveLength(2);
     await userEvent.click(screen.getByRole("button", { name: "Connect gateway" }));
-    await waitFor(() => expect(mockConnectWorkspace).toHaveBeenCalledWith({ serverId: "srv-1", returnTo: "/acme/agents/agent-1?view=mcp_config" }));
+    await waitFor(() => expect(mockConnectWorkspace).toHaveBeenCalledWith({
+      serverId: "srv-1",
+      returnTo: "/acme/agents/agent-1?view=mcp_config",
+      confirmedHosts: null,
+    }));
+    // The page may stay when the sign-in opens elsewhere (M-1070).
+    await waitFor(() => expect(mockOpenExternal).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Connect gateway" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Disconnect live" }));
     await waitFor(() => expect(mockDisconnectWorkspace).toHaveBeenCalledWith("srv-2"));
   });

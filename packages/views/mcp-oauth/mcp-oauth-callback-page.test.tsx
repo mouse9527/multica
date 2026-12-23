@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enMcpOAuth from "../locales/en/mcpoauth.json";
@@ -37,6 +37,7 @@ vi.mock("../navigation", () => ({
 }));
 
 import { isAppPath, McpOAuthCallbackPage } from "./mcp-oauth-callback-page";
+import { readMcpOAuthReturn, rememberMcpOAuthReturn } from "./mcp-oauth-return";
 
 function Wrapper({ children }: { children: ReactNode }) {
   return (
@@ -53,6 +54,7 @@ function renderCallback(search: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.sessionStorage.clear();
   authRef.current = { user: { id: "user-1" }, isLoading: false };
 });
 
@@ -106,6 +108,24 @@ describe("McpOAuthCallbackPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Sign in to Multica in this browser");
     expect(mockComplete).not.toHaveBeenCalled();
     expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  // A connect started from a chat (M-1070) is tried again from that chat.
+  it("leads back to where the connect started after a cancelled sign-in", async () => {
+    rememberMcpOAuthReturn("/acme/chat?session=s1");
+    mockComplete.mockRejectedValue(new ApiError("denied", 400, "Bad Request", { code: "mcp_oauth_denied" }));
+    renderCallback("state=st&error=access_denied");
+    fireEvent.click(await screen.findByRole("button", { name: "Go back and try again" }));
+    expect(mockReplace).toHaveBeenCalledWith("/acme/chat?session=s1");
+    expect(readMcpOAuthReturn()).toBe("");
+  });
+
+  it("leads to the app's start when it does not know, or the path leaves the app", async () => {
+    rememberMcpOAuthReturn("//evil.example/x");
+    mockComplete.mockRejectedValue(new ApiError("denied", 400, "Bad Request", { code: "mcp_oauth_denied" }));
+    renderCallback("state=st&error=access_denied");
+    fireEvent.click(await screen.findByRole("button", { name: "Go to Multica" }));
+    expect(mockReplace).toHaveBeenCalledWith("/");
   });
 
   it("needs a state", async () => {

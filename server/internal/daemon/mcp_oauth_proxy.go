@@ -1,6 +1,7 @@
 // Added by the mouse9527/multica fork: server-hosted OAuth 2.1 MCP (M-230).
 // Modified for the mouse9527/multica fork: refuse a credential for another URL (M-269).
 // Modified for the mouse9527/multica fork: fixed request headers on OAuth entries (M-820).
+// Modified for the mouse9527/multica fork: a sign-in lost during the run is told to the agent (M-1070).
 
 package daemon
 
@@ -22,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/mcpsignin"
 	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
@@ -104,6 +106,9 @@ type mcpOAuthProxy struct {
 	fetch   mcpOAuthCredentialFetcher
 	client  *http.Client
 	logger  *slog.Logger
+	// signInError is what a call gets when the server says the agent's owner
+	// has to sign in again; empty for the plain "unavailable".
+	signInError string
 
 	mu     sync.Mutex
 	cached *mcpOAuthCredential
@@ -203,7 +208,11 @@ func (p *mcpOAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The error text never carries the token: fetch errors come from
 		// the daemon client, request errors from net/http.
 		p.logger.Warn("MCP OAuth proxy call failed", "server", p.name, "error", err)
-		http.Error(w, "MCP server "+p.name+" is unavailable", http.StatusBadGateway)
+		message := "MCP server " + p.name + " is unavailable"
+		if p.signInError != "" && isMCPOAuthSignInError(err) {
+			message = p.signInError
+		}
+		http.Error(w, message, http.StatusBadGateway)
 		return
 	}
 	defer response.Body.Close()
@@ -418,6 +427,7 @@ func applyMCPOAuthServers(in mcpOAuthMountInput) (json.RawMessage, *mcpOAuthProx
 			notices = append(notices, fmt.Sprintf("MCP server %q was not mounted: its URL cannot be used.", server.Name))
 			continue
 		}
+		proxy.signInError = mcpsignin.ToolError(agent.ID, server.Name)
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			notices = append(notices, fmt.Sprintf("MCP server %q was not mounted this time: the local proxy could not start.", server.Name))

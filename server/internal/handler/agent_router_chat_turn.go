@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), and the chat layer that owns all Super Agent prompt content (M-250), the owner's to-do line (M-700), and the to-do book's rules (M-714).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), and the chat layer that owns all Super Agent prompt content (M-250), the owner's to-do line (M-700), the to-do book's rules (M-714), and passing on an MCP sign-in link (M-1070).
 
 package handler
 
@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/mcpsignin"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -60,6 +61,9 @@ func (h *Handler) superAgentChatNote(ctx context.Context, task *db.AgentTaskQueu
 		slog.Warn("router: super agent chat note failed; claiming without it",
 			"task_id", uuidToString(task.ID), "chat_session_id", uuidToString(task.ChatSessionID), "error", err)
 		return ""
+	}
+	if note != "" && featureflags.MCPOAuthV1Enabled(ctx, h.FeatureFlags) {
+		note += mcpsignin.RelayNote
 	}
 	return note
 }

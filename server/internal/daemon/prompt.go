@@ -148,6 +148,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	case connectedAppsHash != prior.ConnectedAppsHash:
 		b.WriteString(execenv.BuildConnectedAppsDeltaBlock(prior.ConnectedApps, task.ConnectedApps))
 	}
+	b.WriteString(buildMCPSignInBlock(task)) // mouse9527/multica fork (M-1070)
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))

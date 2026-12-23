@@ -13,6 +13,7 @@ import {
   deleteWorkspaceMcpOAuthClientSecret,
   disconnectAgentMcpOAuth,
   disconnectWorkspaceMcpOAuth,
+  isMcpOAuthHostsChanged,
   listAgentMcpOAuth,
   listWorkspaceMcpOAuth,
   mcpOAuthConnectionState,
@@ -143,27 +144,43 @@ describe("listWorkspaceMcpOAuth", () => {
 describe("connects and disconnects", () => {
   it("connects an agent entry by name and returns the authorization URL", async () => {
     serve(() => Response.json({ authorization_url: "https://auth.example.com/authorize?x=1" }));
-    await expect(connectAgentMcpOAuth("ws-1", "agent-1", "gate way", "/acme/agents/agent-1?view=mcp_config")).resolves.toBe(
+    await expect(connectAgentMcpOAuth("ws-1", "agent-1", "gate way", "/acme/agents/agent-1?view=mcp_config", null)).resolves.toBe(
       "https://auth.example.com/authorize?x=1",
     );
     expect(calls[0]).toMatchObject({
       method: "POST",
       url: `${AGENT}/gate%20way/connect`,
-      body: { return_to: "/acme/agents/agent-1?view=mcp_config" },
+      // No hosts were shown: the server refuses if the entry has some by now.
+      body: { return_to: "/acme/agents/agent-1?view=mcp_config", confirmed_hosts: { authorization: "", token: "" } },
     });
   });
 
   it("connects a workspace entry by id", async () => {
     serve(() => Response.json({ authorization_url: "https://auth.example.com/authorize?y=1" }));
-    await expect(connectWorkspaceMcpOAuth("ws-1", "srv-1", "/acme/settings?tab=mcp")).resolves.toBe(
+    const hosts = { authorization: "login.example.com", token: "api.example.com" };
+    await expect(connectWorkspaceMcpOAuth("ws-1", "srv-1", "/acme/settings?tab=mcp", hosts)).resolves.toBe(
       "https://auth.example.com/authorize?y=1",
     );
-    expect(calls[0]).toMatchObject({ method: "POST", url: `${WORKSPACE}/srv-1/connect`, body: { return_to: "/acme/settings?tab=mcp" } });
+    expect(calls[0]).toMatchObject({
+      method: "POST",
+      url: `${WORKSPACE}/srv-1/connect`,
+      body: { return_to: "/acme/settings?tab=mcp", confirmed_hosts: hosts },
+    });
+  });
+
+  it("tells a refusal because the confirmed hosts changed from any other", async () => {
+    const refusal = async (code: string) => {
+      serve(() => Response.json({ error: "x", code }, { status: 409 }));
+      return connectAgentMcpOAuth("ws-1", "agent-1", "gateway", "/", null).catch((error: unknown) => error);
+    };
+    expect(isMcpOAuthHostsChanged(await refusal("mcp_oauth_hosts_changed"))).toBe(true);
+    expect(isMcpOAuthHostsChanged(await refusal("something_else"))).toBe(false);
+    expect(isMcpOAuthHostsChanged(new Error("mcp_oauth_hosts_changed"))).toBe(false);
   });
 
   it("refuses a connect answer without a URL", async () => {
     serve(() => Response.json({}));
-    await expect(connectAgentMcpOAuth("ws-1", "agent-1", "gateway", "/")).rejects.toThrow(/unexpected response/);
+    await expect(connectAgentMcpOAuth("ws-1", "agent-1", "gateway", "/", null)).rejects.toThrow(/unexpected response/);
   });
 
   it("disconnects at their paths", async () => {

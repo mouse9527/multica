@@ -3770,6 +3770,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		MCPOAuthNotices:       mcpOAuth.Notices,
 		MCPOAuthProxy:         mcpOAuth.Proxy,
 		MCPOAuthNames:         mcpOAuth.Names,
+		MCPOAuthSignIn:        mcpOAuth.SignIn,
 		AppsOverlayMerged:     appsOverlayMerged,
 		McpConfigWithoutApps:  mcpConfigWithoutApps,
 		Model:                 agent.Model.String,

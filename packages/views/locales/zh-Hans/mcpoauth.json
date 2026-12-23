@@ -90,12 +90,28 @@
   "callback": {
     "working": "正在连接 MCP 服务器...",
     "failed_title": "无法连接 MCP 服务器",
-    "missing": "这个页面需要授权结果。请从 MCP 设置重新开始。",
+    "missing": "这个页面需要授权结果。请重新开始连接。",
     "denied": "授权已取消。",
-    "expired": "这个链接已经用过或已过期。请从 MCP 设置重新开始。",
+    "expired": "这个链接已经用过或已过期。请重新开始连接。",
     "not_allowed": "你已不能再连接这个 MCP 服务器。",
-    "sign_in": "请先在这个浏览器登录 Multica，再从 MCP 设置重新开始。",
-    "generic": "授权服务器没有完成连接。请从 MCP 设置重试。",
-    "go_to_app": "前往 Multica"
+    "sign_in": "请先在这个浏览器登录 Multica，再重新开始连接。",
+    "generic": "授权服务器没有完成连接。请重试。",
+    "go_to_app": "前往 Multica",
+    "go_back": "返回重试"
+  },
+  "chat": {
+    "checking": "正在检查连接...",
+    "connected": "{{name}} 已连接",
+    "needs_sign_in_again": "{{name}} 需要重新登录",
+    "needs_sign_in": "{{name}} 需要登录",
+    "sign_in_again": "重新登录",
+    "sign_in": "登录",
+    "sign_in_again_aria": "重新登录 {{name}}",
+    "sign_in_aria": "登录 {{name}}",
+    "waiting": "请在浏览器里完成登录，这里会自动更新。",
+    "open_failed": "没能打开登录页，请再试一次。",
+    "check_failed": "没能查到连接状态，请再试一次。",
+    "check_again": "重新检查",
+    "gone": "这个 MCP 服务器已不存在，或不属于当前工作区。"
   }
 }
