@@ -211,16 +211,27 @@ describe("McpSignInLink in a chat", () => {
     expect(screen.queryByText(/could not be opened/)).toBeNull();
   });
 
-  it("can be pressed again after coming back from the sign-in page with Back", async () => {
+  // An installed web app can show the sign-in page in a browser of its own:
+  // this page is not left, and nothing tells it that the sign-in was
+  // cancelled there. A page restored by the browser's Back is in the same state.
+  it("can be pressed again on the web when the page stayed and the sign-in was cancelled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     showInChat();
-    await userEvent.click(await signInButton());
-    await waitFor(() => expect(platform.openExternal).toHaveBeenCalled());
-    // The browser has left; the page as it was stays pending.
-    expect(await signInButton()).toBeDisabled();
-    const restored = new Event("pageshow");
-    Object.defineProperty(restored, "persisted", { value: true });
-    act(() => void window.dispatchEvent(restored));
+    fireEvent.click(await signInButton());
+    await waitFor(() => expect(platform.openExternal).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in to gateway again" })).toBeEnabled());
+
+    // Cancelled there: the server still says it needs signing in.
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3_100)));
     expect(await signInButton()).toBeEnabled();
+    fireEvent.click(await signInButton());
+    await waitFor(() => expect(platform.openExternal).toHaveBeenCalledTimes(2));
+    expect(connects()).toHaveLength(2);
+
+    // This time it goes through, and the page finds out by itself.
+    serveEntry(connected);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3_100)));
+    expect(await screen.findByText("gateway is connected")).toBeInTheDocument();
   });
 
   it("waits on desktop for the browser, and can be pressed again if it was cancelled there", async () => {

@@ -253,6 +253,9 @@ describe("WorkspaceMcpOAuthConnection", () => {
       returnTo: "/acme/agents/agent-1?view=mcp_config",
       confirmedHosts: null,
     }));
+    // The page may stay when the sign-in opens elsewhere (M-1070).
+    await waitFor(() => expect(mockOpenExternal).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Connect gateway" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Disconnect live" }));
     await waitFor(() => expect(mockDisconnectWorkspace).toHaveBeenCalledWith("srv-2"));
   });

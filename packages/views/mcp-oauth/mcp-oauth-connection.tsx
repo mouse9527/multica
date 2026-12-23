@@ -4,7 +4,7 @@
 // Modified for the mouse9527/multica fork: confirm manual endpoint hosts before connecting (M-295 stage 2).
 // Modified for the mouse9527/multica fork: also used by the sign-in button in a chat (M-1070).
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Loader2 } from "@multica/ui/icons";
 import type { McpOAuthConnectionState, McpOAuthEndpointHosts } from "@multica/core/mcp-oauth";
@@ -43,25 +43,16 @@ export interface McpOAuthConnectHandlers {
 
 /**
  * Connect and disconnect for the OAuth entries of one list. `pending` is the
- * key of the entry whose action is running. A connect sends the browser to
- * the authorization server and comes back to the current page; on desktop
- * the system browser opens and this page stays. `start` may resolve with null
- * when it finds there is nothing left to connect.
+ * key of the entry whose request is running, not of a sign-in going on
+ * elsewhere. A connect sends the browser to the authorization server and comes
+ * back to the current page; on desktop the system browser opens and this page
+ * stays. `start` may resolve with null when it finds there is nothing left to
+ * connect.
  */
 export function useMcpOAuthActions() {
   const { t } = useT("mcpoauth");
   const navigation = useNavigation();
   const [pending, setPending] = useState<string | null>(null);
-
-  // Coming back with the browser's Back button can restore this page as it
-  // was left, with the connect still pending.
-  useEffect(() => {
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) setPending(null);
-    };
-    window.addEventListener("pageshow", onPageShow);
-    return () => window.removeEventListener("pageshow", onPageShow);
-  }, []);
 
   const connect = (
     key: string,
@@ -85,11 +76,12 @@ export function useMcpOAuthActions() {
         // message is shown instead.
         throw new Error("");
       }
+      // Released on the web too: this page may stay (an installed web app
+      // shows the sign-in in a browser of its own) or be restored by Back,
+      // and a cancelled sign-in tells it nothing.
+      setPending(null);
       onOpened?.();
-      if (desktop) {
-        setPending(null);
-        if (!onOpened) toast.message(t(($) => $.connect_continue));
-      }
+      if (desktop && !onOpened) toast.message(t(($) => $.connect_continue));
     };
     run().catch((error: unknown) => {
       setPending(null);
