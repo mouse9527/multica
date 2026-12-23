@@ -110,7 +110,7 @@
     "sign_in_aria": "Entrar em {{name}}",
     "waiting": "Conclua o login no navegador. Isto se atualiza sozinho.",
     "open_failed": "Não foi possível abrir a página de login. Tente novamente.",
-    "check_failed": "Não foi possível verificar a conexão.",
+    "check_failed": "Não foi possível verificar a conexão. Tente novamente.",
     "check_again": "Verificar novamente",
     "gone": "Este servidor MCP não existe mais ou não está neste workspace."
   }

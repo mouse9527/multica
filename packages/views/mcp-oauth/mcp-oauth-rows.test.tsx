@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Agent } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -209,6 +210,18 @@ describe("AgentMcpOAuthConnection", () => {
 });
 
 describe("WorkspaceMcpOAuthConnection", () => {
+  // M-1070: the desktop shell answers that it could not open the browser.
+  it("says when the sign-in page could not be opened, and can be pressed again", async () => {
+    lists.workspace.servers = [{ server_id: "srv-1", name: "gateway", scope: "", problem: "", connection: null }];
+    mockConnectWorkspace.mockResolvedValue("https://auth.example.com/authorize?state=y");
+    mockOpenExternal.mockRejectedValueOnce(new Error("Error invoking remote method 'shell:openExternal'"));
+    render(<WorkspaceMcpOAuthConnection wsId="ws-1" serverId="srv-1" />, { wrapper: Shell });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Connect gateway" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Something went wrong. Try again."));
+    expect(screen.getByRole("button", { name: "Connect gateway" })).toBeEnabled();
+  });
+
   it("connects and disconnects the viewer's own connection", async () => {
     lists.workspace.servers = [
       { server_id: "srv-1", name: "gateway", scope: "", problem: "", connection: null },

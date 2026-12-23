@@ -12,11 +12,14 @@
  * choose `webTarget: "same-tab"` to avoid popup blocking.
  *
  * SSR-safe: no-op if `window` is not defined.
+ *
+ * mouse9527/multica fork (M-1070): on desktop this returns the main process's
+ * answer, which rejects when the system could not open the URL.
  */
 export function openExternal(
   url: string,
   options?: { webTarget?: "new-tab" | "same-tab" },
-): void {
+): void | Promise<void> {
   if (typeof window === "undefined") return;
   const desktopAPI = (
     window as unknown as {
@@ -24,8 +27,7 @@ export function openExternal(
     }
   ).desktopAPI;
   if (desktopAPI?.openExternal) {
-    void desktopAPI.openExternal(url);
-    return;
+    return desktopAPI.openExternal(url);
   }
   // Async-created Stripe URLs are commonly returned after the original click
   // task has finished, so opening a new tab can be blocked as a popup. The

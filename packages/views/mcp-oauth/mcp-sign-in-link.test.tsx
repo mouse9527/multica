@@ -165,6 +165,48 @@ describe("McpSignInLink in a chat", () => {
     expect(screen.queryByText(/could not be opened/)).toBeNull();
   });
 
+  it("starts nothing while the state cannot be checked", async () => {
+    showInChat();
+    const button = await signInButton();
+    // The connect itself would work; only the state is unknown.
+    server.list = () => Response.json({ error: "x" }, { status: 500 });
+    await userEvent.click(button);
+    expect(await screen.findByText("The connection could not be checked. Try again.")).toBeInTheDocument();
+    expect(connects()).toEqual([]);
+    expect(platform.openExternal).not.toHaveBeenCalled();
+    expect(await signInButton()).toBeEnabled();
+
+    // Signed in elsewhere in the meantime: the next press finds out.
+    serveEntry(connected);
+    await userEvent.click(await signInButton());
+    expect(await screen.findByText("gateway is connected")).toBeInTheDocument();
+    expect(connects()).toEqual([]);
+  });
+
+  it("starts nothing when the press finds the entry gone or no longer theirs", async () => {
+    showInChat();
+    const button = await signInButton();
+    server.list = () => Response.json({ error: "insufficient permissions" }, { status: 403 });
+    await userEvent.click(button);
+    expect(await screen.findByText("Only the agent's owner can connect it.")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(connects()).toEqual([]);
+  });
+
+  it("says when the desktop could not open the browser, and can be pressed again", async () => {
+    platform.desktop = true;
+    platform.openExternal.mockRejectedValueOnce(new Error("Error invoking remote method 'shell:openExternal'"));
+    showInChat();
+    await userEvent.click(await signInButton());
+    expect(await screen.findByText("The sign-in page could not be opened. Try again.")).toBeInTheDocument();
+    expect(screen.queryByText(/Finish signing in in your browser/)).toBeNull();
+
+    platform.openExternal.mockResolvedValueOnce(undefined);
+    await userEvent.click(await signInButton());
+    expect(await screen.findByText(/Finish signing in in your browser/)).toBeInTheDocument();
+    expect(screen.queryByText(/could not be opened/)).toBeNull();
+  });
+
   it("can be pressed again after coming back from the sign-in page with Back", async () => {
     showInChat();
     await userEvent.click(await signInButton());
@@ -250,6 +292,23 @@ describe("McpSignInLink in a chat", () => {
     expect(connects()).toEqual([]);
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(platform.openExternal).toHaveBeenCalledTimes(1));
+  });
+
+  it("asks about endpoints set by hand after the message was read, and again when they change", async () => {
+    showInChat();
+    const button = await signInButton();
+    serveEntry({ authorization_host: "login.example.com", token_host: "api.example.com" });
+    await userEvent.click(button);
+    expect(await screen.findByText("login.example.com")).toBeInTheDocument();
+
+    // Changed again while the question is open: what was agreed to is gone.
+    serveEntry({ authorization_host: "login.example.com", token_host: "other.example.com" });
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("other.example.com")).toBeInTheDocument();
+    expect(connects()).toEqual([]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(connects()).toHaveLength(1));
   });
 });
 

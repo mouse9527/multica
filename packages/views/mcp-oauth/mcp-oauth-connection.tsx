@@ -37,8 +37,8 @@ export interface McpOAuthConnectHandlers {
    * shows it in a browser of its own, this page stays and has to find out.
    */
   onOpened?: () => void;
-  /** It could not be opened. */
-  onFailed?: () => void;
+  /** `start` failed, or the system could not open the page. */
+  onFailed?: (error: unknown) => void;
 }
 
 /**
@@ -70,27 +70,32 @@ export function useMcpOAuthActions() {
   ) => {
     setPending(key);
     const returnTo = currentPath({ ...navigation, hash: "" });
-    start(returnTo).then(
-      (url) => {
-        if (url === null) {
-          setPending(null);
-          return;
-        }
-        const desktop = isDesktopShell();
-        if (!desktop) rememberMcpOAuthReturn(returnTo);
-        openExternal(url, { webTarget: "same-tab" });
-        onOpened?.();
-        if (desktop) {
-          setPending(null);
-          if (!onOpened) toast.message(t(($) => $.connect_continue));
-        }
-      },
-      (error) => {
+    const run = async () => {
+      const url = await start(returnTo);
+      if (url === null) {
         setPending(null);
-        if (onFailed) onFailed();
-        else toast.error(errorMessage(error, t(($) => $.action_failed)));
-      },
-    );
+        return;
+      }
+      const desktop = isDesktopShell();
+      if (!desktop) rememberMcpOAuthReturn(returnTo);
+      try {
+        await openExternal(url, { webTarget: "same-tab" });
+      } catch {
+        // The desktop shell's own words are not for the user; the generic
+        // message is shown instead.
+        throw new Error("");
+      }
+      onOpened?.();
+      if (desktop) {
+        setPending(null);
+        if (!onOpened) toast.message(t(($) => $.connect_continue));
+      }
+    };
+    run().catch((error: unknown) => {
+      setPending(null);
+      if (onFailed) onFailed(error);
+      else toast.error(errorMessage(error, t(($) => $.action_failed)));
+    });
   };
 
   const disconnect = (key: string, name: string, run: () => Promise<unknown>) => {
@@ -119,6 +124,11 @@ export interface McpOAuthEndpointHosts {
 /** The hosts to confirm before connecting, or null for an entry without manual endpoints. */
 export function mcpOAuthEndpointHosts(entry: { authorization_host: string; token_host: string }): McpOAuthEndpointHosts | null {
   return entry.authorization_host ? { authorization: entry.authorization_host, token: entry.token_host } : null;
+}
+
+/** Whether two answers of mcpOAuthEndpointHosts lead to the same place. */
+export function sameMcpOAuthEndpointHosts(a: McpOAuthEndpointHosts | null, b: McpOAuthEndpointHosts | null): boolean {
+  return a?.authorization === b?.authorization && a?.token === b?.token;
 }
 
 /**

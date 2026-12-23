@@ -110,7 +110,7 @@
     "sign_in_aria": "Se connecter à {{name}}",
     "waiting": "Terminez la connexion dans votre navigateur. L’état se met à jour tout seul.",
     "open_failed": "Impossible d’ouvrir la page de connexion. Réessayez.",
-    "check_failed": "Impossible de vérifier la connexion.",
+    "check_failed": "Impossible de vérifier la connexion. Réessayez.",
     "check_again": "Vérifier à nouveau",
     "gone": "Ce serveur MCP n’existe plus ou n’est pas dans cet espace de travail."
   }

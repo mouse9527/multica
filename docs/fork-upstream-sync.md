@@ -687,6 +687,7 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 
 - `packages/views/rich-content/rich-content.tsx`：`RichLink` 在 `isMentionHref` 分支之前认出这种链接。上游如果给 `mention://` 加了 `mcp` 类型，要改名避开。
 - `packages/views/chat/components/chat-message-list.tsx`：`Virtuoso` 外面包一层 `McpSignInButtons`。没有这一层，链接只显示文字（评论、待办都是这样）。
+- `packages/views/platform/open-external.ts`：桌面端把主进程的结果返回给调用方（上游是 `void` 掉），打不开浏览器时按钮才能提示重试。
 - `server/internal/handler/agent.go`、`daemon.go`：claim 的 `mcp_oauth_sign_in` 字段；`server/internal/daemon/types.go` 对应的字段。
 - `server/internal/daemon/prompt.go`：`perTurnContextBlocks` 里一行 `buildMCPSignInBlock(task)`。旧 daemon 不认识这个字段，行为和以前一样，所以要升级 daemon 智能体才会知道断的是哪个 MCP。
 - `server/internal/service/builtin_skills/multica-platform/references/mentions.md`：「An MCP sign-in link for a chat」一节。

@@ -18,7 +18,13 @@ import { useCurrentWorkspace } from "@multica/core/paths";
 import { AlertCircle, CheckCircle2, Loader2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../i18n";
-import { McpOAuthEndpointsDialog, mcpOAuthEndpointHosts, useMcpOAuthActions } from "./mcp-oauth-connection";
+import {
+  McpOAuthEndpointsDialog,
+  mcpOAuthEndpointHosts,
+  sameMcpOAuthEndpointHosts,
+  useMcpOAuthActions,
+  type McpOAuthEndpointHosts,
+} from "./mcp-oauth-connection";
 import type { McpSignInTarget } from "./mcp-sign-in-href";
 
 /** How often a sign-in going on in another window is looked for, and for how long (server: mcpoauth.PendingTTL). */
@@ -56,6 +62,14 @@ function isConnected(entry: McpOAuthAgentEntry | undefined): boolean {
   return !!entry && !entry.problem && mcpOAuthConnectionState(entry.connection) === "connected";
 }
 
+/** The server's refusal to show the list to someone who may not sign in. */
+function isRefused(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403;
+}
+
+/** The state could not be read before signing in, so nothing was started. */
+class StateUnreadError extends Error {}
+
 /**
  * The state of the agent owner's connection to one entry, as the server has
  * it now, and the button that signs in through the same connect the settings
@@ -66,8 +80,9 @@ function McpSignInRow({ wsId, agentId, name }: { wsId: string } & McpSignInTarge
   const { t } = useT("mcpoauth");
   // When the sign-in page was last opened in another window, or null.
   const [openedAt, setOpenedAt] = useState<number | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [failure, setFailure] = useState<"check" | "open" | null>(null);
+  // The hosts being confirmed: those the server named when the button was pressed.
+  const [confirming, setConfirming] = useState<McpOAuthEndpointHosts | null>(null);
   const waiting = openedAt !== null;
   const list = useQuery({
     ...agentMcpOAuthStatusOptions(wsId, agentId),
@@ -83,16 +98,36 @@ function McpSignInRow({ wsId, agentId, name }: { wsId: string } & McpSignInTarge
     return () => clearTimeout(timer);
   }, [openedAt]);
 
-  const signIn = () => {
-    setFailed(false);
+  /**
+   * Every press decides on what the server says now, never on what this
+   * message last showed: the entry may have been signed in to elsewhere,
+   * removed, or given other endpoints since. `confirmed` is the hosts just
+   * agreed to; if the entry has others by now, they are asked about again.
+   * When the server cannot say, nothing is started.
+   */
+  const signIn = (confirmed: McpOAuthEndpointHosts | null) => {
+    setFailure(null);
+    setConfirming(null);
     actions.connect(
       "entry",
       async (returnTo) => {
-        // Signed in from another tab or device since this was read: nothing to do.
-        if (isConnected(findEntry((await list.refetch()).data, name))) return null;
+        const read = await list.refetch();
+        if (isRefused(read.error)) return null;
+        if (read.isError || !read.data) throw new StateUnreadError();
+        const fresh = findEntry(read.data, name);
+        // The line already shows why there is nothing to start.
+        if (!fresh || fresh.problem || !read.data.can_connect || isConnected(fresh)) return null;
+        const hosts = mcpOAuthEndpointHosts(fresh);
+        if (hosts && !sameMcpOAuthEndpointHosts(hosts, confirmed)) {
+          setConfirming(hosts);
+          return null;
+        }
         return connect.mutateAsync({ name, returnTo });
       },
-      { onOpened: () => setOpenedAt(Date.now()), onFailed: () => setFailed(true) },
+      {
+        onOpened: () => setOpenedAt(Date.now()),
+        onFailed: (error) => setFailure(error instanceof StateUnreadError ? "check" : "open"),
+      },
     );
   };
 
@@ -104,24 +139,22 @@ function McpSignInRow({ wsId, agentId, name }: { wsId: string } & McpSignInTarge
   if (list.isPending) {
     icon = <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />;
     hint = t(($) => $.chat.checking);
+  } else if (isRefused(list.error)) {
+    hint = t(($) => $.owner_only);
   } else if (!list.data) {
-    if (list.error instanceof ApiError && list.error.status === 403) {
-      hint = t(($) => $.owner_only);
-    } else {
-      hint = t(($) => $.chat.check_failed);
-      action = (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="max-md:min-h-11"
-          disabled={list.isFetching}
-          onClick={() => void list.refetch()}
-        >
-          {t(($) => $.chat.check_again)}
-        </Button>
-      );
-    }
+    hint = t(($) => $.chat.check_failed);
+    action = (
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="max-md:min-h-11"
+        disabled={list.isFetching}
+        onClick={() => void list.refetch()}
+      >
+        {t(($) => $.chat.check_again)}
+      </Button>
+    );
   } else if (!entry) {
     hint = t(($) => $.chat.gone);
   } else if (entry.problem) {
@@ -137,9 +170,8 @@ function McpSignInRow({ wsId, agentId, name }: { wsId: string } & McpSignInTarge
       hint = t(($) => $.owner_only);
     } else {
       const pending = actions.pending !== null;
-      const hosts = mcpOAuthEndpointHosts(entry);
-      if (failed) {
-        hint = t(($) => $.chat.open_failed);
+      if (failure !== null) {
+        hint = failure === "check" ? t(($) => $.chat.check_failed) : t(($) => $.chat.open_failed);
       } else if (waiting) {
         hint = t(($) => $.chat.waiting);
       }
@@ -152,17 +184,19 @@ function McpSignInRow({ wsId, agentId, name }: { wsId: string } & McpSignInTarge
             disabled={pending}
             aria-busy={pending || undefined}
             aria-label={expired ? t(($) => $.chat.sign_in_again_aria, { name }) : t(($) => $.chat.sign_in_aria, { name })}
-            onClick={() => (hosts ? setConfirming(true) : signIn())}
+            onClick={() => signIn(null)}
           >
             {pending && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
             {expired ? t(($) => $.chat.sign_in_again) : t(($) => $.chat.sign_in)}
           </Button>
           <McpOAuthEndpointsDialog
             name={name}
-            hosts={hosts}
-            open={confirming}
-            onOpenChange={setConfirming}
-            onContinue={signIn}
+            hosts={confirming}
+            open={confirming !== null}
+            onOpenChange={(open) => {
+              if (!open) setConfirming(null);
+            }}
+            onContinue={() => signIn(confirming)}
           />
         </>
       );

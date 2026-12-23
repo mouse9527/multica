@@ -110,7 +110,7 @@
     "sign_in_aria": "Iniciar sesión en {{name}}",
     "waiting": "Termina de iniciar sesión en tu navegador. Esto se actualiza solo.",
     "open_failed": "No se pudo abrir la página de inicio de sesión. Inténtalo de nuevo.",
-    "check_failed": "No se pudo comprobar la conexión.",
+    "check_failed": "No se pudo comprobar la conexión. Inténtalo de nuevo.",
     "check_again": "Volver a comprobar",
     "gone": "Este servidor MCP ya no existe o no está en este espacio de trabajo."
   }
