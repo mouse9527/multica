@@ -4,6 +4,7 @@
 // Modified for the mouse9527/multica fork: a fake server that also takes pre-registered clients (M-295).
 // Modified for the mouse9527/multica fork: resource indicator and protected resource metadata configurable (M-295 stage 2).
 // Modified for the mouse9527/multica fork: the resource its metadata states is configurable (M-295 stage 3).
+// Modified for the mouse9527/multica fork: token responses can state lifetimes (M-1063).
 
 package mcpoauth
 
@@ -68,6 +69,17 @@ type fakeOAuthServer struct {
 	// statedResource, when set, is the resource its RFC 9728 document
 	// claims.
 	statedResource string
+	// lifetimes are extra fields of every token response.
+	lifetimes map[string]any
+}
+
+// tokenResponse is a token response with the lifetimes; f.mu is held.
+func (f *fakeOAuthServer) tokenResponse(access, tokenType, refresh string) map[string]any {
+	out := map[string]any{"access_token": access, "token_type": tokenType, "expires_in": fakeAccessLifetime, "refresh_token": refresh}
+	for name, value := range f.lifetimes {
+		out[name] = value
+	}
+	return out
 }
 
 // expectedResource is the resource indicator requests must carry.
@@ -238,7 +250,7 @@ func (f *fakeOAuthServer) token(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		writeTestJSON(w, map[string]any{"access_token": "at-1", "token_type": "Bearer", "expires_in": fakeAccessLifetime, "refresh_token": "rt-1"})
+		writeTestJSON(w, f.tokenResponse("at-1", "Bearer", "rt-1"))
 	case "refresh_token":
 		if f.refreshStatus != 0 {
 			if f.refreshError != "" {
@@ -250,7 +262,7 @@ func (f *fakeOAuthServer) token(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(f.refreshStatus)
 			return
 		}
-		writeTestJSON(w, map[string]any{"access_token": "at-2", "token_type": "bearer", "expires_in": fakeAccessLifetime, "refresh_token": "rt-2"})
+		writeTestJSON(w, f.tokenResponse("at-2", "bearer", "rt-2"))
 	default:
 		w.WriteHeader(http.StatusBadRequest)
 	}

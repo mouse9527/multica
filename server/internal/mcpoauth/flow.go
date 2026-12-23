@@ -4,6 +4,7 @@
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: manual endpoints, resource and audience (M-295 stage 2).
 // Modified for the mouse9527/multica fork: extra authorization parameters (M-295 stage 3).
+// Modified for the mouse9527/multica fork: record the token lifetimes a connect was given (M-1063).
 
 package mcpoauth
 
@@ -11,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 
@@ -65,6 +67,9 @@ var (
 // AllowedOriginsEnv) and follows no redirects.
 type Flow struct {
 	Store *Store
+	// Track records the token lifetimes the authorization server states
+	// (mcp_oauth_keepalive), for the background refresh.
+	Track bool
 }
 
 // Start begins connecting userID to the target entry: the authorization
@@ -199,6 +204,9 @@ func (f Flow) Complete(ctx context.Context, state, code, iss, userID string, che
 		ExpiresIn:     token.ExpiresIn,
 		Scope:         token.Scope,
 	})
+	if err == nil && f.Track {
+		f.Store.recordLifetimes(ctx, slog.Default(), pending.ServerRef, pending.UserID, "connect", token, f.Store.now())
+	}
 	return pending, err
 }
 

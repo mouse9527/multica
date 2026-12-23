@@ -43,6 +43,8 @@ type OAuthTokenResponse struct {
 	ExpiresIn    int64
 	RefreshToken string
 	Scope        string
+	// Modified for the mouse9527/multica fork (M-1063): see oauth_lifetimes_fork.go.
+	Lifetimes OAuthLifetimes
 }
 
 // ValidateOAuthMetadata applies the same SSRF boundary to operator-supplied
@@ -397,6 +399,7 @@ func requestOAuthToken(ctx context.Context, rawEndpoint string, values url.Value
 		ExpiresIn    json.RawMessage `json:"expires_in"`
 		RefreshToken string          `json:"refresh_token"`
 		Scope        string          `json:"scope"`
+		oauthLifetimeFields
 	}
 	if err := doOAuthJSON(NewSecureHTTPClient(endpoint), request, &response); err != nil {
 		return OAuthTokenResponse{}, err
@@ -416,6 +419,7 @@ func requestOAuthToken(ctx context.Context, rawEndpoint string, values url.Value
 	return OAuthTokenResponse{
 		AccessToken: response.AccessToken, TokenType: "Bearer", ExpiresIn: expiresIn,
 		RefreshToken: response.RefreshToken, Scope: response.Scope,
+		Lifetimes: response.lifetimes(),
 	}, nil
 }
 

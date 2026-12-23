@@ -48,6 +48,8 @@ import {
 } from "../../mcp-oauth/mcp-oauth-rows";
 // mouse9527/multica fork: client secrets of pre-registered OAuth clients (M-295).
 import { useWorkspaceMcpOAuthClientSecret } from "../../mcp-oauth/mcp-oauth-client-secret";
+// mouse9527/multica fork: idle limits of OAuth entries (M-1063).
+import { useWorkspaceMcpOAuthIdleLimit } from "../../mcp-oauth/mcp-oauth-idle-limit";
 // mouse9527/multica fork: the edit dialog opens on the saved entry (M-535).
 import {
   WorkspaceMcpServerConfigError,
@@ -95,6 +97,7 @@ export function McpTab() {
   const [editingServer, setEditingServer] = useState<WorkspaceMcpServer | null>(
     null,
   );
+  const oauthIdleLimit = useWorkspaceMcpOAuthIdleLimit(wsId, canManage, editingServer?.name);
   // The saved entry of the server being edited. The editor opens only once it
   // has been read in full: saving a form that started blank would replace the
   // entry with whatever was typed into it.
@@ -361,6 +364,7 @@ export function McpTab() {
         oauthAvailable={oauthAvailable}
         oauthClientSecretSet={oauthClientSecret.isSet(editingServer?.name)}
         onSaveOAuthClientSecret={oauthAvailable && canManage ? oauthClientSecret.save : undefined}
+        oauthIdleLimit={oauthIdleLimit}
         onOpenChange={setEditorOpen}
         onSave={handleSaveServer}
       />

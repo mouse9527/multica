@@ -79,6 +79,11 @@
     "resource_hint": "Se envía como indicador de recurso en lugar de la URL del servidor.",
     "audience_label": "Audiencia (opcional)",
     "audience_hint": "Se envía con la solicitud de autorización, para servidores que la piden.",
+    "idle_limit_label": "Límite de inactividad del token de actualización (horas, opcional)",
+    "idle_limit_hint": "Cuánto tiempo conserva el servidor de autorización un token de actualización sin usar. Déjalo vacío para determinarlo automáticamente.",
+    "idle_limit_invalid": "Introduce un número de horas entre 0,5 y 8760.",
+    "idle_limit_save_failed": "El servidor se guardó, pero el límite de inactividad del token de actualización no: {{error}}",
+    "idle_limit_retry": "El servidor está guardado. Guarda de nuevo para reintentar el límite de inactividad del token de actualización.",
     "params_label": "Parámetros de autorización adicionales (opcional)",
     "params_hint": "Se añaden a la solicitud de inicio de sesión, para servidores que los necesitan, como access_type=offline para obtener un token de actualización."
   },

@@ -79,6 +79,11 @@
     "resource_hint": "Enviado como indicador de recurso no lugar da URL do servidor.",
     "audience_label": "Audiência (opcional)",
     "audience_hint": "Enviado com a solicitação de autorização, para servidores que exigem um.",
+    "idle_limit_label": "Limite de inatividade do refresh token (horas, opcional)",
+    "idle_limit_hint": "Por quanto tempo o servidor de autorização mantém um refresh token sem uso. Deixe vazio para determinar automaticamente.",
+    "idle_limit_invalid": "Digite um número de horas entre 0,5 e 8760.",
+    "idle_limit_save_failed": "O servidor foi salvo, mas o limite de inatividade do refresh token não: {{error}}",
+    "idle_limit_retry": "O servidor está salvo. Salve novamente para tentar gravar o limite de inatividade do refresh token outra vez.",
     "params_label": "Parâmetros extras de autorização (opcional)",
     "params_hint": "Adicionados à solicitação de login, para servidores que precisam deles, como access_type=offline para obter um refresh token."
   },

@@ -2,6 +2,7 @@
 // Added by the mouse9527/multica fork: server-hosted OAuth 2.1 MCP (M-230).
 // Modified for the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
+// Modified for the mouse9527/multica fork: idle limit of an entry (M-1063).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, setApiInstance } from "../api";
 import {
@@ -15,6 +16,8 @@ import {
   listAgentMcpOAuth,
   listWorkspaceMcpOAuth,
   mcpOAuthConnectionState,
+  saveAgentMcpOAuthIdleLimit,
+  saveWorkspaceMcpOAuthIdleLimit,
   setAgentMcpOAuthClientSecret,
   setWorkspaceMcpOAuthClientSecret,
 } from ".";
@@ -239,6 +242,48 @@ describe("pre-registered clients", () => {
       ["DELETE", `${AGENT}/gate%20way/client-secret`, undefined],
       ["PUT", `${WORKSPACE}/srv-1/client-secret`, { client_secret: "sk-2" }],
       ["DELETE", `${WORKSPACE}/srv-1/client-secret`, undefined],
+    ]);
+    expect(calls[0]?.headers).toMatchObject({ "X-Workspace-ID": "ws-1" });
+  });
+});
+
+describe("idle limit", () => {
+  it("reads the limit set for an entry, null when absent or malformed", async () => {
+    serve(() =>
+      Response.json({
+        servers: [
+          { name: "set", idle_limit_seconds: 28800 },
+          { name: "old-server" },
+          { name: "odd", idle_limit_seconds: "8h" },
+          { name: "zero", idle_limit_seconds: 0 },
+        ],
+        can_connect: true,
+      }),
+    );
+    const list = await listAgentMcpOAuth("ws-1", "agent-1");
+    expect(list.servers.map((s) => [s.name, s.idle_limit_seconds])).toEqual([
+      ["set", 28800],
+      ["old-server", null],
+      ["odd", null],
+      ["zero", null],
+    ]);
+
+    serve(() => Response.json({ servers: [{ server_id: "srv-1", name: "set", idle_limit_seconds: 3600 }] }));
+    const ws = await listWorkspaceMcpOAuth("ws-1");
+    expect(ws.servers[0]?.idle_limit_seconds).toBe(3600);
+  });
+
+  it("sets and clears it at its own paths", async () => {
+    serve(() => new Response(null, { status: 204 }));
+    await saveAgentMcpOAuthIdleLimit("ws-1", "agent-1", "gate way", 28800);
+    await saveAgentMcpOAuthIdleLimit("ws-1", "agent-1", "gate way", null);
+    await saveWorkspaceMcpOAuthIdleLimit("ws-1", "srv-1", 3600);
+    await saveWorkspaceMcpOAuthIdleLimit("ws-1", "srv-1", null);
+    expect(calls.map((c) => [c.method, c.url, c.body])).toEqual([
+      ["PUT", `${AGENT}/gate%20way/idle-limit`, { idle_limit_seconds: 28800 }],
+      ["DELETE", `${AGENT}/gate%20way/idle-limit`, undefined],
+      ["PUT", `${WORKSPACE}/srv-1/idle-limit`, { idle_limit_seconds: 3600 }],
+      ["DELETE", `${WORKSPACE}/srv-1/idle-limit`, undefined],
     ]);
     expect(calls[0]?.headers).toMatchObject({ "X-Workspace-ID": "ws-1" });
   });

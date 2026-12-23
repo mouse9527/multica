@@ -1,11 +1,12 @@
 // Added by the mouse9527/multica fork: pre-registered OAuth clients for MCP entries (M-295).
+// Modified for the mouse9527/multica fork: the write is shared with the idle limit (M-1063).
 //
 // The client secret of an entry that names a pre-registered OAuth client is
 // not part of the entry: the entry dialog saves it through its own endpoint
 // once the entry is saved, and the lists only say whether one is set. These
 // hooks give the two MCP pages what the dialog needs for that.
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   deleteAgentMcpOAuthClientSecret,
@@ -20,27 +21,37 @@ import { useT } from "../i18n";
 import { useAgentMcpOAuthList, useWorkspaceMcpOAuthList } from "./mcp-oauth-rows";
 
 /**
- * Runs a client secret write. A failure is shown here and rethrown; the
- * dialog then stays open with what was typed and retries only the secret,
- * since the entry itself is already saved.
+ * Runs the write of a setting kept outside the entry (its client secret, its
+ * idle limit). A failure is shown here, as `failed` words it, and rethrown;
+ * the dialog then stays open with what was typed and retries only that, since
+ * the entry itself is already saved.
  */
-function useSecretWrite(wsId: string) {
+export function useMcpOAuthEntryWrite(wsId: string, failed: (error: string) => string) {
   const { t } = useT("mcpoauth");
   const invalidate = useInvalidateMcpOAuth(wsId);
   return async (write: () => Promise<void>) => {
     try {
       await write();
     } catch (error) {
-      toast.error(
-        t(($) => $.client.secret_save_failed, {
-          error: error instanceof Error && error.message ? error.message : t(($) => $.action_failed),
-        }),
-      );
+      toast.error(failed(error instanceof Error && error.message ? error.message : t(($) => $.action_failed)));
       throw error;
     } finally {
       await invalidate();
     }
   };
+}
+
+function useSecretWrite(wsId: string) {
+  const { t } = useT("mcpoauth");
+  return useMcpOAuthEntryWrite(wsId, (error) => t(($) => $.client.secret_save_failed, { error }));
+}
+
+/** Finds a workspace library entry by name, read afresh: it may have just been created. */
+export async function workspaceMcpServerIdByName(qc: QueryClient, wsId: string, name: string): Promise<string> {
+  const library = await qc.fetchQuery({ ...workspaceMcpServersOptions(wsId), staleTime: 0 });
+  const server = library.find((item) => item.name === name);
+  if (!server) throw new Error(`MCP server "${name}" not found`);
+  return server.id;
 }
 
 export interface McpOAuthClientSecretControls {
@@ -79,11 +90,9 @@ export function useWorkspaceMcpOAuthClientSecret(wsId: string, enabled: boolean)
       name !== undefined && (list.data?.servers?.some((entry) => entry.name === name && entry.client_secret_set) ?? false),
     save: (name, clientSecret) =>
       run(async () => {
-        const library = await qc.fetchQuery({ ...workspaceMcpServersOptions(wsId), staleTime: 0 });
-        const server = library.find((item) => item.name === name);
-        if (!server) throw new Error(`MCP server "${name}" not found`);
-        if (clientSecret === null) await deleteWorkspaceMcpOAuthClientSecret(wsId, server.id);
-        else await setWorkspaceMcpOAuthClientSecret(wsId, server.id, clientSecret);
+        const serverId = await workspaceMcpServerIdByName(qc, wsId, name);
+        if (clientSecret === null) await deleteWorkspaceMcpOAuthClientSecret(wsId, serverId);
+        else await setWorkspaceMcpOAuthClientSecret(wsId, serverId, clientSecret);
       }),
   };
 }

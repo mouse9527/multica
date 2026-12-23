@@ -475,8 +475,8 @@ func TestMCPOAuthTablesStayInvisibleToSqlc(t *testing.T) {
 	}
 	// 9023 creates three tables; 9026 recreates two of them keyed by ref;
 	// 9027 adds mcp_oauth_entry_client; 9039 creates upstream's
-	// mcp_oauth_client where 796 was skipped.
-	if created != 7 {
-		t.Fatalf("DO blocks create %d MCP OAuth tables, want 7", created)
+	// mcp_oauth_client where 796 was skipped; 9040 adds mcp_oauth_keepalive.
+	if created != 8 {
+		t.Fatalf("DO blocks create %d MCP OAuth tables, want 8", created)
 	}
 }

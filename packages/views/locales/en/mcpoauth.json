@@ -79,6 +79,11 @@
     "resource_hint": "Sent as the resource indicator instead of the server URL.",
     "audience_label": "Audience (optional)",
     "audience_hint": "Sent with the authorization request, for servers that ask for one.",
+    "idle_limit_label": "Refresh token idle limit (hours, optional)",
+    "idle_limit_hint": "How long the authorization server keeps an unused refresh token. Leave empty to work it out automatically.",
+    "idle_limit_invalid": "Enter a number of hours from 0.5 to 8760.",
+    "idle_limit_save_failed": "The server was saved, but the refresh token idle limit was not: {{error}}",
+    "idle_limit_retry": "The server is saved. Save again to retry the refresh token idle limit.",
     "params_label": "Extra authorization parameters (optional)",
     "params_hint": "Added to the sign-in request, for servers that need them, such as access_type=offline for a refresh token."
   },

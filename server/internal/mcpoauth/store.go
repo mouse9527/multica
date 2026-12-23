@@ -2,6 +2,7 @@
 // Modified for the mouse9527/multica fork: connections keyed by entry ref (M-269).
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: manual endpoints, resource and audience (M-295 stage 2).
+// Modified for the mouse9527/multica fork: keep-alive rows go with their entry, connection and account (M-1063).
 
 package mcpoauth
 
@@ -482,11 +483,13 @@ func (s *Store) DeleteConnection(ctx context.Context, workspaceID, ref, userID s
 // connects to it in flight. It needs no key, so it can run inside another
 // write's transaction. It reports whether a connection was there.
 func DeleteUserConnection(ctx context.Context, q Querier, workspaceID, ref, userID string) (bool, error) {
-	if _, err := q.Exec(ctx, `
-		DELETE FROM mcp_oauth_state
-		WHERE workspace_id = $1::uuid AND server_ref = $2 AND user_id = $3::uuid`,
-		workspaceID, ref, userID); err != nil {
-		return false, err
+	for _, table := range []string{"mcp_oauth_state", "mcp_oauth_keepalive"} {
+		if _, err := q.Exec(ctx, `
+			DELETE FROM `+table+`
+			WHERE workspace_id = $1::uuid AND server_ref = $2 AND user_id = $3::uuid`,
+			workspaceID, ref, userID); err != nil {
+			return false, err
+		}
 	}
 	tag, err := q.Exec(ctx, `
 		DELETE FROM mcp_oauth_connection
@@ -499,7 +502,7 @@ func DeleteUserConnection(ctx context.Context, q Querier, workspaceID, ref, user
 }
 
 // entryTables are the tables that hold rows of one entry, keyed by its ref.
-var entryTables = []string{"mcp_oauth_state", "mcp_oauth_connection", "mcp_oauth_entry_client"}
+var entryTables = []string{"mcp_oauth_state", "mcp_oauth_connection", "mcp_oauth_entry_client", "mcp_oauth_keepalive"}
 
 // DeleteEntryData removes every user's connection to an entry, every connect
 // to it in flight and its client secret: the entry was deleted. Like
@@ -535,10 +538,11 @@ func DeleteAgentEntryDataExcept(ctx context.Context, q Querier, workspaceID, age
 
 // DeleteAccountData removes every connection of a deleted account and its
 // connects in flight, in every workspace: the tokens were granted by that
-// person. Client secrets belong to the entry, not to a user, and stay. It
+// person. Client secrets and idle limits belong to the entry, not to a user,
+// and stay. It
 // needs no key and is safe to repeat (M-644).
 func DeleteAccountData(ctx context.Context, q Querier, userID any) error {
-	for _, table := range []string{"mcp_oauth_state", "mcp_oauth_connection"} {
+	for _, table := range []string{"mcp_oauth_state", "mcp_oauth_connection", "mcp_oauth_keepalive"} {
 		if _, err := q.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1`, userID); err != nil {
 			return fmt.Errorf("delete %s: %w", table, err)
 		}

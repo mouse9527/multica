@@ -1,5 +1,6 @@
 // Added by the mouse9527/multica fork: pre-registered OAuth clients for MCP entries (M-295).
 // Modified for the mouse9527/multica fork: manual endpoints, resource and audience (M-295 stage 2).
+// Modified for the mouse9527/multica fork: an entry's idle limit is loaded and dropped the same way (M-1063).
 
 package handler
 
@@ -134,7 +135,7 @@ func (h *Handler) agentMCPOAuthClientEntry(w http.ResponseWriter, r *http.Reques
 		return db.Agent{}, mcpOAuthEntry{}, nil, false
 	}
 	if entry.Source != mcpOAuthSourceAgent {
-		writeErrorCode(w, http.StatusConflict, "mcp_oauth_workspace_entry", "this is a workspace MCP entry: set its client secret in the workspace MCP settings")
+		writeErrorCode(w, http.StatusConflict, "mcp_oauth_workspace_entry", "this is a workspace MCP entry: change it in the workspace MCP settings")
 		return db.Agent{}, mcpOAuthEntry{}, nil, false
 	}
 	return agent, entry, store, true
@@ -236,6 +237,11 @@ func (h *Handler) settleChangedMCPOAuthClient(ctx context.Context, workspaceID, 
 	if forget {
 		if err := mcpoauth.ForgetClientSecret(ctx, h.DB, workspaceID, ref); err != nil {
 			slog.Warn("mcp oauth: forget client secret failed", "server_ref", ref, "error", err)
+		}
+	}
+	if !mcpoauth.IsOAuthEntry(after) {
+		if err := mcpoauth.ClearIdleLimit(ctx, h.DB, workspaceID, ref); err != nil {
+			slog.Warn("mcp oauth: forget idle limit failed", "server_ref", ref, "error", err)
 		}
 	}
 }

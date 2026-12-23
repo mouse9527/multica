@@ -68,6 +68,8 @@ import {
 } from "../../../mcp-oauth/mcp-oauth-rows";
 // mouse9527/multica fork: client secrets of pre-registered OAuth clients (M-295).
 import { useAgentMcpOAuthClientSecret } from "../../../mcp-oauth/mcp-oauth-client-secret";
+// mouse9527/multica fork: idle limits of OAuth entries (M-1063).
+import { useAgentMcpOAuthIdleLimit } from "../../../mcp-oauth/mcp-oauth-idle-limit";
 
 export function McpConfigTab({
   agent,
@@ -150,6 +152,7 @@ export function McpConfigTab({
   const [editingServer, setEditingServer] = useState<ManagedMcpServer | null>(
     null,
   );
+  const oauthIdleLimit = useAgentMcpOAuthIdleLimit(agent, canEdit, editingServer?.name);
   const [renamingServer, setRenamingServer] =
     useState<ManagedMcpServer | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -560,6 +563,7 @@ export function McpConfigTab({
           oauthAvailable={oauthAvailable}
           oauthClientSecretSet={oauthClientSecret.isSet(editingServer?.name)}
           onSaveOAuthClientSecret={oauthAvailable && canEdit ? oauthClientSecret.save : undefined}
+          oauthIdleLimit={oauthIdleLimit}
           onOpenChange={setEditorOpen}
           onSave={handleSaveServer}
         />

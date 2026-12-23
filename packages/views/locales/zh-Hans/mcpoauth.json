@@ -79,6 +79,11 @@
     "resource_hint": "作为资源指示符发送，代替服务器地址。",
     "audience_label": "Audience（可选）",
     "audience_hint": "随授权请求发送，适用于要求它的服务器。",
+    "idle_limit_label": "RT 闲置上限（小时，可选）",
+    "idle_limit_hint": "刷新令牌（RT）闲置多久后会被授权服务器作废。留空就自动判断。",
+    "idle_limit_invalid": "请填写 0.5 到 8760 之间的小时数。",
+    "idle_limit_save_failed": "服务器已保存，但 RT 闲置上限没有保存：{{error}}",
+    "idle_limit_retry": "服务器已保存。再次保存会重试保存 RT 闲置上限。",
     "params_label": "额外授权参数（可选）",
     "params_hint": "加到登录请求上，供需要它们的服务器使用，例如用 access_type=offline 换取刷新令牌。"
   },

@@ -109,6 +109,7 @@ func workspaceOAuthEntryForTest(t *testing.T, name, url string) (serverID, ref s
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM mcp_oauth_connection WHERE server_ref = $1`, ref)
 		testPool.Exec(context.Background(), `DELETE FROM mcp_oauth_state WHERE server_ref = $1`, ref)
+		testPool.Exec(context.Background(), `DELETE FROM mcp_oauth_keepalive WHERE server_ref = $1`, ref)
 	})
 	return serverID, ref
 }

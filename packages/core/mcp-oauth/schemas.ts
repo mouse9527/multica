@@ -2,6 +2,7 @@
 // Modified for the mouse9527/multica fork: OAuth as an auth mode of MCP entries (M-269).
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: manual endpoint hosts (M-295 stage 2).
+// Modified for the mouse9527/multica fork: idle limit of an entry (M-1063).
 
 import { z } from "zod";
 
@@ -25,6 +26,9 @@ const flag = z.boolean().optional().catch(undefined).transform((v) => v ?? false
 
 /** Absent on an older server, or for an entry without manual endpoints: read as "". */
 const optionalText = z.string().optional().catch(undefined).transform((v) => v ?? "");
+
+/** Seconds; absent on an older server, while the setting is off, and when none is set: read as null. */
+const idleLimit = z.number().positive().optional().catch(undefined).transform((v) => v ?? null);
 
 /**
  * What a list says about an entry's OAuth client: whether it names a client
@@ -54,6 +58,8 @@ export const McpOAuthAgentEntrySchema = z.object({
   /** Why the entry cannot be connected; empty when it can. */
   problem: z.string().optional().catch(undefined).transform((v) => v ?? ""),
   ...client,
+  /** How long its authorization server lets a refresh token go unused, as set for the entry. */
+  idle_limit_seconds: idleLimit,
   connection,
 });
 
@@ -69,6 +75,7 @@ export const McpOAuthWorkspaceEntrySchema = z.object({
   scope: z.string().catch(""),
   problem: z.string().optional().catch(undefined).transform((v) => v ?? ""),
   ...client,
+  idle_limit_seconds: idleLimit,
   connection,
 });
 

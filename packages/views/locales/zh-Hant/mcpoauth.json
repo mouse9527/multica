@@ -79,6 +79,11 @@
     "resource_hint": "作為資源指示符傳送，取代伺服器網址。",
     "audience_label": "Audience（選填）",
     "audience_hint": "隨授權請求傳送，適用於要求它的伺服器。",
+    "idle_limit_label": "RT 閒置上限（小時，選填）",
+    "idle_limit_hint": "重新整理權杖（RT）閒置多久後會被授權伺服器作廢。留空就自動判斷。",
+    "idle_limit_invalid": "請填寫 0.5 到 8760 之間的小時數。",
+    "idle_limit_save_failed": "伺服器已儲存，但 RT 閒置上限沒有儲存：{{error}}",
+    "idle_limit_retry": "伺服器已儲存。再次儲存會重試儲存 RT 閒置上限。",
     "params_label": "額外授權參數（選填）",
     "params_hint": "加到登入請求上，供需要它們的伺服器使用，例如用 access_type=offline 取得重新整理權杖。"
   },

@@ -4,11 +4,13 @@
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: manual endpoints, resource and audience (M-295 stage 2).
 // Modified for the mouse9527/multica fork: extra authorization parameters (M-295 stage 3).
+// Modified for the mouse9527/multica fork: idle limit of an entry (M-1063).
 
 import { useId, useState, type ReactNode } from "react";
 import {
   MCP_OAUTH_AUTH_TYPE,
   MCP_OAUTH_AUTHORIZATION_PARAMS,
+  MCP_OAUTH_IDLE_LIMIT_SECONDS,
   MCP_OAUTH_TOKEN_AUTH_METHODS,
   type McpOAuthAuthorizationParam,
   type McpOAuthTokenAuthMethod,
@@ -57,6 +59,12 @@ export type McpOAuthFormValue = {
   audience: string;
   /** Extra authorization request parameters, by allowlisted key; "" is unset. */
   authorizationParams: Partial<Record<McpOAuthAuthorizationParam, string>>;
+  /**
+   * The idle limit typed into this dialog, in hours; "" clears it, null leaves
+   * the saved one as it is. Like the client secret it is not part of the
+   * entry and is saved through its own endpoint.
+   */
+  idleLimitHours: string | null;
 };
 
 export const emptyOAuthForm = (): McpOAuthFormValue => ({
@@ -72,6 +80,7 @@ export const emptyOAuthForm = (): McpOAuthFormValue => ({
   resource: "",
   audience: "",
   authorizationParams: {},
+  idleLimitHours: null,
 });
 
 /** Whether any advanced setting is filled in, so the section opens on them. */
@@ -175,7 +184,8 @@ export type McpOAuthFormError =
   | "endpoints_pair"
   | "endpoints_need_client"
   | "authorization_endpoint"
-  | "token_endpoint";
+  | "token_endpoint"
+  | "idle_limit";
 
 const HTTPS_URL = /^https:\/\/[^\s#]+$/i;
 
@@ -183,6 +193,7 @@ export function oauthFormError(value: McpOAuthFormValue): McpOAuthFormError | nu
   const preregistered = value.clientMode === "preregistered";
   const issuer = value.issuer.trim();
   if (preregistered && value.clientId.trim() === "") return "client_id";
+  if (value.idleLimitHours !== null && idleLimitSeconds(value.idleLimitHours) === undefined) return "idle_limit";
   if ((preregistered || issuer !== "") && !HTTPS_URL.test(issuer)) return "issuer";
   const authorizationEndpoint = value.authorizationEndpoint.trim();
   const tokenEndpoint = value.tokenEndpoint.trim();
@@ -202,6 +213,29 @@ export function oauthClientSecretChange(value: McpOAuthFormValue): string | null
   if (value.clientMode !== "preregistered") return undefined;
   if (value.clientSecret !== "") return value.clientSecret;
   return value.clearClientSecret ? null : undefined;
+}
+
+/** Hours as typed (a decimal comma is fine) in seconds; null when empty, undefined when not a limit that can be set. */
+function idleLimitSeconds(hours: string): number | null | undefined {
+  const text = hours.trim().replace(",", ".");
+  if (text === "") return null;
+  if (!/^\d+(\.\d+)?$/.test(text)) return undefined;
+  const seconds = Math.round(Number(text) * 3600);
+  return seconds >= MCP_OAUTH_IDLE_LIMIT_SECONDS.min && seconds <= MCP_OAUTH_IDLE_LIMIT_SECONDS.max ? seconds : undefined;
+}
+
+/** A saved idle limit as the field shows it. */
+function idleLimitHoursText(seconds: number | null): string {
+  return seconds === null ? "" : String(Math.round((seconds / 3600) * 100) / 100);
+}
+
+/**
+ * The idle limit change to save after the entry: seconds, null to go back to
+ * working it out, or undefined for none.
+ */
+export function oauthIdleLimitChange(value: McpOAuthFormValue, saved: number | null): number | null | undefined {
+  if (value.idleLimitHours === null || value.idleLimitHours.trim() === idleLimitHoursText(saved)) return undefined;
+  return idleLimitSeconds(value.idleLimitHours);
 }
 
 function Choice<T extends string>({
@@ -261,6 +295,7 @@ export function McpOAuthAuthPicker({
   error = null,
   clientSecretSet = false,
   clientSecretEditable = false,
+  savedIdleLimit,
   onChange,
   onOAuthChange,
 }: {
@@ -272,6 +307,8 @@ export function McpOAuthAuthPicker({
   clientSecretSet?: boolean;
   /** Whether this dialog can save a client secret. */
   clientSecretEditable?: boolean;
+  /** The idle limit saved for the entry, in seconds; undefined when it cannot be set here. */
+  savedIdleLimit?: number | null;
   onChange: (value: McpFormAuth) => void;
   onOAuthChange: (patch: Partial<McpOAuthFormValue>) => void;
 }) {
@@ -285,7 +322,9 @@ export function McpOAuthAuthPicker({
   const secretHintId = `${secretId}-hint`;
   const secretKept = clientSecretSet && !oauth.clearClientSecret && oauth.clientSecret === "";
   const preregistered = oauth.clientMode === "preregistered";
-  const [advancedOpen, setAdvancedOpen] = useState(() => hasAdvancedOAuthSettings(oauth));
+  const [advancedOpen, setAdvancedOpen] = useState(
+    () => hasAdvancedOAuthSettings(oauth) || typeof savedIdleLimit === "number",
+  );
   // Stage 2 (M-295): the issuer is required for a pre-registered client and
   // shown with it; for automatic registration it is optional and advanced.
   const issuerField = (
@@ -323,6 +362,7 @@ export function McpOAuthAuthPicker({
     error === "endpoints_need_client" ||
     error === "authorization_endpoint" ||
     error === "token_endpoint" ||
+    error === "idle_limit" ||
     (error === "issuer" && !preregistered);
   return (
     <div className="space-y-4">
@@ -441,6 +481,7 @@ export function McpOAuthAuthPicker({
             open={advancedOpen || advancedError}
             onOpenChange={setAdvancedOpen}
             issuerField={preregistered ? null : issuerField}
+            savedIdleLimit={savedIdleLimit}
             onOAuthChange={onOAuthChange}
           />
         </>
@@ -453,7 +494,8 @@ export function McpOAuthAuthPicker({
  * The advanced OAuth settings, folded away: where the authorization server
  * is (the issuer for automatic registration; manual endpoints, which skip
  * discovery and need a pre-registered client) and what the token is for
- * (resource indicator, audience). The picker opens it when any is set or has
+ * (resource indicator, audience), and how long the server lets a refresh
+ * token go unused. The picker opens it when any is set or has
  * an error.
  */
 function McpOAuthAdvanced({
@@ -462,6 +504,7 @@ function McpOAuthAdvanced({
   open,
   onOpenChange,
   issuerField,
+  savedIdleLimit,
   onOAuthChange,
 }: {
   oauth: McpOAuthFormValue;
@@ -469,6 +512,7 @@ function McpOAuthAdvanced({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   issuerField: ReactNode;
+  savedIdleLimit?: number | null;
   onOAuthChange: (patch: Partial<McpOAuthFormValue>) => void;
 }) {
   const { t } = useT("mcpoauth");
@@ -476,6 +520,7 @@ function McpOAuthAdvanced({
   const tokenId = useId();
   const resourceId = useId();
   const audienceId = useId();
+  const idleLimitId = useId();
   const authorizationErrorId = `${authorizationId}-error`;
   const tokenErrorId = `${tokenId}-error`;
   const endpointsError =
@@ -492,7 +537,7 @@ function McpOAuthAdvanced({
     label: string,
     value: string,
     onValue: (value: string) => void,
-    options: { placeholder?: string; hint?: string; errorId?: string; error?: string } = {},
+    options: { placeholder?: string; inputMode?: "decimal"; hint?: string; errorId?: string; error?: string } = {},
   ) => (
     <Field>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
@@ -500,6 +545,7 @@ function McpOAuthAdvanced({
         id={id}
         name={name}
         placeholder={options.placeholder}
+        inputMode={options.inputMode}
         autoComplete="off"
         spellCheck={false}
         value={value}
@@ -577,6 +623,21 @@ function McpOAuthAdvanced({
             (audience) => onOAuthChange({ audience }),
             { hint: t(($) => $.advanced.audience_hint) },
           )}
+          {savedIdleLimit !== undefined
+            ? textField(
+                idleLimitId,
+                "mcp-server-oauth-idle-limit",
+                t(($) => $.advanced.idle_limit_label),
+                oauth.idleLimitHours ?? idleLimitHoursText(savedIdleLimit),
+                (idleLimitHours) => onOAuthChange({ idleLimitHours }),
+                {
+                  inputMode: "decimal",
+                  hint: t(($) => $.advanced.idle_limit_hint),
+                  errorId: `${idleLimitId}-error`,
+                  error: error === "idle_limit" ? t(($) => $.advanced.idle_limit_invalid) : undefined,
+                },
+              )
+            : null}
           <fieldset className="space-y-3">
             <legend className="text-body font-medium">{t(($) => $.advanced.params_label)}</legend>
             <p className="text-caption text-muted-foreground">{t(($) => $.advanced.params_hint)}</p>
@@ -628,18 +689,23 @@ function McpOAuthParamField({
 }
 
 /**
- * Shown by the entry dialog once the entry is saved but its client secret is
- * not: saving again retries only the secret. `changed`: the entry was edited
- * since, which this dialog cannot save again without adding it twice.
+ * Shown by the entry dialog once the entry is saved but its client secret or
+ * idle limit (`failed`) is not: saving again retries only that. `changed`: the
+ * entry was edited since, which this dialog cannot save again without adding
+ * it twice.
  */
-export function McpOAuthSavedEntryNote({ changed }: { changed: boolean }) {
+export function McpOAuthSavedEntryNote({ changed, failed }: { changed: boolean; failed: "secret" | "idle_limit" }) {
   const { t } = useT("mcpoauth");
   return (
     <p
       role={changed ? "alert" : "status"}
       className={cn("mr-auto self-center text-caption", changed ? "text-destructive" : "text-muted-foreground")}
     >
-      {changed ? t(($) => $.client.saved_entry_changed) : t(($) => $.client.secret_retry)}
+      {changed
+        ? t(($) => $.client.saved_entry_changed)
+        : failed === "idle_limit"
+          ? t(($) => $.advanced.idle_limit_retry)
+          : t(($) => $.client.secret_retry)}
     </p>
   );
 }
