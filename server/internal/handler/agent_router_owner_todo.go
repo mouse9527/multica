@@ -646,7 +646,7 @@ func (h *Handler) sendOwnerTodoDecisions(ctx context.Context, chat db.ChatSessio
 	var sent *service.DirectChatSendResult
 	for tries := 0; ; tries++ {
 		content = ownerTodoDecisionsMessage(claimed)
-		sent, err = h.TaskService.SendDirectChatMessageWithSubmission(ctx, chat, agent, chat.CreatorID, content, nil, "member", chat.CreatorID, parseUUID(submission))
+		sent, err = h.TaskService.SendDirectChatMessageWithSubmission(ctx, chat, agent, chat.CreatorID, content, nil, "member", chat.CreatorID, parseUUID(submission), service.ChatSendMode{})
 		if !errors.Is(err, service.ErrChatSubmissionConflict) || tries == ownerTodoRoundSendTries {
 			break
 		}

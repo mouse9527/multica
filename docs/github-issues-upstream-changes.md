@@ -58,7 +58,8 @@
 | `packages/views/chat/components/chat-thread-list.tsx` | M-108、M-363 | 聊天列表行的标题前挂 Router 标记：一个 import、一行组件；M-141 起 import 放在 import 块后面。M-363 再加一个 import 和两处 `<RouterChatListWorkingSync />`（归档视图和历史视图的末尾各一处），列表的工作状态只读一次、只听一次事件 | 有 |
 | `packages/ui/icons/drawings/drawings.mjs` | M-108 | 新图标 `Radar`（一行绘制） | 有 |
 | `packages/ui/icons/glyphs.ts`、`packages/ui/icons/index.ts` | M-108 | 由 `pnpm --filter @multica/ui icons` 按 `drawings.mjs` 生成的 `Radar`（生成文件，不手改） | 无（生成） |
-| `packages/views/settings/components/settings-page.tsx` | M-105、M-135 | 「个人」组末尾挂「Router」页：一个 import、一个钩子调用、一处展开；M-135 在「工作区」组（账单之后）挂「进化」页：同样一个 import、一个钩子调用、一处展开，前两处紧挨 Router 的行 | 有 |
+| `packages/views/settings/components/use-settings-tabs.ts` | M-105、M-135、M-1010 | 「个人」组末尾登记「Router」页，「工作区」组（账单之后）登记「进化」页：各一个 import、一个钩子调用、一处展开、一个 `useMemo` 依赖。v0.17.1 起标签页在这里登记，设置页和 ⌘K 共用 | 有 |
+| `packages/views/settings/components/settings-page.tsx` | M-105、M-135、M-1010 | 两个 import，`renderTabContent` 里 `routers`、`evolution` 两个 `case` | 有 |
 | `packages/views/i18n/resources-types.ts` | M-105、M-135、M-881 | 登记 `router`、`evolution` 命名空间的类型；M-881 登记 `oidcauth` 命名空间的类型（紧挨 `passwordauth`） | 有 |
 | `packages/views/locales/{en,zh-Hans,zh-Hant,ja,ko,ru,fr,es,pt-BR}.ts`（9 个） | M-105、M-135、M-881 | 登记 `router`、`evolution` 命名空间（各一个 import、一个条目，`evolution` 紧挨 `router`）；M-881 在这 9 个语言入口登记 `oidcauth` 命名空间，紧挨 `passwordauth`（`pt-BR.ts` 是上游在基线之后新增的语言入口） | 有 |
 | `packages/core/auth/store.ts` | M-43、M-881 | M-43 加 `loginWithPassword`；M-881 紧挨着加 `loginWithOIDC`（与 `loginWithGoogle` 相同的会话设置），各一个 import | 有 |

@@ -22,6 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
@@ -111,7 +112,7 @@ func TestCrossWorkspaceRead(t *testing.T) {
 				resp.Body.Close()
 			}
 		}
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, target)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceByID, target)
 		testPool.Exec(ctx, `DELETE FROM cross_workspace_read_audit WHERE target_workspace_id = $1`, target)
 		testPool.Exec(ctx, `DELETE FROM cross_workspace_read_grant WHERE target_workspace_id = $1`, target)
 	})

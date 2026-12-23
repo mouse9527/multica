@@ -96,7 +96,7 @@ func (h *Handler) IterateChatSession(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, chatiterate.ErrArchived):
 		writeError(w, http.StatusConflict, "chat session is archived")
 		return
-	case errors.Is(err, chatiterate.ErrChannelChat), errors.Is(err, chatiterate.ErrBusy):
+	case errors.Is(err, chatiterate.ErrChannelChat), errors.Is(err, chatiterate.ErrProjectMainChat), errors.Is(err, chatiterate.ErrBusy):
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	case errors.Is(err, service.ErrChatTaskAgentNoRuntime), errors.Is(err, service.ErrChatTaskAgentArchived),

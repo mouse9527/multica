@@ -299,3 +299,56 @@ func TestFailTask_APIRetryGaveUp_RestoreFailureKeepsTheFailure(t *testing.T) {
 		t.Errorf("expected no chat:cancel_finalized event, got %d", got)
 	}
 }
+
+// A retry's input batch can also hold guidance its earlier attempt never
+// delivered. Every message goes back to the composer, in the order it was
+// sent; none is deleted without a restore.
+func TestFailTask_APIRetryGaveUp_RestoresRetainedGuidance(t *testing.T) {
+	ctx := context.Background()
+	pool := newCancelFinalizePool(t)
+	f := createCancelFinalizeFixture(t, ctx, pool, "running", true)
+	var guidanceID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO chat_message (chat_session_id, role, content, task_id, created_at)
+		VALUES ($1, 'user', 'and use the staging data', $2, now() + interval '1 second')
+		RETURNING id
+	`, f.chatSessionID, f.taskID).Scan(&guidanceID); err != nil {
+		t.Fatalf("create guidance message: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO chat_task_supplement (task_id, message_id, chat_session_id, workspace_id, author_id, status)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, 'withdrawn')
+	`, guidanceID, f.chatSessionID, f.workspaceID, f.creatorID); err != nil {
+		t.Fatalf("create retained guidance: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), `DELETE FROM chat_task_supplement WHERE chat_session_id = $1`, f.chatSessionID)
+	})
+	svc := NewTaskService(db.New(pool), pool, nil, events.New())
+
+	if _, _, err := svc.FailTaskWithTransition(ctx, util.MustParseUUID(f.taskID), protocol.TaskFailRequest{
+		Error: apiRetryGaveUpError,
+	}); err != nil {
+		t.Fatalf("fail task: %v", err)
+	}
+
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM chat_message WHERE chat_session_id = $1 AND role = 'user'`, f.chatSessionID).Scan(&left); err != nil {
+		t.Fatalf("count user messages: %v", err)
+	}
+	if left != 0 {
+		t.Errorf("%d user messages left, want both moved back to the composer", left)
+	}
+	restores, err := db.New(pool).ListChatDraftRestoresBySession(ctx, util.MustParseUUID(f.chatSessionID))
+	if err != nil {
+		t.Fatalf("list draft restores: %v", err)
+	}
+	got := make([]string, 0, len(restores))
+	for _, restore := range restores {
+		got = append(got, util.UUIDToString(restore.ID)+" "+restore.Content)
+	}
+	want := []string{f.userMessageID + " run the thing", guidanceID + " and use the staging data"}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("restores = %v, want %v", got, want)
+	}
+}

@@ -96,6 +96,12 @@ describe("Continue in a new chat", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("is not offered on a project's main chat", () => {
+    show({ ...session, is_project_main: true } as ChatSession);
+    openMenu();
+    expect(screen.queryByText(en.iterate.menu)).not.toBeInTheDocument();
+  });
+
   it("is not offered on an archived chat", () => {
     show({ ...session, status: "archived" } as ChatSession);
     openMenu();

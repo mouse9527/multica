@@ -5,10 +5,8 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/util"
@@ -78,37 +76,50 @@ func restoreChatDraftAfterAPIRetryGaveUp(ctx context.Context, qtx *db.Queries, t
 		return nil, nil
 	}
 
-	// Detach attachments before deleting the message: the attachment FK
-	// cascades on delete, and the restored draft re-binds them.
-	detached, err := qtx.DetachAttachmentsFromUserChatMessageByTask(ctx, inputOwnerID)
-	if err != nil {
-		return nil, fmt.Errorf("detach api-retry failed chat attachments: %w", err)
+	if err := qtx.ReleaseOnboardingKickoffFromTask(ctx, inputOwnerID); err != nil {
+		return nil, fmt.Errorf("release api-retry failed chat kickoff: %w", err)
 	}
-	deleted, err := deleteUserChatInput(ctx, qtx, inputOwnerID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	input, err := qtx.LockUserChatInputByTask(ctx, inputOwnerID)
+	if err != nil {
+		return nil, fmt.Errorf("lock api-retry failed chat input: %w", err)
+	}
+	if len(input) == 0 {
 		return nil, nil
 	}
-	if err != nil {
+	// A retry's input batch can also hold guidance the earlier attempt never
+	// delivered, so every message gets its own restore, in the order it was
+	// sent. Attachments are detached first: the delete would take them along,
+	// and the restored draft re-binds them.
+	ids := make([]pgtype.UUID, 0, len(input))
+	for _, message := range input {
+		detached, err := qtx.DetachAttachmentsFromChatMessage(ctx, message.ID)
+		if err != nil {
+			return nil, fmt.Errorf("detach api-retry failed chat attachments: %w", err)
+		}
+		attachmentIDs := make([]pgtype.UUID, 0, len(detached))
+		for _, a := range detached {
+			attachmentIDs = append(attachmentIDs, a.ID)
+		}
+		if _, err := qtx.CreateChatDraftRestore(ctx, db.CreateChatDraftRestoreParams{
+			ID:            message.ID,
+			ChatSessionID: task.ChatSessionID,
+			TaskID:        task.ID,
+			Content:       message.Content,
+			AttachmentIds: attachmentIDs,
+			CreatedAt:     message.CreatedAt,
+		}); err != nil {
+			return nil, fmt.Errorf("create api-retry failed chat draft restore: %w", err)
+		}
+		ids = append(ids, message.ID)
+	}
+	if err := qtx.DeleteChatMessagesByID(ctx, ids); err != nil {
 		return nil, fmt.Errorf("delete api-retry failed chat input: %w", err)
-	}
-	attachmentIDs := make([]pgtype.UUID, 0, len(detached))
-	for _, a := range detached {
-		attachmentIDs = append(attachmentIDs, a.ID)
-	}
-	if _, err := qtx.CreateChatDraftRestore(ctx, db.CreateChatDraftRestoreParams{
-		ID:            deleted.ID,
-		ChatSessionID: task.ChatSessionID,
-		TaskID:        task.ID,
-		Content:       deleted.Content,
-		AttachmentIds: attachmentIDs,
-	}); err != nil {
-		return nil, fmt.Errorf("create api-retry failed chat draft restore: %w", err)
 	}
 	return &protocol.ChatCancelFinalizedPayload{
 		Outcome:         protocol.ChatCancelOutcomeRestored,
 		ChatSessionID:   util.UUIDToString(task.ChatSessionID),
 		TaskID:          util.UUIDToString(task.ID),
 		InitiatorUserID: util.UUIDToString(task.InitiatorUserID),
-		MessageID:       util.UUIDToString(deleted.ID),
+		MessageID:       util.UUIDToString(input[0].ID),
 	}, nil
 }

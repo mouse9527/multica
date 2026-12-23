@@ -420,16 +420,22 @@ func (s *Proposals) ensureLabel(ctx context.Context, workspaceID string) (string
 	if err == nil || !errors.Is(err, pgx.ErrNoRows) {
 		return id, err
 	}
-	err = s.DB.QueryRow(ctx, `
-		INSERT INTO issue_label (workspace_id, resource_type, name, description, color)
-		VALUES ($1::uuid, 'issue', $2, $3, $4) RETURNING id::text`,
-		workspaceID, ProposalLabel, "Evolution proposals", proposalLabelColor).Scan(&id)
+	label, err := s.Queries.CreateLabel(ctx, db.CreateLabelParams{
+		WorkspaceID:  util.MustParseUUID(workspaceID),
+		ResourceType: "issue",
+		Name:         ProposalLabel,
+		Description:  "Evolution proposals",
+		Color:        proposalLabelColor,
+	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		// Someone created it meanwhile.
 		return find()
 	}
-	return id, err
+	if err != nil {
+		return "", err
+	}
+	return util.UUIDToString(label.ID), nil
 }
 
 func issueIdentifier(ctx context.Context, q Querier, workspaceID, issueID string) (string, error) {
