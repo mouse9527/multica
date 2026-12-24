@@ -91,8 +91,8 @@ export type DockChats = Record<string, string[] | "half">;
 
 type DockTodo = Pick<OwnerTodo, "id" | "status">;
 
-/** A chat's own collapse: its to-dos open now, or decided and possibly open again after an undo. */
-export function dockCollapsedWith(todos: readonly DockTodo[]): string[] {
+/** The to-dos a chat is collapsed with: open, or decided and possibly open again after an undo. */
+function notClosed(todos: readonly DockTodo[]): string[] {
   return todos.filter((t) => t.status === "open" || t.status === "decided").map((t) => t.id);
 }
 
@@ -153,8 +153,36 @@ function writeDockChats(chats: DockChats, storage: StorageAdapter): void {
   chatsListeners.forEach((listener) => listener());
 }
 
-/** Takes the chat off the device's height: collapsed with those to-dos, or back at half. */
-export function setDockChat(chatId: string, own: DockChats[string], storage: StorageAdapter = defaultStorage): void {
+/**
+ * The chats collapsed before their to-dos were read: the first ones read were
+ * there then. For this page only: when it is closed before they are read,
+ * what came meanwhile cannot be told from them, and the chat, kept collapsed
+ * with none, opens over any.
+ */
+const unread = new Set<string>();
+
+export function isDockChatUnread(chatId: string): boolean {
+  return unread.has(chatId);
+}
+
+/** Collapses the chat on its own, with its to-dos; null while they are not read yet. */
+export function collapseDockChat(
+  chatId: string,
+  todos: readonly DockTodo[] | null,
+  storage: StorageAdapter = defaultStorage,
+): void {
+  if (todos) unread.delete(chatId);
+  else unread.add(chatId);
+  setDockChat(chatId, notClosed(todos ?? []), storage);
+}
+
+/** The chat is back at half, for a to-do. */
+export function reopenDockChat(chatId: string, storage: StorageAdapter = defaultStorage): void {
+  unread.delete(chatId);
+  setDockChat(chatId, "half", storage);
+}
+
+function setDockChat(chatId: string, own: DockChats[string], storage: StorageAdapter): void {
   writeDockChats({ ...parseDockChats(dockChatsRecord(storage)), [chatId]: own }, storage);
 }
 
@@ -163,6 +191,7 @@ export function setDockChat(chatId: string, own: DockChats[string], storage: Sto
  * every chat but those collapsed on their own.
  */
 export function followDockDevice(chatId: string, storage: StorageAdapter = defaultStorage): void {
+  unread.delete(chatId);
   const chats = Object.entries(parseDockChats(dockChatsRecord(storage)));
   writeDockChats(Object.fromEntries(chats.filter(([id, own]) => id !== chatId && own !== "half")), storage);
 }

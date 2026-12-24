@@ -75,16 +75,17 @@ import {
   DOCK_SNAPS,
   DRAG_SLOP_PX,
   DockFullProvider,
+  collapseDockChat,
   dockChatSnap,
   dockChatsRecord,
-  dockCollapsedWith,
   dockDragStart,
   dockSnapHeights,
   followDockDevice,
+  isDockChatUnread,
   measureDockFullPx,
   parseDockChats,
   readDockSnap,
-  setDockChat,
+  reopenDockChat,
   snapAfterDrag,
   stepDockSnap,
   subscribeDockChats,
@@ -158,7 +159,7 @@ function Dock({
   return (
     <DockRegion
       chatId={chatId}
-      todos={book?.enabled ? book.todos : NO_TODOS}
+      todos={book ? (book.enabled ? book.todos : NO_TODOS) : todoOn ? null : NO_TODOS}
       superAgent={superAgent}
     >
       {wakeup}
@@ -215,7 +216,7 @@ const TODO_ROW = "[data-owner-todo-summary]";
  * half, where it stays once that to-do is dealt with. Everywhere else the
  * device's height is all there is.
  */
-function useDockSnap(chatId: string, todos: OwnerTodo[], superAgent: boolean) {
+function useDockSnap(chatId: string, todos: OwnerTodo[] | null, superAgent: boolean) {
   const alone = useIsTouchWeb() && superAgent;
   const [device, setDevice] = useState<DockSnap>(readDockSnap);
   const record = useSyncExternalStore(
@@ -224,23 +225,27 @@ function useDockSnap(chatId: string, todos: OwnerTodo[], superAgent: boolean) {
     () => null,
   );
   const own = useMemo(() => parseDockChats(record), [record])[chatId];
-  const snap = alone ? dockChatSnap(device, own, todos) : device;
+  // Collapsed before the to-dos were read: the first ones read were there.
+  const unread = alone && Array.isArray(own) && isDockChatUnread(chatId);
+  const snap = alone ? dockChatSnap(device, own, (!unread && todos) || NO_TODOS) : device;
   // Back at half for a to-do: kept, so that it stays there once none is open.
   const reopened = alone && snap === "half" && own !== "half" && (own !== undefined || device === "collapsed");
   // Before anything else can happen: a collapse right after starts afresh.
   useLayoutEffect(() => {
-    if (reopened) setDockChat(chatId, "half");
-  }, [reopened, chatId]);
+    if (reopened) reopenDockChat(chatId);
+    else if (unread && todos) collapseDockChat(chatId, todos);
+  }, [reopened, unread, todos, chatId]);
   const [restoreTo, setRestoreTo] = useState<DockSnap>(() => (snap === "full" ? DEFAULT_DOCK_SNAP : snap));
   const setSnap = useCallback(
     (next: DockSnap) => {
       if (next === snap) return;
       if (next === "full") setRestoreTo(snap);
       if (alone && next === "collapsed") {
-        setDockChat(chatId, dockCollapsedWith(todos));
-        // Full screen was left: the other chats do not open over their
-        // conversation.
-        if (device !== "full") return;
+        collapseDockChat(chatId, todos);
+        // Full screen was left here: the other chats do not open over their
+        // conversation. One left at full while this chat stood at its own
+        // height keeps it.
+        if (snap !== "full") return;
         setDevice("half");
         writeDockSnap("half");
         return;
@@ -249,7 +254,7 @@ function useDockSnap(chatId: string, todos: OwnerTodo[], superAgent: boolean) {
       setDevice(next);
       writeDockSnap(next);
     },
-    [snap, device, alone, chatId, todos],
+    [snap, alone, chatId, todos],
   );
   return { snap, setSnap, restoreTo };
 }
@@ -323,8 +328,8 @@ function DockRegion({
   children,
 }: {
   chatId: string;
-  /** The chat's to-dos; none without the book, or before it is read. */
-  todos: OwnerTodo[];
+  /** The chat's to-dos; none without the book, null while it is not read yet. */
+  todos: OwnerTodo[] | null;
   superAgent: boolean;
   children: ReactNode;
 }) {

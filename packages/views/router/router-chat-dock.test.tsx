@@ -1100,6 +1100,65 @@ describe("a Super Agent chat collapsed on a phone or a tablet (M-1094)", () => {
     expect(snap()).toBe("half");
   });
 
+  it("collapsed from its own half, leaves another chat's full screen alone", () => {
+    const first = open("chat-1");
+    collapse();
+    first.unmount();
+    const second = open("chat-2");
+    fireEvent.click(fullButton());
+    second.unmount();
+    // Back at half for a new to-do, while the device is at full.
+    state.book = book(OLD, NEW);
+    const third = open("chat-1");
+    expect(snap()).toBe("half");
+    collapse();
+    third.unmount();
+    open("chat-2");
+    expect(snap()).toBe("full");
+  });
+
+  it("collapsed before its to-dos are read, stays so for those that were there; a later one opens it", () => {
+    state.book = undefined;
+    const view = open();
+    collapse();
+    view.rerender(chat());
+    expect(snap()).toBe("collapsed");
+    state.book = book(OLD);
+    view.rerender(chat());
+    expect(snap()).toBe("collapsed");
+    view.rerender(chat());
+    expect(snap()).toBe("collapsed");
+    state.book = book(OLD, NEW);
+    view.rerender(chat());
+    expect(snap()).toBe("half");
+  });
+
+  it("collapsed before its to-dos are read, stays so when they are read while another chat is open", () => {
+    state.book = undefined;
+    const view = open("chat-1");
+    collapse();
+    view.rerender(chat("chat-2"));
+    state.book = book(OLD);
+    view.rerender(chat("chat-1"));
+    expect(snap()).toBe("collapsed");
+    state.book = book(OLD, NEW);
+    view.rerender(chat("chat-1"));
+    expect(snap()).toBe("half");
+  });
+
+  it("collapsed with its to-dos read and none there, opens for the first one", () => {
+    for (const none of [book(), { ...book(), enabled: false }]) {
+      localStorage.clear();
+      state.book = none;
+      const view = open();
+      collapse();
+      state.book = book(NEW);
+      view.rerender(chat());
+      expect(snap()).toBe("half");
+      view.unmount();
+    }
+  });
+
   it("follows the device again once its height is chosen in it", () => {
     const first = open("chat-1");
     collapse();
