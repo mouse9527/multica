@@ -1222,6 +1222,36 @@ describe("a Super Agent chat collapsed on a phone or a tablet (M-1094)", () => {
       expect(snap()).toBe("half");
     });
 
+    it("back at half for a new to-do, stays there once that is decided, known or not", () => {
+      localStorage.setItem(DOCK_CHATS_STORAGE_KEY, JSON.stringify({ "chat-1": ["old"] }));
+      state.book = book(OLD, NEW);
+      const first = open();
+      expect(snap()).toBe("half");
+      state.book = book(OLD, todo("new", "decided"));
+      first.rerender(chat());
+      expect(snap()).toBe("half");
+      state.book = book(OLD);
+      first.rerender(chat());
+      expect(snap()).toBe("half");
+      first.unmount();
+      // The list of Super Agent chats still not read, as when it fails.
+      const second = open();
+      expect(snap()).toBe("half");
+      state.superAgent = true;
+      second.rerender(chat());
+      expect(snap()).toBe("half");
+    });
+
+    it("on a computer's touch screen, a pull in the list brings it down a step as before", () => {
+      vi.unstubAllGlobals();
+      open();
+      layout(region(), 300, 800);
+      swipe(screen.getByTestId("bars"), LIST, 60);
+      expect(snap()).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_CHATS_STORAGE_KEY)).toBeNull();
+    });
+
     it("leaves full screen for half", () => {
       localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
       open();

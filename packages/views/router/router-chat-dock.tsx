@@ -222,8 +222,7 @@ const TODO_ROW = "[data-owner-todo-summary]";
  */
 function useDockSnap(chatId: string, todos: OwnerTodo[] | null, superAgent: boolean | undefined) {
   const touchWeb = useIsTouchWeb();
-  const alone = touchWeb && superAgent === true;
-  const canCollapse = !touchWeb || superAgent === false || (alone && todos !== null);
+  const canCollapse = !touchWeb || superAgent === false || (superAgent === true && todos !== null);
   const [device, setDevice] = useState<DockSnap>(readDockSnap);
   const record = useSyncExternalStore(
     subscribeDockChats,
@@ -231,8 +230,10 @@ function useDockSnap(chatId: string, todos: OwnerTodo[] | null, superAgent: bool
     () => null,
   );
   const own = useMemo(() => parseDockChats(record), [record])[chatId];
-  // Only a Super Agent chat has its own, so one that has is shown by it at once.
-  const snap = alone || (touchWeb && superAgent !== false && own !== undefined) ? dockChatSnap(device, own, todos ?? NO_TODOS) : device;
+  // Only a Super Agent chat has its own height kept, so one that has goes by
+  // it, and comes back to half for good, before it is known to be one.
+  const alone = touchWeb && (superAgent === true || (superAgent === undefined && own !== undefined));
+  const snap = alone ? dockChatSnap(device, own, todos ?? NO_TODOS) : device;
   // Back at half for a to-do: kept, so that it stays there once none is open.
   const reopened = alone && snap === "half" && own !== "half" && (own !== undefined || device === "collapsed");
   // Before anything else can happen: a collapse right after starts afresh.
@@ -348,9 +349,11 @@ function DockRegion({
   const swallowClick = useRef(false);
   const [dragPx, setDragPx] = useState<number | null>(null);
   const { snap, setSnap, restoreTo } = useDockSnap(chatId, todos, superAgent);
-  // Decided by the owner for Super Agent chats in a browser only (M-1094).
-  // Not known yet, the list keeps still too: it must not collapse one that is.
-  const listHolds = superAgent !== false && !isDesktopApp();
+  const touchWeb = useIsTouchWeb();
+  // Decided by the owner for Super Agent chats in a browser only (M-1094). On
+  // a phone or a tablet the list keeps still too while that is not known, so
+  // as not to collapse one that is; a computer's touch screen is as before.
+  const listHolds = superAgent === undefined ? touchWeb : superAgent && !isDesktopApp();
   const keyboard = useVisualViewportKeyboard();
   const fit = useKeyboardFit(dockRef, keyboard);
   const full = snap === "full";
