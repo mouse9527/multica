@@ -164,6 +164,8 @@ MCP 配置可能包含 token，保存与展示规则和环境变量相同。只�
 
 名称相同时，智能体自己的配置优先于工作区分配的 server，两者又都优先于运行时里的同名 server。被盖住的一项会标上**已覆盖**或**已由 Multica 覆盖**。Antigravity 例外：它自己的 server 优先于 Multica 的同名 server，因此运行时里的那一项会标上**名称冲突**，运行会在启动前失败，参见[本机 MCP 配置](/daemon-runtimes#local-mcp)。
 
+在这里或**设置 → MCP 服务器**里，点击 server 下方的**查看工具**，可以看到它提供多少个工具，以及每个工具的名称和说明。Multica 在你点开时才读取列表，不会运行任何工具，查看也不影响智能体能用哪些工具。列表由 Multica 服务端读取，所以只支持使用公网 HTTPS 地址的 Streamable HTTP server；STDIO server 和从运行时继承的 server 只有运行时所在的电脑能连上。读不到时，页面会写明原因。
+
 ### 工作区共享的 MCP Server
 
 同一个 MCP server 要给多名智能体用时，不必在每名智能体里各填一遍地址和 token。工作区 `owner` 或 `admin` 在**设置 → MCP 服务器**里添加一次，再分给需要它的智能体。

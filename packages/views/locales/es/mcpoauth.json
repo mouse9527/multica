@@ -113,5 +113,34 @@
     "check_failed": "No se pudo comprobar la conexión. Inténtalo de nuevo.",
     "check_again": "Volver a comprobar",
     "gone": "Este servidor MCP ya no existe o no está en este espacio de trabajo."
+  },
+  "tools": {
+    "view": "Ver herramientas",
+    "view_aria": "Ver herramientas: {{name}}",
+    "refresh": "Actualizar",
+    "loading": "Leyendo la lista de herramientas...",
+    "empty": "Este servidor no tiene herramientas.",
+    "count_one": "{{count}} herramienta",
+    "count_other": "{{count}} herramientas",
+    "own_sign_in": "Lista leída con tu propio inicio de sesión",
+    "name_withheld": "Nombre oculto: contiene una credencial de conexión",
+    "description_withheld": "Descripción oculta: contiene una credencial de conexión",
+    "problem": {
+      "runtime_config": "Este servidor está configurado en la máquina del runtime, así que sus herramientas no se pueden mostrar aquí.",
+      "local_server": "Este servidor se inicia en la máquina del runtime, así que sus herramientas no se pueden mostrar aquí.",
+      "unsupported_transport": "Solo se pueden mostrar las herramientas de servidores Streamable HTTP.",
+      "invalid_config": "La configuración de este servidor no es válida. Edítala y vuelve a intentarlo.",
+      "address_not_allowed": "Solo se pueden mostrar las herramientas de servidores con una dirección HTTPS pública sin parámetros de consulta.",
+      "not_connected": "Las herramientas se leen con tu propio inicio de sesión y aún no has conectado este servidor.",
+      "needs_reconnect": "Tu inicio de sesión en este servidor ya no es válido. Vuelve a conectarlo e inténtalo de nuevo.",
+      "owner_only": "Solo el propietario del agente puede iniciar sesión en este servidor, así que solo esa persona puede ver sus herramientas.",
+      "sign_in_unavailable": "Tu inicio de sesión no se ha podido usar en este momento. Inténtalo más tarde.",
+      "sign_in_refused": "El servidor ha rechazado tu inicio de sesión. Si tus agentes tampoco pueden usarlo, desconéctalo y vuelve a conectarlo.",
+      "unauthorized": "El servidor ha rechazado la solicitud. Puede que necesite un inicio de sesión u otras cabeceras.",
+      "unreachable": "No se ha podido conectar con el servidor o ha tardado demasiado en responder.",
+      "too_large": "La lista de herramientas de este servidor es demasiado grande para mostrarla.",
+      "bad_response": "El servidor no ha devuelto una lista de herramientas.",
+      "unknown": "No se han podido mostrar las herramientas. Inténtalo de nuevo."
+    }
   }
 }

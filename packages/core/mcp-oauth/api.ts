@@ -31,7 +31,8 @@ import type {
   McpOAuthWorkspaceList,
 } from "./types";
 
-function scoped(wsId: string, init: RequestInit = {}): RequestInit {
+/** `init` for a request to the workspace `wsId`, whichever one the app shows. */
+export function scoped(wsId: string, init: RequestInit = {}): RequestInit {
   return {
     ...init,
     headers: {

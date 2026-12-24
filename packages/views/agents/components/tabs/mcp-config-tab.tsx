@@ -64,12 +64,15 @@ import { McpServerDialog } from "./mcp-server-dialog";
 import {
   AgentMcpOAuthConnection,
   AgentMcpOAuthOwnerNote,
+  digest,
   useMcpOAuthAvailable,
 } from "../../../mcp-oauth/mcp-oauth-rows";
 // mouse9527/multica fork: client secrets of pre-registered OAuth clients (M-295).
 import { useAgentMcpOAuthClientSecret } from "../../../mcp-oauth/mcp-oauth-client-secret";
 // mouse9527/multica fork: idle limits of OAuth entries (M-1063).
 import { useAgentMcpOAuthIdleLimit } from "../../../mcp-oauth/mcp-oauth-idle-limit";
+// mouse9527/multica fork: the tools each server offers (M-1096).
+import { McpConnectionSlot, McpServerTools } from "../../../common/mcp-server-tools";
 
 export function McpConfigTab({
   agent,
@@ -375,6 +378,17 @@ export function McpConfigTab({
                     <AgentMcpOAuthConnection agent={agent} canEdit={canEdit} name={server.name} />
                   ) : undefined
                 }
+                tools={
+                  <McpServerTools
+                    name={server.name}
+                    entry={{
+                      wsId: agent.workspace_id ?? "",
+                      agentId: agent.id,
+                      name: server.name,
+                      version: digest(server.config),
+                    }}
+                  />
+                }
                 status={
                   !server.enabled ? (
                     <Badge variant="secondary">
@@ -642,7 +656,7 @@ function McpWorkspaceServerRow({
   const { t } = useT("agents");
   const enabled = server.enabled !== false;
   return (
-    <li className="group flex min-h-16 items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30">
+    <li className="group flex min-h-16 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors hover:bg-muted/30">
       <McpTransportIcon transport={server.transport} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
@@ -657,7 +671,7 @@ function McpWorkspaceServerRow({
           {mcpTransportLabel(server.transport)}
         </p>
       </div>
-      {connection}
+      {connection ? <McpConnectionSlot>{connection}</McpConnectionSlot> : null}
       {canEdit && (
         <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
           <Switch
@@ -684,6 +698,10 @@ function McpWorkspaceServerRow({
           {t(($) => $.tab_body.mcp_config.workspace_disabled_badge)}
         </Badge>
       )}
+      <McpServerTools
+        name={server.name}
+        entry={{ wsId: server.workspace_id, serverId: server.id, version: server.updated_at }}
+      />
     </li>
   );
 }
@@ -747,7 +765,7 @@ function McpServerList({
       {servers.map((server) => (
         <li
           key={server.name}
-          className="group flex min-h-16 items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30"
+          className="group flex min-h-16 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors hover:bg-muted/30"
         >
           <McpTransportIcon transport={server.transport} />
           <div className="min-w-0 flex-1">
@@ -766,6 +784,7 @@ function McpServerList({
           ) : !server.enabled ? (
             <Badge variant="outline">{disabledLabel}</Badge>
           ) : null}
+          <McpServerTools name={server.name} entry={null} />
         </li>
       ))}
     </ul>

@@ -162,6 +162,8 @@ L'onglet **MCP** d'un agent répartit les serveurs MCP qu'il peut utiliser en tr
 
 En cas de noms identiques, l'entrée propre à l'agent l'emporte sur un serveur assigné depuis l'espace de travail, et les deux l'emportent sur un serveur du runtime du même nom. L'entrée écartée porte la mention **Remplacé** ou **Remplacé par Multica**. Antigravity fait exception : son propre serveur l'emporte sur un serveur Multica du même nom, si bien que le serveur du runtime porte la mention **Conflit de nom** et que l'exécution échoue avant de démarrer ; voir [Configuration MCP locale](/daemon-runtimes#local-mcp).
 
+Cliquez sur **Voir les outils** sous un serveur, ici ou dans **Paramètres → Serveurs MCP**, pour voir combien d'outils il propose, avec le nom et la description de chacun. Multica lit la liste quand vous l'ouvrez et n'exécute jamais d'outil ; la consulter ne change rien à ce que l'agent peut utiliser. La liste est lue depuis le serveur Multica : elle est donc disponible pour les serveurs Streamable HTTP à une adresse HTTPS publique. Un serveur STDIO ou hérité du runtime n'est joignable que depuis la machine du runtime. Quand la liste ne peut pas être lue, la page indique pourquoi.
+
 ### Serveurs MCP partagés de l'espace de travail
 
 Quand plusieurs agents ont besoin du même serveur MCP, inutile de saisir son URL et son jeton sur chacun. Un `owner` ou un `admin` de l'espace de travail l'ajoute une fois dans **Paramètres → Serveurs MCP**, puis l'assigne aux agents qui en ont besoin.

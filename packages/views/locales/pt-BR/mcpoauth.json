@@ -113,5 +113,34 @@
     "check_failed": "Não foi possível verificar a conexão. Tente novamente.",
     "check_again": "Verificar novamente",
     "gone": "Este servidor MCP não existe mais ou não está neste workspace."
+  },
+  "tools": {
+    "view": "Ver ferramentas",
+    "view_aria": "Ver ferramentas: {{name}}",
+    "refresh": "Atualizar",
+    "loading": "Lendo a lista de ferramentas...",
+    "empty": "Este servidor não tem ferramentas.",
+    "count_one": "{{count}} ferramenta",
+    "count_other": "{{count}} ferramentas",
+    "own_sign_in": "Lista lida com o seu próprio login",
+    "name_withheld": "Nome oculto: contém uma credencial de conexão",
+    "description_withheld": "Descrição oculta: contém uma credencial de conexão",
+    "problem": {
+      "runtime_config": "Este servidor está configurado na máquina do runtime, por isso suas ferramentas não podem ser listadas aqui.",
+      "local_server": "Este servidor é iniciado na máquina do runtime, por isso suas ferramentas não podem ser listadas aqui.",
+      "unsupported_transport": "Só é possível listar as ferramentas de servidores Streamable HTTP.",
+      "invalid_config": "A configuração deste servidor não é válida. Edite-a e tente de novo.",
+      "address_not_allowed": "Só é possível listar as ferramentas de servidores em um endereço HTTPS público sem parâmetros de consulta.",
+      "not_connected": "As ferramentas são lidas com o seu próprio login, e você ainda não conectou este servidor.",
+      "needs_reconnect": "Seu login neste servidor não é mais válido. Reconecte-o e tente de novo.",
+      "owner_only": "Somente o proprietário do agente pode fazer login neste servidor, então só ele pode ver as ferramentas.",
+      "sign_in_unavailable": "Não foi possível usar o seu login agora. Tente mais tarde.",
+      "sign_in_refused": "O servidor recusou o seu login. Se os seus agentes também não conseguirem usá-lo, desconecte-o e conecte-o de novo.",
+      "unauthorized": "O servidor recusou a solicitação. Talvez seja preciso fazer login ou enviar outros cabeçalhos.",
+      "unreachable": "Não foi possível acessar o servidor ou ele demorou demais para responder.",
+      "too_large": "A lista de ferramentas deste servidor é grande demais para ser exibida.",
+      "bad_response": "O servidor não retornou uma lista de ferramentas.",
+      "unknown": "Não foi possível listar as ferramentas. Tente de novo."
+    }
   }
 }

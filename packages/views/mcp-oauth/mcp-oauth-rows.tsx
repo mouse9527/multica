@@ -4,6 +4,7 @@
 // Modified for the mouse9527/multica fork: pre-registered OAuth clients (M-295).
 // Modified for the mouse9527/multica fork: confirm manual endpoint hosts (M-295 stage 2).
 // Modified for the mouse9527/multica fork: a connect is bound to the hosts its user confirmed (M-1070).
+// Modified for the mouse9527/multica fork: digest is shared with the tool lists (M-1096).
 //
 // The OAuth state of the rows of the two MCP pages. The pages read only the
 // flag (useMcpOAuthAvailable) and render these components into their rows
@@ -42,7 +43,7 @@ export function useMcpOAuthAvailable(): boolean {
  * or removed — without putting the config itself, which can hold secrets,
  * into the cache key.
  */
-function digest(value: unknown): string {
+export function digest(value: unknown): string {
   const text = JSON.stringify(value ?? null);
   let hash = 5381;
   for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0;

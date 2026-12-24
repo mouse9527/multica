@@ -50,6 +50,8 @@ import {
 import { useWorkspaceMcpOAuthClientSecret } from "../../mcp-oauth/mcp-oauth-client-secret";
 // mouse9527/multica fork: idle limits of OAuth entries (M-1063).
 import { useWorkspaceMcpOAuthIdleLimit } from "../../mcp-oauth/mcp-oauth-idle-limit";
+// mouse9527/multica fork: the tools each server offers (M-1096).
+import { McpServerTools } from "../../common/mcp-server-tools";
 // mouse9527/multica fork: the edit dialog opens on the saved entry (M-535).
 import {
   WorkspaceMcpServerConfigError,
@@ -301,6 +303,12 @@ export function McpTab() {
                     oauthAvailable ? (
                       <WorkspaceMcpOAuthConnection wsId={wsId} serverId={server.id} />
                     ) : undefined
+                  }
+                  tools={
+                    <McpServerTools
+                      name={server.name}
+                      entry={{ wsId, serverId: server.id, version: server.updated_at }}
+                    />
                   }
                   meta={
                     server.agent_count === undefined

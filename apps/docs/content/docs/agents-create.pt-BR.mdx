@@ -164,6 +164,8 @@ A aba **MCP** do agente lista os servidores MCP disponíveis em três grupos:
 
 Quando há conflito de nomes, a entrada própria do agente prevalece sobre um servidor atribuído do espaço de trabalho, e ambos prevalecem sobre um servidor do runtime com o mesmo nome. A entrada preterida aparece marcada como **Substituído** ou **Substituído pelo Multica**. O Antigravity é a exceção: o servidor dele prevalece sobre um servidor do Multica com o mesmo nome, então o servidor do runtime aparece marcado como **Conflito de nome** e a execução falha antes de começar; veja [Configuração local de MCP](/daemon-runtimes#local-mcp).
 
+Clique em **Ver ferramentas** abaixo de um servidor, aqui ou em **Configurações → Servidores MCP**, para ver quantas ferramentas ele oferece, com o nome e a descrição de cada uma. O Multica lê a lista quando você a abre e nunca executa uma ferramenta; consultá-la não muda o que o agente pode usar. A lista é lida a partir do servidor do Multica, por isso está disponível para servidores Streamable HTTP em um endereço HTTPS público. Um servidor STDIO ou herdado do runtime só pode ser acessado pela máquina do runtime. Quando a lista não pode ser lida, a página informa o motivo.
+
 ### Servidores MCP compartilhados do espaço de trabalho [#shared-workspace-mcp-servers]
 
 Quando vários agentes precisam do mesmo servidor MCP, você não precisa informar URL e token em cada um deles. Um `owner` ou `admin` do espaço de trabalho adiciona o servidor uma única vez em **Configurações → Servidores MCP** e depois o atribui aos agentes que precisam dele.

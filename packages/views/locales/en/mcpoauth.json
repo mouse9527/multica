@@ -113,5 +113,34 @@
     "check_failed": "The connection could not be checked. Try again.",
     "check_again": "Check again",
     "gone": "This MCP server no longer exists or is not in this workspace."
+  },
+  "tools": {
+    "view": "View tools",
+    "view_aria": "View tools: {{name}}",
+    "refresh": "Refresh",
+    "loading": "Reading the tool list...",
+    "empty": "This server has no tools.",
+    "count_one": "{{count}} tool",
+    "count_other": "{{count}} tools",
+    "own_sign_in": "Read with your own sign-in",
+    "name_withheld": "Name hidden: it contains a connection credential",
+    "description_withheld": "Description hidden: it contains a connection credential",
+    "problem": {
+      "runtime_config": "This server is configured on the runtime's machine, so its tools can't be listed here.",
+      "local_server": "This server is started on the runtime's machine, so its tools can't be listed here.",
+      "unsupported_transport": "Tools can only be listed for Streamable HTTP servers.",
+      "invalid_config": "This server's configuration is not valid. Edit it, then try again.",
+      "address_not_allowed": "Tools can only be listed for servers at a public HTTPS address without a query string.",
+      "not_connected": "Tools are read with your own sign-in, and you have not connected this server yet.",
+      "needs_reconnect": "Your sign-in to this server is no longer valid. Reconnect it, then try again.",
+      "owner_only": "Only the agent's owner can sign in to this server, so only they can see its tools.",
+      "sign_in_unavailable": "Your sign-in could not be used right now. Try again later.",
+      "sign_in_refused": "The server refused your sign-in. If your agents can't use it either, disconnect it and connect it again.",
+      "unauthorized": "The server refused the request. It may need a sign-in or other request headers.",
+      "unreachable": "The server could not be reached or took too long to answer.",
+      "too_large": "The server's tool list is too large to show.",
+      "bad_response": "The server did not answer with a tool list.",
+      "unknown": "The tools could not be listed. Try again."
+    }
   }
 }
