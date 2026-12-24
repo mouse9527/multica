@@ -22,6 +22,8 @@ import {
   TooltipTrigger,
 } from "@multica/ui/components/ui/tooltip";
 import { mcpTransportLabel } from "./mcp-transport";
+// mouse9527/multica fork: the row's connection on a phone (M-1096).
+import { McpConnectionSlot } from "./mcp-server-tools";
 
 export type McpServerRowLabels = {
   rename: string;
@@ -238,7 +240,7 @@ export function McpServerRow({
         </p>
       </div>
 
-      {connection && !rename ? connection : null}
+      {connection && !rename ? <McpConnectionSlot>{connection}</McpConnectionSlot> : null}
 
       {canManage && !rename ? (
         <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground">

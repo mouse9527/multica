@@ -699,8 +699,8 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 逻辑在 fork 文件里：`server/internal/handler/mcp_tools.go`、`server/internal/mcpoauth/tools.go`、`server/pkg/remotemcp/tools_fork.go`（复用上游的 `OpenSession`、`ListTools` 和 `Session.client`）、`packages/core/workspace/mcp-server-tools.ts`、`packages/views/common/mcp-server-tools.tsx`，文案在 `mcpoauth.json` 的 `tools`。`problem` 代码在 Go 的 `mcpTools*` 和前端的 `PROBLEMS` 各一份，要一起改。上游文件里的钩子：
 
 - `server/cmd/server/router.go`：两条路由，都带 `RequireHumanActor`（`TestEveryAgentConfigurationRouteRefusesMachineCredentials` 会检查第一条）。
-- `packages/views/common/mcp-server-row.tsx`：`tools` prop，以及行的 `flex-wrap`。
-- `packages/views/agents/components/tabs/mcp-config-tab.tsx`、`packages/views/settings/components/mcp-tab.tsx`：每一行渲染 `McpServerTools`；智能体页的另外两种行同样加了 `flex-wrap`。
+- `packages/views/common/mcp-server-row.tsx`：`tools` prop、行的 `flex-wrap`，以及包住 `connection` 的 `McpConnectionSlot`（手机上单独占一行）。
+- `packages/views/agents/components/tabs/mcp-config-tab.tsx`、`packages/views/settings/components/mcp-tab.tsx`：每一行渲染 `McpServerTools`；智能体页的另外两种行同样加了 `flex-wrap`，工作区条目那种行也用 `McpConnectionSlot`。
 - `packages/core/package.json`：一条 export。
 - `apps/docs/content/docs/agents-create*.mdx`：一段「查看工具」。
 

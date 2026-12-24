@@ -2,6 +2,7 @@
 
 // Added by the mouse9527/multica fork: list the tools of an MCP server for the MCP pages (M-1096).
 
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { mcpServerToolsOptions, type McpServerToolsEntry } from "@multica/core/workspace/mcp-server-tools";
 import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
@@ -36,7 +37,7 @@ const PROBLEMS = [
 export function McpServerTools({ name, entry }: { name: string; entry: McpServerToolsEntry | null }) {
   const { t } = useT("mcpoauth");
   return (
-    <Collapsible className="min-w-0 basis-full pl-12">
+    <Collapsible className="order-1 min-w-0 basis-full pl-12">
       <CollapsibleTrigger
         aria-label={t(($) => $.tools.view_aria, { name })}
         className="group inline-flex cursor-pointer items-center gap-1 rounded-sm py-1 text-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -55,6 +56,16 @@ export function McpServerTools({ name, entry }: { name: string; entry: McpServer
         )}
       </CollapsibleContent>
     </Collapsible>
+  );
+}
+
+/**
+ * The OAuth connection on such a row. On a phone it gets a line of its own,
+ * above the tools: next to the name it would leave the name no room.
+ */
+export function McpConnectionSlot({ children }: { children: ReactNode }) {
+  return (
+    <div className="max-sm:order-1 max-sm:basis-full max-sm:pl-12 max-sm:empty:hidden sm:contents">{children}</div>
   );
 }
 
