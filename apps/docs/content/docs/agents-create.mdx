@@ -164,6 +164,8 @@ An agent's **MCP** tab lists the MCP servers it can use in three groups:
 
 When names collide, the agent's own entry wins over an assigned workspace server, and both win over a runtime server with the same name. The entry that loses is marked **Overridden** or **Overridden by Multica**. Antigravity is the exception: its own server wins over a Multica server with the same name, so the runtime server is marked **Name conflict** and the run fails before it starts; see [Local MCP configuration](/daemon-runtimes#local-mcp).
 
+Click **View tools** under a server, here or in **Settings → MCP servers**, to see how many tools it offers and what each one does. Multica reads the list when you open it and never runs a tool; viewing changes nothing about what the agent can use. The list comes from the Multica server, so it is available for Streamable HTTP servers at a public HTTPS address. A STDIO server, or one inherited from the runtime, is only reachable from the runtime's machine. When the list can't be read, the page says why.
+
 ### Shared workspace MCP servers
 
 When several agents need the same MCP server, you don't have to enter its URL and token on each of them. A workspace `owner` or `admin` adds it once under **Settings → MCP servers**, then assigns it to the agents that need it.

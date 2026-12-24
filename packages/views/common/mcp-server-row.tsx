@@ -124,6 +124,7 @@ export function McpServerRow({
   status,
   meta,
   connection,
+  tools,
   canManage,
   actionsDisabled = false,
   rename,
@@ -143,6 +144,11 @@ export function McpServerRow({
    * cannot manage the entry: connecting is per person.
    */
   connection?: ReactNode;
+  /**
+   * Modified for the mouse9527/multica fork (M-1096): the entry's tool list
+   * (McpServerTools), on a line of its own under the row.
+   */
+  tools?: ReactNode;
   canManage: boolean;
   actionsDisabled?: boolean;
   rename?: McpServerRenameState;
@@ -154,7 +160,7 @@ export function McpServerRow({
   const errorId = `${useId()}-rename-error`;
 
   return (
-    <li className="group flex min-h-16 items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30">
+    <li className="group flex min-h-16 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors hover:bg-muted/30">
       <McpTransportIcon transport={transport} />
 
       <div className="min-w-0 flex-1 has-[form]:space-y-2">
@@ -279,6 +285,8 @@ export function McpServerRow({
           />
         </div>
       ) : null}
+
+      {tools}
     </li>
   );
 }

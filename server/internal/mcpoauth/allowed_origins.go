@@ -20,8 +20,8 @@ import (
 // the operator, never through the API.
 //
 // It relaxes one rule only, "the address must be public", and only for the
-// calls this package makes (discovery, registration, code exchange,
-// refresh). HTTPS, certificate verification against the system roots, no
+// calls this package makes (discovery, registration, code exchange, refresh,
+// listing tools). HTTPS, certificate verification against the system roots, no
 // redirects and no proxy still apply. Plugins are not affected.
 const AllowedOriginsEnv = "MULTICA_MCP_OAUTH_ALLOWED_ORIGINS"
 

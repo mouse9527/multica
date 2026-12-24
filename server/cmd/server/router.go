@@ -2167,6 +2167,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// The payload is names and transports only; the stored
 					// entries are write-only.
 					r.Get("/mcp-servers", h.ListWorkspaceMcpServers)
+					// mouse9527/multica fork: the tools an entry's server lists,
+					// asked with the caller's own sign-in for OAuth (M-1096).
+					r.With(handler.RequireHumanActor).Get("/mcp-servers/{serverId}/tools", h.ListWorkspaceMcpServerTools)
 					// mouse9527/multica fork: each member's own OAuth
 					// connection to the library's OAuth entries (M-269),
 					// 404 unless mcp_oauth_v1 is on.
@@ -2935,6 +2938,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/mcp-servers", h.AddAgentMcpServer)
 					r.Put("/mcp-servers/{serverId}/enabled", h.SetAgentMcpServerEnabled)
 					r.Delete("/mcp-servers/{serverId}", h.RemoveAgentMcpServer)
+					// mouse9527/multica fork: the tools of an entry of the agent's
+					// own mcp_config (M-1096).
+					r.With(handler.RequireHumanActor).Get("/mcp-tools", h.ListAgentMcpTools)
 					// mouse9527/multica fork: the owner's connection to the
 					// agent's OAuth MCP entries (M-230, M-269), 404 unless
 					// mcp_oauth_v1 is on.

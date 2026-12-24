@@ -113,5 +113,30 @@
     "check_failed": "没能查到连接状态，请再试一次。",
     "check_again": "重新检查",
     "gone": "这个 MCP 服务器已不存在，或不属于当前工作区。"
+  },
+  "tools": {
+    "view": "查看工具",
+    "view_aria": "查看工具：{{name}}",
+    "refresh": "刷新",
+    "loading": "正在读取工具列表...",
+    "empty": "这个服务器没有提供工具。",
+    "count_other": "共 {{count}} 个工具",
+    "own_sign_in": "用你自己的登录读取",
+    "problem": {
+      "runtime_config": "这个服务器配置在运行时所在的电脑上，这里无法列出它的工具。",
+      "local_server": "这个服务器在运行时所在的电脑上启动，这里无法列出它的工具。",
+      "unsupported_transport": "只能列出 Streamable HTTP 服务器的工具。",
+      "invalid_config": "这个服务器的配置无效。请修改后再试。",
+      "address_not_allowed": "只能列出公网 HTTPS 地址的服务器的工具，并且地址不能带查询参数。",
+      "not_connected": "工具列表用你自己的登录读取，你还没有连接这个服务器。",
+      "needs_reconnect": "你在这个服务器上的登录已失效。请重新连接后再试。",
+      "owner_only": "只有智能体的所有者能登录这个服务器，所以只有所有者能查看它的工具。",
+      "sign_in_unavailable": "暂时无法使用你的登录，请稍后再试。",
+      "unauthorized": "服务器拒绝了请求，可能需要登录，或需要其他请求头。",
+      "unreachable": "连不上这个服务器，或者它太久没有响应。",
+      "too_large": "这个服务器的工具列表太大，无法显示。",
+      "bad_response": "这个服务器没有返回工具列表。",
+      "unknown": "没能列出工具，请重试。"
+    }
   }
 }

@@ -164,6 +164,8 @@ AI 代理詳情頁的 **MCP** 分三組列出這名 AI 代理能用的 MCP serve
 
 名稱相同時，AI 代理自己的配置優先於工作區分配的 server，兩者又都優先於執行時裡的同名 server。被蓋住的一項會標上**已覆蓋**或**已由 Multica 覆蓋**。Antigravity 例外：它自己的 server 優先於 Multica 的同名 server，因此執行時裡的那一項會標上**名稱衝突**，執行會在啟動前失敗，參見[本機 MCP 配置](/daemon-runtimes#local-mcp)。
 
+在這裡或**設定 → MCP 伺服器**裡，點選 server 下方的**查看工具**，可以看到它提供多少個工具，以及每個工具的名稱和說明。Multica 在你點開時才讀取清單，不會執行任何工具，查看也不影響 AI 代理能用哪些工具。清單由 Multica 服務端讀取，所以只支援使用公網 HTTPS 地址的 Streamable HTTP server；STDIO server 和從執行時繼承的 server 只有執行時所在的電腦能連上。讀不到時，頁面會寫明原因。
+
 ### 工作區共享的 MCP Server
 
 同一個 MCP server 要給多名 AI 代理用時，不必在每名 AI 代理裡各填一遍地址和 token。工作區 `owner` 或 `admin` 在**設定 → MCP 伺服器**裡新增一次，再分給需要它的 AI 代理。

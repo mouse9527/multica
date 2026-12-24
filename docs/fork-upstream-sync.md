@@ -21,7 +21,7 @@
 - `ValidatePublicHTTPSEndpoint`：HTTPS、userinfo、query、fragment 的检查之后，localhost 和公网地址的检查之前，`originAllowedByContext(ctx, endpoint)` 为真（并且 `allowedHosts` 为空或包含这个 host）就直接返回。
 - `NewSecureHTTPClient` 的 `DialContext`：拒绝非公网地址的条件里多一个 `!originAllowedByContext(ctx, endpoint)`。
 
-其余代码在 fork 文件 `server/pkg/remotemcp/allowed_origins_fork.go`（`AllowedOrigins`、`WithAllowedOrigins`、`originAllowedByContext`）。放行名单只放在 context 里传递，目前只有 `server/internal/mcpoauth` 的 `withAllowedOrigins` 会挂上它（环境变量 `MULTICA_MCP_OAUTH_ALLOWED_ORIGINS`），Plugin 发现和 daemon broker 不受影响。
+其余代码在 fork 文件 `server/pkg/remotemcp/allowed_origins_fork.go`（`AllowedOrigins`、`WithAllowedOrigins`、`originAllowedByContext`）。放行名单只放在 context 里传递，目前只有 `server/internal/mcpoauth` 的 `withAllowedOrigins` 会挂上它（环境变量 `MULTICA_MCP_OAUTH_ALLOWED_ORIGINS`）；OAuth 条目列工具也经过它，M-1096），Plugin 发现和 daemon broker 不受影响。
 
 同步时：上游改了这两个函数，文本冲突会落在这两处。解冲突时要保证：放行只跳过「地址必须是公网」这一条，HTTPS、证书校验、主机钉住、不跟随重定向、不走代理都照旧；拨号器仍对每个候选地址逐个判断。上游如果把这些检查挪到别的函数或文件，钩子要跟着搬过去，这种情况文本合并可能不报冲突，这时 `allowed_origins_fork_test.go` 里的 `TestValidatePublicHTTPSEndpointHonorsContextOrigins`、`TestSecureClientDialHonorsContextOrigins` 会先失败。
 
@@ -691,6 +691,18 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 - `server/internal/handler/agent.go`、`daemon.go`：claim 的 `mcp_oauth_sign_in` 字段；`server/internal/daemon/types.go` 对应的字段。
 - `server/internal/daemon/prompt.go`：`perTurnContextBlocks` 里一行 `buildMCPSignInBlock(task)`。旧 daemon 不认识这个字段，行为和以前一样，所以要升级 daemon 智能体才会知道断的是哪个 MCP。
 - `server/internal/service/builtin_skills/multica-platform/references/mentions.md`：「An MCP sign-in link for a chat」一节。
+
+## 查看 MCP 的工具（M-1096）
+
+没有开关和迁移。两个只读接口：`GET /api/workspaces/{id}/mcp-servers/{serverId}/tools`（工作区库条目，任何成员）和 `GET /api/agents/{id}/mcp-tools?name=<条目名>`（智能体自己的条目，能读它 MCP 配置的人）。读不到时返回 200 加 `problem` 代码，不带对方服务器的原文。OAuth 条目只用当前查看者自己的连接；智能体自己的 OAuth 条目只有所有者能看。带固定请求头的条目不享受 `MULTICA_MCP_OAUTH_ALLOWED_ORIGINS`，内网地址一律不连。
+
+逻辑在 fork 文件里：`server/internal/handler/mcp_tools.go`、`server/internal/mcpoauth/tools.go`、`server/pkg/remotemcp/tools_fork.go`（复用上游的 `OpenSession`、`ListTools` 和 `Session.client`）、`packages/core/workspace/mcp-server-tools.ts`、`packages/views/common/mcp-server-tools.tsx`，文案在 `mcpoauth.json` 的 `tools`。`problem` 代码在 Go 的 `mcpTools*` 和前端的 `PROBLEMS` 各一份，要一起改。上游文件里的钩子：
+
+- `server/cmd/server/router.go`：两条路由，都带 `RequireHumanActor`（`TestEveryAgentConfigurationRouteRefusesMachineCredentials` 会检查第一条）。
+- `packages/views/common/mcp-server-row.tsx`：`tools` prop，以及行的 `flex-wrap`。
+- `packages/views/agents/components/tabs/mcp-config-tab.tsx`、`packages/views/settings/components/mcp-tab.tsx`：每一行渲染 `McpServerTools`；智能体页的另外两种行同样加了 `flex-wrap`。
+- `packages/core/package.json`：一条 export。
+- `apps/docs/content/docs/agents-create*.mdx`：一段「查看工具」。
 
 ## 跨工作区只读授权（M-307）
 

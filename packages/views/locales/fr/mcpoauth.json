@@ -113,5 +113,31 @@
     "check_failed": "Impossible de vérifier la connexion. Réessayez.",
     "check_again": "Vérifier à nouveau",
     "gone": "Ce serveur MCP n’existe plus ou n’est pas dans cet espace de travail."
+  },
+  "tools": {
+    "view": "Voir les outils",
+    "view_aria": "Voir les outils : {{name}}",
+    "refresh": "Actualiser",
+    "loading": "Lecture de la liste des outils...",
+    "empty": "Ce serveur n’a aucun outil.",
+    "count_one": "{{count}} outil",
+    "count_other": "{{count}} outils",
+    "own_sign_in": "Liste lue avec votre propre connexion",
+    "problem": {
+      "runtime_config": "Ce serveur est configuré sur la machine du runtime : ses outils ne peuvent pas être affichés ici.",
+      "local_server": "Ce serveur est démarré sur la machine du runtime : ses outils ne peuvent pas être affichés ici.",
+      "unsupported_transport": "Seuls les outils des serveurs Streamable HTTP peuvent être affichés.",
+      "invalid_config": "La configuration de ce serveur n’est pas valide. Modifiez-la, puis réessayez.",
+      "address_not_allowed": "Seuls les outils des serveurs à une adresse HTTPS publique sans paramètres de requête peuvent être affichés.",
+      "not_connected": "Les outils sont lus avec votre propre connexion, et vous n’avez pas encore connecté ce serveur.",
+      "needs_reconnect": "Votre connexion à ce serveur n’est plus valide. Reconnectez-le, puis réessayez.",
+      "owner_only": "Seul le propriétaire de l’agent peut se connecter à ce serveur ; lui seul peut donc voir ses outils.",
+      "sign_in_unavailable": "Votre connexion n’a pas pu être utilisée pour le moment. Réessayez plus tard.",
+      "unauthorized": "Le serveur a refusé la requête. Il faut peut-être se connecter ou envoyer d’autres en-têtes.",
+      "unreachable": "Le serveur est injoignable ou a mis trop de temps à répondre.",
+      "too_large": "La liste des outils de ce serveur est trop longue pour être affichée.",
+      "bad_response": "Le serveur n’a pas renvoyé de liste d’outils.",
+      "unknown": "Impossible d’afficher les outils. Réessayez."
+    }
   }
 }

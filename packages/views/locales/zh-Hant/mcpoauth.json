@@ -113,5 +113,30 @@
     "check_failed": "無法查詢連線狀態，請再試一次。",
     "check_again": "重新檢查",
     "gone": "這個 MCP 伺服器已不存在，或不屬於目前的工作區。"
+  },
+  "tools": {
+    "view": "查看工具",
+    "view_aria": "查看工具：{{name}}",
+    "refresh": "重新整理",
+    "loading": "正在讀取工具清單...",
+    "empty": "這個伺服器沒有提供工具。",
+    "count_other": "共 {{count}} 個工具",
+    "own_sign_in": "用你自己的登入讀取",
+    "problem": {
+      "runtime_config": "這個伺服器設定在執行時所在的電腦上，這裡無法列出它的工具。",
+      "local_server": "這個伺服器在執行時所在的電腦上啟動，這裡無法列出它的工具。",
+      "unsupported_transport": "只能列出 Streamable HTTP 伺服器的工具。",
+      "invalid_config": "這個伺服器的配置無效。請修改後再試。",
+      "address_not_allowed": "只能列出公網 HTTPS 地址的伺服器的工具，而且地址不能帶查詢參數。",
+      "not_connected": "工具清單用你自己的登入讀取，你還沒有連線這個伺服器。",
+      "needs_reconnect": "你在這個伺服器上的登入已失效。請重新連線後再試。",
+      "owner_only": "只有 AI 代理的所有者能登入這個伺服器，所以只有所有者能查看它的工具。",
+      "sign_in_unavailable": "暫時無法使用你的登入，請稍後再試。",
+      "unauthorized": "伺服器拒絕了請求，可能需要登入，或需要其他請求頭。",
+      "unreachable": "連不上這個伺服器，或者它太久沒有回應。",
+      "too_large": "這個伺服器的工具清單太大，無法顯示。",
+      "bad_response": "這個伺服器沒有傳回工具清單。",
+      "unknown": "沒能列出工具，請重試。"
+    }
   }
 }
