@@ -7,9 +7,8 @@
 // keyboard and screen readers; a drag snaps to the nearest height on release,
 // and a deliberate drag of SNAP_FLING_PX goes at least one step its way. The
 // last height is kept on this device, for every chat. On a phone or a tablet,
-// a Super Agent chat in a browser that gets an open to-do after the region was
-// collapsed shows it at half again (DockCollapse, M-1094); the other chats
-// stay collapsed.
+// a Super Agent chat in a browser is collapsed on its own instead (DockChats,
+// M-1094): it alone is, until a to-do comes that was not there then.
 //
 // Who takes a press (dockDragStart): its top DOCK_GRIP_PX (the first line,
 // usually the to-do bar's summary row) moves the region, for any pointer and
@@ -19,10 +18,10 @@
 // that row is: not by a wakeup strip above it, nor by what took its place once
 // it is scrolled away. Without a to-do bar the first line stands in for it, so
 // that full screen can be left, and a collapsed region opens by its one line,
-// whatever that shows. The desktop app,
-// and a chat that has the to-do book without being a Super Agent's, keep the
-// earlier rule: a finger pulling down from the top of the list moves the
-// region down one step at most (snapAfterDrag's oneStepDown).
+// whatever that shows. The desktop app, and a chat that has the to-do book
+// without being a Super Agent's, keep the earlier rule: a finger pulling down
+// from the top of the list moves the region down one step at most
+// (snapAfterDrag's oneStepDown).
 //
 // The pure parts live here so they can be tested without a layout; the
 // region renders them.
@@ -81,101 +80,91 @@ export function writeDockSnap(snap: DockSnap, storage: StorageAdapter = defaultS
   }
 }
 
-export const DOCK_COLLAPSE_STORAGE_KEY = "multica:router-chat-dock:collapse";
+export const DOCK_CHATS_STORAGE_KEY = "multica:router-chat-dock:chats";
 
 /**
- * What was there when the region was last collapsed on this device, so that a
- * to-do that comes later can be told from the ones the owner put away, also
- * when it came while the page was closed or another chat was open. By id, not
- * by time: this device's clock and the server's may differ.
+ * The Super Agent chats that do not follow this device's height, on a phone or
+ * a tablet, by chat id: collapsed there, with the to-dos it had then; or
+ * "half", back there for a to-do that was not one of those.
  */
-export type DockCollapse = {
-  /** The to-dos, of every Super Agent chat, not yet closed at that moment. */
-  known: string[];
-  /** The chats back at half since then, for a to-do that is not known. */
-  reopened: string[];
-};
+export type DockChats = Record<string, string[] | "half">;
 
 type DockTodo = Pick<OwnerTodo, "id" | "status">;
 
-/**
- * Whether there is an open to-do that was not there when the region was
- * collapsed. One that was and is open again after an undo is not new.
- */
-export function hasTodoSinceCollapse(collapse: DockCollapse, todos: readonly DockTodo[]): boolean {
-  return todos.some((t) => t.status === "open" && !collapse.known.includes(t.id));
+/** A chat's own collapse: its to-dos open now, or decided and possibly open again after an undo. */
+export function dockCollapsedWith(todos: readonly DockTodo[]): string[] {
+  return todos.filter((t) => t.status === "open" || t.status === "decided").map((t) => t.id);
 }
 
-const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === "string");
-
 /**
- * Reads a kept collapse. None (the region was collapsed before M-1094) or an
- * unreadable one knows no to-do: whether one came since cannot be told, and
- * missing it is worse than opening once too often, so each chat with an open
- * to-do comes back to half once.
+ * Where the region stands in a chat that is collapsed on its own. One not
+ * collapsed there does not stay on one line over an open to-do, whatever
+ * collapsed the device: another chat, or this one before M-1094.
  */
-export function parseDockCollapse(record: string | null): DockCollapse {
+export function dockChatSnap(device: DockSnap, own: DockChats[string] | undefined, todos: readonly DockTodo[]): DockSnap {
+  if (own === "half") return "half";
+  if (!own && device !== "collapsed") return device;
+  return todos.some((t) => t.status === "open" && !own?.includes(t.id)) ? "half" : "collapsed";
+}
+
+/** Reads what dockChatsRecord returned; nothing from an unreadable one. */
+export function parseDockChats(record: string | null): DockChats {
   try {
-    const value = JSON.parse(record ?? "null") as Partial<DockCollapse> | null;
-    if (value && isStrings(value.known) && isStrings(value.reopened)) return { known: value.known, reopened: value.reopened };
+    const value: unknown = JSON.parse(record ?? "null");
+    if (typeof value !== "object" || value === null) return {};
+    return Object.fromEntries(
+      Object.entries(value).filter(
+        ([, own]) => own === "half" || (Array.isArray(own) && own.every((id) => typeof id === "string")),
+      ),
+    ) as DockChats;
   } catch {
-    // Unreadable.
+    return {};
   }
-  return { known: [], reopened: [] };
 }
 
 /** A record storage would not take (full or disabled): it holds for this page. */
 let unsaved: string | null = null;
-const collapseListeners = new Set<() => void>();
+const chatsListeners = new Set<() => void>();
 
-/** The kept collapse as stored; with subscribeDockCollapse, an external store. */
-export function dockCollapseRecord(storage: StorageAdapter = defaultStorage): string | null {
+/** The kept DockChats as stored; with subscribeDockChats, an external store. */
+export function dockChatsRecord(storage: StorageAdapter = defaultStorage): string | null {
   if (unsaved !== null) return unsaved;
   try {
-    return storage.getItem(DOCK_COLLAPSE_STORAGE_KEY);
+    return storage.getItem(DOCK_CHATS_STORAGE_KEY);
   } catch {
     return null;
   }
 }
 
-export function subscribeDockCollapse(listener: () => void): () => void {
-  collapseListeners.add(listener);
-  return () => void collapseListeners.delete(listener);
+export function subscribeDockChats(listener: () => void): () => void {
+  chatsListeners.add(listener);
+  return () => void chatsListeners.delete(listener);
 }
 
-function writeDockCollapse(collapse: DockCollapse, storage: StorageAdapter): void {
-  const record = JSON.stringify(collapse);
+function writeDockChats(chats: DockChats, storage: StorageAdapter): void {
+  const record = JSON.stringify(chats);
+  if (record === (dockChatsRecord(storage) ?? "{}")) return;
   try {
-    storage.setItem(DOCK_COLLAPSE_STORAGE_KEY, record);
+    storage.setItem(DOCK_CHATS_STORAGE_KEY, record);
     unsaved = null;
   } catch {
     unsaved = record;
   }
-  collapseListeners.forEach((listener) => listener());
+  chatsListeners.forEach((listener) => listener());
 }
 
-/** The region is collapsed now, with these to-dos there. */
-export function startDockCollapse(todos: readonly DockTodo[], storage: StorageAdapter = defaultStorage): void {
-  writeDockCollapse({ known: notClosed(todos), reopened: [] }, storage);
+/** Takes the chat off the device's height: collapsed with those to-dos, or back at half. */
+export function setDockChat(chatId: string, own: DockChats[string], storage: StorageAdapter = defaultStorage): void {
+  writeDockChats({ ...parseDockChats(dockChatsRecord(storage)), [chatId]: own }, storage);
 }
 
-/** These to-dos, read as the region was collapsed, were there too. */
-export function addDockCollapseKnown(todos: readonly DockTodo[], storage: StorageAdapter = defaultStorage): void {
-  const collapse = parseDockCollapse(dockCollapseRecord(storage));
-  const added = notClosed(todos).filter((id) => !collapse.known.includes(id));
-  if (added.length > 0) writeDockCollapse({ ...collapse, known: [...collapse.known, ...added] }, storage);
-}
-
-/** The chat is back at half, until the region is collapsed again. */
-export function markDockReopened(chatId: string, storage: StorageAdapter = defaultStorage): void {
-  const collapse = parseDockCollapse(dockCollapseRecord(storage));
-  if (collapse.reopened.includes(chatId)) return;
-  writeDockCollapse({ ...collapse, reopened: [...collapse.reopened, chatId] }, storage);
-}
-
-/** Open, or decided and possibly open again after an undo. */
-function notClosed(todos: readonly DockTodo[]): string[] {
-  return todos.filter((t) => t.status === "open" || t.status === "decided").map((t) => t.id);
+/**
+ * The device's height was just chosen in the chat: it follows it, and so does
+ * every chat but those collapsed on their own.
+ */
+export function followDockDevice(chatId: string, storage: StorageAdapter = defaultStorage): void {
+  const chats = Object.entries(parseDockChats(dockChatsRecord(storage)));
+  writeDockChats(Object.fromEntries(chats.filter(([id, own]) => id !== chatId && own !== "half")), storage);
 }
 
 /** One step up (+1) or down (-1), stopping at the ends. */

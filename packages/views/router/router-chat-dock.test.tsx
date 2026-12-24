@@ -5,7 +5,7 @@ import type { OwnerTodoBook } from "@multica/core/router";
 import { renderWithI18n } from "../test/i18n";
 import en from "../locales/en/router.json";
 import { RouterChatDock } from "./router-chat-dock";
-import { DOCK_COLLAPSE_STORAGE_KEY, DOCK_SNAP_STORAGE_KEY } from "./router-chat-dock-snap";
+import { DOCK_CHATS_STORAGE_KEY, DOCK_SNAP_STORAGE_KEY } from "./router-chat-dock-snap";
 
 const state = vi.hoisted(() => ({
   flags: new Set<string>(),
@@ -17,11 +17,8 @@ const state = vi.hoisted(() => ({
   field: false,
   /** The bars have the to-do bar's summary row. */
   row: false,
-  /** What the server's books hold, by chat; a chat not here cannot be read. */
-  books: {} as Record<string, OwnerTodoBook["todos"]>,
-  /** Books asked for on a collapse that have not arrived yet, while held. */
-  holdReads: false,
-  reads: [] as (() => void)[],
+  /** The chats whose book was read. */
+  read: new Set<string>(),
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -29,12 +26,9 @@ vi.mock("@multica/core/config", () => ({ useFeatureEnabled: (key: string) => sta
 vi.mock("@multica/core/router", () => ({
   OWNER_TODO_FLAG: "owner_todo_v1",
   ROUTER_CHAT_FLAG: "router_chat",
-  useOwnerTodoBook: (_ws: string, _chat: string, { enabled }: { enabled: boolean }) => ({
-    data: enabled ? state.book : undefined,
-  }),
-  useReadOwnerTodoBooks: () => (_chat: string, onRead: (todos: OwnerTodoBook["todos"]) => void) => {
-    for (const todos of Object.values(state.books)) state.reads.push(() => onRead(todos));
-    if (!state.holdReads) state.reads.splice(0).forEach((read) => read());
+  useOwnerTodoBook: (_ws: string, chat: string, { enabled }: { enabled: boolean }) => {
+    if (enabled) state.read.add(chat);
+    return { data: enabled ? state.book : undefined };
   },
 }));
 vi.mock("./router-chat-marker", () => ({
@@ -72,9 +66,7 @@ beforeEach(() => {
   state.empty = false;
   state.field = false;
   state.row = false;
-  state.books = {};
-  state.holdReads = false;
-  state.reads = [];
+  state.read = new Set();
   localStorage.clear();
 });
 
@@ -953,7 +945,7 @@ describe("a finger in the list of a Super Agent chat in a browser (M-1094)", () 
   });
 });
 
-describe("a to-do that comes after the region was collapsed (M-1094)", () => {
+describe("a Super Agent chat collapsed on a phone or a tablet (M-1094)", () => {
   const OLD = todo("old");
   const NEW = todo("new");
   const region = () => document.querySelector<HTMLElement>('[data-slot="router-chat-dock"]')!;
@@ -1025,8 +1017,7 @@ describe("a to-do that comes after the region was collapsed (M-1094)", () => {
 
   it("stays above the soft keyboard when it comes back", () => {
     keyboardUp({ occludedBottom: 50, viewportHeight: 400 }, 900);
-    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "collapsed");
-    localStorage.setItem(DOCK_COLLAPSE_STORAGE_KEY, JSON.stringify({ known: ["old"], reopened: [] }));
+    localStorage.setItem(DOCK_CHATS_STORAGE_KEY, JSON.stringify({ "chat-1": ["old"] }));
     const view = open();
     expect(snap()).toBe("collapsed");
     state.book = book(OLD, NEW);
@@ -1055,91 +1046,115 @@ describe("a to-do that comes after the region was collapsed (M-1094)", () => {
     expect(snap()).toBe("half");
   });
 
-  it("in another chat, tells a new to-do from one that was there, whatever this device's clock says", () => {
-    const now = Date.now();
-    for (const ahead of [120_000, 0, -120_000]) {
-      localStorage.clear();
-      vi.spyOn(Date, "now").mockReturnValue(now + ahead);
-      const written = (id: string, at: number) => ({ ...todo(id), created_at: new Date(at).toISOString() });
-      const there = written("there", now - 30_000);
-      state.books = { "chat-2": [there] };
-      state.book = book(OLD);
-      const first = open("chat-1");
-      collapse();
-      first.unmount();
-      state.book = book(there);
-      const second = open("chat-2");
-      expect(snap()).toBe("collapsed");
-      state.book = book(there, written("later", now + 30_000));
-      second.rerender(chat("chat-2"));
-      expect(snap()).toBe("half");
-      second.unmount();
-      // Only the chat that got it.
-      state.book = book(OLD);
-      const third = open("chat-1");
-      expect(snap()).toBe("collapsed");
-      third.unmount();
-    }
-  });
-
-  it("knows a chat's to-dos once its book arrives after the collapse", () => {
-    state.holdReads = true;
-    state.books = { "chat-2": [todo("there")] };
+  it("is collapsed alone: another chat opens at half, and nothing is asked of the server", () => {
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
     const first = open("chat-1");
     collapse();
+    expect([...state.read]).toEqual(["chat-1"]);
+    expect(fetched).not.toHaveBeenCalled();
     first.unmount();
-    act(() => state.reads.splice(0).forEach((read) => read()));
-    state.book = book(todo("there"));
-    open("chat-2");
-    expect(snap()).toBe("collapsed");
-  });
-
-  it("opens a chat whose book could not be read at the collapse once, if it has an open to-do", () => {
-    const first = open("chat-1");
-    collapse();
-    first.unmount();
-    state.book = book(todo("unread"));
+    // Its to-dos were there all along; the owner never put them away here.
+    state.book = book(todo("elsewhere"));
     const second = open("chat-2");
     expect(snap()).toBe("half");
     collapse();
     second.unmount();
-    open("chat-2");
+    // Each stays as it was left, there and back.
+    state.book = book(OLD);
+    const third = open("chat-1");
     expect(snap()).toBe("collapsed");
+    state.book = book(todo("elsewhere"));
+    third.rerender(chat("chat-2"));
+    expect(snap()).toBe("collapsed");
+    state.book = book(OLD);
+    third.rerender(chat("chat-1"));
+    expect(snap()).toBe("collapsed");
+    expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).not.toBe("collapsed");
   });
 
-  describe("on a device collapsed before this was recorded", () => {
+  it("stays collapsed whatever height another chat takes, and comes back to half, not to that", () => {
+    const first = open("chat-1");
+    collapse();
+    first.unmount();
+    const second = open("chat-2");
+    fireEvent.click(fullButton());
+    expect(snap()).toBe("full");
+    second.unmount();
+    const third = open("chat-1");
+    expect(snap()).toBe("collapsed");
+    state.book = book(OLD, NEW);
+    third.rerender(chat("chat-1"));
+    expect(snap()).toBe("half");
+  });
+
+  it("collapsed from full screen, leaves the other chats at half", () => {
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+    const first = open("chat-1");
+    expect(snap()).toBe("full");
+    layout(region(), 800, 800);
+    swipe(screen.getByTestId("bars"), LINE, 740);
+    expect(snap()).toBe("collapsed");
+    first.unmount();
+    open("chat-2");
+    expect(snap()).toBe("half");
+  });
+
+  it("follows the device again once its height is chosen in it", () => {
+    const first = open("chat-1");
+    collapse();
+    layout(region(), 56, 800);
+    swipe(screen.getByTestId("bars"), LINE, -60);
+    expect(snap()).toBe("half");
+    fireEvent.click(fullButton());
+    first.unmount();
+    open("chat-1");
+    expect(snap()).toBe("full");
+  });
+
+  describe("on a device kept collapsed, before this or by a chat that only has the book", () => {
     beforeEach(() => {
       localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "collapsed");
     });
 
-    it("comes back to half once if a to-do is open, then goes by the new collapse", () => {
-      // One may have come while the page was closed: it cannot be told.
+    it("opens at half with an open to-do, and stays there once it is decided, until collapsed there", () => {
       const first = open();
       expect(snap()).toBe("half");
-      collapse();
-      first.unmount();
-      const second = open();
-      expect(snap()).toBe("collapsed");
-      state.book = book(OLD, NEW);
-      second.rerender(chat());
+      state.book = book(todo("old", "decided"));
+      first.rerender(chat());
       expect(snap()).toBe("half");
+      first.unmount();
+      state.book = book();
+      const second = open();
+      expect(snap()).toBe("half");
+      collapse();
+      second.unmount();
+      open();
+      expect(snap()).toBe("collapsed");
+      // The device's own height is not this chat's to change by that.
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("collapsed");
     });
 
-    it("stays collapsed with none open, until the next one comes", () => {
-      state.book = book(todo("done", "decided"));
+    it("stays collapsed with none open, until one comes", () => {
+      state.book = book();
       const view = open();
       expect(snap()).toBe("collapsed");
-      state.book = book(todo("done", "decided"), NEW);
+      state.book = book(NEW);
       view.rerender(chat());
       expect(snap()).toBe("half");
     });
 
-    it("stays collapsed on a computer and in the desktop app", () => {
+    it("stays collapsed on a computer, in the desktop app, and in a chat that only has the book", () => {
       vi.unstubAllGlobals();
       const first = open();
       expect(snap()).toBe("collapsed");
       first.unmount();
       touchScreen();
+      state.superAgent = false;
+      const second = open();
+      expect(snap()).toBe("collapsed");
+      second.unmount();
+      state.superAgent = true;
       vi.stubGlobal("desktopAPI", {});
       open();
       expect(snap()).toBe("collapsed");
@@ -1168,6 +1183,10 @@ describe("a to-do that comes after the region was collapsed (M-1094)", () => {
       state.book = book(OLD, NEW);
       view.rerender(chat());
       expect(snap()).toBe("collapsed");
+      // One height for every chat, kept as before.
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_CHATS_STORAGE_KEY)).toBeNull();
+      expect([...state.read]).toEqual(["chat-1"]);
       view.unmount();
     }
   });

@@ -27,11 +27,11 @@
 // under it; one that moves is not a tap. For the keyboard and screen readers a handle
 // (a step with the arrow keys) and a full screen / restore button stay in the
 // region, unseen until focused; Esc leaves full screen. The height is kept on
-// this device. On a phone or a tablet, a to-do that comes to a Super Agent
-// chat after the region was collapsed brings it back to half there, at once or
-// when the chat is next opened (useDockSnap); only the height changes, so what
-// the owner is typing, the focus and the keyboard stay. The list never scrolls
-// sideways: long words and hashes break to fit its width.
+// this device. On a phone or a tablet, a Super Agent chat is collapsed on its
+// own: the others are not, and a to-do that was not there then brings it back
+// to half, at once or when it is next opened (useDockSnap); only the height
+// changes, so what the owner is typing, the focus and the keyboard stay. The
+// list never scrolls sideways: long words and hashes break to fit its width.
 // With the soft keyboard up, the region keeps within what is visible: it is
 // no taller than the visible space above its bottom edge, and when the
 // keyboard covers that edge it is lifted onto the visible bottom. Nothing
@@ -60,7 +60,6 @@ import {
   OWNER_TODO_FLAG,
   ROUTER_CHAT_FLAG,
   useOwnerTodoBook,
-  useReadOwnerTodoBooks,
   type OwnerTodo,
 } from "@multica/core/router";
 import { Button } from "@multica/ui/components/ui/button";
@@ -76,19 +75,19 @@ import {
   DOCK_SNAPS,
   DRAG_SLOP_PX,
   DockFullProvider,
-  addDockCollapseKnown,
-  dockCollapseRecord,
+  dockChatSnap,
+  dockChatsRecord,
+  dockCollapsedWith,
   dockDragStart,
   dockSnapHeights,
-  hasTodoSinceCollapse,
+  followDockDevice,
   measureDockFullPx,
-  markDockReopened,
-  parseDockCollapse,
+  parseDockChats,
   readDockSnap,
+  setDockChat,
   snapAfterDrag,
-  startDockCollapse,
   stepDockSnap,
-  subscribeDockCollapse,
+  subscribeDockChats,
   writeDockSnap,
   type DockSnap,
 } from "./router-chat-dock-snap";
@@ -160,7 +159,6 @@ function Dock({
     <DockRegion
       chatId={chatId}
       todos={book?.enabled ? book.todos : NO_TODOS}
-      todoOn={todoOn}
       superAgent={superAgent}
     >
       {wakeup}
@@ -211,50 +209,47 @@ const TODO_ROW = "[data-owner-todo-summary]";
  * Where the region stands, kept on this device, and where full screen goes
  * back to: the height it was entered from, half when it was kept full.
  *
- * On a phone or a tablet, a Super Agent chat with an open to-do that was not
- * there when the region was collapsed shows it at half (M-1094), and keeps it
- * there once that to-do is dealt with, until the owner collapses it again.
- * The kept height stays collapsed, so a chat with nothing new does too.
- *
- * What was there is read from every Super Agent chat's book as the region is
- * collapsed. A chat whose book could not be read then (offline, the page
- * closed at once, another workspace) comes back to half once if it has an open
- * to-do, as after a collapse from before M-1094.
+ * In a Super Agent chat on a phone or a tablet, collapsing it is about that
+ * chat alone (M-1094): the device's height is not collapsed, and the chat keeps
+ * which to-dos it had. An open to-do that was not there then brings it back to
+ * half, where it stays once that to-do is dealt with. Everywhere else the
+ * device's height is all there is.
  */
-function useDockSnap(chatId: string, todos: OwnerTodo[], todoOn: boolean, superAgent: boolean) {
-  const wsId = useWorkspaceId();
-  const touchWeb = useIsTouchWeb();
-  const readBooks = useReadOwnerTodoBooks(wsId);
-  const [kept, setKept] = useState<DockSnap>(readDockSnap);
-  const [restoreTo, setRestoreTo] = useState<DockSnap>(() => (kept === "full" ? DEFAULT_DOCK_SNAP : kept));
+function useDockSnap(chatId: string, todos: OwnerTodo[], superAgent: boolean) {
+  const alone = useIsTouchWeb() && superAgent;
+  const [device, setDevice] = useState<DockSnap>(readDockSnap);
   const record = useSyncExternalStore(
-    subscribeDockCollapse,
-    () => dockCollapseRecord(),
+    subscribeDockChats,
+    () => dockChatsRecord(),
     () => null,
   );
-  const collapse = useMemo(() => parseDockCollapse(record), [record]);
-  const reopened =
-    superAgent &&
-    touchWeb &&
-    kept === "collapsed" &&
-    (collapse.reopened.includes(chatId) || hasTodoSinceCollapse(collapse, todos));
+  const own = useMemo(() => parseDockChats(record), [record])[chatId];
+  const snap = alone ? dockChatSnap(device, own, todos) : device;
+  // Back at half for a to-do: kept, so that it stays there once none is open.
+  const reopened = alone && snap === "half" && own !== "half" && (own !== undefined || device === "collapsed");
   // Before anything else can happen: a collapse right after starts afresh.
   useLayoutEffect(() => {
-    if (reopened) markDockReopened(chatId);
+    if (reopened) setDockChat(chatId, "half");
   }, [reopened, chatId]);
-  const snap: DockSnap = reopened ? DEFAULT_DOCK_SNAP : kept;
+  const [restoreTo, setRestoreTo] = useState<DockSnap>(() => (snap === "full" ? DEFAULT_DOCK_SNAP : snap));
   const setSnap = useCallback(
     (next: DockSnap) => {
       if (next === snap) return;
       if (next === "full") setRestoreTo(snap);
-      if (next === "collapsed") {
-        startDockCollapse(todos);
-        if (todoOn && touchWeb) readBooks(chatId, (read) => addDockCollapseKnown(read));
+      if (alone && next === "collapsed") {
+        setDockChat(chatId, dockCollapsedWith(todos));
+        // Full screen was left: the other chats do not open over their
+        // conversation.
+        if (device !== "full") return;
+        setDevice("half");
+        writeDockSnap("half");
+        return;
       }
-      setKept(next);
+      if (next !== "collapsed") followDockDevice(chatId);
+      setDevice(next);
       writeDockSnap(next);
     },
-    [snap, chatId, todos, todoOn, touchWeb, readBooks],
+    [snap, device, alone, chatId, todos],
   );
   return { snap, setSnap, restoreTo };
 }
@@ -324,15 +319,12 @@ function useKeyboardFit(
 function DockRegion({
   chatId,
   todos,
-  todoOn,
   superAgent,
   children,
 }: {
   chatId: string;
   /** The chat's to-dos; none without the book, or before it is read. */
   todos: OwnerTodo[];
-  /** The to-do books can be read. */
-  todoOn: boolean;
   superAgent: boolean;
   children: ReactNode;
 }) {
@@ -344,7 +336,7 @@ function DockRegion({
   // The click that ends a drag is not a tap on what it started on.
   const swallowClick = useRef(false);
   const [dragPx, setDragPx] = useState<number | null>(null);
-  const { snap, setSnap, restoreTo } = useDockSnap(chatId, todos, todoOn, superAgent);
+  const { snap, setSnap, restoreTo } = useDockSnap(chatId, todos, superAgent);
   // Decided by the owner for Super Agent chats in a browser only (M-1094).
   const listHolds = superAgent && !isDesktopApp();
   const keyboard = useVisualViewportKeyboard();

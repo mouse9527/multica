@@ -4,22 +4,22 @@ import { describe, expect, it } from "vitest";
 import type { StorageAdapter } from "@multica/core/types";
 import {
   DEFAULT_DOCK_SNAP,
+  DOCK_CHATS_STORAGE_KEY,
   DOCK_COLLAPSED_PX,
-  DOCK_COLLAPSE_STORAGE_KEY,
   DOCK_GRIP_PX,
   DOCK_SNAP_STORAGE_KEY,
-  addDockCollapseKnown,
-  dockCollapseRecord,
+  dockChatSnap,
+  dockChatsRecord,
+  dockCollapsedWith,
   dockDragStart,
   dockSnapHeights,
-  hasTodoSinceCollapse,
-  markDockReopened,
-  parseDockCollapse,
+  followDockDevice,
+  parseDockChats,
   readDockSnap,
+  setDockChat,
   snapAfterDrag,
-  startDockCollapse,
   stepDockSnap,
-  subscribeDockCollapse,
+  subscribeDockChats,
   writeDockSnap,
 } from "./router-chat-dock-snap";
 
@@ -208,67 +208,73 @@ describe("the kept height", () => {
   });
 });
 
-describe("a to-do that comes after the region was collapsed (M-1094)", () => {
+describe("a Super Agent chat collapsed on its own (M-1094)", () => {
   const todo = (id: string, status: "open" | "decided" | "acked" = "open") => ({ id, status });
-  const kept = (storage: StorageAdapter) => parseDockCollapse(dockCollapseRecord(storage));
+  const kept = (storage: StorageAdapter) => parseDockChats(dockChatsRecord(storage));
 
-  it("is an open one that was not there then", () => {
-    const storage = memory();
-    startDockCollapse([todo("old"), todo("settling", "decided"), todo("done", "acked")], storage);
-    expect(kept(storage)).toEqual({ known: ["old", "settling"], reopened: [] });
-    expect(hasTodoSinceCollapse(kept(storage), [todo("old")])).toBe(false);
-    expect(hasTodoSinceCollapse(kept(storage), [todo("old"), todo("new")])).toBe(true);
-    expect(hasTodoSinceCollapse(kept(storage), [todo("new", "decided")])).toBe(false);
-    // Open again after an undo.
-    expect(hasTodoSinceCollapse(kept(storage), [todo("settling")])).toBe(false);
-  });
-
-  it("knows the to-dos of the other chats as they are read", () => {
-    const storage = memory();
-    startDockCollapse([todo("a")], storage);
-    addDockCollapseKnown([todo("a"), todo("b"), todo("done", "acked")], storage);
-    addDockCollapseKnown([todo("c", "decided")], storage);
-    expect(kept(storage).known).toEqual(["a", "b", "c"]);
-  });
-
-  it("keeps which chats are back at half until the next collapse", () => {
-    const storage = memory();
-    startDockCollapse([], storage);
-    markDockReopened("chat-1", storage);
-    markDockReopened("chat-1", storage);
-    markDockReopened("chat-2", storage);
-    expect(kept(storage).reopened).toEqual(["chat-1", "chat-2"]);
-    addDockCollapseKnown([todo("late")], storage);
-    expect(kept(storage).reopened).toEqual(["chat-1", "chat-2"]);
-    startDockCollapse([], storage);
-    expect(kept(storage).reopened).toEqual([]);
-  });
-
-  it("knows nothing without a record, or with an unreadable one", () => {
-    for (const record of [null, "{", "[]", "3", JSON.stringify({ known: [1], reopened: [] }), JSON.stringify({ known: [] })]) {
-      expect(parseDockCollapse(record)).toEqual({ known: [], reopened: [] });
+  it("stays collapsed until an open to-do that was not there then", () => {
+    const own = dockCollapsedWith([todo("old"), todo("settling", "decided"), todo("done", "acked")]);
+    expect(own).toEqual(["old", "settling"]);
+    for (const device of ["collapsed", "half", "full"] as const) {
+      expect(dockChatSnap(device, own, [])).toBe("collapsed");
+      expect(dockChatSnap(device, own, [todo("old")])).toBe("collapsed");
+      // Open again after an undo; or new, but no longer open.
+      expect(dockChatSnap(device, own, [todo("settling")])).toBe("collapsed");
+      expect(dockChatSnap(device, own, [todo("new", "decided")])).toBe("collapsed");
+      expect(dockChatSnap(device, own, [todo("old"), todo("new")])).toBe("half");
+      // Back at half, whatever is open now.
+      expect(dockChatSnap(device, "half", [])).toBe("half");
     }
+    expect(dockChatSnap("half", [], [todo("new")])).toBe("half");
   });
 
-  it("tells who listens, and holds for the page when storage takes no writes", () => {
+  it("not collapsed there, follows the device, but not onto one line over an open to-do", () => {
+    expect(dockChatSnap("half", undefined, [todo("a")])).toBe("half");
+    expect(dockChatSnap("full", undefined, [todo("a")])).toBe("full");
+    expect(dockChatSnap("collapsed", undefined, [todo("a")])).toBe("half");
+    expect(dockChatSnap("collapsed", undefined, [todo("a", "decided")])).toBe("collapsed");
+    expect(dockChatSnap("collapsed", undefined, [])).toBe("collapsed");
+  });
+
+  it("is kept by chat, until a height is chosen in it", () => {
+    const storage = memory();
+    setDockChat("chat-1", ["a"], storage);
+    setDockChat("chat-2", ["b"], storage);
+    setDockChat("chat-3", "half", storage);
+    expect(kept(storage)).toEqual({ "chat-1": ["a"], "chat-2": ["b"], "chat-3": "half" });
+    // The device's height, chosen in chat-1, holds for chat-3 too; chat-2 was
+    // collapsed by the owner.
+    followDockDevice("chat-1", storage);
+    expect(kept(storage)).toEqual({ "chat-2": ["b"] });
+  });
+
+  it("reads nothing from no record, an unreadable one, or an entry it does not know", () => {
+    for (const record of [null, "{", "[]", "3", "null"]) expect(parseDockChats(record)).toEqual({});
+    expect(parseDockChats(JSON.stringify({ a: [1], b: "full", c: ["x"], d: "half" }))).toEqual({ c: ["x"], d: "half" });
+  });
+
+  it("tells who listens of a change, and holds for the page when storage takes no writes", () => {
+    let told = 0;
+    const stop = subscribeDockChats(() => void told++);
     const full: StorageAdapter = {
-      ...memory({ [DOCK_COLLAPSE_STORAGE_KEY]: "stale" }),
+      ...memory({ [DOCK_CHATS_STORAGE_KEY]: "stale" }),
       setItem: () => {
         throw new Error("full");
       },
     };
-    let told = 0;
-    const stop = subscribeDockCollapse(() => void told++);
-    startDockCollapse([todo("a")], full);
+    setDockChat("chat-1", ["a"], full);
     expect(told).toBe(1);
-    expect(kept(full).known).toEqual(["a"]);
+    expect(kept(full)).toEqual({ "chat-1": ["a"] });
     // The next record that is stored takes over.
     const storage = memory();
-    startDockCollapse([todo("b")], storage);
+    followDockDevice("chat-1", storage);
     expect(told).toBe(2);
-    expect(kept(storage).known).toEqual(["b"]);
+    expect(storage.values.get(DOCK_CHATS_STORAGE_KEY)).toBe("{}");
+    // Nothing changes: nothing to tell.
+    followDockDevice("chat-1", storage);
+    expect(told).toBe(2);
     stop();
-    startDockCollapse([], storage);
+    setDockChat("chat-1", "half", storage);
     expect(told).toBe(2);
   });
 });
