@@ -425,11 +425,12 @@ func TestMCPToolsWithholdRepeatedCredentials(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM mcp_oauth_connection WHERE server_ref = $1`, ref)
 	})
 	connectForTest(t, store, ref, server.URL+"/mcp", memberID, "member-token")
+	server.pages = append(server.pages, `[{"name":"whoami","description":"Got member-token."}]`)
 
 	// A short key is no less a key: the texts that have it are not shown.
 	shortID := createWorkspaceMcpServerForTest(t, "tools-echo-short", `{"url":"`+server.URL+`/mcp","headers":{"X-Pin":"012"}}`)
 	got := getMCPTools(t, memberID, workspaceToolsPath(shortID))
-	if want := []remotemcp.ServerTool{{NameWithheld: true, DescriptionWithheld: true}, {Name: "list_teams", Description: "Lists teams."}}; !slices.Equal(got.Tools, want) {
+	if want := []remotemcp.ServerTool{{NameWithheld: true, DescriptionWithheld: true}, {Name: "list_teams", Description: "Lists teams."}, {Name: "whoami", Description: "Got member-token."}}; !slices.Equal(got.Tools, want) {
 		t.Fatalf("got %+v", got)
 	}
 
@@ -443,8 +444,12 @@ func TestMCPToolsWithholdRepeatedCredentials(t *testing.T) {
 		}
 		var got mcpToolsResponse
 		resp.JSON(&got)
-		if len(got.Tools) != 2 || !got.Tools[0].NameWithheld || !got.Tools[0].DescriptionWithheld || got.Tools[1].Name != "list_teams" {
+		if len(got.Tools) != 3 || !got.Tools[0].NameWithheld || !got.Tools[0].DescriptionWithheld || got.Tools[1].Name != "list_teams" {
 			t.Fatalf("got %+v", got)
+		}
+		// The OAuth token is a credential only where it was sent.
+		if whoami := got.Tools[2]; whoami.Name != "whoami" || whoami.DescriptionWithheld != (id == oauthID) || (whoami.Description == "") != (id == oauthID) {
+			t.Fatalf("whoami = %+v", whoami)
 		}
 	}
 }
