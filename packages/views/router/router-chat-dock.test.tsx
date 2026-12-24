@@ -1117,33 +1117,55 @@ describe("a Super Agent chat collapsed on a phone or a tablet (M-1094)", () => {
     expect(snap()).toBe("full");
   });
 
-  it("collapsed before its to-dos are read, stays so for those that were there; a later one opens it", () => {
+  it("cannot be collapsed before its to-dos are read, by a pull or the keys, and keeps no trace of the try", () => {
     state.book = undefined;
-    const view = open();
-    collapse();
-    view.rerender(chat());
-    expect(snap()).toBe("collapsed");
+    const first = open();
+    layout(region(), 300, 800);
+    swipe(screen.getByTestId("bars"), LINE, 300);
+    expect(snap()).toBe("half");
+    expect(region()).not.toHaveAttribute("data-dock-dragging");
+    fireEvent.keyDown(handle(), { key: "Home" });
+    expect(snap()).toBe("half");
+    expect(localStorage.getItem(DOCK_CHATS_STORAGE_KEY)).toBeNull();
+    // Whatever the first read brings, there and after a reload: at half.
+    state.book = book(OLD, NEW);
+    first.rerender(chat());
+    expect(snap()).toBe("half");
+    first.unmount();
+    state.book = undefined;
+    const second = open();
     state.book = book(OLD);
-    view.rerender(chat());
-    expect(snap()).toBe("collapsed");
-    view.rerender(chat());
+    second.rerender(chat());
+    expect(snap()).toBe("half");
+    // Read now: collapsed, it stays so for that one, and opens for the next.
+    collapse();
+    second.rerender(chat());
     expect(snap()).toBe("collapsed");
     state.book = book(OLD, NEW);
-    view.rerender(chat());
+    second.rerender(chat());
     expect(snap()).toBe("half");
   });
 
-  it("collapsed before its to-dos are read, stays so when they are read while another chat is open", () => {
-    state.book = undefined;
-    const view = open("chat-1");
+  it("stays collapsed over a reload while its to-dos are read again", () => {
+    const first = open();
     collapse();
-    view.rerender(chat("chat-2"));
-    state.book = book(OLD);
-    view.rerender(chat("chat-1"));
+    first.unmount();
+    state.book = undefined;
+    const second = open();
     expect(snap()).toBe("collapsed");
-    state.book = book(OLD, NEW);
-    view.rerender(chat("chat-1"));
+    state.book = book(OLD);
+    second.rerender(chat());
+    expect(snap()).toBe("collapsed");
+  });
+
+  it("leaves full screen for half before its to-dos are read, however far it is pulled", () => {
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+    state.book = undefined;
+    open();
+    layout(region(), 800, 800);
+    swipe(screen.getByTestId("bars"), LINE, 740);
     expect(snap()).toBe("half");
+    expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("half");
   });
 
   it("collapsed with its to-dos read and none there, opens for the first one", () => {

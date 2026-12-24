@@ -81,7 +81,6 @@ import {
   dockDragStart,
   dockSnapHeights,
   followDockDevice,
-  isDockChatUnread,
   measureDockFullPx,
   parseDockChats,
   readDockSnap,
@@ -213,8 +212,9 @@ const TODO_ROW = "[data-owner-todo-summary]";
  * In a Super Agent chat on a phone or a tablet, collapsing it is about that
  * chat alone (M-1094): the device's height is not collapsed, and the chat keeps
  * which to-dos it had. An open to-do that was not there then brings it back to
- * half, where it stays once that to-do is dealt with. Everywhere else the
- * device's height is all there is.
+ * half, where it stays once that to-do is dealt with. It cannot be collapsed
+ * before its to-dos are read. Everywhere else the device's height is all there
+ * is.
  */
 function useDockSnap(chatId: string, todos: OwnerTodo[] | null, superAgent: boolean) {
   const alone = useIsTouchWeb() && superAgent;
@@ -225,22 +225,22 @@ function useDockSnap(chatId: string, todos: OwnerTodo[] | null, superAgent: bool
     () => null,
   );
   const own = useMemo(() => parseDockChats(record), [record])[chatId];
-  // Collapsed before the to-dos were read: the first ones read were there.
-  const unread = alone && Array.isArray(own) && isDockChatUnread(chatId);
-  const snap = alone ? dockChatSnap(device, own, (!unread && todos) || NO_TODOS) : device;
+  const snap = alone ? dockChatSnap(device, own, todos ?? NO_TODOS) : device;
   // Back at half for a to-do: kept, so that it stays there once none is open.
   const reopened = alone && snap === "half" && own !== "half" && (own !== undefined || device === "collapsed");
   // Before anything else can happen: a collapse right after starts afresh.
   useLayoutEffect(() => {
     if (reopened) reopenDockChat(chatId);
-    else if (unread && todos) collapseDockChat(chatId, todos);
-  }, [reopened, unread, todos, chatId]);
+  }, [reopened, chatId]);
   const [restoreTo, setRestoreTo] = useState<DockSnap>(() => (snap === "full" ? DEFAULT_DOCK_SNAP : snap));
   const setSnap = useCallback(
-    (next: DockSnap) => {
+    (to: DockSnap) => {
+      // Until the to-dos are read there is no telling later which were there:
+      // the chat cannot be collapsed yet, and goes no lower than half.
+      const next = alone && to === "collapsed" && !todos ? "half" : to;
       if (next === snap) return;
       if (next === "full") setRestoreTo(snap);
-      if (alone && next === "collapsed") {
+      if (alone && next === "collapsed" && todos) {
         collapseDockChat(chatId, todos);
         // Full screen was left here: the other chats do not open over their
         // conversation. One left at full while this chat stood at its own

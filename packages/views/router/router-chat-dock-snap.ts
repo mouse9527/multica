@@ -153,32 +153,17 @@ function writeDockChats(chats: DockChats, storage: StorageAdapter): void {
   chatsListeners.forEach((listener) => listener());
 }
 
-/**
- * The chats collapsed before their to-dos were read: the first ones read were
- * there then. For this page only: when it is closed before they are read,
- * what came meanwhile cannot be told from them, and the chat, kept collapsed
- * with none, opens over any.
- */
-const unread = new Set<string>();
-
-export function isDockChatUnread(chatId: string): boolean {
-  return unread.has(chatId);
-}
-
-/** Collapses the chat on its own, with its to-dos; null while they are not read yet. */
+/** Collapses the chat on its own, with the to-dos it has. */
 export function collapseDockChat(
   chatId: string,
-  todos: readonly DockTodo[] | null,
+  todos: readonly DockTodo[],
   storage: StorageAdapter = defaultStorage,
 ): void {
-  if (todos) unread.delete(chatId);
-  else unread.add(chatId);
-  setDockChat(chatId, notClosed(todos ?? []), storage);
+  setDockChat(chatId, notClosed(todos), storage);
 }
 
 /** The chat is back at half, for a to-do. */
 export function reopenDockChat(chatId: string, storage: StorageAdapter = defaultStorage): void {
-  unread.delete(chatId);
   setDockChat(chatId, "half", storage);
 }
 
@@ -191,7 +176,6 @@ function setDockChat(chatId: string, own: DockChats[string], storage: StorageAda
  * every chat but those collapsed on their own.
  */
 export function followDockDevice(chatId: string, storage: StorageAdapter = defaultStorage): void {
-  unread.delete(chatId);
   const chats = Object.entries(parseDockChats(dockChatsRecord(storage)));
   writeDockChats(Object.fromEntries(chats.filter(([id, own]) => id !== chatId && own !== "half")), storage);
 }

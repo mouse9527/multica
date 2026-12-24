@@ -14,7 +14,6 @@ import {
   dockDragStart,
   dockSnapHeights,
   followDockDevice,
-  isDockChatUnread,
   parseDockChats,
   readDockSnap,
   reopenDockChat,
@@ -249,25 +248,6 @@ describe("a Super Agent chat collapsed on its own (M-1094)", () => {
     // collapsed by the owner.
     followDockDevice("chat-1", storage);
     expect(kept(storage)).toEqual({ "chat-2": ["b"] });
-  });
-
-  it("tells to-dos not read yet from none, until they are read or the chat is no longer collapsed", () => {
-    const storage = memory();
-    collapseDockChat("chat-1", [], storage);
-    expect(isDockChatUnread("chat-1")).toBe(false);
-    collapseDockChat("chat-1", null, storage);
-    expect(isDockChatUnread("chat-1")).toBe(true);
-    expect(isDockChatUnread("chat-2")).toBe(false);
-    // Kept as none: another page, which cannot tell, opens over any.
-    expect(kept(storage)).toEqual({ "chat-1": [] });
-    collapseDockChat("chat-1", [todo("a")], storage);
-    expect(isDockChatUnread("chat-1")).toBe(false);
-    expect(kept(storage)).toEqual({ "chat-1": ["a"] });
-    for (const leave of [reopenDockChat, followDockDevice]) {
-      collapseDockChat("chat-1", null, storage);
-      leave("chat-1", storage);
-      expect(isDockChatUnread("chat-1")).toBe(false);
-    }
   });
 
   it("reads nothing from no record, an unreadable one, or an entry it does not know", () => {
