@@ -107,11 +107,32 @@ type sentValueSet []string
 // minKeySegment is how long a segment of the endpoint's path is to count as a key.
 const minKeySegment = 16
 
+// settingHeaders say which servers, tools or mode a request is for, and never
+// authenticate it. Their values are words that tool names are made of: LiteLLM
+// puts the name a client selects in front of every tool.
+//
+// A header is here only because a server publishes that meaning for exactly
+// this name. How a value looks says nothing, since a key can be a word, and
+// neither does a prefix: LiteLLM takes keys in X-Mcp-Auth and in
+// X-Mcp-{server}-{header}. Any other header counts as a credential.
+//
+// https://docs.litellm.ai/docs/mcp
+// https://github.com/BerriAI/litellm/blob/main/litellm/types/proxy/auth/special_headers.py
+// https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md
+var settingHeaders = []string{ // as http.CanonicalHeaderKey spells them
+	// LiteLLM
+	"X-Mcp-Servers", "X-Mcp-Access-Groups",
+	// GitHub
+	"X-Mcp-Toolsets", "X-Mcp-Tools", "X-Mcp-Exclude-Tools", "X-Mcp-Readonly", "X-Mcp-Lockdown", "X-Mcp-Insiders",
+}
+
 // sentValues are the texts of a request to endpoint with headers that a server
 // may not pass on to whoever reads its tools, whatever their length:
 //
-//   - every header value, since any of them can be a key;
-//   - the credential after a scheme ("Bearer x"), with and without padding;
+//   - every header value, since any of them can be a key, except in
+//     settingHeaders;
+//   - the credential after a scheme ("Bearer x"), with and without padding, also
+//     in settingHeaders;
 //   - both halves of a Basic credential or of an "id:secret";
 //   - the values of Authorization parameters and of cookies;
 //   - every segment of the endpoint's path of minKeySegment characters or more,
@@ -150,7 +171,9 @@ func sentValues(endpoint *url.URL, headers http.Header) sentValueSet {
 		name = http.CanonicalHeaderKey(name)
 		for _, value := range values {
 			value = strings.TrimSpace(value)
-			add(value)
+			if !slices.Contains(settingHeaders, name) {
+				add(value)
+			}
 			scheme, credential, found := strings.Cut(value, " ")
 			scheme = strings.ToLower(scheme)
 			switch {
