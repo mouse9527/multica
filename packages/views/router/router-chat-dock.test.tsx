@@ -9,7 +9,8 @@ import { DOCK_CHATS_STORAGE_KEY, DOCK_SNAP_STORAGE_KEY } from "./router-chat-doc
 
 const state = vi.hoisted(() => ({
   flags: new Set<string>(),
-  superAgent: false,
+  /** undefined: the list of Super Agent chats is not read yet. */
+  superAgent: false as boolean | undefined,
   book: undefined as OwnerTodoBook | undefined,
   bars: [] as { sessionId: string | null | undefined; agentName: string | null | undefined }[],
   keyboard: null as { occludedBottom: number; viewportHeight: number } | null,
@@ -32,8 +33,7 @@ vi.mock("@multica/core/router", () => ({
   },
 }));
 vi.mock("./router-chat-marker", () => ({
-  useRouterChatSummary: (chatId: string) =>
-    state.superAgent ? { chat_session_id: chatId, scopes: [], paused_reasons: [] } : null,
+  useIsRouterChat: () => state.superAgent,
 }));
 vi.mock("../chat/components/use-visual-viewport-keyboard", () => ({
   useVisualViewportKeyboard: () => state.keyboard,
@@ -1156,6 +1156,90 @@ describe("a Super Agent chat collapsed on a phone or a tablet (M-1094)", () => {
     state.book = book(OLD);
     second.rerender(chat());
     expect(snap()).toBe("collapsed");
+  });
+
+  describe("while it is not known whether the chat is a Super Agent's, its to-dos read first", () => {
+    beforeEach(() => {
+      state.superAgent = undefined;
+    });
+
+    /** Tries to collapse it: a pull in the list, one on the line, the keys. */
+    function tryToCollapse() {
+      layout(region(), 300, 800);
+      const pull = swipe(screen.getByTestId("bars"), LIST, 300);
+      expect(pull.defaultPrevented).toBe(true);
+      expect(snap()).toBe("half");
+      swipe(screen.getByTestId("bars"), LINE, 300);
+      expect(snap()).toBe("half");
+      fireEvent.keyDown(handle(), { key: "Home" });
+      expect(snap()).toBe("half");
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).not.toBe("collapsed");
+      expect(localStorage.getItem(DOCK_CHATS_STORAGE_KEY)).toBeNull();
+    }
+
+    it("cannot be collapsed, for itself or for the device; known as a Super Agent's, it can", () => {
+      const view = open();
+      tryToCollapse();
+      state.superAgent = true;
+      view.rerender(chat());
+      expect(snap()).toBe("half");
+      collapse();
+      view.unmount();
+      // Another chat, only with the book, was never collapsed.
+      state.superAgent = false;
+      open("chat-2");
+      expect(snap()).toBe("half");
+    });
+
+    it("cannot be collapsed; known as one that only has the book, it is as before", () => {
+      const view = open();
+      tryToCollapse();
+      state.superAgent = false;
+      view.rerender(chat());
+      expect(snap()).toBe("half");
+      // A pull in its list collapses it, and the device.
+      layout(region(), 300, 800);
+      swipe(screen.getByTestId("bars"), LIST, 60);
+      expect(snap()).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_CHATS_STORAGE_KEY)).toBeNull();
+      view.unmount();
+      // The device stays collapsed while the next one is not known yet.
+      state.superAgent = undefined;
+      open("chat-2");
+      expect(snap()).toBe("collapsed");
+    });
+
+    it("shows one collapsed on its own as it was left, before and after it is known", () => {
+      localStorage.setItem(DOCK_CHATS_STORAGE_KEY, JSON.stringify({ "chat-1": ["old"] }));
+      const view = open();
+      expect(snap()).toBe("collapsed");
+      state.superAgent = true;
+      view.rerender(chat());
+      expect(snap()).toBe("collapsed");
+      state.book = book(OLD, NEW);
+      view.rerender(chat());
+      expect(snap()).toBe("half");
+    });
+
+    it("leaves full screen for half", () => {
+      localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+      open();
+      layout(region(), 800, 800);
+      swipe(screen.getByTestId("bars"), LINE, 740);
+      expect(snap()).toBe("half");
+    });
+
+    it("on a computer is collapsed by its line as before", () => {
+      vi.unstubAllGlobals();
+      open();
+      layout(region(), 300, 800);
+      pointer("pointerdown", LINE);
+      pointer("pointermove", LINE + 300);
+      pointer("pointerup", LINE + 300);
+      expect(snap()).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("collapsed");
+    });
   });
 
   it("leaves full screen for half before its to-dos are read, however far it is pulled", () => {

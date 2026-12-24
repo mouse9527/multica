@@ -1,5 +1,5 @@
 // Added by the mouse9527/multica fork: Router marker in the chat list (M-108).
-// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363).
+// Modified for the mouse9527/multica fork: the chat list's working indicator (M-363), whether a chat is a Router told from not known yet (M-1094).
 //
 // A radar beside a chat's title says the chat is a Router: it watches its
 // scopes for the member. Brand-coloured while it runs; grey with a pause mark
@@ -26,6 +26,18 @@ export function useRouterChatSummary(sessionId: string): RouterChatSummary | nul
   const { data } = useQuery({ ...routerChatsOptions(wsId), enabled });
   if (!enabled) return null;
   return data?.find((c) => c.chat_session_id === sessionId) ?? null;
+}
+
+/**
+ * Whether the chat is a Router: undefined until the list that says so is read
+ * (still loading, or it failed). False while the feature is off.
+ */
+export function useIsRouterChat(sessionId: string): boolean | undefined {
+  const enabled = useFeatureEnabled(ROUTER_CHAT_FLAG, false);
+  const wsId = useWorkspaceId();
+  const { data } = useQuery({ ...routerChatsOptions(wsId), enabled });
+  if (!enabled) return false;
+  return data?.some((c) => c.chat_session_id === sessionId);
 }
 
 /** "Router · Scopes: multica project · Running" for the tooltip and the accessible name. */

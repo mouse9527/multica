@@ -92,7 +92,7 @@ import {
   type DockSnap,
 } from "./router-chat-dock-snap";
 import { RouterChatPendingBar } from "./router-chat-pending";
-import { useRouterChatSummary } from "./router-chat-marker";
+import { useIsRouterChat } from "./router-chat-marker";
 
 /**
  * Inside the region the strip and the queue take the region's column: their
@@ -145,7 +145,7 @@ function Dock({
   todoOn: boolean;
 }) {
   const wsId = useWorkspaceId();
-  const superAgent = useRouterChatSummary(chatId) !== null;
+  const superAgent = useIsRouterChat(chatId);
   const { data: book } = useOwnerTodoBook(wsId, chatId, { enabled: todoOn });
   if (!superAgent && !(todoOn && book?.enabled)) {
     return (
@@ -212,12 +212,18 @@ const TODO_ROW = "[data-owner-todo-summary]";
  * In a Super Agent chat on a phone or a tablet, collapsing it is about that
  * chat alone (M-1094): the device's height is not collapsed, and the chat keeps
  * which to-dos it had. An open to-do that was not there then brings it back to
- * half, where it stays once that to-do is dealt with. It cannot be collapsed
- * before its to-dos are read. Everywhere else the device's height is all there
- * is.
+ * half, where it stays once that to-do is dealt with. Everywhere else the
+ * device's height is all there is.
+ *
+ * On a phone or a tablet a chat cannot be collapsed, and goes no lower than
+ * half, until it is known what that means: whether it is a Super Agent's
+ * (superAgent undefined until then), or it would collapse every other chat
+ * too; and, if it is, which to-dos it has.
  */
-function useDockSnap(chatId: string, todos: OwnerTodo[] | null, superAgent: boolean) {
-  const alone = useIsTouchWeb() && superAgent;
+function useDockSnap(chatId: string, todos: OwnerTodo[] | null, superAgent: boolean | undefined) {
+  const touchWeb = useIsTouchWeb();
+  const alone = touchWeb && superAgent === true;
+  const canCollapse = !touchWeb || superAgent === false || (alone && todos !== null);
   const [device, setDevice] = useState<DockSnap>(readDockSnap);
   const record = useSyncExternalStore(
     subscribeDockChats,
@@ -225,7 +231,8 @@ function useDockSnap(chatId: string, todos: OwnerTodo[] | null, superAgent: bool
     () => null,
   );
   const own = useMemo(() => parseDockChats(record), [record])[chatId];
-  const snap = alone ? dockChatSnap(device, own, todos ?? NO_TODOS) : device;
+  // Only a Super Agent chat has its own, so one that has is shown by it at once.
+  const snap = alone || (touchWeb && superAgent !== false && own !== undefined) ? dockChatSnap(device, own, todos ?? NO_TODOS) : device;
   // Back at half for a to-do: kept, so that it stays there once none is open.
   const reopened = alone && snap === "half" && own !== "half" && (own !== undefined || device === "collapsed");
   // Before anything else can happen: a collapse right after starts afresh.
@@ -235,9 +242,7 @@ function useDockSnap(chatId: string, todos: OwnerTodo[] | null, superAgent: bool
   const [restoreTo, setRestoreTo] = useState<DockSnap>(() => (snap === "full" ? DEFAULT_DOCK_SNAP : snap));
   const setSnap = useCallback(
     (to: DockSnap) => {
-      // Until the to-dos are read there is no telling later which were there:
-      // the chat cannot be collapsed yet, and goes no lower than half.
-      const next = alone && to === "collapsed" && !todos ? "half" : to;
+      const next = to === "collapsed" && !canCollapse ? "half" : to;
       if (next === snap) return;
       if (next === "full") setRestoreTo(snap);
       if (alone && next === "collapsed" && todos) {
@@ -254,7 +259,7 @@ function useDockSnap(chatId: string, todos: OwnerTodo[] | null, superAgent: bool
       setDevice(next);
       writeDockSnap(next);
     },
-    [snap, alone, chatId, todos],
+    [snap, alone, canCollapse, chatId, todos],
   );
   return { snap, setSnap, restoreTo };
 }
@@ -330,7 +335,8 @@ function DockRegion({
   chatId: string;
   /** The chat's to-dos; none without the book, null while it is not read yet. */
   todos: OwnerTodo[] | null;
-  superAgent: boolean;
+  /** Whether the chat is a Super Agent's; undefined while that is not known. */
+  superAgent: boolean | undefined;
   children: ReactNode;
 }) {
   const { t } = useT("router");
@@ -343,7 +349,8 @@ function DockRegion({
   const [dragPx, setDragPx] = useState<number | null>(null);
   const { snap, setSnap, restoreTo } = useDockSnap(chatId, todos, superAgent);
   // Decided by the owner for Super Agent chats in a browser only (M-1094).
-  const listHolds = superAgent && !isDesktopApp();
+  // Not known yet, the list keeps still too: it must not collapse one that is.
+  const listHolds = superAgent !== false && !isDesktopApp();
   const keyboard = useVisualViewportKeyboard();
   const fit = useKeyboardFit(dockRef, keyboard);
   const full = snap === "full";
