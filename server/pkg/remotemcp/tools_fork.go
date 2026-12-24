@@ -35,6 +35,11 @@ type ServerTool struct {
 	DescriptionWithheld bool   `json:"description_withheld,omitempty"`
 }
 
+// serversHeader names the server a client wants from a LiteLLM gateway, which
+// then puts that name in front of the name of every tool:
+// https://docs.litellm.ai/docs/mcp
+const serversHeader = "X-Mcp-Servers"
+
 // ServerTools returns the tools the server at rawEndpoint lists, in its order.
 // It sends initialize, notifications/initialized and tools/list, and never
 // calls a tool. The endpoint rules and limits are OpenSession's and ListTools';
@@ -42,11 +47,15 @@ type ServerTool struct {
 // descriptions, is ErrResponseTooLarge.
 //
 // Whoever sees the tools may not be allowed to see the headers; see ServerTool
-// for what is withheld.
+// for what is withheld. They do see entryName, the name this server has in
+// Multica. So a serversHeader with just that name is no secret from them, and
+// tools may repeat it. Nothing less will do: a setting to one server can be a
+// key to another, whatever the header's name, and what the server answers
+// proves nothing about what it was sent.
 //
 // Other errors can quote the server; they are for classifying, not for showing
 // or logging.
-func ServerTools(ctx context.Context, rawEndpoint string, headers http.Header) ([]ServerTool, error) {
+func ServerTools(ctx context.Context, entryName, rawEndpoint string, headers http.Header) ([]ServerTool, error) {
 	if _, err := ValidatePublicHTTPSEndpoint(ctx, rawEndpoint, nil, nil); err != nil {
 		// A name that does not resolve says nothing about whether the address
 		// is allowed.
@@ -67,6 +76,11 @@ func ServerTools(ctx context.Context, rawEndpoint string, headers http.Header) (
 	}
 	tools := make([]ServerTool, 0, min(len(listed), maxListedTools))
 	size := 0
+	secret := headers.Clone()
+	if servers := headers.Values(serversHeader); len(servers) == 1 && strings.EqualFold(strings.TrimSpace(servers[0]), entryName) {
+		secret.Del(serversHeader)
+	}
+	sent := sentValues(session.endpoint, secret)
 	for _, raw := range listed {
 		var received struct {
 			Name        string `json:"name"`
@@ -82,15 +96,7 @@ func ServerTools(ctx context.Context, rawEndpoint string, headers http.Header) (
 		if len(tools) == maxListedTools || size > MaxResponseBytes {
 			return nil, ErrResponseTooLarge
 		}
-		tools = append(tools, ServerTool{Name: received.Name, Description: received.Description})
-	}
-	if selectsServer(headers.Values(serversHeader), tools) {
-		headers = headers.Clone()
-		headers.Del(serversHeader)
-	}
-	sent := sentValues(session.endpoint, headers)
-	for i := range tools {
-		tool := &tools[i]
+		tool := ServerTool{Name: received.Name, Description: received.Description}
 		if tool.NameWithheld, err = sent.appearIn(ctx, tool.Name); err != nil {
 			return nil, err
 		}
@@ -103,37 +109,9 @@ func ServerTools(ctx context.Context, rawEndpoint string, headers http.Header) (
 		if tool.DescriptionWithheld {
 			tool.Description = ""
 		}
+		tools = append(tools, tool)
 	}
 	return tools, nil
-}
-
-// serversHeader names the server a client wants from a LiteLLM gateway, which
-// then puts that name and a "-" in front of the name of every tool:
-// https://docs.litellm.ai/docs/mcp
-const serversHeader = "X-Mcp-Servers"
-
-// selectsServer reports whether the values of serversHeader are the name of a
-// server and no credential, so that tools may repeat it. The header's name does
-// not settle that, since another server may read a key from it. That each tool
-// has the value as its prefix does: the server uses it as a name.
-//
-// Other settings count as credentials, because nothing in the answer tells them
-// apart. LiteLLM reads any other X-Mcp-{server}-{header} as a header for one of
-// its servers, so what is a setting to one server (X-Mcp-Exclude-Tools to
-// GitHub's) can be a key to another.
-func selectsServer(values []string, tools []ServerTool) bool {
-	// Only a value of one word: "Bearer x" is a credential, and LiteLLM's
-	// prefix has no spaces.
-	if len(values) != 1 || len(strings.Fields(values[0])) != 1 {
-		return false
-	}
-	for _, tool := range tools {
-		prefix, _, found := strings.Cut(tool.Name, "-")
-		if !found || !strings.EqualFold(prefix, strings.TrimSpace(values[0])) {
-			return false
-		}
-	}
-	return true
 }
 
 // sentValueSet are texts, in lower case, that must not come back.
@@ -145,8 +123,7 @@ const minKeySegment = 16
 // sentValues are the texts of a request to endpoint with headers that a server
 // may not pass on to whoever reads its tools, whatever their length:
 //
-//   - every header value, since any of them can be a key (ServerTools leaves
-//     out a header that selectsServer);
+//   - every header value, since any of them can be a key;
 //   - the credential after a scheme ("Bearer x"), with and without padding;
 //   - both halves of a Basic credential or of an "id:secret";
 //   - the values of Authorization parameters and of cookies;

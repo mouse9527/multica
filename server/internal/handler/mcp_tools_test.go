@@ -454,6 +454,48 @@ func TestMCPToolsWithholdRepeatedCredentials(t *testing.T) {
 	}
 }
 
+// A gateway puts the name of the server it was asked for in every tool's name.
+// Where that is the entry's own name, which the page shows, the tools are shown.
+// Under any other name the same header may hold a key, and its tools are not.
+func TestMCPToolsShowTheNameOfTheEntry(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	store := withMCPOAuth(t, true)
+	server := newToolsServer(t, `[{"name":"tools-notes-search","description":"Got tools-notes."}]`)
+	agentID, ownerID, memberID := privateAgentTestFixture(t)
+	url := `"url":"` + server.URL + `/mcp"`
+	headers := func(value string) string { return `"headers":{"X-MCP-Servers":"` + value + `"}` }
+
+	const oauthName = "tools-notes-search"
+	plainID := createWorkspaceMcpServerForTest(t, "tools-notes", `{`+url+`,`+headers("tools-notes")+`}`)
+	oauthID := createWorkspaceMcpServerForTest(t, oauthName, `{"type":"http",`+url+`,"auth":{"type":"oauth"},`+headers(oauthName)+`}`)
+	otherID := createWorkspaceMcpServerForTest(t, "tools-other", `{`+url+`,`+headers("tools-notes")+`}`)
+	ref := mcpoauth.WorkspaceRef(oauthID)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM mcp_oauth_connection WHERE server_ref = $1`, ref)
+	})
+	connectForTest(t, store, ref, server.URL+"/mcp", memberID, "member-token")
+	setAgentMcpConfig(t, agentID, `{"mcpServers":{"tools-notes":{`+url+`,`+headers("tools-notes")+`},"own":{`+url+`,`+headers("tools-notes")+`}}}`)
+
+	shown := []remotemcp.ServerTool{{Name: "tools-notes-search", Description: "Got tools-notes."}}
+	hidden := []remotemcp.ServerTool{{NameWithheld: true, DescriptionWithheld: true}}
+	for name, tc := range map[string]struct {
+		userID, path string
+		want         []remotemcp.ServerTool
+	}{
+		"library entry":                   {memberID, workspaceToolsPath(plainID), shown},
+		"library entry with OAuth":        {memberID, workspaceToolsPath(oauthID), shown},
+		"library entry, another name":     {memberID, workspaceToolsPath(otherID), hidden},
+		"agent's own entry":               {ownerID, agentToolsPath(agentID, "tools-notes"), shown},
+		"agent's own entry, another name": {ownerID, agentToolsPath(agentID, "own"), hidden},
+	} {
+		if got := getMCPTools(t, tc.userID, tc.path); got.Problem != "" || !slices.Equal(got.Tools, tc.want) {
+			t.Errorf("%s: got %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
 // A workspace that hides MCP configurations hides what an agent's own entries
 // lead to, also from the agent's owner and the workspace's.
 func TestMCPToolsOfAHiddenConfig(t *testing.T) {

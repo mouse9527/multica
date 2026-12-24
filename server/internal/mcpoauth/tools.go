@@ -10,11 +10,11 @@ import (
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
 )
 
-// ServerTools lists the tools of an OAuth entry's MCP server with credential.
-// The request carries what a run's does: the entry's fixed headers and the
-// token. Like this package's other calls, it may go to an origin the operator
-// allowed (AllowedOriginsEnv).
-func ServerTools(ctx context.Context, entry Entry, credential Credential) ([]remotemcp.ServerTool, error) {
+// ServerTools lists the tools of an OAuth entry's MCP server with credential;
+// name is what the entry is called. The request carries what a run's does: the
+// entry's fixed headers and the token. Like this package's other calls, it may
+// go to an origin the operator allowed (AllowedOriginsEnv).
+func ServerTools(ctx context.Context, name string, entry Entry, credential Credential) ([]remotemcp.ServerTool, error) {
 	headers := http.Header{}
 	for name, value := range entry.Headers {
 		headers.Set(name, value)
@@ -22,7 +22,7 @@ func ServerTools(ctx context.Context, entry Entry, credential Credential) ([]rem
 	for name, value := range credential.Headers() {
 		headers.Set(name, value)
 	}
-	return remotemcp.ServerTools(withAllowedOrigins(ctx), entry.URL, headers)
+	return remotemcp.ServerTools(withAllowedOrigins(ctx), name, entry.URL, headers)
 }
 
 // ViewCredential is Credential for someone looking at the entry, whose look
