@@ -64,7 +64,7 @@ func TestServerToolsRefusesAddressesThatAreNotAllowed(t *testing.T) {
 }
 
 func TestTextsThatRepeatASentValue(t *testing.T) {
-	endpoint, err := url.Parse("https://mcp.example.com/model-context-protocol/key-in-the-path-0123/v1")
+	endpoint, err := url.Parse("https://mcp.example.com/github/mcp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,6 @@ func TestTextsThatRepeatASentValue(t *testing.T) {
 		"basic, key as user only":   {basic("sk-key-as-the-user:"), "sk-key-as-the-user"},
 		"basic, no colon":           {basic("sk-key-as-the-user"), "sk-key-as-the-user"},
 		"basic, sent unpadded":      {request("Authorization", "Basic dXNlcjprM3k"), "k3y"},
-		"a key in the path":         {nil, "key-in-the-path-0123"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			set := sentValues(endpoint, tc.headers)
@@ -110,7 +109,7 @@ func TestTextsThatRepeatASentValue(t *testing.T) {
 					t.Errorf("%q: %v, %v", text, repeated, err)
 				}
 			}
-			for _, text := range []string{"", "Lists tools at https://mcp.example.com/model-context-protocol."} {
+			for _, text := range []string{"", "Lists tools at https://mcp.example.com/github/mcp."} {
 				if repeated, err := set.appearIn(t.Context(), text); err != nil || repeated {
 					t.Errorf("%q: %v, %v", text, repeated, err)
 				}
@@ -120,6 +119,43 @@ func TestTextsThatRepeatASentValue(t *testing.T) {
 	// Bytes that are no text cannot be in one.
 	if set := sentValues(nil, request("X-Key", "\xff\xfe")); len(set) != 0 {
 		t.Fatalf("set = %q", set)
+	}
+}
+
+// A key in the address counts whatever it is made of, alone and in the whole
+// address. The host and the ordinary words of a path do not.
+func TestTextsThatRepeatAKeyInTheAddress(t *testing.T) {
+	for name, key := range map[string]string{
+		"digits and letters":   "k3y-in-the-path-0123",
+		"lower case only":      "abcdefghijklmnop",
+		"lower case and signs": "correct-horse-battery-staple",
+		"upper case only":      "ABCDEFGHIJKLMNOP",
+		"both letter cases":    "AbcdEfghIjklMnop",
+		"digits only":          "0123456789012345",
+		"escaped":              "secret%2Fwith%20signs",
+	} {
+		t.Run(name, func(t *testing.T) {
+			address := "https://mcp.example.com/github/" + key + "/mcp"
+			endpoint, err := url.Parse(address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := url.PathUnescape(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			set := sentValues(endpoint, nil)
+			for text, want := range map[string]bool{
+				"Got " + key + ".":     true,
+				"Got " + decoded + ".": true,
+				"Runs at " + address:   true,
+				"Runs at https://mcp.example.com, see /github or /mcp.": false,
+			} {
+				if repeated, err := set.appearIn(t.Context(), text); err != nil || repeated != want {
+					t.Errorf("%q: %v, %v, want %v", text, repeated, err, want)
+				}
+			}
+		})
 	}
 }
 

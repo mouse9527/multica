@@ -104,6 +104,9 @@ func ServerTools(ctx context.Context, rawEndpoint string, headers http.Header) (
 // sentValueSet are texts, in lower case, that must not come back.
 type sentValueSet []string
 
+// minKeySegment is how long a segment of the endpoint's path is to count as a key.
+const minKeySegment = 16
+
 // sentValues are the texts of a request to endpoint with headers that a server
 // may not pass on to whoever reads its tools, whatever their length:
 //
@@ -111,8 +114,9 @@ type sentValueSet []string
 //   - the credential after a scheme ("Bearer x"), with and without padding;
 //   - both halves of a Basic credential or of an "id:secret";
 //   - the values of Authorization parameters and of cookies;
-//   - a key in the endpoint's path (looksLikeKey). The address itself is no
-//     credential, and a description may well mention it.
+//   - every segment of the endpoint's path of minKeySegment characters or more,
+//     whatever it looks like. The host, and shorter segments such as "mcp" or
+//     "github", are no credential, and a description may well mention them.
 //
 // This is against a server that repeats what it got, say in a diagnostic tool.
 // One that wants to give a credential away can always disguise it.
@@ -175,24 +179,18 @@ func sentValues(endpoint *url.URL, headers http.Header) sentValueSet {
 		}
 	}
 	if endpoint != nil {
-		for _, path := range []string{endpoint.Path, endpoint.EscapedPath()} {
-			for _, segment := range strings.Split(path, "/") {
-				if looksLikeKey(segment) {
-					add(segment)
-				}
+		for _, escaped := range strings.Split(endpoint.EscapedPath(), "/") {
+			if len(escaped) < minKeySegment {
+				continue
+			}
+			add(escaped)
+			if segment, err := url.PathUnescape(escaped); err == nil {
+				add(segment)
 			}
 		}
 	}
 	slices.Sort(set)
 	return slices.Compact(set)
-}
-
-// looksLikeKey tells a key in a path from the words of an ordinary address, such
-// as "mcp" or "model-context-protocol": it is long, and has digits or both
-// letter cases.
-func looksLikeKey(segment string) bool {
-	return len(segment) >= 16 && (strings.ContainsAny(segment, "0123456789") ||
-		(strings.ToLower(segment) != segment && strings.ToUpper(segment) != segment))
 }
 
 // appearIn reports whether text has any of the set's values, in any letter
