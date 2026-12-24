@@ -21,6 +21,7 @@ import {
   undoOwnerTodo,
   useDecideOwnerTodo,
   useOwnerTodoBook,
+  useReadOwnerTodoBooks,
   useUndoOwnerTodo,
   type OwnerTodo,
   type OwnerTodoBook,
@@ -393,6 +394,37 @@ describe("useOwnerTodoBook", () => {
     emit("chat:owner_todo", { chat_session_id: "chat-1" });
     await Promise.resolve();
     expect(reads()).toBe(0);
+  });
+});
+
+describe("useReadOwnerTodoBooks", () => {
+  it("reads every Super Agent chat's book, a cached one at once, and leaves out one that fails", async () => {
+    const { qc, wrapper } = setup();
+    const book = (id: string) => ({ enabled: true, book_rules: true, chat_active: true, todos: [todo({ id })] });
+    qc.setQueryData(routerKeys.chats("ws"), ["chat-1", "chat-2", "chat-3", "chat-4"].map((id) => ({ chat_session_id: id })));
+    qc.setQueryData(ownerTodoKey("ws", "chat-1"), book("live"));
+    qc.setQueryData(ownerTodoKey("ws", "chat-2"), book("cached"));
+    answer = (_method, url) => {
+      if (url.includes("/chat-4/")) return { status: 500, body: { error: "down" } };
+      return { body: book(url.includes("/chat-2/") ? "fresh" : "first") };
+    };
+    const { result } = renderHook(() => useReadOwnerTodoBooks("ws"), { wrapper });
+    const seen: string[] = [];
+    result.current("chat-1", (todos) => seen.push(...todos.map((t) => t.id)));
+    expect(seen).toEqual(["live", "cached"]);
+    await waitFor(() => expect([...seen].sort()).toEqual(["cached", "first", "fresh", "live"]));
+    // The chat's own cached book is live: not read again.
+    expect(calls.some((c) => c.url.includes("/chat-1/"))).toBe(false);
+    expect(calls.some((c) => c.url.includes("/chat-4/"))).toBe(true);
+  });
+
+  it("reads the chat's own book when it is not cached, without the list of chats", async () => {
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useReadOwnerTodoBooks("ws"), { wrapper });
+    const seen: string[] = [];
+    result.current("chat-1", (todos) => seen.push(...todos.map((t) => t.id)));
+    await waitFor(() => expect(seen).toEqual(["t1"]));
+    expect(reads()).toBe(1);
   });
 });
 

@@ -332,6 +332,8 @@ function TodoPanel({
     >
       <CollapsibleTrigger
         aria-label={t(($) => $.owner_todo.toggle)}
+        // What a finger drags the region by (RouterChatDock, M-1094).
+        data-owner-todo-summary
         className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
       >
         <ChevronRight aria-hidden className={cn("size-4 shrink-0 transition-transform duration-200", open && "rotate-90")} />

@@ -14,9 +14,12 @@
 // Who takes a press (dockDragStart): its top DOCK_GRIP_PX (the first line,
 // usually the to-do bar's summary row) moves the region, for any pointer and
 // at any height. Below it the list scrolls under a finger at every height; a
-// mouse there selects text. In a Super Agent chat in a browser a finger in the
-// list never changes the height (M-1094), and the top line is the line itself:
-// once it is scrolled away, what took its place is the list. The desktop app,
+// mouse there selects text. In a Super Agent chat in a browser a finger moves
+// the region only by the to-do bar's summary row itself (M-1094), wherever
+// that row is: not by a wakeup strip above it, nor by what took its place once
+// it is scrolled away. Without a to-do bar the first line stands in for it, so
+// that full screen can be left, and a collapsed region opens by its one line,
+// whatever that shows. The desktop app,
 // and a chat that has the to-do book without being a Super Agent's, keep the
 // earlier rule: a finger pulling down from the top of the list moves the
 // region down one step at most (snapAfterDrag's oneStepDown).
@@ -81,74 +84,98 @@ export function writeDockSnap(snap: DockSnap, storage: StorageAdapter = defaultS
 export const DOCK_COLLAPSE_STORAGE_KEY = "multica:router-chat-dock:collapse";
 
 /**
- * When the region was last collapsed on this device, so that a to-do that
- * comes later can be told from the ones the owner put away, also when it came
- * while the page was closed or another chat was open.
+ * What was there when the region was last collapsed on this device, so that a
+ * to-do that comes later can be told from the ones the owner put away, also
+ * when it came while the page was closed or another chat was open. By id, not
+ * by time: this device's clock and the server's may differ.
  */
 export type DockCollapse = {
-  /** This device's clock, in milliseconds. */
-  at: number;
-  /** The chat it was collapsed in; null when that is not known. */
-  chatId: string | null;
-  /** That chat's to-dos not yet closed at that moment. */
+  /** The to-dos, of every Super Agent chat, not yet closed at that moment. */
   known: string[];
-  /** The chats back at half since then, for a to-do that came later. */
+  /** The chats back at half since then, for a to-do that is not known. */
   reopened: string[];
 };
 
-type DockTodo = Pick<OwnerTodo, "id" | "status" | "created_at">;
-
-/** The region collapsed now, in chatId with these to-dos. */
-export function dockCollapsedNow(chatId: string | null, todos: readonly DockTodo[] | null): DockCollapse {
-  const known = (todos ?? []).filter((t) => t.status === "open" || t.status === "decided").map((t) => t.id);
-  return { at: Date.now(), chatId: todos ? chatId : null, known, reopened: [] };
-}
+type DockTodo = Pick<OwnerTodo, "id" | "status">;
 
 /**
- * Whether the chat has an open to-do that came after the region was
- * collapsed. In the chat it was collapsed in, one that was not there then,
- * whatever the clocks say; in any other chat, one written later. A to-do that
- * was there and is open again after an undo is not a new one.
+ * Whether there is an open to-do that was not there when the region was
+ * collapsed. One that was and is open again after an undo is not new.
  */
-export function hasTodoSinceCollapse(collapse: DockCollapse, chatId: string, todos: readonly DockTodo[]): boolean {
-  return todos.some(
-    (t) =>
-      t.status === "open" &&
-      (collapse.chatId === chatId ? !collapse.known.includes(t.id) : Date.parse(t.created_at) > collapse.at),
-  );
+export function hasTodoSinceCollapse(collapse: DockCollapse, todos: readonly DockTodo[]): boolean {
+  return todos.some((t) => t.status === "open" && !collapse.known.includes(t.id));
 }
 
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === "string");
 
 /**
- * The kept collapse. A region kept collapsed without one (collapsed before
- * M-1094, or an unreadable value) counts as collapsed now: what is there
- * stays put away, and the next to-do brings it back.
+ * Reads a kept collapse. None (the region was collapsed before M-1094) or an
+ * unreadable one knows no to-do: whether one came since cannot be told, and
+ * missing it is worse than opening once too often, so each chat with an open
+ * to-do comes back to half once.
  */
-export function readDockCollapse(storage: StorageAdapter = defaultStorage): DockCollapse | null {
+export function parseDockCollapse(record: string | null): DockCollapse {
   try {
-    const value = JSON.parse(storage.getItem(DOCK_COLLAPSE_STORAGE_KEY) ?? "null") as Partial<DockCollapse> | null;
-    if (
-      value &&
-      typeof value.at === "number" &&
-      (value.chatId === null || typeof value.chatId === "string") &&
-      isStrings(value.known) &&
-      isStrings(value.reopened)
-    ) {
-      return { at: value.at, chatId: value.chatId, known: value.known, reopened: value.reopened };
-    }
+    const value = JSON.parse(record ?? "null") as Partial<DockCollapse> | null;
+    if (value && isStrings(value.known) && isStrings(value.reopened)) return { known: value.known, reopened: value.reopened };
   } catch {
-    // Unreadable, or storage out of reach.
+    // Unreadable.
   }
-  return readDockSnap(storage) === "collapsed" ? dockCollapsedNow(null, null) : null;
+  return { known: [], reopened: [] };
 }
 
-export function writeDockCollapse(collapse: DockCollapse, storage: StorageAdapter = defaultStorage): void {
+/** A record storage would not take (full or disabled): it holds for this page. */
+let unsaved: string | null = null;
+const collapseListeners = new Set<() => void>();
+
+/** The kept collapse as stored; with subscribeDockCollapse, an external store. */
+export function dockCollapseRecord(storage: StorageAdapter = defaultStorage): string | null {
+  if (unsaved !== null) return unsaved;
   try {
-    storage.setItem(DOCK_COLLAPSE_STORAGE_KEY, JSON.stringify(collapse));
+    return storage.getItem(DOCK_COLLAPSE_STORAGE_KEY);
   } catch {
-    // Storage full or disabled: it holds for this page only.
+    return null;
   }
+}
+
+export function subscribeDockCollapse(listener: () => void): () => void {
+  collapseListeners.add(listener);
+  return () => void collapseListeners.delete(listener);
+}
+
+function writeDockCollapse(collapse: DockCollapse, storage: StorageAdapter): void {
+  const record = JSON.stringify(collapse);
+  try {
+    storage.setItem(DOCK_COLLAPSE_STORAGE_KEY, record);
+    unsaved = null;
+  } catch {
+    unsaved = record;
+  }
+  collapseListeners.forEach((listener) => listener());
+}
+
+/** The region is collapsed now, with these to-dos there. */
+export function startDockCollapse(todos: readonly DockTodo[], storage: StorageAdapter = defaultStorage): void {
+  writeDockCollapse({ known: notClosed(todos), reopened: [] }, storage);
+}
+
+/** These to-dos, read as the region was collapsed, were there too. */
+export function addDockCollapseKnown(todos: readonly DockTodo[], storage: StorageAdapter = defaultStorage): void {
+  const collapse = parseDockCollapse(dockCollapseRecord(storage));
+  const added = notClosed(todos).filter((id) => !collapse.known.includes(id));
+  if (added.length > 0) writeDockCollapse({ ...collapse, known: [...collapse.known, ...added] }, storage);
+}
+
+/** The chat is back at half, until the region is collapsed again. */
+export function markDockReopened(chatId: string, storage: StorageAdapter = defaultStorage): void {
+  const collapse = parseDockCollapse(dockCollapseRecord(storage));
+  if (collapse.reopened.includes(chatId)) return;
+  writeDockCollapse({ ...collapse, reopened: [...collapse.reopened, chatId] }, storage);
+}
+
+/** Open, or decided and possibly open again after an undo. */
+function notClosed(todos: readonly DockTodo[]): string[] {
+  return todos.filter((t) => t.status === "open" || t.status === "decided").map((t) => t.id);
 }
 
 /** One step up (+1) or down (-1), stopping at the ends. */
@@ -267,6 +294,7 @@ export type DockDragStart = "any" | "down" | "hold" | null;
 export function dockDragStart({
   pointerType,
   fromTop,
+  onTodoRow,
   onField,
   listScrollTop,
   listHolds,
@@ -276,6 +304,8 @@ export function dockDragStart({
   pointerType: string;
   /** How far below the region's top edge it was pressed. */
   fromTop: number;
+  /** Pressed on the to-do bar's summary row; null when the region has none. */
+  onTodoRow: boolean | null;
   /** Pressed on a text field, which keeps its own touch and selection. */
   onField: boolean;
   /** How far the list is scrolled down; below 0 while it bounces at the top. */
@@ -287,10 +317,13 @@ export function dockDragStart({
 }): DockDragStart {
   if (onField) return null;
   const finger = pointerType !== "mouse";
-  // Where a finger in the list never moves the region, the top line scrolls
-  // away with the list.
-  const lineScrolled = listHolds && finger && !collapsed ? Math.max(0, listScrollTop) : 0;
-  if (fromTop + lineScrolled < DOCK_GRIP_PX) return "any";
+  // Where a finger in the list never moves the region, only the to-do row
+  // does; the first line standing in for it scrolls away with the list.
+  const onLine =
+    listHolds && finger && !collapsed
+      ? (onTodoRow ?? fromTop + Math.max(0, listScrollTop) < DOCK_GRIP_PX)
+      : fromTop < DOCK_GRIP_PX;
+  if (onLine) return "any";
   // A mouse selects text in the list and scrolls it with the wheel.
   if (!finger) return null;
   // Decided once, as the press starts: a list scrolled away from its top

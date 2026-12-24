@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), open cards on the chat's badge (M-733), undoing a choice before it reaches the agent (M-741), the owner's own words with a choice (M-795).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards and choices the agent records for the owner (M-714), open cards on the chat's badge (M-733), undoing a choice before it reaches the agent (M-741), the owner's own words with a choice (M-795), what every book holds at one moment (M-1094).
 //
 // The decisions the chat's agent asks of the owner. The book is read once and
 // then follows the WebSocket: the server announces chat:owner_todo to the
@@ -6,12 +6,13 @@
 // archiving or restoring the chat (chat:session_updated with a status) and a
 // reconnect read it again. It never polls.
 
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { api, parseWithFallback } from "../api";
 import { useWS } from "../realtime/provider";
 import { ownerTodoKey } from "./owner-todo-view";
+import { routerChatsOptions } from "./queries";
 import { chatKeys } from "../chat/queries";
 
 /** Frontend flag: the owner's to-do bar; on only while router_chat is. */
@@ -328,6 +329,33 @@ export function useOwnerTodoBook(wsId: string, chatId: string, { enabled }: { en
   }, [on, wsId, chatId, qc, subscribe, onReconnect]);
 
   return query;
+}
+
+/**
+ * Reads what the to-do books hold now, for the chat and every other Super
+ * Agent chat of the member's in the workspace. onRead gets the to-dos of each
+ * book: a cached one at once, then the server's as it arrives. The chat's own
+ * cached book is live and not read again. A book that cannot be read is left
+ * out.
+ */
+export function useReadOwnerTodoBooks(wsId: string) {
+  const qc = useQueryClient();
+  return useCallback(
+    (chatId: string, onRead: (todos: OwnerTodo[]) => void) => {
+      const chats = qc.getQueryData(routerChatsOptions(wsId).queryKey) ?? [];
+      for (const id of new Set([chatId, ...chats.map((c) => c.chat_session_id)])) {
+        const options = ownerTodoBookOptions(wsId, id);
+        const cached = qc.getQueryData(options.queryKey);
+        if (cached) onRead(cached.todos);
+        if (cached && id === chatId) continue;
+        void qc.fetchQuery({ ...options, staleTime: 0 }).then(
+          (book) => onRead(book.todos),
+          () => {},
+        );
+      }
+    },
+    [qc, wsId],
+  );
 }
 
 /**

@@ -8,17 +8,19 @@ import {
   DOCK_COLLAPSE_STORAGE_KEY,
   DOCK_GRIP_PX,
   DOCK_SNAP_STORAGE_KEY,
-  dockCollapsedNow,
+  addDockCollapseKnown,
+  dockCollapseRecord,
   dockDragStart,
   dockSnapHeights,
   hasTodoSinceCollapse,
-  readDockCollapse,
+  markDockReopened,
+  parseDockCollapse,
   readDockSnap,
   snapAfterDrag,
+  startDockCollapse,
   stepDockSnap,
-  writeDockCollapse,
+  subscribeDockCollapse,
   writeDockSnap,
-  type DockCollapse,
 } from "./router-chat-dock-snap";
 
 function memory(initial: Record<string, string> = {}): StorageAdapter & { values: Map<string, string> } {
@@ -119,7 +121,7 @@ describe("a drag with the soft keyboard up", () => {
 });
 
 describe("who takes a press on the region", () => {
-  const press = { pointerType: "touch", fromTop: 100, onField: false, listScrollTop: 0, listHolds: false, collapsed: false };
+  const press = { pointerType: "touch", fromTop: 100, onTodoRow: null as boolean | null, onField: false, listScrollTop: 0, listHolds: false, collapsed: false };
   const LINE = 20;
 
   it("takes the top line from any pointer, however far the list is scrolled", () => {
@@ -156,7 +158,24 @@ describe("who takes a press on the region", () => {
     expect(dockDragStart({ ...held, pointerType: "mouse", fromTop: LINE, listScrollTop: 300 })).toBe("any");
   });
 
-  it("lets the top line scroll away with that list, except when one line is all there is", () => {
+  it("goes by the to-do bar's summary row in that list, wherever it is", () => {
+    const held = { ...press, listHolds: true };
+    // Below a wakeup strip, outside the top line, or half scrolled away.
+    expect(dockDragStart({ ...held, onTodoRow: true })).toBe("any");
+    expect(dockDragStart({ ...held, onTodoRow: true, listScrollTop: 30 })).toBe("any");
+    // The strip above it, on the top line.
+    expect(dockDragStart({ ...held, onTodoRow: false, fromTop: LINE })).toBe("hold");
+    expect(dockDragStart({ ...held, onTodoRow: false, fromTop: LINE, listScrollTop: 30 })).toBeNull();
+    // Collapsed, whatever the one line shows opens it.
+    expect(dockDragStart({ ...held, onTodoRow: false, fromTop: LINE, collapsed: true })).toBe("any");
+    // A mouse, and every other chat, go by the top line as before.
+    expect(dockDragStart({ ...held, pointerType: "mouse", onTodoRow: true })).toBeNull();
+    expect(dockDragStart({ ...held, pointerType: "mouse", onTodoRow: false, fromTop: LINE })).toBe("any");
+    expect(dockDragStart({ ...press, onTodoRow: true })).toBe("down");
+    expect(dockDragStart({ ...press, onTodoRow: false, fromTop: LINE })).toBe("any");
+  });
+
+  it("without a to-do bar lets the top line scroll away with that list, except when one line is all there is", () => {
     const held = { ...press, listHolds: true, fromTop: LINE };
     expect(dockDragStart({ ...held, listScrollTop: DOCK_GRIP_PX - LINE - 1 })).toBe("any");
     expect(dockDragStart({ ...held, listScrollTop: DOCK_GRIP_PX - LINE })).toBeNull();
@@ -190,51 +209,66 @@ describe("the kept height", () => {
 });
 
 describe("a to-do that comes after the region was collapsed (M-1094)", () => {
-  const T0 = Date.parse("2026-01-02T03:04:05Z");
-  const todo = (id: string, created_at: string, status: "open" | "decided" | "acked" = "open") => ({ id, created_at, status });
-  const before = todo("old", "2026-01-02T03:00:00.123456Z");
-  const after = todo("new", "2026-01-02T03:10:00.123456Z");
-  const collapse: DockCollapse = { at: T0, chatId: "chat-1", known: ["old"], reopened: [] };
+  const todo = (id: string, status: "open" | "decided" | "acked" = "open") => ({ id, status });
+  const kept = (storage: StorageAdapter) => parseDockCollapse(dockCollapseRecord(storage));
 
-  it("tells it by the to-dos that were there, in the chat it was collapsed in, whatever the clocks say", () => {
-    expect(hasTodoSinceCollapse(collapse, "chat-1", [before])).toBe(false);
-    expect(hasTodoSinceCollapse(collapse, "chat-1", [before, after])).toBe(true);
-    // This device's clock is ahead of the server's, or behind it.
-    expect(hasTodoSinceCollapse({ ...collapse, at: T0 + 3_600_000 }, "chat-1", [before, after])).toBe(true);
-    expect(hasTodoSinceCollapse({ ...collapse, at: T0 - 3_600_000 }, "chat-1", [before])).toBe(false);
-  });
-
-  it("tells it by when it was written, in any other chat", () => {
-    expect(hasTodoSinceCollapse(collapse, "chat-2", [before])).toBe(false);
-    expect(hasTodoSinceCollapse(collapse, "chat-2", [before, after])).toBe(true);
-    expect(hasTodoSinceCollapse(collapse, "chat-2", [todo("odd", "")])).toBe(false);
-  });
-
-  it("counts open to-dos only, and not one that is open again after an undo", () => {
-    expect(hasTodoSinceCollapse(collapse, "chat-1", [{ ...after, status: "decided" }])).toBe(false);
-    const now = dockCollapsedNow("chat-1", [{ ...before, status: "decided" }, todo("done", before.created_at, "acked")]);
-    expect(now).toMatchObject({ chatId: "chat-1", known: ["old"], reopened: [] });
-    expect(hasTodoSinceCollapse(now, "chat-1", [before])).toBe(false);
-  });
-
-  it("goes by the clock when the to-dos were not read yet", () => {
-    expect(dockCollapsedNow("chat-1", null)).toMatchObject({ chatId: null, known: [] });
-  });
-
-  it("reads back what was written, and nothing when the region was never collapsed", () => {
+  it("is an open one that was not there then", () => {
     const storage = memory();
-    expect(readDockCollapse(storage)).toBeNull();
-    writeDockCollapse(collapse, storage);
-    expect(readDockCollapse(storage)).toEqual(collapse);
+    startDockCollapse([todo("old"), todo("settling", "decided"), todo("done", "acked")], storage);
+    expect(kept(storage)).toEqual({ known: ["old", "settling"], reopened: [] });
+    expect(hasTodoSinceCollapse(kept(storage), [todo("old")])).toBe(false);
+    expect(hasTodoSinceCollapse(kept(storage), [todo("old"), todo("new")])).toBe(true);
+    expect(hasTodoSinceCollapse(kept(storage), [todo("new", "decided")])).toBe(false);
+    // Open again after an undo.
+    expect(hasTodoSinceCollapse(kept(storage), [todo("settling")])).toBe(false);
   });
 
-  it("counts a region kept collapsed without a record, or with an unreadable one, as collapsed now", () => {
-    for (const record of [undefined, "{", "[]", JSON.stringify({ at: "x" })]) {
-      const storage = memory({ [DOCK_SNAP_STORAGE_KEY]: "collapsed", ...(record ? { [DOCK_COLLAPSE_STORAGE_KEY]: record } : {}) });
-      const start = Date.now();
-      const read = readDockCollapse(storage);
-      expect(read).toMatchObject({ chatId: null, known: [], reopened: [] });
-      expect(read!.at).toBeGreaterThanOrEqual(start);
+  it("knows the to-dos of the other chats as they are read", () => {
+    const storage = memory();
+    startDockCollapse([todo("a")], storage);
+    addDockCollapseKnown([todo("a"), todo("b"), todo("done", "acked")], storage);
+    addDockCollapseKnown([todo("c", "decided")], storage);
+    expect(kept(storage).known).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps which chats are back at half until the next collapse", () => {
+    const storage = memory();
+    startDockCollapse([], storage);
+    markDockReopened("chat-1", storage);
+    markDockReopened("chat-1", storage);
+    markDockReopened("chat-2", storage);
+    expect(kept(storage).reopened).toEqual(["chat-1", "chat-2"]);
+    addDockCollapseKnown([todo("late")], storage);
+    expect(kept(storage).reopened).toEqual(["chat-1", "chat-2"]);
+    startDockCollapse([], storage);
+    expect(kept(storage).reopened).toEqual([]);
+  });
+
+  it("knows nothing without a record, or with an unreadable one", () => {
+    for (const record of [null, "{", "[]", "3", JSON.stringify({ known: [1], reopened: [] }), JSON.stringify({ known: [] })]) {
+      expect(parseDockCollapse(record)).toEqual({ known: [], reopened: [] });
     }
+  });
+
+  it("tells who listens, and holds for the page when storage takes no writes", () => {
+    const full: StorageAdapter = {
+      ...memory({ [DOCK_COLLAPSE_STORAGE_KEY]: "stale" }),
+      setItem: () => {
+        throw new Error("full");
+      },
+    };
+    let told = 0;
+    const stop = subscribeDockCollapse(() => void told++);
+    startDockCollapse([todo("a")], full);
+    expect(told).toBe(1);
+    expect(kept(full).known).toEqual(["a"]);
+    // The next record that is stored takes over.
+    const storage = memory();
+    startDockCollapse([todo("b")], storage);
+    expect(told).toBe(2);
+    expect(kept(storage).known).toEqual(["b"]);
+    stop();
+    startDockCollapse([], storage);
+    expect(told).toBe(2);
   });
 });
