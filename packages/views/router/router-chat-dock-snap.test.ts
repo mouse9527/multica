@@ -1,17 +1,24 @@
 // @vitest-environment node
-// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged by its top line (M-946, M-952).
+// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged by its top line (M-946, M-952), back at half when a to-do comes (M-1094).
 import { describe, expect, it } from "vitest";
 import type { StorageAdapter } from "@multica/core/types";
 import {
   DEFAULT_DOCK_SNAP,
   DOCK_COLLAPSED_PX,
+  DOCK_COLLAPSE_STORAGE_KEY,
+  DOCK_GRIP_PX,
   DOCK_SNAP_STORAGE_KEY,
+  dockCollapsedNow,
   dockDragStart,
   dockSnapHeights,
+  hasTodoSinceCollapse,
+  readDockCollapse,
   readDockSnap,
   snapAfterDrag,
   stepDockSnap,
+  writeDockCollapse,
   writeDockSnap,
+  type DockCollapse,
 } from "./router-chat-dock-snap";
 
 function memory(initial: Record<string, string> = {}): StorageAdapter & { values: Map<string, string> } {
@@ -112,13 +119,14 @@ describe("a drag with the soft keyboard up", () => {
 });
 
 describe("who takes a press on the region", () => {
-  const press = { pointerType: "touch", inGrip: false, onField: false, listScrollTop: 0 };
+  const press = { pointerType: "touch", fromTop: 100, onField: false, listScrollTop: 0, listHolds: false, collapsed: false };
+  const LINE = 20;
 
   it("takes the top line from any pointer, however far the list is scrolled", () => {
-    expect(dockDragStart({ ...press, inGrip: true })).toBe("any");
-    expect(dockDragStart({ ...press, inGrip: true, listScrollTop: 300 })).toBe("any");
-    expect(dockDragStart({ ...press, inGrip: true, pointerType: "mouse" })).toBe("any");
-    expect(dockDragStart({ ...press, inGrip: true, pointerType: "pen" })).toBe("any");
+    expect(dockDragStart({ ...press, fromTop: LINE })).toBe("any");
+    expect(dockDragStart({ ...press, fromTop: LINE, listScrollTop: 300 })).toBe("any");
+    expect(dockDragStart({ ...press, fromTop: LINE, pointerType: "mouse" })).toBe("any");
+    expect(dockDragStart({ ...press, fromTop: LINE, pointerType: "pen" })).toBe("any");
   });
 
   it("leaves the list to scroll, but takes a pull down from its top", () => {
@@ -132,7 +140,27 @@ describe("who takes a press on the region", () => {
   it("leaves a mouse in the list to select text, and text fields their own touch", () => {
     expect(dockDragStart({ ...press, pointerType: "mouse" })).toBeNull();
     expect(dockDragStart({ ...press, onField: true })).toBeNull();
-    expect(dockDragStart({ ...press, onField: true, inGrip: true })).toBeNull();
+    expect(dockDragStart({ ...press, onField: true, fromTop: LINE })).toBeNull();
+  });
+
+  it("never moves the region by a finger in the list of a Super Agent chat in a browser (M-1094)", () => {
+    const held = { ...press, listHolds: true };
+    expect(dockDragStart(held)).toBe("hold");
+    expect(dockDragStart({ ...held, pointerType: "pen" })).toBe("hold");
+    expect(dockDragStart({ ...held, listScrollTop: -12 })).toBe("hold");
+    expect(dockDragStart({ ...held, listScrollTop: 1 })).toBeNull();
+    // The top line still does, and a mouse is as it was.
+    expect(dockDragStart({ ...held, fromTop: LINE })).toBe("any");
+    expect(dockDragStart({ ...held, fromTop: LINE, listScrollTop: -12 })).toBe("any");
+    expect(dockDragStart({ ...held, pointerType: "mouse" })).toBeNull();
+    expect(dockDragStart({ ...held, pointerType: "mouse", fromTop: LINE, listScrollTop: 300 })).toBe("any");
+  });
+
+  it("lets the top line scroll away with that list, except when one line is all there is", () => {
+    const held = { ...press, listHolds: true, fromTop: LINE };
+    expect(dockDragStart({ ...held, listScrollTop: DOCK_GRIP_PX - LINE - 1 })).toBe("any");
+    expect(dockDragStart({ ...held, listScrollTop: DOCK_GRIP_PX - LINE })).toBeNull();
+    expect(dockDragStart({ ...held, listScrollTop: 300, collapsed: true })).toBe("any");
   });
 });
 
@@ -158,5 +186,55 @@ describe("the kept height", () => {
     };
     expect(readDockSnap(broken)).toBe(DEFAULT_DOCK_SNAP);
     expect(() => writeDockSnap("collapsed", broken)).not.toThrow();
+  });
+});
+
+describe("a to-do that comes after the region was collapsed (M-1094)", () => {
+  const T0 = Date.parse("2026-01-02T03:04:05Z");
+  const todo = (id: string, created_at: string, status: "open" | "decided" | "acked" = "open") => ({ id, created_at, status });
+  const before = todo("old", "2026-01-02T03:00:00.123456Z");
+  const after = todo("new", "2026-01-02T03:10:00.123456Z");
+  const collapse: DockCollapse = { at: T0, chatId: "chat-1", known: ["old"], reopened: [] };
+
+  it("tells it by the to-dos that were there, in the chat it was collapsed in, whatever the clocks say", () => {
+    expect(hasTodoSinceCollapse(collapse, "chat-1", [before])).toBe(false);
+    expect(hasTodoSinceCollapse(collapse, "chat-1", [before, after])).toBe(true);
+    // This device's clock is ahead of the server's, or behind it.
+    expect(hasTodoSinceCollapse({ ...collapse, at: T0 + 3_600_000 }, "chat-1", [before, after])).toBe(true);
+    expect(hasTodoSinceCollapse({ ...collapse, at: T0 - 3_600_000 }, "chat-1", [before])).toBe(false);
+  });
+
+  it("tells it by when it was written, in any other chat", () => {
+    expect(hasTodoSinceCollapse(collapse, "chat-2", [before])).toBe(false);
+    expect(hasTodoSinceCollapse(collapse, "chat-2", [before, after])).toBe(true);
+    expect(hasTodoSinceCollapse(collapse, "chat-2", [todo("odd", "")])).toBe(false);
+  });
+
+  it("counts open to-dos only, and not one that is open again after an undo", () => {
+    expect(hasTodoSinceCollapse(collapse, "chat-1", [{ ...after, status: "decided" }])).toBe(false);
+    const now = dockCollapsedNow("chat-1", [{ ...before, status: "decided" }, todo("done", before.created_at, "acked")]);
+    expect(now).toMatchObject({ chatId: "chat-1", known: ["old"], reopened: [] });
+    expect(hasTodoSinceCollapse(now, "chat-1", [before])).toBe(false);
+  });
+
+  it("goes by the clock when the to-dos were not read yet", () => {
+    expect(dockCollapsedNow("chat-1", null)).toMatchObject({ chatId: null, known: [] });
+  });
+
+  it("reads back what was written, and nothing when the region was never collapsed", () => {
+    const storage = memory();
+    expect(readDockCollapse(storage)).toBeNull();
+    writeDockCollapse(collapse, storage);
+    expect(readDockCollapse(storage)).toEqual(collapse);
+  });
+
+  it("counts a region kept collapsed without a record, or with an unreadable one, as collapsed now", () => {
+    for (const record of [undefined, "{", "[]", JSON.stringify({ at: "x" })]) {
+      const storage = memory({ [DOCK_SNAP_STORAGE_KEY]: "collapsed", ...(record ? { [DOCK_COLLAPSE_STORAGE_KEY]: record } : {}) });
+      const start = Date.now();
+      const read = readDockCollapse(storage);
+      expect(read).toMatchObject({ chatId: null, known: [], reopened: [] });
+      expect(read!.at).toBeGreaterThanOrEqual(start);
+    }
   });
 });

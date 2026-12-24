@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged by its top line (M-946, M-952).
+// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged by its top line (M-946, M-952), never put away by a pull in the list, back at half when a to-do comes (M-1094).
 //
 // The region (RouterChatDock) stops at one of three heights: collapsed (one
 // line), half (at most half the conversation, as tall as its content) and
@@ -6,19 +6,27 @@
 // top line, or uses Esc, the arrow keys or the restore control kept for the
 // keyboard and screen readers; a drag snaps to the nearest height on release,
 // and a deliberate drag of SNAP_FLING_PX goes at least one step its way. The
-// last height is kept on this device, for every chat.
+// last height is kept on this device, for every chat. On a phone or a tablet,
+// a Super Agent chat in a browser that gets an open to-do after the region was
+// collapsed shows it at half again (DockCollapse, M-1094); the other chats
+// stay collapsed.
 //
 // Who takes a press (dockDragStart): its top DOCK_GRIP_PX (the first line,
 // usually the to-do bar's summary row) moves the region, for any pointer and
-// at any height. Below it the list scrolls under a finger at every height,
-// and a finger pulling down from the top of the list moves the region down
-// one step at most (snapAfterDrag's oneStepDown); a mouse there selects text.
+// at any height. Below it the list scrolls under a finger at every height; a
+// mouse there selects text. In a Super Agent chat in a browser a finger in the
+// list never changes the height (M-1094), and the top line is the line itself:
+// once it is scrolled away, what took its place is the list. The desktop app,
+// and a chat that has the to-do book without being a Super Agent's, keep the
+// earlier rule: a finger pulling down from the top of the list moves the
+// region down one step at most (snapAfterDrag's oneStepDown).
 //
 // The pure parts live here so they can be tested without a layout; the
 // region renders them.
 
 import { createContext, useContext } from "react";
 import { defaultStorage } from "@multica/core/platform";
+import type { OwnerTodo } from "@multica/core/router";
 import type { StorageAdapter } from "@multica/core/types";
 
 export const DOCK_SNAPS = ["collapsed", "half", "full"] as const;
@@ -67,6 +75,79 @@ export function writeDockSnap(snap: DockSnap, storage: StorageAdapter = defaultS
     storage.setItem(DOCK_SNAP_STORAGE_KEY, snap);
   } catch {
     // Storage full or disabled: the height holds for this page only.
+  }
+}
+
+export const DOCK_COLLAPSE_STORAGE_KEY = "multica:router-chat-dock:collapse";
+
+/**
+ * When the region was last collapsed on this device, so that a to-do that
+ * comes later can be told from the ones the owner put away, also when it came
+ * while the page was closed or another chat was open.
+ */
+export type DockCollapse = {
+  /** This device's clock, in milliseconds. */
+  at: number;
+  /** The chat it was collapsed in; null when that is not known. */
+  chatId: string | null;
+  /** That chat's to-dos not yet closed at that moment. */
+  known: string[];
+  /** The chats back at half since then, for a to-do that came later. */
+  reopened: string[];
+};
+
+type DockTodo = Pick<OwnerTodo, "id" | "status" | "created_at">;
+
+/** The region collapsed now, in chatId with these to-dos. */
+export function dockCollapsedNow(chatId: string | null, todos: readonly DockTodo[] | null): DockCollapse {
+  const known = (todos ?? []).filter((t) => t.status === "open" || t.status === "decided").map((t) => t.id);
+  return { at: Date.now(), chatId: todos ? chatId : null, known, reopened: [] };
+}
+
+/**
+ * Whether the chat has an open to-do that came after the region was
+ * collapsed. In the chat it was collapsed in, one that was not there then,
+ * whatever the clocks say; in any other chat, one written later. A to-do that
+ * was there and is open again after an undo is not a new one.
+ */
+export function hasTodoSinceCollapse(collapse: DockCollapse, chatId: string, todos: readonly DockTodo[]): boolean {
+  return todos.some(
+    (t) =>
+      t.status === "open" &&
+      (collapse.chatId === chatId ? !collapse.known.includes(t.id) : Date.parse(t.created_at) > collapse.at),
+  );
+}
+
+const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === "string");
+
+/**
+ * The kept collapse. A region kept collapsed without one (collapsed before
+ * M-1094, or an unreadable value) counts as collapsed now: what is there
+ * stays put away, and the next to-do brings it back.
+ */
+export function readDockCollapse(storage: StorageAdapter = defaultStorage): DockCollapse | null {
+  try {
+    const value = JSON.parse(storage.getItem(DOCK_COLLAPSE_STORAGE_KEY) ?? "null") as Partial<DockCollapse> | null;
+    if (
+      value &&
+      typeof value.at === "number" &&
+      (value.chatId === null || typeof value.chatId === "string") &&
+      isStrings(value.known) &&
+      isStrings(value.reopened)
+    ) {
+      return { at: value.at, chatId: value.chatId, known: value.known, reopened: value.reopened };
+    }
+  } catch {
+    // Unreadable, or storage out of reach.
+  }
+  return readDockSnap(storage) === "collapsed" ? dockCollapsedNow(null, null) : null;
+}
+
+export function writeDockCollapse(collapse: DockCollapse, storage: StorageAdapter = defaultStorage): void {
+  try {
+    storage.setItem(DOCK_COLLAPSE_STORAGE_KEY, JSON.stringify(collapse));
+  } catch {
+    // Storage full or disabled: it holds for this page only.
   }
 }
 
@@ -177,33 +258,45 @@ export function measureDockFullPx(dock: HTMLElement): number {
 /**
  * How a press on the region may drag it: "any" follows the pointer both
  * ways; "down" only once it has gone down (a finger at the top of the list:
- * going up scrolls the list instead); null leaves the press to what is under
- * it.
+ * going up scrolls the list instead); "hold" is the same press where the list
+ * never moves the region: a pull down moves nothing, the page behind it
+ * included; null leaves the press to what is under it.
  */
-export type DockDragStart = "any" | "down" | null;
+export type DockDragStart = "any" | "down" | "hold" | null;
 
 export function dockDragStart({
   pointerType,
-  inGrip,
+  fromTop,
   onField,
   listScrollTop,
+  listHolds,
+  collapsed,
 }: {
   /** The PointerEvent's pointerType: "mouse", "touch" or "pen". */
   pointerType: string;
-  /** Pressed within the region's top DOCK_GRIP_PX. */
-  inGrip: boolean;
+  /** How far below the region's top edge it was pressed. */
+  fromTop: number;
   /** Pressed on a text field, which keeps its own touch and selection. */
   onField: boolean;
   /** How far the list is scrolled down; below 0 while it bounces at the top. */
   listScrollTop: number;
+  /** A finger in the list never changes the height (a Super Agent chat in a browser, M-1094). */
+  listHolds: boolean;
+  /** The region is one line tall: all of that line opens it, whatever it shows. */
+  collapsed: boolean;
 }): DockDragStart {
   if (onField) return null;
-  if (inGrip) return "any";
+  const finger = pointerType !== "mouse";
+  // Where a finger in the list never moves the region, the top line scrolls
+  // away with the list.
+  const lineScrolled = listHolds && finger && !collapsed ? Math.max(0, listScrollTop) : 0;
+  if (fromTop + lineScrolled < DOCK_GRIP_PX) return "any";
   // A mouse selects text in the list and scrolls it with the wheel.
-  if (pointerType === "mouse") return null;
+  if (!finger) return null;
   // Decided once, as the press starts: a list scrolled away from its top
   // keeps the whole gesture, so nothing is handed over mid-way.
-  return listScrollTop <= 0 ? "down" : null;
+  if (listScrollTop > 0) return null;
+  return listHolds ? "hold" : "down";
 }
 
 /** Whether the region the content sits in is at full height. */
