@@ -133,6 +133,7 @@
       "needs_reconnect": "Your sign-in to this server is no longer valid. Reconnect it, then try again.",
       "owner_only": "Only the agent's owner can sign in to this server, so only they can see its tools.",
       "sign_in_unavailable": "Your sign-in could not be used right now. Try again later.",
+      "sign_in_refused": "The server refused your sign-in. If your agents can't use it either, disconnect it and connect it again.",
       "unauthorized": "The server refused the request. It may need a sign-in or other request headers.",
       "unreachable": "The server could not be reached or took too long to answer.",
       "too_large": "The server's tool list is too large to show.",

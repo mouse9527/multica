@@ -38,8 +38,10 @@ const (
 	mcpToolsOwnerOnly = "owner_only"
 	// OAuth is off or not configured here, or no current token could be had.
 	mcpToolsSignInUnavailable = "sign_in_unavailable"
-	// The server answered 401 or 403.
-	mcpToolsUnauthorized = "unauthorized"
+	// The server answered 401 or 403: to an entry without OAuth, and to the
+	// caller's sign-in.
+	mcpToolsUnauthorized  = "unauthorized"
+	mcpToolsSignInRefused = "sign_in_refused"
 	// No connection, no answer in time, or a server error.
 	mcpToolsUnreachable = "unreachable"
 	mcpToolsTooLarge    = "too_large"
@@ -112,6 +114,17 @@ func (h *Handler) ListWorkspaceMcpServerTools(w http.ResponseWriter, r *http.Req
 func (h *Handler) ListAgentMcpTools(w http.ResponseWriter, r *http.Request) {
 	agent, ok := h.requireAgentMcpWriter(w, r)
 	if !ok {
+		return
+	}
+	// Being allowed to change the config is not enough: a workspace can hide
+	// it from everyone, as GET /api/agents/{id} does.
+	workspace, err := h.Queries.GetWorkspace(r.Context(), agent.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load the workspace")
+		return
+	}
+	if workspaceAlwaysRedactSecrets(workspace.Settings) {
+		writeError(w, http.StatusForbidden, "this workspace hides agents' MCP configurations")
 		return
 	}
 	config, err := h.agentMcpConfig(agent)
@@ -196,7 +209,9 @@ func plainMCPTools(ctx context.Context, raw json.RawMessage) mcpToolsResponse {
 }
 
 // oauthMCPTools lists the tools of an OAuth entry with userID's own connection
-// to it, and no one else's.
+// to it, and no one else's. A refusal by the server says nothing certain about
+// the connection, which the user's agents may be using: it is reported, and the
+// connection stays as it is (see also mcpoauth.TokenSource.ViewCredential).
 func (h *Handler) oauthMCPTools(ctx context.Context, raw json.RawMessage, workspaceID, ref, userID string) mcpToolsResponse {
 	if !featureflags.MCPOAuthV1Enabled(ctx, h.FeatureFlags) {
 		return mcpToolsFailure(mcpToolsSignInUnavailable)
@@ -217,22 +232,17 @@ func (h *Handler) oauthMCPTools(ctx context.Context, raw json.RawMessage, worksp
 	source.Track = h.mcpOAuthKeepAliveEnabled(ctx)
 	target := mcpoauth.NewTarget(workspaceID, ref, entry)
 
-	credential, err := source.Credential(ctx, target, userID)
+	credential, err := source.ViewCredential(ctx, target, userID)
 	if err != nil {
 		return mcpToolsFailure(mcpToolsSignInProblem(err))
 	}
 	tools, err := mcpoauth.ServerTools(ctx, entry, credential)
-	if mcpToolsStatus(err) == http.StatusUnauthorized {
-		// The token was revoked or expired early. As for a run's call, replace
-		// it once.
-		credential, err = source.CredentialReplacing(ctx, target, userID, mcpoauth.TokenHash(credential.AccessToken.Reveal()))
-		if err != nil {
-			return mcpToolsFailure(mcpToolsSignInProblem(err))
-		}
-		tools, err = mcpoauth.ServerTools(ctx, entry, credential)
-	}
 	if err != nil {
-		return mcpToolsFailure(mcpToolsProblem(err))
+		problem := mcpToolsProblem(err)
+		if problem == mcpToolsUnauthorized {
+			problem = mcpToolsSignInRefused
+		}
+		return mcpToolsFailure(problem)
 	}
 	return mcpToolsResponse{Tools: tools, OwnSignIn: true}
 }
@@ -248,20 +258,14 @@ func mcpToolsSignInProblem(err error) string {
 	}
 }
 
-// mcpToolsStatus is the HTTP status the server refused with, 0 for any other
-// outcome.
-func mcpToolsStatus(err error) int {
-	var status *remotemcp.StatusError
-	if errors.As(err, &status) {
-		return status.Code
-	}
-	return 0
-}
-
 // mcpToolsProblem is the code for an error of remotemcp.ServerTools. The error
 // itself can quote the server, so nothing of it goes any further.
 func mcpToolsProblem(err error) string {
-	status := mcpToolsStatus(err)
+	status := 0
+	var refused *remotemcp.StatusError
+	if errors.As(err, &refused) {
+		status = refused.Code
+	}
 	var network net.Error
 	switch {
 	case errors.Is(err, remotemcp.ErrEndpointNotAllowed):

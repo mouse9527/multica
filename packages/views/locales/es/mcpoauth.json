@@ -133,6 +133,7 @@
       "needs_reconnect": "Tu inicio de sesión en este servidor ya no es válido. Vuelve a conectarlo e inténtalo de nuevo.",
       "owner_only": "Solo el propietario del agente puede iniciar sesión en este servidor, así que solo esa persona puede ver sus herramientas.",
       "sign_in_unavailable": "Tu inicio de sesión no se ha podido usar en este momento. Inténtalo más tarde.",
+      "sign_in_refused": "El servidor ha rechazado tu inicio de sesión. Si tus agentes tampoco pueden usarlo, desconéctalo y vuelve a conectarlo.",
       "unauthorized": "El servidor ha rechazado la solicitud. Puede que necesite un inicio de sesión u otras cabeceras.",
       "unreachable": "No se ha podido conectar con el servidor o ha tardado demasiado en responder.",
       "too_large": "La lista de herramientas de este servidor es demasiado grande para mostrarla.",

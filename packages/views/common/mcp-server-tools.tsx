@@ -22,6 +22,7 @@ const PROBLEMS = [
   "needs_reconnect",
   "owner_only",
   "sign_in_unavailable",
+  "sign_in_refused",
   "unauthorized",
   "unreachable",
   "too_large",

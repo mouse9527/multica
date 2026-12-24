@@ -133,6 +133,7 @@
       "needs_reconnect": "Seu login neste servidor não é mais válido. Reconecte-o e tente de novo.",
       "owner_only": "Somente o proprietário do agente pode fazer login neste servidor, então só ele pode ver as ferramentas.",
       "sign_in_unavailable": "Não foi possível usar o seu login agora. Tente mais tarde.",
+      "sign_in_refused": "O servidor recusou o seu login. Se os seus agentes também não conseguirem usá-lo, desconecte-o e conecte-o de novo.",
       "unauthorized": "O servidor recusou a solicitação. Talvez seja preciso fazer login ou enviar outros cabeçalhos.",
       "unreachable": "Não foi possível acessar o servidor ou ele demorou demais para responder.",
       "too_large": "A lista de ferramentas deste servidor é grande demais para ser exibida.",

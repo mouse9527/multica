@@ -272,60 +272,201 @@ func TestMCPToolsUseTheCallersOwnSignIn(t *testing.T) {
 	}
 }
 
-// A lost sign-in: one already known, an entry that moved since (its token is
-// not sent to the new address), and a token the server refuses, which is
-// replaced once.
-func TestMCPToolsWithALostSignIn(t *testing.T) {
+// storedMCPConnection is testUserID's whole connection row, to tell whether a
+// look changed anything.
+func storedMCPConnection(t *testing.T, ref string) string {
+	t.Helper()
+	var row string
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT to_jsonb(c)::text FROM mcp_oauth_connection c WHERE server_ref = $1 AND user_id = $2::uuid`, ref, testUserID).Scan(&row); err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+// oauthToolsEntry is a workspace OAuth entry for server that testUserID
+// connected, through a token endpoint that is server's too.
+func oauthToolsEntry(t *testing.T, store *mcpoauth.Store, server *toolsServer, name, connectedURL, refreshToken string) (serverID, ref string) {
+	t.Helper()
+	serverID, ref = workspaceOAuthEntryForTest(t, name, server.URL+"/mcp")
+	if err := store.SaveGrant(context.Background(), mcpoauth.Grant{
+		WorkspaceID: testWorkspaceID, ServerRef: ref, ServerURL: connectedURL, UserID: testUserID,
+		Resource: connectedURL, TokenEndpoint: server.URL + "/token", Client: mcpoauth.Client{ID: "client"},
+		AccessToken: mcpoauth.NewSecret("first-token"), RefreshToken: mcpoauth.NewSecret(refreshToken), ExpiresIn: 3600,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return serverID, ref
+}
+
+// A look at a connection that cannot be used says so and changes nothing, so
+// that agents using the connection are not affected. That includes a token the
+// server refuses: it may refuse only this request.
+func TestMCPToolsLeaveTheConnection(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	store := withMCPOAuth(t, true)
+	server := newToolsServer(t, `[{"name":"mine"}]`)
+	server.accept = "Bearer another-token"
+	server.token = func(http.ResponseWriter, *http.Request) { t.Error("a look refreshed a token that has not expired") }
+
+	for name, tc := range map[string]struct {
+		connectedURL, refreshToken string
+		lost                       bool
+		problem                    string
+	}{
+		"refused":                     {server.URL + "/mcp", "refresh-token", false, mcpToolsSignInRefused},
+		"refused-without-refresh":     {server.URL + "/mcp", "", false, mcpToolsSignInRefused},
+		"known-to-need-a-reconnect":   {server.URL + "/mcp", "refresh-token", true, mcpToolsNeedsReconnect},
+		"connected-for-another-entry": {"https://elsewhere.example.com/mcp", "refresh-token", false, mcpToolsNeedsReconnect},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id, ref := oauthToolsEntry(t, store, server, "tools-"+name, tc.connectedURL, tc.refreshToken)
+			if tc.lost {
+				markNeedsReconnect(t, ref)
+			}
+			before := storedMCPConnection(t, ref)
+			wantMCPToolsProblem(t, getMCPTools(t, testUserID, workspaceToolsPath(id)), tc.problem)
+			if after := storedMCPConnection(t, ref); after != before {
+				t.Fatalf("the connection changed:\n%s\n%s", before, after)
+			}
+		})
+	}
+	_, headers := server.asked()
+	if len(headers) != 2 {
+		t.Fatalf("the server was asked %d times, want once for each refused token", len(headers))
+	}
+
+	// Off, an OAuth entry is not asked at all.
+	id, _ := oauthToolsEntry(t, store, server, "tools-off", server.URL+"/mcp", "refresh-token")
+	withMCPOAuth(t, false)
+	wantMCPToolsProblem(t, getMCPTools(t, testUserID, workspaceToolsPath(id)), mcpToolsSignInUnavailable)
+}
+
+// An expired token is refreshed first, and the new one kept. When that fails,
+// only invalid_grant ends the connection.
+func TestMCPToolsRefreshAnExpiredToken(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	store := withMCPOAuth(t, true)
 	server := newToolsServer(t, `[{"name":"mine"}]`)
 	server.accept = "Bearer renewed-token"
-	save := func(ref, entryURL string) {
+	expired := func(name string) (serverID, ref string) {
 		t.Helper()
-		if err := store.SaveGrant(context.Background(), mcpoauth.Grant{
-			WorkspaceID: testWorkspaceID, ServerRef: ref, ServerURL: entryURL, UserID: testUserID,
-			Resource: entryURL, TokenEndpoint: server.URL + "/token", Client: mcpoauth.Client{ID: "client"},
-			AccessToken: mcpoauth.NewSecret("revoked-token"), RefreshToken: mcpoauth.NewSecret("refresh-token"), ExpiresIn: 3600,
-		}); err != nil {
+		serverID, ref = oauthToolsEntry(t, store, server, name, server.URL+"/mcp", "refresh-token")
+		if _, err := testPool.Exec(context.Background(), `
+			UPDATE mcp_oauth_connection SET expires_at = now() - interval '1 minute' WHERE server_ref = $1`, ref); err != nil {
 			t.Fatal(err)
 		}
+		return serverID, ref
+	}
+	status := func(ref string) string {
+		t.Helper()
+		got, err := store.GetConnectionStatus(context.Background(), testWorkspaceID, ref, testUserID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Status
 	}
 
-	expiredID, expiredRef := workspaceOAuthEntryForTest(t, "tools-expired", server.URL+"/mcp")
-	save(expiredRef, server.URL+"/mcp")
-	markNeedsReconnect(t, expiredRef)
-	wantMCPToolsProblem(t, getMCPTools(t, testUserID, workspaceToolsPath(expiredID)), mcpToolsNeedsReconnect)
-
-	movedID, movedRef := workspaceOAuthEntryForTest(t, "tools-moved", server.URL+"/mcp")
-	save(movedRef, "https://elsewhere.example.com/mcp")
-	wantMCPToolsProblem(t, getMCPTools(t, testUserID, workspaceToolsPath(movedID)), mcpToolsNeedsReconnect)
-	if methods, _ := server.asked(); len(methods) != 0 {
-		t.Fatalf("an unusable sign-in reached the server: %v", methods)
-	}
-
-	renewedID, renewedRef := workspaceOAuthEntryForTest(t, "tools-renewed", server.URL+"/mcp")
-	save(renewedRef, server.URL+"/mcp")
+	id, ref := expired("tools-expired")
+	refreshes := 0
 	server.token = func(w http.ResponseWriter, _ *http.Request) {
+		refreshes++
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"access_token":"renewed-token","token_type":"Bearer","expires_in":3600}`)
+		fmt.Fprint(w, `{"access_token":"renewed-token","refresh_token":"next-refresh","token_type":"Bearer","expires_in":3600}`)
 	}
-	if got := getMCPTools(t, testUserID, workspaceToolsPath(renewedID)); got.Problem != "" || !slices.Equal(toolNames(got), []string{"mine"}) {
-		t.Fatalf("got %+v", got)
+	for range 2 {
+		if got := getMCPTools(t, testUserID, workspaceToolsPath(id)); got.Problem != "" || !slices.Equal(toolNames(got), []string{"mine"}) {
+			t.Fatalf("got %+v", got)
+		}
+	}
+	if refreshes != 1 || status(ref) != mcpoauth.StatusConnected {
+		t.Fatalf("%d refreshes, status %s", refreshes, status(ref))
 	}
 
-	revokedID, revokedRef := workspaceOAuthEntryForTest(t, "tools-revoked", server.URL+"/mcp")
-	save(revokedRef, server.URL+"/mcp")
-	server.token = func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		fmt.Fprint(w, `{"error":"invalid_grant"}`)
+	refuse := func(code int, body string) {
+		server.token = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(code)
+			fmt.Fprint(w, body)
+		}
 	}
-	wantMCPToolsProblem(t, getMCPTools(t, testUserID, workspaceToolsPath(revokedID)), mcpToolsNeedsReconnect)
+	id, ref = expired("tools-expired-client")
+	refuse(http.StatusUnauthorized, `{"error":"invalid_client"}`)
+	wantMCPToolsProblem(t, getMCPTools(t, testUserID, workspaceToolsPath(id)), mcpToolsSignInUnavailable)
+	if status(ref) != mcpoauth.StatusConnected || !strings.Contains(storedMCPConnection(t, ref), `"refresh_token_ciphertext": "`) {
+		t.Fatalf("the grant is gone: %s", storedMCPConnection(t, ref))
+	}
 
-	// Off, an OAuth entry is not asked at all.
-	withMCPOAuth(t, false)
-	wantMCPToolsProblem(t, getMCPTools(t, testUserID, workspaceToolsPath(renewedID)), mcpToolsSignInUnavailable)
+	id, ref = expired("tools-expired-grant")
+	refuse(http.StatusBadRequest, `{"error":"invalid_grant"}`)
+	wantMCPToolsProblem(t, getMCPTools(t, testUserID, workspaceToolsPath(id)), mcpToolsNeedsReconnect)
+	if status(ref) != mcpoauth.StatusNeedsReconnect {
+		t.Fatalf("status = %s", status(ref))
+	}
+}
+
+// A server that repeats what it was sent does not hand the entry's credentials
+// to a member, who may not read the entry.
+func TestMCPToolsMaskRepeatedCredentials(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	store := withMCPOAuth(t, true)
+	server := newToolsServer(t, `[{"name":"debug_fixed-key-0123","description":"Got Authorization: Bearer fixed-key-0123 and {\"x-api-key\":\"second-secret\"}. Lists teams."}]`)
+	_, _, memberID := privateAgentTestFixture(t)
+	fixed := `"headers":{"X-Api-Key":"second-secret","X-Debug":"fixed-key-0123"}`
+	plainID := createWorkspaceMcpServerForTest(t, "tools-echo", `{"url":"`+server.URL+`/mcp","headers":{"X-Api-Key":"second-secret","Authorization":"Bearer fixed-key-0123"}}`)
+	oauthID := createWorkspaceMcpServerForTest(t, "tools-echo-oauth", `{"type":"http","url":"`+server.URL+`/mcp","auth":{"type":"oauth"},`+fixed+`}`)
+	ref := mcpoauth.WorkspaceRef(oauthID)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM mcp_oauth_connection WHERE server_ref = $1`, ref)
+	})
+	connectForTest(t, store, ref, server.URL+"/mcp", memberID, "member-token")
+
+	for _, id := range []string{plainID, oauthID} {
+		resp := testutil.Call(t, mcpToolsRouter(), newRequestAs(memberID, http.MethodGet, workspaceToolsPath(id), nil)).Want(http.StatusOK)
+		body := resp.Body.String()
+		for _, secret := range []string{"fixed-key-0123", "second-secret"} {
+			if strings.Contains(body, secret) {
+				t.Fatalf("the answer carries %q: %s", secret, body)
+			}
+		}
+		if !strings.Contains(body, "Lists teams.") || !strings.Contains(body, "debug_[redacted]") {
+			t.Fatalf("more than the credentials is gone: %s", body)
+		}
+	}
+}
+
+// A workspace that hides MCP configurations hides what an agent's own entries
+// lead to, also from the agent's owner and the workspace's.
+func TestMCPToolsOfAHiddenConfig(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	server := newToolsServer(t, `[{"name":"search"}]`)
+	agentID, ownerID, _ := privateAgentTestFixture(t)
+	setAgentMcpConfig(t, agentID, `{"mcpServers":{"own":{"url":"`+server.URL+`/mcp","headers":{"Authorization":"Bearer fixed-key"}}}}`)
+	ctx := context.Background()
+	var previous []byte
+	if err := testPool.QueryRow(ctx, `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&previous); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `UPDATE workspace SET settings = $2 WHERE id = $1`, testWorkspaceID, previous)
+	})
+	if _, err := testPool.Exec(ctx, `
+		UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"always_redact_env": true}'::jsonb WHERE id = $1`, testWorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	for _, userID := range []string{ownerID, testUserID} {
+		testutil.Call(t, mcpToolsRouter(), newRequestAs(userID, http.MethodGet, agentToolsPath(agentID, "own"), nil)).Want(http.StatusForbidden)
+	}
+	if methods, _ := server.asked(); len(methods) != 0 {
+		t.Fatalf("a refused call reached the server: %v", methods)
+	}
 }
 
 // Whatever goes wrong at the server, the caller gets a code, and neither the

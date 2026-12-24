@@ -133,6 +133,7 @@
       "needs_reconnect": "Votre connexion à ce serveur n’est plus valide. Reconnectez-le, puis réessayez.",
       "owner_only": "Seul le propriétaire de l’agent peut se connecter à ce serveur ; lui seul peut donc voir ses outils.",
       "sign_in_unavailable": "Votre connexion n’a pas pu être utilisée pour le moment. Réessayez plus tard.",
+      "sign_in_refused": "Le serveur a refusé votre connexion. Si vos agents ne peuvent pas l’utiliser non plus, déconnectez-le puis reconnectez-le.",
       "unauthorized": "Le serveur a refusé la requête. Il faut peut-être se connecter ou envoyer d’autres en-têtes.",
       "unreachable": "Le serveur est injoignable ou a mis trop de temps à répondre.",
       "too_large": "La liste des outils de ce serveur est trop longue pour être affichée.",

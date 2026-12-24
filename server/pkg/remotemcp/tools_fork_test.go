@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -55,6 +56,40 @@ func TestServerToolsRefusesAddressesThatAreNotAllowed(t *testing.T) {
 	for _, endpoint := range []string{"http://mcp.example.com/mcp", "https://127.0.0.1/mcp", "https://localhost/mcp", "https://mcp.example.com/mcp?token=x", "not a url"} {
 		if _, err := ServerTools(t.Context(), endpoint, nil); !errors.Is(err, ErrEndpointNotAllowed) {
 			t.Errorf("%s: err = %v, want ErrEndpointNotAllowed", endpoint, err)
+		}
+	}
+}
+
+func TestSentValuesAreMasked(t *testing.T) {
+	endpoint, err := url.Parse("https://mcp.example.com/v1/key-in-the-path-0123/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := http.Header{
+		"Authorization": {"Basic dXNlcjpwYXNzLXdvcmQh"}, // user:pass-word!
+		"X-Token":       {"Token abc/def+0123"},
+		"Cookie":        {"sid=cookie-value-1; theme=dark"},
+		"X-Team":        {"blue"},
+		"X-Version":     {"1"},
+		"X-Binary":      {"\xff\xfe\xfd\xfc"},
+	}
+	set := sentValues(endpoint, headers)
+	for text, want := range map[string]string{
+		"Lists at most 1 page of teams.":                           "Lists at most 1 page of teams.",
+		"Authorization: Basic dXNlcjpwYXNzLXdvcmQh.":               "Authorization: [redacted].",
+		"only dXNlcjpwYXNzLXdvcmQh":                                "only [redacted]",
+		"signed in as user:pass-word!":                             "signed in as [redacted]",
+		"the password is pass-word!":                               "the password is [redacted]",
+		"token abc/def+0123, or abc%2Fdef%2B0123 encoded":          "[redacted], or [redacted] encoded",
+		"in capitals ABC/DEF+0123":                                 "in capitals [redacted]",
+		"cookie-value-1 twice: cookie-value-1":                     "[redacted] twice: [redacted]",
+		"team=blue, not blueprints":                                "team=[redacted], not blueprints",
+		"POST https://mcp.example.com/v1/key-in-the-path-0123/mcp": "POST [redacted]",
+		"key-in-the-path-0123 at mcp.example.com":                  "[redacted] at mcp.example.com",
+		"": "",
+	} {
+		if got := set.mask(text); got != want {
+			t.Errorf("mask(%q) = %q, want %q", text, got, want)
 		}
 	}
 }
