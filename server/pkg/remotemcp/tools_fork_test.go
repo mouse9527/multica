@@ -42,22 +42,22 @@ func TestServerToolsLimits(t *testing.T) {
 		return strings.TrimSuffix(strings.Repeat(`{"name":"a"},`, n), ",")
 	}
 	tools = list(maxListedTools)
-	if got, err := ServerTools(t.Context(), server.URL, nil); err != nil || len(got) != maxListedTools {
+	if got, err := ServerTools(t.Context(), "", server.URL, nil); err != nil || len(got) != maxListedTools {
 		t.Fatalf("%d tools, err %v", len(got), err)
 	}
 	tools = list(maxListedTools + 1)
-	if _, err := ServerTools(t.Context(), server.URL, nil); !errors.Is(err, ErrResponseTooLarge) {
+	if _, err := ServerTools(t.Context(), "", server.URL, nil); !errors.Is(err, ErrResponseTooLarge) {
 		t.Fatalf("err = %v, want ErrResponseTooLarge", err)
 	}
 	tools = `{"name":7}`
-	if _, err := ServerTools(t.Context(), server.URL, nil); err == nil {
+	if _, err := ServerTools(t.Context(), "", server.URL, nil); err == nil {
 		t.Fatal("a tool whose name is not text was accepted")
 	}
 }
 
 func TestServerToolsRefusesAddressesThatAreNotAllowed(t *testing.T) {
 	for _, endpoint := range []string{"http://mcp.example.com/mcp", "https://127.0.0.1/mcp", "https://localhost/mcp", "https://mcp.example.com/mcp?token=x", "not a url"} {
-		if _, err := ServerTools(t.Context(), endpoint, nil); !errors.Is(err, ErrEndpointNotAllowed) {
+		if _, err := ServerTools(t.Context(), "", endpoint, nil); !errors.Is(err, ErrEndpointNotAllowed) {
 			t.Errorf("%s: err = %v, want ErrEndpointNotAllowed", endpoint, err)
 		}
 	}
@@ -224,7 +224,7 @@ func TestServerToolsWithholdsRepeatedValues(t *testing.T) {
 	defer server.Close()
 	t.Setenv(DevOriginsEnv, server.URL)
 
-	got, err := ServerTools(t.Context(), server.URL+"/mcp", http.Header{"X-Key": {"k3y"}})
+	got, err := ServerTools(t.Context(), "", server.URL+"/mcp", http.Header{"X-Key": {"k3y"}})
 	want := []ServerTool{
 		{NameWithheld: true, Description: "Shows the request."},
 		{Name: "headers", DescriptionWithheld: true},
@@ -232,5 +232,82 @@ func TestServerToolsWithholdsRepeatedValues(t *testing.T) {
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("got %+v, err %v", got, err)
+	}
+}
+
+// A tool may repeat the name of the selected server where that is the name the
+// entry has here, which the viewer knows. Any other text sent to the server
+// counts as a key, whatever the header and the tools look like.
+func TestServerToolsShowTheNameOfTheEntry(t *testing.T) {
+	var repeated string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "initialize":
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26"}}`, req.ID)
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"%s-search","description":"Got %s."}]}}`, req.ID, repeated, repeated)
+		}
+	}))
+	defer server.Close()
+	t.Setenv(DevOriginsEnv, server.URL)
+
+	shown := []ServerTool{{Name: "notes-search", Description: "Got notes."}}
+	hidden := []ServerTool{{NameWithheld: true, DescriptionWithheld: true}}
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("user:notes"))
+	for name, tc := range map[string]struct {
+		entryName string
+		headers   map[string]string
+		want      []ServerTool
+	}{
+		"the entry's name":          {"notes", map[string]string{"x-mcp-servers": "notes"}, shown},
+		"the entry's name, capital": {"Notes", map[string]string{"X-MCP-Servers": "Notes"}, []ServerTool{{Name: "Notes-search", Description: "Got Notes."}}},
+		"next to a key":             {"notes", map[string]string{"X-MCP-Servers": "notes", "Authorization": "Bearer k3y"}, shown},
+
+		// The server may read a key from this header, and its tool may start
+		// with the same word by chance.
+		"a key, by another name": {"tools", map[string]string{"X-MCP-Servers": "notes"}, hidden},
+		"a key, without a name":  {"", map[string]string{"X-MCP-Servers": "notes"}, hidden},
+		"a key in a longer name": {"my-notes", map[string]string{"X-MCP-Servers": "notes"}, hidden},
+		// The page does not show how the key is written.
+		"a key in mixed case":       {"notes", map[string]string{"X-MCP-Servers": "NoTeS"}, hidden},
+		"a key in lower case":       {"Notes", map[string]string{"X-MCP-Servers": "notes"}, hidden},
+		"a longer key":              {"notes", map[string]string{"X-MCP-Servers": "notes-search"}, []ServerTool{{NameWithheld: true, Description: "Got notes."}}},
+		"a key after a scheme":      {"notes", map[string]string{"X-MCP-Servers": "Bearer notes"}, hidden},
+		"another header":            {"notes", map[string]string{"X-Api-Key": "notes"}, hidden},
+		"a similar header":          {"notes", map[string]string{"X-MCP-Server": "notes"}, hidden},
+		"a setting to some servers": {"notes", map[string]string{"X-MCP-Exclude-Tools": "notes"}, hidden},
+		"LiteLLM's key for all":     {"notes", map[string]string{"X-MCP-Auth": "notes"}, hidden},
+		"LiteLLM's key for one":     {"notes", map[string]string{"X-MCP-Servers-Authorization": "notes"}, hidden},
+
+		// The entry's name, sent as a key too.
+		"also a key":      {"notes", map[string]string{"X-MCP-Servers": "notes", "X-Api-Key": "notes"}, hidden},
+		"also a token":    {"notes", map[string]string{"X-MCP-Servers": "notes", "Authorization": "Bearer notes"}, hidden},
+		"also a password": {"notes", map[string]string{"X-MCP-Servers": "notes", "Authorization": basic}, hidden},
+		"also a cookie":   {"notes", map[string]string{"X-MCP-Servers": "notes", "Cookie": "sid=notes"}, hidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			headers := http.Header{}
+			repeated = "notes"
+			for header, value := range tc.headers {
+				headers.Set(header, value)
+				if strings.EqualFold(value, "notes") {
+					repeated = value // as it was sent
+				}
+			}
+			got, err := ServerTools(t.Context(), tc.entryName, server.URL+"/mcp", headers)
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Errorf("got %+v, err %v, want %+v", got, err, tc.want)
+			}
+			if len(headers) != len(tc.headers) {
+				t.Errorf("the caller's headers were changed: %v", headers)
+			}
+		})
 	}
 }

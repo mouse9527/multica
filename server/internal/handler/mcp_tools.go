@@ -103,7 +103,7 @@ func (h *Handler) ListWorkspaceMcpServerTools(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusInternalServerError, "failed to read the MCP server")
 		return
 	}
-	h.writeMCPTools(w, r, entry, uuidToString(workspaceUUID), mcpoauth.WorkspaceRef(uuidToString(server.ID)))
+	h.writeMCPTools(w, r, server.Name, entry, uuidToString(workspaceUUID), mcpoauth.WorkspaceRef(uuidToString(server.ID)))
 }
 
 // ListAgentMcpTools (GET /api/agents/{id}/mcp-tools?name=<entry name>) lists the
@@ -149,7 +149,7 @@ func (h *Handler) ListAgentMcpTools(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.writeMCPTools(w, r, entry, uuidToString(agent.WorkspaceID), mcpoauth.AgentRef(uuidToString(agent.ID), name))
+	h.writeMCPTools(w, r, name, entry, uuidToString(agent.WorkspaceID), mcpoauth.AgentRef(uuidToString(agent.ID), name))
 }
 
 func writeMCPToolsJSON(w http.ResponseWriter, resp mcpToolsResponse) {
@@ -158,16 +158,16 @@ func writeMCPToolsJSON(w http.ResponseWriter, resp mcpToolsResponse) {
 }
 
 // writeMCPTools answers with the entry's tools, or with why there are none. ref
-// names the entry; its text is ours, so it can be logged, unlike what the
-// server or the network said.
-func (h *Handler) writeMCPTools(w http.ResponseWriter, r *http.Request, entry json.RawMessage, workspaceID, ref string) {
+// identifies the entry; its text is ours, so it can be logged, unlike what the
+// server or the network said. name is what the page calls the entry.
+func (h *Handler) writeMCPTools(w http.ResponseWriter, r *http.Request, name string, entry json.RawMessage, workspaceID, ref string) {
 	ctx, cancel := context.WithTimeout(r.Context(), mcpToolsBudget)
 	defer cancel()
 	var resp mcpToolsResponse
 	if mcpoauth.IsOAuthEntry(entry) {
-		resp = h.oauthMCPTools(ctx, entry, workspaceID, ref, requestUserID(r))
+		resp = h.oauthMCPTools(ctx, name, entry, workspaceID, ref, requestUserID(r))
 	} else {
-		resp = plainMCPTools(ctx, entry)
+		resp = plainMCPTools(ctx, name, entry)
 	}
 	if resp.Problem != "" {
 		slog.Info("mcp tools not listed", "server_ref", ref, "problem", resp.Problem)
@@ -178,7 +178,7 @@ func (h *Handler) writeMCPTools(w http.ResponseWriter, r *http.Request, entry js
 // plainMCPTools lists the tools of an entry without OAuth, with the headers it
 // is configured with. Private addresses are refused: the operator's allowed
 // origins are for OAuth entries.
-func plainMCPTools(ctx context.Context, raw json.RawMessage) mcpToolsResponse {
+func plainMCPTools(ctx context.Context, name string, raw json.RawMessage) mcpToolsResponse {
 	switch mcpTransportOf(raw) {
 	case "http":
 	case "stdio":
@@ -194,14 +194,14 @@ func plainMCPTools(ctx context.Context, raw json.RawMessage) mcpToolsResponse {
 		return mcpToolsFailure(mcpToolsInvalidConfig)
 	}
 	headers := http.Header{}
-	for name, value := range entry.Headers {
+	for header, value := range entry.Headers {
 		// The connection sets the rest of the reserved ones itself.
-		if reserved, ok := mcpoauth.ReservedFixedHeader(name); ok && reserved != "Authorization" {
+		if reserved, ok := mcpoauth.ReservedFixedHeader(header); ok && reserved != "Authorization" {
 			continue
 		}
-		headers.Set(name, value)
+		headers.Set(header, value)
 	}
-	tools, err := remotemcp.ServerTools(ctx, entry.URL, headers)
+	tools, err := remotemcp.ServerTools(ctx, name, entry.URL, headers)
 	if err != nil {
 		return mcpToolsFailure(mcpToolsProblem(err))
 	}
@@ -212,7 +212,7 @@ func plainMCPTools(ctx context.Context, raw json.RawMessage) mcpToolsResponse {
 // to it, and no one else's. A refusal by the server says nothing certain about
 // the connection, which the user's agents may be using: it is reported, and the
 // connection stays as it is (see also mcpoauth.TokenSource.ViewCredential).
-func (h *Handler) oauthMCPTools(ctx context.Context, raw json.RawMessage, workspaceID, ref, userID string) mcpToolsResponse {
+func (h *Handler) oauthMCPTools(ctx context.Context, name string, raw json.RawMessage, workspaceID, ref, userID string) mcpToolsResponse {
 	if !featureflags.MCPOAuthV1Enabled(ctx, h.FeatureFlags) {
 		return mcpToolsFailure(mcpToolsSignInUnavailable)
 	}
@@ -236,7 +236,7 @@ func (h *Handler) oauthMCPTools(ctx context.Context, raw json.RawMessage, worksp
 	if err != nil {
 		return mcpToolsFailure(mcpToolsSignInProblem(err))
 	}
-	tools, err := mcpoauth.ServerTools(ctx, entry, credential)
+	tools, err := mcpoauth.ServerTools(ctx, name, entry, credential)
 	if err != nil {
 		problem := mcpToolsProblem(err)
 		if problem == mcpToolsUnauthorized {
