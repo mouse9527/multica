@@ -1,20 +1,25 @@
-// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938), never sideways (M-946), by its top line (M-952).
+// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938), never sideways (M-946), by its top line (M-952), never put away by a pull in the list, back at half when a to-do comes (M-1094).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen } from "@testing-library/react";
 import type { OwnerTodoBook } from "@multica/core/router";
 import { renderWithI18n } from "../test/i18n";
 import en from "../locales/en/router.json";
 import { RouterChatDock } from "./router-chat-dock";
-import { DOCK_SNAP_STORAGE_KEY } from "./router-chat-dock-snap";
+import { DOCK_CHATS_STORAGE_KEY, DOCK_SNAP_STORAGE_KEY } from "./router-chat-dock-snap";
 
 const state = vi.hoisted(() => ({
   flags: new Set<string>(),
-  superAgent: false,
+  /** undefined: the list of Super Agent chats is not read yet. */
+  superAgent: false as boolean | undefined,
   book: undefined as OwnerTodoBook | undefined,
   bars: [] as { sessionId: string | null | undefined; agentName: string | null | undefined }[],
   keyboard: null as { occludedBottom: number; viewportHeight: number } | null,
   empty: false,
   field: false,
+  /** The bars have the to-do bar's summary row. */
+  row: false,
+  /** The chats whose book was read. */
+  read: new Set<string>(),
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -22,13 +27,13 @@ vi.mock("@multica/core/config", () => ({ useFeatureEnabled: (key: string) => sta
 vi.mock("@multica/core/router", () => ({
   OWNER_TODO_FLAG: "owner_todo_v1",
   ROUTER_CHAT_FLAG: "router_chat",
-  useOwnerTodoBook: (_ws: string, _chat: string, { enabled }: { enabled: boolean }) => ({
-    data: enabled ? state.book : undefined,
-  }),
+  useOwnerTodoBook: (_ws: string, chat: string, { enabled }: { enabled: boolean }) => {
+    if (enabled) state.read.add(chat);
+    return { data: enabled ? state.book : undefined };
+  },
 }));
 vi.mock("./router-chat-marker", () => ({
-  useRouterChatSummary: (chatId: string) =>
-    state.superAgent ? { chat_session_id: chatId, scopes: [], paused_reasons: [] } : null,
+  useIsRouterChat: () => state.superAgent,
 }));
 vi.mock("../chat/components/use-visual-viewport-keyboard", () => ({
   useVisualViewportKeyboard: () => state.keyboard,
@@ -44,6 +49,7 @@ vi.mock("./router-chat-pending", async () => {
       if (state.empty) return null;
       return (
         <div data-testid="bars" data-full={String(full)}>
+          {state.row ? <button type="button" data-testid="row" data-owner-todo-summary /> : null}
           {state.field ? <textarea data-testid="field" /> : null}
         </div>
       );
@@ -59,6 +65,8 @@ beforeEach(() => {
   state.keyboard = null;
   state.empty = false;
   state.field = false;
+  state.row = false;
+  state.read = new Set();
   localStorage.clear();
 });
 
@@ -127,6 +135,14 @@ describe("the region above a Super Agent chat's input", () => {
     expect(order(container)).toEqual(["wakeup", "queue"]);
   });
 });
+
+/** The region of a chat that has the to-do book without being a Super Agent's: a pull in its list still moves it. */
+function dockedPilot() {
+  state.flags = new Set(["router_chat", "owner_todo_v1"]);
+  state.book = { enabled: true, book_rules: false, chat_active: true, todos: [] };
+  const view = dock();
+  return { ...view, region: () => view.container.querySelector<HTMLElement>('[data-slot="router-chat-dock"]')! };
+}
 
 /** A Super Agent chat's region, docked. */
 function docked(sessionId = "chat-1") {
@@ -364,10 +380,13 @@ describe("dragging the region by its top line (M-952)", () => {
     }
   });
 
-  it("takes a finger on the top line at every height, however far the list is scrolled", () => {
-    const { region } = docked();
+  it.each([
+    ["a Super Agent chat", docked, 0],
+    ["a chat that only has the book, however far its list is scrolled", dockedPilot, 120],
+  ])("takes a finger on the top line at every height, in %s", (_name, open, scrollTop) => {
+    const { region } = open();
     layout(region(), 300, 800);
-    Object.defineProperty(listOf(region()), "scrollTop", { configurable: true, value: 120 });
+    Object.defineProperty(listOf(region()), "scrollTop", { configurable: true, value: scrollTop });
     const bars = screen.getByTestId("bars");
     // Half: up 400px goes full.
     pointerOn(bars, "pointerdown", LINE, "touch");
@@ -438,9 +457,9 @@ describe("dragging the region by its top line (M-952)", () => {
     expect(region()).not.toHaveAttribute("data-dock-dragging");
   });
 
-  it("comes down one step at most when pulled down from the top of the list", () => {
+  it("comes down one step at most when pulled down from the top of the list, in a chat that only has the book", () => {
     localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
-    const { region } = docked();
+    const { region } = dockedPilot();
     layout(region(), 800, 800);
     const bars = screen.getByTestId("bars");
     // A long pull from full: the height stops at half and it lands half,
@@ -460,9 +479,9 @@ describe("dragging the region by its top line (M-952)", () => {
     expect(region()).toHaveAttribute("data-dock-snap", "half");
   });
 
-  it("comes down a step when pulled down from the top of the list, at half and at full", () => {
+  it("comes down a step when pulled down from the top of the list, at half and at full, in a chat that only has the book", () => {
     localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
-    const { region } = docked();
+    const { region } = dockedPilot();
     layout(region(), 800, 800);
     const bars = screen.getByTestId("bars");
     pointerOn(bars, "pointerdown", LIST, "touch");
@@ -796,5 +815,574 @@ describe("the region with the soft keyboard up (M-938)", () => {
     );
     expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("");
     expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("");
+  });
+});
+
+const todo = (id: string, status: "open" | "decided" = "open") =>
+  ({ id, status }) as OwnerTodoBook["todos"][number];
+const book = (...todos: OwnerTodoBook["todos"]): OwnerTodoBook => ({ enabled: true, book_rules: true, chat_active: true, todos });
+
+/** A phone or a tablet: its first pointer is a finger. */
+function touchScreen() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(pointer: coarse)",
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
+/** A finger from y, by px down (or up, below 0). */
+function swipe(el: Element, y: number, px: number) {
+  pointerOn(el, "pointerdown", y, "touch");
+  const move = touchMove(el, y + px);
+  pointerOn(el, "pointermove", y + px, "touch");
+  pointerOn(el, "pointerup", y + px, "touch");
+  return move;
+}
+
+describe("a finger in the list of a Super Agent chat in a browser (M-1094)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("changes no height, pulled down from the top of the list or in a list too short to scroll", () => {
+    for (const snap of ["half", "full"] as const) {
+      localStorage.setItem(DOCK_SNAP_STORAGE_KEY, snap);
+      const view = docked();
+      layout(view.region(), snap === "full" ? 800 : 300, 800);
+      const bars = screen.getByTestId("bars");
+      for (const px of [60, 300, 600]) {
+        pointerOn(bars, "pointerdown", LIST, "touch");
+        // The page behind it does not take the pull either.
+        expect(touchMove(bars, LIST + px).defaultPrevented).toBe(true);
+        pointerOn(bars, "pointermove", LIST + px, "touch");
+        expect(view.region()).not.toHaveAttribute("data-dock-dragging");
+        expect(view.region().style.height).toBe("");
+        pointerOn(bars, "pointerup", LIST + px, "touch");
+        expect(view.region()).toHaveAttribute("data-dock-snap", snap);
+      }
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe(snap);
+      view.unmount();
+    }
+  });
+
+  it("goes by the to-do bar's summary row, not by a wakeup strip above it", () => {
+    state.row = true;
+    const { region } = docked();
+    layout(region(), 300, 800);
+    const row = screen.getByTestId("row");
+    const strip = screen.getByTestId("wakeup");
+    // The strip takes the top line; pulled down, it moves nothing.
+    swipe(strip, LINE, 300);
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    swipe(strip, LINE, -300);
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    // The row under it, past the top line, goes through the three heights.
+    swipe(row, LIST, -300);
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+    layout(region(), 800, 800);
+    swipe(row, LIST, 60);
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    layout(region(), 300, 800);
+    swipe(row, LIST, 60);
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+    // Collapsed, the strip is the one line there is: it opens the region.
+    layout(region(), 56, 800);
+    swipe(strip, LINE, -60);
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    // A mouse goes by the top line, whatever is on it.
+    layout(region(), 300, 800);
+    pointerOn(row, "pointerdown", LIST);
+    pointerOn(row, "pointermove", LIST + 100);
+    pointerOn(row, "pointerup", LIST + 100);
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    pointerOn(strip, "pointerdown", LINE);
+    pointerOn(strip, "pointermove", LINE + 100);
+    pointerOn(strip, "pointerup", LINE + 100);
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+  });
+
+  it("without a to-do bar, changes no height where the top line was, once it is scrolled away; back at the top it does", () => {
+    const { region } = docked();
+    layout(region(), 300, 800);
+    const list = listOf(region());
+    Object.defineProperty(list, "scrollTop", { configurable: true, value: 120 });
+    const bars = screen.getByTestId("bars");
+    // The list scrolls under it.
+    expect(swipe(bars, LINE, 200).defaultPrevented).toBe(false);
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    Object.defineProperty(list, "scrollTop", { configurable: true, value: 0 });
+    swipe(bars, LINE, 200);
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+    // One line is all there is: any of it opens the region.
+    Object.defineProperty(list, "scrollTop", { configurable: true, value: 120 });
+    layout(region(), 56, 800);
+    swipe(bars, LINE, -60);
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+  });
+
+  it("is still a tap when it does not move, and not one after a pull", () => {
+    const { region } = docked();
+    layout(region(), 300, 800);
+    pointerOn(fullButton(), "pointerdown", LIST, "touch");
+    pointerOn(fullButton(), "pointermove", LIST + 100, "touch");
+    pointerOn(fullButton(), "pointerup", LIST + 100, "touch");
+    fireEvent.click(fullButton(), { detail: 1 });
+    expect(region()).toHaveAttribute("data-dock-snap", "half");
+    pointerOn(fullButton(), "pointerdown", LIST, "touch");
+    pointerOn(fullButton(), "pointerup", LIST, "touch");
+    fireEvent.click(fullButton(), { detail: 1 });
+    expect(region()).toHaveAttribute("data-dock-snap", "full");
+  });
+
+  it("still brings the region down a step in the desktop app", () => {
+    vi.stubGlobal("desktopAPI", {});
+    const { region } = docked();
+    layout(region(), 300, 800);
+    swipe(screen.getByTestId("bars"), LIST, 60);
+    expect(region()).toHaveAttribute("data-dock-snap", "collapsed");
+  });
+});
+
+describe("a Super Agent chat collapsed on a phone or a tablet (M-1094)", () => {
+  const OLD = todo("old");
+  const NEW = todo("new");
+  const region = () => document.querySelector<HTMLElement>('[data-slot="router-chat-dock"]')!;
+  const snap = () => region().getAttribute("data-dock-snap");
+  const chat = (sessionId = "chat-1") => (
+    <>
+      <RouterChatDock sessionId={sessionId} agentName="Mika" wakeup={null} queue={null} />
+      <input data-testid="composer" />
+    </>
+  );
+  const open = (sessionId?: string) => renderWithI18n(chat(sessionId));
+  /** Collapses the region as the owner does: a finger pulling its top line down. */
+  function collapse() {
+    layout(region(), 300, 800);
+    swipe(screen.getByTestId("bars"), LINE, 300);
+    expect(snap()).toBe("collapsed");
+  }
+
+  beforeEach(() => {
+    touchScreen();
+    state.flags = new Set(["router_chat", "owner_todo_v1"]);
+    state.superAgent = true;
+    state.book = book(OLD);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
+  });
+
+  it("brings it back to half at once, and leaves it there once that to-do is decided", () => {
+    const view = open();
+    collapse();
+    view.rerender(chat());
+    expect(snap()).toBe("collapsed");
+    state.book = book(OLD, NEW);
+    view.rerender(chat());
+    expect(snap()).toBe("half");
+    state.book = book(OLD, todo("new", "decided"));
+    view.rerender(chat());
+    expect(snap()).toBe("half");
+    // Collapsed again with that to-do there, it stays so.
+    state.book = book(OLD, NEW);
+    view.rerender(chat());
+    collapse();
+    view.rerender(chat());
+    expect(snap()).toBe("collapsed");
+  });
+
+  it("keeps what the owner is typing, the focus and the caret, in the input and on a card", () => {
+    state.field = true;
+    const view = open();
+    collapse();
+    for (const [id, arrived] of [["composer", NEW], ["field", todo("newer")]] as const) {
+      const el = screen.getByTestId<HTMLInputElement | HTMLTextAreaElement>(id);
+      fireEvent.change(el, { target: { value: "half a sentence" } });
+      el.focus();
+      el.setSelectionRange(4, 6);
+      state.book = book(...state.book!.todos, arrived);
+      view.rerender(chat());
+      expect(snap()).toBe("half");
+      expect(screen.getByTestId(id)).toBe(el);
+      expect(el).toHaveFocus();
+      expect(el.value).toBe("half a sentence");
+      expect([el.selectionStart, el.selectionEnd]).toEqual([4, 6]);
+      collapse();
+    }
+  });
+
+  it("stays above the soft keyboard when it comes back", () => {
+    keyboardUp({ occludedBottom: 50, viewportHeight: 400 }, 900);
+    localStorage.setItem(DOCK_CHATS_STORAGE_KEY, JSON.stringify({ "chat-1": ["old"] }));
+    const view = open();
+    expect(snap()).toBe("collapsed");
+    state.book = book(OLD, NEW);
+    view.rerender(chat());
+    expect(snap()).toBe("half");
+    // Its bottom edge stays where it was, above the input, and it grows no
+    // taller than the visible space over it.
+    expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("");
+    expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("350px");
+  });
+
+  it("brings it back when the to-do came while the page was closed; with none it stays collapsed", () => {
+    const first = open();
+    collapse();
+    first.unmount();
+    const second = open();
+    expect(snap()).toBe("collapsed");
+    second.unmount();
+    state.book = book(OLD, NEW);
+    const third = open();
+    expect(snap()).toBe("half");
+    third.unmount();
+    // Reopened, not collapsed by the owner since: still half, with that to-do gone too.
+    state.book = book(OLD);
+    open();
+    expect(snap()).toBe("half");
+  });
+
+  it("is collapsed alone: another chat opens at half, and nothing is asked of the server", () => {
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
+    const first = open("chat-1");
+    collapse();
+    expect([...state.read]).toEqual(["chat-1"]);
+    expect(fetched).not.toHaveBeenCalled();
+    first.unmount();
+    // Its to-dos were there all along; the owner never put them away here.
+    state.book = book(todo("elsewhere"));
+    const second = open("chat-2");
+    expect(snap()).toBe("half");
+    collapse();
+    second.unmount();
+    // Each stays as it was left, there and back.
+    state.book = book(OLD);
+    const third = open("chat-1");
+    expect(snap()).toBe("collapsed");
+    state.book = book(todo("elsewhere"));
+    third.rerender(chat("chat-2"));
+    expect(snap()).toBe("collapsed");
+    state.book = book(OLD);
+    third.rerender(chat("chat-1"));
+    expect(snap()).toBe("collapsed");
+    expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).not.toBe("collapsed");
+  });
+
+  it("stays collapsed whatever height another chat takes, and comes back to half, not to that", () => {
+    const first = open("chat-1");
+    collapse();
+    first.unmount();
+    const second = open("chat-2");
+    fireEvent.click(fullButton());
+    expect(snap()).toBe("full");
+    second.unmount();
+    const third = open("chat-1");
+    expect(snap()).toBe("collapsed");
+    state.book = book(OLD, NEW);
+    third.rerender(chat("chat-1"));
+    expect(snap()).toBe("half");
+  });
+
+  it("collapsed from full screen, leaves the other chats at half", () => {
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+    const first = open("chat-1");
+    expect(snap()).toBe("full");
+    layout(region(), 800, 800);
+    swipe(screen.getByTestId("bars"), LINE, 740);
+    expect(snap()).toBe("collapsed");
+    first.unmount();
+    open("chat-2");
+    expect(snap()).toBe("half");
+  });
+
+  it("collapsed from its own half, leaves another chat's full screen alone", () => {
+    const first = open("chat-1");
+    collapse();
+    first.unmount();
+    const second = open("chat-2");
+    fireEvent.click(fullButton());
+    second.unmount();
+    // Back at half for a new to-do, while the device is at full.
+    state.book = book(OLD, NEW);
+    const third = open("chat-1");
+    expect(snap()).toBe("half");
+    collapse();
+    third.unmount();
+    open("chat-2");
+    expect(snap()).toBe("full");
+  });
+
+  it("cannot be collapsed before its to-dos are read, by a pull or the keys, and keeps no trace of the try", () => {
+    state.book = undefined;
+    const first = open();
+    layout(region(), 300, 800);
+    swipe(screen.getByTestId("bars"), LINE, 300);
+    expect(snap()).toBe("half");
+    expect(region()).not.toHaveAttribute("data-dock-dragging");
+    fireEvent.keyDown(handle(), { key: "Home" });
+    expect(snap()).toBe("half");
+    expect(localStorage.getItem(DOCK_CHATS_STORAGE_KEY)).toBeNull();
+    // Whatever the first read brings, there and after a reload: at half.
+    state.book = book(OLD, NEW);
+    first.rerender(chat());
+    expect(snap()).toBe("half");
+    first.unmount();
+    state.book = undefined;
+    const second = open();
+    state.book = book(OLD);
+    second.rerender(chat());
+    expect(snap()).toBe("half");
+    // Read now: collapsed, it stays so for that one, and opens for the next.
+    collapse();
+    second.rerender(chat());
+    expect(snap()).toBe("collapsed");
+    state.book = book(OLD, NEW);
+    second.rerender(chat());
+    expect(snap()).toBe("half");
+  });
+
+  it("stays collapsed over a reload while its to-dos are read again", () => {
+    const first = open();
+    collapse();
+    first.unmount();
+    state.book = undefined;
+    const second = open();
+    expect(snap()).toBe("collapsed");
+    state.book = book(OLD);
+    second.rerender(chat());
+    expect(snap()).toBe("collapsed");
+  });
+
+  describe("while it is not known whether the chat is a Super Agent's, its to-dos read first", () => {
+    beforeEach(() => {
+      state.superAgent = undefined;
+    });
+
+    /** Tries to collapse it: a pull in the list, one on the line, the keys. */
+    function tryToCollapse() {
+      layout(region(), 300, 800);
+      const pull = swipe(screen.getByTestId("bars"), LIST, 300);
+      expect(pull.defaultPrevented).toBe(true);
+      expect(snap()).toBe("half");
+      swipe(screen.getByTestId("bars"), LINE, 300);
+      expect(snap()).toBe("half");
+      fireEvent.keyDown(handle(), { key: "Home" });
+      expect(snap()).toBe("half");
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).not.toBe("collapsed");
+      expect(localStorage.getItem(DOCK_CHATS_STORAGE_KEY)).toBeNull();
+    }
+
+    it("cannot be collapsed, for itself or for the device; known as a Super Agent's, it can", () => {
+      const view = open();
+      tryToCollapse();
+      state.superAgent = true;
+      view.rerender(chat());
+      expect(snap()).toBe("half");
+      collapse();
+      view.unmount();
+      // Another chat, only with the book, was never collapsed.
+      state.superAgent = false;
+      open("chat-2");
+      expect(snap()).toBe("half");
+    });
+
+    it("cannot be collapsed; known as one that only has the book, it is as before", () => {
+      const view = open();
+      tryToCollapse();
+      state.superAgent = false;
+      view.rerender(chat());
+      expect(snap()).toBe("half");
+      // A pull in its list collapses it, and the device.
+      layout(region(), 300, 800);
+      swipe(screen.getByTestId("bars"), LIST, 60);
+      expect(snap()).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_CHATS_STORAGE_KEY)).toBeNull();
+      view.unmount();
+      // The device stays collapsed while the next one is not known yet.
+      state.superAgent = undefined;
+      open("chat-2");
+      expect(snap()).toBe("collapsed");
+    });
+
+    it("shows one collapsed on its own as it was left, before and after it is known", () => {
+      localStorage.setItem(DOCK_CHATS_STORAGE_KEY, JSON.stringify({ "chat-1": ["old"] }));
+      const view = open();
+      expect(snap()).toBe("collapsed");
+      state.superAgent = true;
+      view.rerender(chat());
+      expect(snap()).toBe("collapsed");
+      state.book = book(OLD, NEW);
+      view.rerender(chat());
+      expect(snap()).toBe("half");
+    });
+
+    it("back at half for a new to-do, stays there once that is decided, known or not", () => {
+      localStorage.setItem(DOCK_CHATS_STORAGE_KEY, JSON.stringify({ "chat-1": ["old"] }));
+      state.book = book(OLD, NEW);
+      const first = open();
+      expect(snap()).toBe("half");
+      state.book = book(OLD, todo("new", "decided"));
+      first.rerender(chat());
+      expect(snap()).toBe("half");
+      state.book = book(OLD);
+      first.rerender(chat());
+      expect(snap()).toBe("half");
+      first.unmount();
+      // The list of Super Agent chats still not read, as when it fails.
+      const second = open();
+      expect(snap()).toBe("half");
+      state.superAgent = true;
+      second.rerender(chat());
+      expect(snap()).toBe("half");
+    });
+
+    it("on a computer's touch screen, a pull in the list brings it down a step as before", () => {
+      vi.unstubAllGlobals();
+      open();
+      layout(region(), 300, 800);
+      swipe(screen.getByTestId("bars"), LIST, 60);
+      expect(snap()).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_CHATS_STORAGE_KEY)).toBeNull();
+    });
+
+    it("leaves full screen for half", () => {
+      localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+      open();
+      layout(region(), 800, 800);
+      swipe(screen.getByTestId("bars"), LINE, 740);
+      expect(snap()).toBe("half");
+    });
+
+    it("on a computer is collapsed by its line as before", () => {
+      vi.unstubAllGlobals();
+      open();
+      layout(region(), 300, 800);
+      pointer("pointerdown", LINE);
+      pointer("pointermove", LINE + 300);
+      pointer("pointerup", LINE + 300);
+      expect(snap()).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("collapsed");
+    });
+  });
+
+  it("leaves full screen for half before its to-dos are read, however far it is pulled", () => {
+    localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "full");
+    state.book = undefined;
+    open();
+    layout(region(), 800, 800);
+    swipe(screen.getByTestId("bars"), LINE, 740);
+    expect(snap()).toBe("half");
+    expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("half");
+  });
+
+  it("collapsed with its to-dos read and none there, opens for the first one", () => {
+    for (const none of [book(), { ...book(), enabled: false }]) {
+      localStorage.clear();
+      state.book = none;
+      const view = open();
+      collapse();
+      state.book = book(NEW);
+      view.rerender(chat());
+      expect(snap()).toBe("half");
+      view.unmount();
+    }
+  });
+
+  it("follows the device again once its height is chosen in it", () => {
+    const first = open("chat-1");
+    collapse();
+    layout(region(), 56, 800);
+    swipe(screen.getByTestId("bars"), LINE, -60);
+    expect(snap()).toBe("half");
+    fireEvent.click(fullButton());
+    first.unmount();
+    open("chat-1");
+    expect(snap()).toBe("full");
+  });
+
+  describe("on a device kept collapsed, before this or by a chat that only has the book", () => {
+    beforeEach(() => {
+      localStorage.setItem(DOCK_SNAP_STORAGE_KEY, "collapsed");
+    });
+
+    it("opens at half with an open to-do, and stays there once it is decided, until collapsed there", () => {
+      const first = open();
+      expect(snap()).toBe("half");
+      state.book = book(todo("old", "decided"));
+      first.rerender(chat());
+      expect(snap()).toBe("half");
+      first.unmount();
+      state.book = book();
+      const second = open();
+      expect(snap()).toBe("half");
+      collapse();
+      second.unmount();
+      open();
+      expect(snap()).toBe("collapsed");
+      // The device's own height is not this chat's to change by that.
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("collapsed");
+    });
+
+    it("stays collapsed with none open, until one comes", () => {
+      state.book = book();
+      const view = open();
+      expect(snap()).toBe("collapsed");
+      state.book = book(NEW);
+      view.rerender(chat());
+      expect(snap()).toBe("half");
+    });
+
+    it("stays collapsed on a computer, in the desktop app, and in a chat that only has the book", () => {
+      vi.unstubAllGlobals();
+      const first = open();
+      expect(snap()).toBe("collapsed");
+      first.unmount();
+      touchScreen();
+      state.superAgent = false;
+      const second = open();
+      expect(snap()).toBe("collapsed");
+      second.unmount();
+      state.superAgent = true;
+      vi.stubGlobal("desktopAPI", {});
+      open();
+      expect(snap()).toBe("collapsed");
+    });
+  });
+
+  it("does nothing on a computer, or in a chat that only has the book", () => {
+    const cases: (() => void)[] = [
+      () => vi.unstubAllGlobals(),
+      () => {
+        touchScreen();
+        vi.stubGlobal("desktopAPI", {});
+      },
+      () => {
+        vi.unstubAllGlobals();
+        touchScreen();
+        state.superAgent = false;
+      },
+    ];
+    for (const setUp of cases) {
+      setUp();
+      localStorage.clear();
+      state.book = book(OLD);
+      const view = open();
+      collapse();
+      state.book = book(OLD, NEW);
+      view.rerender(chat());
+      expect(snap()).toBe("collapsed");
+      // One height for every chat, kept as before.
+      expect(localStorage.getItem(DOCK_SNAP_STORAGE_KEY)).toBe("collapsed");
+      expect(localStorage.getItem(DOCK_CHATS_STORAGE_KEY)).toBeNull();
+      expect([...state.read]).toEqual(["chat-1"]);
+      view.unmount();
+    }
   });
 });

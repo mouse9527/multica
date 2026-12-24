@@ -7,7 +7,7 @@ import { api } from "@multica/core/api";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { renderWithI18n } from "../test/i18n";
 import en from "../locales/en/router.json";
-import { RouterChatListMarker } from "./router-chat-marker";
+import { RouterChatListMarker, useIsRouterChat } from "./router-chat-marker";
 import { useRouterChatMenu } from "./use-router-chat-menu";
 
 const state = vi.hoisted(() => ({ flag: true, chats: [] as unknown[], subscriptions: [] as unknown[] }));
@@ -71,6 +71,43 @@ beforeEach(() => {
     if (path.startsWith("/api/router/dispatches")) return { dispatches: [] };
     if (path.endsWith("/changes")) return { changes: [] };
     return undefined;
+  });
+});
+
+describe("whether a chat is a Router (M-1094)", () => {
+  function Is({ sessionId }: { sessionId: string }) {
+    return <output>{String(useIsRouterChat(sessionId))}</output>;
+  }
+
+  it("is not known until the list is read, then yes or no", async () => {
+    let answer: (chats: unknown) => void = () => {};
+    request.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    show(
+      <>
+        <Is sessionId="chat-1" />
+        <Is sessionId="chat-2" />
+      </>,
+    );
+    const shown = () => screen.getAllByRole("status").map((el) => el.textContent);
+    await waitFor(() => expect(request).toHaveBeenCalled());
+    expect(shown()).toEqual(["undefined", "undefined"]);
+    answer({ chats: [{ chat_session_id: "chat-1", paused_reasons: [], scopes: [scope()] }] });
+    await waitFor(() => expect(shown()).toEqual(["true", "false"]));
+  });
+
+  it("stays not known when the list cannot be read", async () => {
+    request.mockRejectedValue(new Error("down"));
+    show(<Is sessionId="chat-1" />);
+    await waitFor(() => expect(request).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(screen.getByRole("status")).toHaveTextContent("undefined");
+  });
+
+  it("is no, and asks nothing, while router_chat is off", () => {
+    state.flag = false;
+    show(<Is sessionId="chat-1" />);
+    expect(screen.getByRole("status")).toHaveTextContent("false");
+    expect(request).not.toHaveBeenCalled();
   });
 });
 

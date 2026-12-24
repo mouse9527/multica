@@ -549,6 +549,9 @@ describe("owner to-do bar", () => {
       </DockFullProvider>
     );
     const { rerender } = renderWithI18n(inRegion(false));
+    // The row a finger drags the region by (RouterChatDock, M-1094).
+    expect(document.querySelectorAll("[data-owner-todo-summary]")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: en.owner_todo.toggle })).toHaveAttribute("data-owner-todo-summary");
     toggleBar();
     expect(screen.queryByRole("region", { name: "Merge the release PR?" })).not.toBeInTheDocument();
 

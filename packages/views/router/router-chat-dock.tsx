@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938), never sideways (M-946), by its top line with no handle or button in view (M-952).
+// Added by the mouse9527/multica fork: one region above the input of a Super Agent chat (M-732), dragged between three heights (M-938), never sideways (M-946), by its top line with no handle or button in view (M-952), never put away by a pull in the list, back at half when a to-do comes (M-1094).
 //
 // Above a Super Agent chat's input sit the wakeup strip, the owner's to-do
 // bar, the pending events and the queued messages. Upstream lays the strip
@@ -18,14 +18,20 @@
 // or full, over the whole conversation. Its top line (DOCK_GRIP_PX, usually
 // the to-do bar's summary row) drags it between them with a finger or a
 // mouse, following the pointer and snapping on release; nothing marks it.
-// Below that line the list scrolls under a finger at every height, and a
-// finger pulling down from the top of the list brings the region down a step
-// (dockDragStart). A press that does not move is a tap on what is under it;
-// one that moves is not a tap. For the keyboard and screen readers a handle
+// Below that line the list scrolls under a finger at every height. In a Super
+// Agent chat in a browser a finger changes the height only by the to-do bar's
+// summary row, wherever it is, and no pull in the list does (M-1094);
+// in the desktop app, and in a chat that has the book without being a Super
+// Agent's, a finger pulling down from the top of the list brings the region
+// down a step (dockDragStart). A press that does not move is a tap on what is
+// under it; one that moves is not a tap. For the keyboard and screen readers a handle
 // (a step with the arrow keys) and a full screen / restore button stay in the
 // region, unseen until focused; Esc leaves full screen. The height is kept on
-// this device. The list never scrolls sideways: long words and hashes break
-// to fit its width.
+// this device. On a phone or a tablet, a Super Agent chat is collapsed on its
+// own: the others are not, and a to-do that was not there then brings it back
+// to half, at once or when it is next opened (useDockSnap); only the height
+// changes, so what the owner is typing, the focus and the keyboard stay. The
+// list never scrolls sideways: long words and hashes break to fit its width.
 // With the soft keyboard up, the region keeps within what is visible: it is
 // no taller than the visible space above its bottom edge, and when the
 // keyboard covers that edge it is lifted onto the visible bottom. Nothing
@@ -37,8 +43,10 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -48,8 +56,14 @@ import {
 } from "react";
 import { useFeatureEnabled } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { OWNER_TODO_FLAG, ROUTER_CHAT_FLAG, useOwnerTodoBook } from "@multica/core/router";
+import {
+  OWNER_TODO_FLAG,
+  ROUTER_CHAT_FLAG,
+  useOwnerTodoBook,
+  type OwnerTodo,
+} from "@multica/core/router";
 import { Button } from "@multica/ui/components/ui/button";
+import { isDesktopApp, useIsTouchWeb } from "@multica/ui/hooks/use-mobile";
 import { Maximize2, Minimize2 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../chat/components/chat-column";
@@ -58,21 +72,27 @@ import { useT } from "../i18n";
 import {
   DEFAULT_DOCK_SNAP,
   DOCK_COLLAPSED_PX,
-  DOCK_GRIP_PX,
   DOCK_SNAPS,
   DRAG_SLOP_PX,
   DockFullProvider,
+  collapseDockChat,
+  dockChatSnap,
+  dockChatsRecord,
   dockDragStart,
   dockSnapHeights,
+  followDockDevice,
   measureDockFullPx,
+  parseDockChats,
   readDockSnap,
+  reopenDockChat,
   snapAfterDrag,
   stepDockSnap,
+  subscribeDockChats,
   writeDockSnap,
   type DockSnap,
 } from "./router-chat-dock-snap";
 import { RouterChatPendingBar } from "./router-chat-pending";
-import { useRouterChatSummary } from "./router-chat-marker";
+import { useIsRouterChat } from "./router-chat-marker";
 
 /**
  * Inside the region the strip and the queue take the region's column: their
@@ -125,7 +145,7 @@ function Dock({
   todoOn: boolean;
 }) {
   const wsId = useWorkspaceId();
-  const superAgent = useRouterChatSummary(chatId) !== null;
+  const superAgent = useIsRouterChat(chatId);
   const { data: book } = useOwnerTodoBook(wsId, chatId, { enabled: todoOn });
   if (!superAgent && !(todoOn && book?.enabled)) {
     return (
@@ -136,13 +156,19 @@ function Dock({
     );
   }
   return (
-    <DockRegion>
+    <DockRegion
+      chatId={chatId}
+      todos={book ? (book.enabled ? book.todos : NO_TODOS) : todoOn ? null : NO_TODOS}
+      superAgent={superAgent}
+    >
       {wakeup}
       <RouterChatPendingBar sessionId={chatId} agentName={agentName} />
       {queue}
     </DockRegion>
   );
 }
+
+const NO_TODOS: OwnerTodo[] = [];
 
 /** The region's height at each stop; a drag sets its height directly. */
 const SNAP_CLASS: Record<DockSnap, string> = {
@@ -156,6 +182,8 @@ const SNAP_CLASS: Record<DockSnap, string> = {
 type Drag = {
   pointerId: number;
   pointerType: string;
+  /** The height it started from: a to-do may bring the region back to half meanwhile. */
+  from: DockSnap;
   startY: number;
   startPx: number;
   fullPx: number;
@@ -165,6 +193,8 @@ type Drag = {
    * its height stays between the next stop down and where it started.
    */
   downOnly: boolean;
+  /** A pull down in a list that never moves the region: downOnly, and nothing follows it. */
+  holds: boolean;
   minPx: number;
   maxPx: number;
 };
@@ -172,20 +202,65 @@ type Drag = {
 /** Text fields keep their own touch: placing the caret, selecting, scrolling. */
 const FIELD = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
 
+/** The to-do bar's summary row ("3 to-dos"), in OwnerTodoBar. */
+const TODO_ROW = "[data-owner-todo-summary]";
+
 /**
  * Where the region stands, kept on this device, and where full screen goes
  * back to: the height it was entered from, half when it was kept full.
+ *
+ * In a Super Agent chat on a phone or a tablet, collapsing it is about that
+ * chat alone (M-1094): the device's height is not collapsed, and the chat keeps
+ * which to-dos it had. An open to-do that was not there then brings it back to
+ * half, where it stays once that to-do is dealt with. Everywhere else the
+ * device's height is all there is.
+ *
+ * On a phone or a tablet a chat cannot be collapsed, and goes no lower than
+ * half, until it is known what that means: whether it is a Super Agent's
+ * (superAgent undefined until then), or it would collapse every other chat
+ * too; and, if it is, which to-dos it has.
  */
-function useDockSnap() {
-  const [snap, setSnapState] = useState<DockSnap>(readDockSnap);
+function useDockSnap(chatId: string, todos: OwnerTodo[] | null, superAgent: boolean | undefined) {
+  const touchWeb = useIsTouchWeb();
+  const canCollapse = !touchWeb || superAgent === false || (superAgent === true && todos !== null);
+  const [device, setDevice] = useState<DockSnap>(readDockSnap);
+  const record = useSyncExternalStore(
+    subscribeDockChats,
+    () => dockChatsRecord(),
+    () => null,
+  );
+  const own = useMemo(() => parseDockChats(record), [record])[chatId];
+  // Only a Super Agent chat has its own height kept, so one that has goes by
+  // it, and comes back to half for good, before it is known to be one.
+  const alone = touchWeb && (superAgent === true || (superAgent === undefined && own !== undefined));
+  const snap = alone ? dockChatSnap(device, own, todos ?? NO_TODOS) : device;
+  // Back at half for a to-do: kept, so that it stays there once none is open.
+  const reopened = alone && snap === "half" && own !== "half" && (own !== undefined || device === "collapsed");
+  // Before anything else can happen: a collapse right after starts afresh.
+  useLayoutEffect(() => {
+    if (reopened) reopenDockChat(chatId);
+  }, [reopened, chatId]);
   const [restoreTo, setRestoreTo] = useState<DockSnap>(() => (snap === "full" ? DEFAULT_DOCK_SNAP : snap));
   const setSnap = useCallback(
-    (next: DockSnap) => {
-      if (next === "full" && snap !== "full") setRestoreTo(snap);
-      setSnapState(next);
+    (to: DockSnap) => {
+      const next = to === "collapsed" && !canCollapse ? "half" : to;
+      if (next === snap) return;
+      if (next === "full") setRestoreTo(snap);
+      if (alone && next === "collapsed" && todos) {
+        collapseDockChat(chatId, todos);
+        // Full screen was left here: the other chats do not open over their
+        // conversation. One left at full while this chat stood at its own
+        // height keeps it.
+        if (snap !== "full") return;
+        setDevice("half");
+        writeDockSnap("half");
+        return;
+      }
+      if (next !== "collapsed") followDockDevice(chatId);
+      setDevice(next);
       writeDockSnap(next);
     },
-    [snap],
+    [snap, alone, canCollapse, chatId, todos],
   );
   return { snap, setSnap, restoreTo };
 }
@@ -252,7 +327,19 @@ function useKeyboardFit(
   return keyboard ? fit : null;
 }
 
-function DockRegion({ children }: { children: ReactNode }) {
+function DockRegion({
+  chatId,
+  todos,
+  superAgent,
+  children,
+}: {
+  chatId: string;
+  /** The chat's to-dos; none without the book, null while it is not read yet. */
+  todos: OwnerTodo[] | null;
+  /** Whether the chat is a Super Agent's; undefined while that is not known. */
+  superAgent: boolean | undefined;
+  children: ReactNode;
+}) {
   const { t } = useT("router");
   const columnId = useId();
   const dockRef = useRef<HTMLDivElement>(null);
@@ -261,7 +348,12 @@ function DockRegion({ children }: { children: ReactNode }) {
   // The click that ends a drag is not a tap on what it started on.
   const swallowClick = useRef(false);
   const [dragPx, setDragPx] = useState<number | null>(null);
-  const { snap, setSnap, restoreTo } = useDockSnap();
+  const { snap, setSnap, restoreTo } = useDockSnap(chatId, todos, superAgent);
+  const touchWeb = useIsTouchWeb();
+  // Decided by the owner for Super Agent chats in a browser only (M-1094). On
+  // a phone or a tablet the list keeps still too while that is not known, so
+  // as not to collapse one that is; a computer's touch screen is as before.
+  const listHolds = superAgent === undefined ? touchWeb : superAgent && !isDesktopApp();
   const keyboard = useVisualViewportKeyboard();
   const fit = useKeyboardFit(dockRef, keyboard);
   const full = snap === "full";
@@ -292,8 +384,11 @@ function DockRegion({ children }: { children: ReactNode }) {
   // list. So a move the region may take is kept from the browser: every move
   // of a press on the top line, and from the top of the list one going down
   // (or any once it is dragging); one going up there is left to scroll the
-  // list. The start of a touch is left alone, keeping a tap a tap. React
-  // listens to touchmove passively, hence a listener of its own.
+  // list. Where the list never moves the region, a pull down from its top is
+  // kept all the same: a list too short to scroll would hand it to the page,
+  // which some browsers reload. The start of a touch is left alone, keeping a
+  // tap a tap. React listens to touchmove passively, hence a listener of its
+  // own.
   useEffect(() => {
     const dock = dockRef.current;
     if (!dock) return;
@@ -344,11 +439,15 @@ function DockRegion({ children }: { children: ReactNode }) {
     // still bubbling here through React.
     if (!dock || !(target instanceof Element) || !dock.contains(target)) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    const todoRow = dock.querySelector(TODO_ROW);
     const start = dockDragStart({
       pointerType: e.pointerType,
-      inGrip: e.clientY - dock.getBoundingClientRect().top < DOCK_GRIP_PX,
+      fromTop: e.clientY - dock.getBoundingClientRect().top,
+      onTodoRow: todoRow && todoRow.contains(target),
       onField: target.closest(FIELD) !== null,
       listScrollTop: columnRef.current?.scrollTop ?? 0,
+      listHolds,
+      collapsed: snap === "collapsed",
     });
     if (!start) return;
     // A mouse dragging the top line does not select its text; its click
@@ -356,15 +455,17 @@ function DockRegion({ children }: { children: ReactNode }) {
     if (e.pointerType === "mouse") e.preventDefault();
     const startPx = dock.offsetHeight;
     const fullPx = measureDockFullPx(dock);
-    const downOnly = start === "down";
+    const downOnly = start !== "any";
     drag.current = {
       pointerId: e.pointerId,
       pointerType: e.pointerType,
+      from: snap,
       startY: e.clientY,
       startPx,
       fullPx,
       moved: false,
       downOnly,
+      holds: start === "hold",
       minPx: downOnly ? Math.min(startPx, dockSnapHeights(fullPx)[stepDockSnap(snap, -1)]) : DOCK_COLLAPSED_PX,
       maxPx: downOnly ? startPx : fullPx,
     };
@@ -387,6 +488,7 @@ function DockRegion({ children }: { children: ReactNode }) {
         return;
       }
       d.moved = true;
+      if (d.holds) return;
       // Captured only now, so a press that does not move stays a tap on
       // what is under it.
       try {
@@ -395,7 +497,7 @@ function DockRegion({ children }: { children: ReactNode }) {
         // No capture (an old browser, or the pointer is gone): the window still sees the moves.
       }
     }
-    setDragPx(dragHeight(d, e.clientY));
+    if (!d.holds) setDragPx(dragHeight(d, e.clientY));
   };
   const onPointerUp = (e: PointerEvent) => {
     const d = drag.current;
@@ -403,16 +505,16 @@ function DockRegion({ children }: { children: ReactNode }) {
     endDrag();
     if (!d.moved) return;
     swallowClick.current = true;
-    setSnap(
-      snapAfterDrag({
-        from: snap,
-        movedPx: d.startY - e.clientY,
-        endPx: dragHeight(d, e.clientY),
-        fullPx: d.fullPx,
-        highest,
-        oneStepDown: d.downOnly,
-      }),
-    );
+    if (d.holds) return;
+    const landed = snapAfterDrag({
+      from: d.from,
+      movedPx: d.startY - e.clientY,
+      endPx: dragHeight(d, e.clientY),
+      fullPx: d.fullPx,
+      highest,
+      oneStepDown: d.downOnly,
+    });
+    if (landed !== d.from) setSnap(landed);
   };
   const onPointerCancel = (e: { pointerId: number }) => {
     if (drag.current?.pointerId !== e.pointerId) return;

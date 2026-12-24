@@ -1,16 +1,25 @@
 // @vitest-environment node
-// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged by its top line (M-946, M-952).
+// Added by the mouse9527/multica fork: the three heights of the region above a Super Agent chat's input (M-938), dragged by its top line (M-946, M-952), back at half when a to-do comes (M-1094).
 import { describe, expect, it } from "vitest";
 import type { StorageAdapter } from "@multica/core/types";
 import {
   DEFAULT_DOCK_SNAP,
+  DOCK_CHATS_STORAGE_KEY,
   DOCK_COLLAPSED_PX,
+  DOCK_GRIP_PX,
   DOCK_SNAP_STORAGE_KEY,
+  collapseDockChat,
+  dockChatSnap,
+  dockChatsRecord,
   dockDragStart,
   dockSnapHeights,
+  followDockDevice,
+  parseDockChats,
   readDockSnap,
+  reopenDockChat,
   snapAfterDrag,
   stepDockSnap,
+  subscribeDockChats,
   writeDockSnap,
 } from "./router-chat-dock-snap";
 
@@ -112,13 +121,14 @@ describe("a drag with the soft keyboard up", () => {
 });
 
 describe("who takes a press on the region", () => {
-  const press = { pointerType: "touch", inGrip: false, onField: false, listScrollTop: 0 };
+  const press = { pointerType: "touch", fromTop: 100, onTodoRow: null as boolean | null, onField: false, listScrollTop: 0, listHolds: false, collapsed: false };
+  const LINE = 20;
 
   it("takes the top line from any pointer, however far the list is scrolled", () => {
-    expect(dockDragStart({ ...press, inGrip: true })).toBe("any");
-    expect(dockDragStart({ ...press, inGrip: true, listScrollTop: 300 })).toBe("any");
-    expect(dockDragStart({ ...press, inGrip: true, pointerType: "mouse" })).toBe("any");
-    expect(dockDragStart({ ...press, inGrip: true, pointerType: "pen" })).toBe("any");
+    expect(dockDragStart({ ...press, fromTop: LINE })).toBe("any");
+    expect(dockDragStart({ ...press, fromTop: LINE, listScrollTop: 300 })).toBe("any");
+    expect(dockDragStart({ ...press, fromTop: LINE, pointerType: "mouse" })).toBe("any");
+    expect(dockDragStart({ ...press, fromTop: LINE, pointerType: "pen" })).toBe("any");
   });
 
   it("leaves the list to scroll, but takes a pull down from its top", () => {
@@ -132,7 +142,44 @@ describe("who takes a press on the region", () => {
   it("leaves a mouse in the list to select text, and text fields their own touch", () => {
     expect(dockDragStart({ ...press, pointerType: "mouse" })).toBeNull();
     expect(dockDragStart({ ...press, onField: true })).toBeNull();
-    expect(dockDragStart({ ...press, onField: true, inGrip: true })).toBeNull();
+    expect(dockDragStart({ ...press, onField: true, fromTop: LINE })).toBeNull();
+  });
+
+  it("never moves the region by a finger in the list of a Super Agent chat in a browser (M-1094)", () => {
+    const held = { ...press, listHolds: true };
+    expect(dockDragStart(held)).toBe("hold");
+    expect(dockDragStart({ ...held, pointerType: "pen" })).toBe("hold");
+    expect(dockDragStart({ ...held, listScrollTop: -12 })).toBe("hold");
+    expect(dockDragStart({ ...held, listScrollTop: 1 })).toBeNull();
+    // The top line still does, and a mouse is as it was.
+    expect(dockDragStart({ ...held, fromTop: LINE })).toBe("any");
+    expect(dockDragStart({ ...held, fromTop: LINE, listScrollTop: -12 })).toBe("any");
+    expect(dockDragStart({ ...held, pointerType: "mouse" })).toBeNull();
+    expect(dockDragStart({ ...held, pointerType: "mouse", fromTop: LINE, listScrollTop: 300 })).toBe("any");
+  });
+
+  it("goes by the to-do bar's summary row in that list, wherever it is", () => {
+    const held = { ...press, listHolds: true };
+    // Below a wakeup strip, outside the top line, or half scrolled away.
+    expect(dockDragStart({ ...held, onTodoRow: true })).toBe("any");
+    expect(dockDragStart({ ...held, onTodoRow: true, listScrollTop: 30 })).toBe("any");
+    // The strip above it, on the top line.
+    expect(dockDragStart({ ...held, onTodoRow: false, fromTop: LINE })).toBe("hold");
+    expect(dockDragStart({ ...held, onTodoRow: false, fromTop: LINE, listScrollTop: 30 })).toBeNull();
+    // Collapsed, whatever the one line shows opens it.
+    expect(dockDragStart({ ...held, onTodoRow: false, fromTop: LINE, collapsed: true })).toBe("any");
+    // A mouse, and every other chat, go by the top line as before.
+    expect(dockDragStart({ ...held, pointerType: "mouse", onTodoRow: true })).toBeNull();
+    expect(dockDragStart({ ...held, pointerType: "mouse", onTodoRow: false, fromTop: LINE })).toBe("any");
+    expect(dockDragStart({ ...press, onTodoRow: true })).toBe("down");
+    expect(dockDragStart({ ...press, onTodoRow: false, fromTop: LINE })).toBe("any");
+  });
+
+  it("without a to-do bar lets the top line scroll away with that list, except when one line is all there is", () => {
+    const held = { ...press, listHolds: true, fromTop: LINE };
+    expect(dockDragStart({ ...held, listScrollTop: DOCK_GRIP_PX - LINE - 1 })).toBe("any");
+    expect(dockDragStart({ ...held, listScrollTop: DOCK_GRIP_PX - LINE })).toBeNull();
+    expect(dockDragStart({ ...held, listScrollTop: 300, collapsed: true })).toBe("any");
   });
 });
 
@@ -158,5 +205,78 @@ describe("the kept height", () => {
     };
     expect(readDockSnap(broken)).toBe(DEFAULT_DOCK_SNAP);
     expect(() => writeDockSnap("collapsed", broken)).not.toThrow();
+  });
+});
+
+describe("a Super Agent chat collapsed on its own (M-1094)", () => {
+  const todo = (id: string, status: "open" | "decided" | "acked" = "open") => ({ id, status });
+  const kept = (storage: StorageAdapter) => parseDockChats(dockChatsRecord(storage));
+
+  it("stays collapsed until an open to-do that was not there then", () => {
+    const storage = memory();
+    collapseDockChat("chat-1", [todo("old"), todo("settling", "decided"), todo("done", "acked")], storage);
+    const own = kept(storage)["chat-1"];
+    expect(own).toEqual(["old", "settling"]);
+    for (const device of ["collapsed", "half", "full"] as const) {
+      expect(dockChatSnap(device, own, [])).toBe("collapsed");
+      expect(dockChatSnap(device, own, [todo("old")])).toBe("collapsed");
+      // Open again after an undo; or new, but no longer open.
+      expect(dockChatSnap(device, own, [todo("settling")])).toBe("collapsed");
+      expect(dockChatSnap(device, own, [todo("new", "decided")])).toBe("collapsed");
+      expect(dockChatSnap(device, own, [todo("old"), todo("new")])).toBe("half");
+      // Back at half, whatever is open now.
+      expect(dockChatSnap(device, "half", [])).toBe("half");
+    }
+    expect(dockChatSnap("half", [], [todo("new")])).toBe("half");
+  });
+
+  it("not collapsed there, follows the device, but not onto one line over an open to-do", () => {
+    expect(dockChatSnap("half", undefined, [todo("a")])).toBe("half");
+    expect(dockChatSnap("full", undefined, [todo("a")])).toBe("full");
+    expect(dockChatSnap("collapsed", undefined, [todo("a")])).toBe("half");
+    expect(dockChatSnap("collapsed", undefined, [todo("a", "decided")])).toBe("collapsed");
+    expect(dockChatSnap("collapsed", undefined, [])).toBe("collapsed");
+  });
+
+  it("is kept by chat, until a height is chosen in it", () => {
+    const storage = memory();
+    collapseDockChat("chat-1", [todo("a")], storage);
+    collapseDockChat("chat-2", [todo("b")], storage);
+    reopenDockChat("chat-3", storage);
+    expect(kept(storage)).toEqual({ "chat-1": ["a"], "chat-2": ["b"], "chat-3": "half" });
+    // The device's height, chosen in chat-1, holds for chat-3 too; chat-2 was
+    // collapsed by the owner.
+    followDockDevice("chat-1", storage);
+    expect(kept(storage)).toEqual({ "chat-2": ["b"] });
+  });
+
+  it("reads nothing from no record, an unreadable one, or an entry it does not know", () => {
+    for (const record of [null, "{", "[]", "3", "null"]) expect(parseDockChats(record)).toEqual({});
+    expect(parseDockChats(JSON.stringify({ a: [1], b: "full", c: ["x"], d: "half" }))).toEqual({ c: ["x"], d: "half" });
+  });
+
+  it("tells who listens of a change, and holds for the page when storage takes no writes", () => {
+    let told = 0;
+    const stop = subscribeDockChats(() => void told++);
+    const full: StorageAdapter = {
+      ...memory({ [DOCK_CHATS_STORAGE_KEY]: "stale" }),
+      setItem: () => {
+        throw new Error("full");
+      },
+    };
+    collapseDockChat("chat-1", [todo("a")], full);
+    expect(told).toBe(1);
+    expect(kept(full)).toEqual({ "chat-1": ["a"] });
+    // The next record that is stored takes over.
+    const storage = memory();
+    followDockDevice("chat-1", storage);
+    expect(told).toBe(2);
+    expect(storage.values.get(DOCK_CHATS_STORAGE_KEY)).toBe("{}");
+    // Nothing changes: nothing to tell.
+    followDockDevice("chat-1", storage);
+    expect(told).toBe(2);
+    stop();
+    reopenDockChat("chat-1", storage);
+    expect(told).toBe(2);
   });
 });
