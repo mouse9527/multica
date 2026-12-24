@@ -100,8 +100,14 @@ function McpToolList({ entry }: { entry: McpServerToolsEntry }) {
           {/* The server's own text, and nothing keeps its names unique. */}
           {tools.map((tool, index) => (
             <li key={index} className="px-3 py-2 text-caption">
-              <p className="break-all font-mono">{tool.name}</p>
-              {tool.description ? (
+              {tool.name_withheld ? (
+                <p className="italic">{t(($) => $.tools.name_withheld)}</p>
+              ) : (
+                <p className="break-all font-mono">{tool.name}</p>
+              )}
+              {tool.description_withheld ? (
+                <p className="mt-0.5 italic text-muted-foreground">{t(($) => $.tools.description_withheld)}</p>
+              ) : tool.description ? (
                 <p className="mt-0.5 whitespace-pre-line break-words text-muted-foreground">{tool.description}</p>
               ) : null}
             </li>

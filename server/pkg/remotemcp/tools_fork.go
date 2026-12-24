@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -25,11 +24,15 @@ const maxListedTools = 1000
 // nothing was sent to it.
 var ErrEndpointNotAllowed = errors.New("remote MCP endpoint is not an allowed address")
 
-// ServerTool is what a person is shown about a tool. Both fields are the
-// server's own text, without the credentials it was sent.
+// ServerTool is what a person is shown about a tool: the server's own text. A
+// text that repeats what the server was sent (sentValues) is withheld: it is
+// empty and marked. The whole text goes, not just the value, because around a
+// gap a short value could be told from the rest.
 type ServerTool struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	Name                string `json:"name"`
+	NameWithheld        bool   `json:"name_withheld,omitempty"`
+	Description         string `json:"description"`
+	DescriptionWithheld bool   `json:"description_withheld,omitempty"`
 }
 
 // ServerTools returns the tools the server at rawEndpoint lists, in its order.
@@ -38,8 +41,8 @@ type ServerTool struct {
 // more than maxListedTools tools, or more than MaxResponseBytes of names and
 // descriptions, is ErrResponseTooLarge.
 //
-// Whoever sees the tools may not be allowed to see the headers, so what was sent
-// is masked where a server repeats it (sentValues).
+// Whoever sees the tools may not be allowed to see the headers; see ServerTool
+// for what is withheld.
 //
 // Other errors can quote the server; they are for classifying, not for showing
 // or logging.
@@ -63,66 +66,72 @@ func ServerTools(ctx context.Context, rawEndpoint string, headers http.Header) (
 		return nil, err
 	}
 	tools := make([]ServerTool, 0, min(len(listed), maxListedTools))
-	size, returned := 0, 0
+	size := 0
 	sent := sentValues(session.endpoint, headers)
 	for _, raw := range listed {
-		var tool ServerTool
-		if err := json.Unmarshal(raw, &tool); err != nil {
+		var received struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		}
+		if err := json.Unmarshal(raw, &received); err != nil {
 			return nil, fmt.Errorf("decode tool: %w", err)
 		}
-		if strings.TrimSpace(tool.Name) == "" {
+		if strings.TrimSpace(received.Name) == "" {
 			continue
 		}
-		// Counted as received and as returned: masking can make a text longer.
-		size += len(tool.Name) + len(tool.Description)
+		size += len(received.Name) + len(received.Description)
 		if len(tools) == maxListedTools || size > MaxResponseBytes {
 			return nil, ErrResponseTooLarge
 		}
-		for _, text := range []*string{&tool.Name, &tool.Description} {
-			masked, ok := sent.mask(*text, MaxResponseBytes-returned)
-			if !ok {
-				return nil, ErrResponseTooLarge
-			}
-			returned += len(masked)
-			*text = masked
+		tool := ServerTool{Name: received.Name, Description: received.Description}
+		if tool.NameWithheld, err = sent.appearIn(ctx, tool.Name); err != nil {
+			return nil, err
+		}
+		if tool.DescriptionWithheld, err = sent.appearIn(ctx, tool.Description); err != nil {
+			return nil, err
+		}
+		if tool.NameWithheld {
+			tool.Name = ""
+		}
+		if tool.DescriptionWithheld {
+			tool.Description = ""
 		}
 		tools = append(tools, tool)
 	}
 	return tools, nil
 }
 
-const (
-	sentValuePlaceholder = "[redacted]"
-	// Below shortSentValue characters a value cannot be cut out of a text: what
-	// is left around the gaps would tell it. Then the whole text is replaced.
-	shortSentValue = 8
-	// minSentSegment is how long a path segment is that may be a key; "mcp" and
-	// "github" are not.
-	minSentSegment = 16
-)
-
-// sentValueSet are texts that must not come back.
-type sentValueSet struct {
-	long  []*regexp.Regexp
-	short []string
-}
+// sentValueSet are texts, in lower case, that must not come back.
+type sentValueSet []string
 
 // sentValues are the texts of a request to endpoint with headers that a server
-// may not pass on to whoever reads its tools: every header value, whatever its
-// length, since any of them can be a key; the credentials within one ("Bearer
-// x", Basic, parameters, cookies); the endpoint and any key in its path.
+// may not pass on to whoever reads its tools, whatever their length:
+//
+//   - every header value, since any of them can be a key;
+//   - the credential after a scheme ("Bearer x"), with and without padding;
+//   - both halves of a Basic credential or of an "id:secret";
+//   - the values of Authorization parameters and of cookies;
+//   - a key in the endpoint's path (looksLikeKey). The address itself is no
+//     credential, and a description may well mention it.
 //
 // This is against a server that repeats what it got, say in a diagnostic tool.
 // One that wants to give a credential away can always disguise it.
 func sentValues(endpoint *url.URL, headers http.Header) sentValueSet {
-	texts := map[string]bool{}
+	var set sentValueSet
 	add := func(text string) {
 		text = strings.TrimSpace(text)
 		if text == "" || !utf8.ValidString(text) {
 			return
 		}
-		texts[text] = true
-		texts[url.QueryEscape(text)] = true
+		set = append(set, strings.ToLower(text), strings.ToLower(url.QueryEscape(text)))
+	}
+	// addPair adds a credential and, if it is "id:secret", both: services put
+	// the key in either.
+	addPair := func(credential string) {
+		id, secret, _ := strings.Cut(credential, ":")
+		add(credential)
+		add(id)
+		add(secret)
 	}
 	// addParameters adds the values of name=value pairs. The "=" that pads
 	// base64 is not one.
@@ -138,17 +147,23 @@ func sentValues(endpoint *url.URL, headers http.Header) sentValueSet {
 		for _, value := range values {
 			value = strings.TrimSpace(value)
 			add(value)
-			scheme, rest, _ := strings.Cut(value, " ")
-			scheme, rest = strings.ToLower(scheme), strings.TrimSpace(rest)
-			if name == "Authorization" || slices.Contains([]string{"basic", "bearer", "token", "apikey", "api-key", "key"}, scheme) {
-				add(rest)
-				add(strings.TrimRight(rest, "="))
-			}
-			if scheme == "basic" {
-				if decoded, err := base64.StdEncoding.DecodeString(rest); err == nil {
-					_, password, _ := strings.Cut(string(decoded), ":")
-					add(string(decoded))
-					add(password)
+			scheme, credential, found := strings.Cut(value, " ")
+			scheme = strings.ToLower(scheme)
+			switch {
+			case name == "Authorization" && !found:
+				addPair(value)
+			case name == "Authorization", slices.Contains([]string{"basic", "bearer", "token", "apikey", "api-key", "key"}, scheme):
+				credential = strings.TrimSpace(credential)
+				unpadded := strings.TrimRight(credential, "=")
+				addPair(credential)
+				add(unpadded)
+				if scheme != "basic" {
+					break
+				}
+				for _, encoding := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+					if decoded, err := encoding.DecodeString(unpadded); err == nil {
+						addPair(string(decoded))
+					}
 				}
 			}
 			switch name {
@@ -160,64 +175,41 @@ func sentValues(endpoint *url.URL, headers http.Header) sentValueSet {
 		}
 	}
 	if endpoint != nil {
-		add(endpoint.String())
 		for _, path := range []string{endpoint.Path, endpoint.EscapedPath()} {
 			for _, segment := range strings.Split(path, "/") {
-				if len(segment) >= minSentSegment {
+				if looksLikeKey(segment) {
 					add(segment)
 				}
 			}
 		}
 	}
-
-	var set sentValueSet
-	for text := range texts {
-		if utf8.RuneCountInString(text) < shortSentValue {
-			set.short = append(set.short, text)
-		} else {
-			set.long = append(set.long, regexp.MustCompile(`(?i)`+regexp.QuoteMeta(text)))
-		}
-	}
-	return set
+	slices.Sort(set)
+	return slices.Compact(set)
 }
 
-// mask returns text without the set's values, or false when that would be
-// longer than limit bytes; it stops there rather than building it.
-func (set sentValueSet) mask(text string, limit int) (string, bool) {
-	for _, value := range set.short {
-		if strings.Contains(text, value) {
-			return sentValuePlaceholder, len(sentValuePlaceholder) <= limit
-		}
-	}
-	// All are looked up in the text as it came, so that one that overlaps
-	// another is not missed and a placeholder is never searched.
-	var found [][]int
-	for _, value := range set.long {
-		found = append(found, value.FindAllStringIndex(text, -1)...)
-	}
-	slices.SortFunc(found, func(a, b []int) int { return a[0] - b[0] })
+// looksLikeKey tells a key in a path from the words of an ordinary address, such
+// as "mcp" or "model-context-protocol": it is long, and has digits or both
+// letter cases.
+func looksLikeKey(segment string) bool {
+	return len(segment) >= 16 && (strings.ContainsAny(segment, "0123456789") ||
+		(strings.ToLower(segment) != segment && strings.ToUpper(segment) != segment))
+}
 
-	var out strings.Builder
-	write := func(part string) bool {
-		if out.Len()+len(part) > limit {
-			return false
-		}
-		out.WriteString(part)
-		return true
+// appearIn reports whether text has any of the set's values, in any letter
+// case. It reads text at most once for each value, stops at the first one found
+// and between two values when ctx has ended, and collects nothing.
+func (set sentValueSet) appearIn(ctx context.Context, text string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
-	end := 0
-	for i := 0; i < len(found); {
-		start, stop := found[i][0], found[i][1]
-		for i++; i < len(found) && found[i][0] < stop; i++ {
-			stop = max(stop, found[i][1])
+	text = strings.ToLower(text)
+	for _, value := range set {
+		if strings.Contains(text, value) {
+			return true, nil
 		}
-		if !write(text[end:start]) || !write(sentValuePlaceholder) {
-			return "", false
+		if err := ctx.Err(); err != nil {
+			return false, err
 		}
-		end = stop
 	}
-	if !write(text[end:]) {
-		return "", false
-	}
-	return out.String(), true
+	return false, nil
 }

@@ -122,6 +122,8 @@
     "empty": "이 서버에는 도구가 없습니다.",
     "count_other": "도구 {{count}}개",
     "own_sign_in": "본인의 로그인으로 읽음",
+    "name_withheld": "이름에 연결 자격 증명이 포함되어 숨김",
+    "description_withheld": "설명에 연결 자격 증명이 포함되어 숨김",
     "problem": {
       "runtime_config": "이 서버는 런타임 컴퓨터에 설정되어 있어 여기에서 도구를 표시할 수 없습니다.",
       "local_server": "이 서버는 런타임 컴퓨터에서 시작되므로 여기에서 도구를 표시할 수 없습니다.",

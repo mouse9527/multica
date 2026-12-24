@@ -26,12 +26,18 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("listMcpServerTools", () => {
   it("reads a library entry's tools", async () => {
-    serve(200, { tools: [{ name: "search", description: "Find things" }, { name: "write" }], own_sign_in: true });
+    serve(200, {
+      tools: [
+        { name: "search", description: "Find things" },
+        { name: "", name_withheld: true, description: "", description_withheld: true },
+      ],
+      own_sign_in: true,
+    });
 
     await expect(listMcpServerTools(library)).resolves.toEqual({
       tools: [
-        { name: "search", description: "Find things" },
-        { name: "write", description: "" },
+        { name: "search", name_withheld: false, description: "Find things", description_withheld: false },
+        { name: "", name_withheld: true, description: "", description_withheld: true },
       ],
       problem: "",
       own_sign_in: true,

@@ -98,6 +98,22 @@ describe("McpServerTools", () => {
     expect(asked).toEqual([LIBRARY]);
   });
 
+  it("says which texts are hidden, and still counts their tools", async () => {
+    answers[LIBRARY] = {
+      tools: [
+        { name: "", name_withheld: true, description: "Shows the request." },
+        { name: "headers", description: "", description_withheld: true },
+      ],
+    };
+    renderLibrary();
+    await userEvent.click(await viewTools("linear"));
+    expect(await screen.findByText("2 tools")).toBeVisible();
+    expect(screen.getByText(enMcpOAuth.tools.name_withheld)).toBeVisible();
+    expect(screen.getByText("Shows the request.")).toBeVisible();
+    expect(screen.getByText("headers")).toBeVisible();
+    expect(screen.getByText(enMcpOAuth.tools.description_withheld)).toBeVisible();
+  });
+
   it("says so when the server has no tools", async () => {
     answers[LIBRARY] = { tools: [] };
     renderLibrary();

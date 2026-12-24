@@ -123,6 +123,8 @@
     "count_one": "{{count}} tool",
     "count_other": "{{count}} tools",
     "own_sign_in": "Read with your own sign-in",
+    "name_withheld": "Name hidden: it contains a connection credential",
+    "description_withheld": "Description hidden: it contains a connection credential",
     "problem": {
       "runtime_config": "This server is configured on the runtime's machine, so its tools can't be listed here.",
       "local_server": "This server is started on the runtime's machine, so its tools can't be listed here.",

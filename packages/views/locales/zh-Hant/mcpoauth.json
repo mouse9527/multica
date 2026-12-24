@@ -122,6 +122,8 @@
     "empty": "這個伺服器沒有提供工具。",
     "count_other": "共 {{count}} 個工具",
     "own_sign_in": "用你自己的登入讀取",
+    "name_withheld": "名稱裡含有連線憑證，已隱藏",
+    "description_withheld": "說明裡含有連線憑證，已隱藏",
     "problem": {
       "runtime_config": "這個伺服器設定在執行時所在的電腦上，這裡無法列出它的工具。",
       "local_server": "這個伺服器在執行時所在的電腦上啟動，這裡無法列出它的工具。",

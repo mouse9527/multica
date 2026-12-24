@@ -123,6 +123,8 @@
     "count_one": "{{count}} herramienta",
     "count_other": "{{count}} herramientas",
     "own_sign_in": "Lista leída con tu propio inicio de sesión",
+    "name_withheld": "Nombre oculto: contiene una credencial de conexión",
+    "description_withheld": "Descripción oculta: contiene una credencial de conexión",
     "problem": {
       "runtime_config": "Este servidor está configurado en la máquina del runtime, así que sus herramientas no se pueden mostrar aquí.",
       "local_server": "Este servidor se inicia en la máquina del runtime, así que sus herramientas no se pueden mostrar aquí.",

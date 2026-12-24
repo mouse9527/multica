@@ -123,6 +123,8 @@
     "count_one": "{{count}} outil",
     "count_other": "{{count}} outils",
     "own_sign_in": "Liste lue avec votre propre connexion",
+    "name_withheld": "Nom masqué : il contient un identifiant de connexion",
+    "description_withheld": "Description masquée : elle contient un identifiant de connexion",
     "problem": {
       "runtime_config": "Ce serveur est configuré sur la machine du runtime : ses outils ne peuvent pas être affichés ici.",
       "local_server": "Ce serveur est démarré sur la machine du runtime : ses outils ne peuvent pas être affichés ici.",

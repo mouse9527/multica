@@ -410,7 +410,7 @@ func TestMCPToolsRefreshAnExpiredToken(t *testing.T) {
 
 // A server that repeats what it was sent does not hand the entry's credentials
 // to a member, who may not read the entry.
-func TestMCPToolsMaskRepeatedCredentials(t *testing.T) {
+func TestMCPToolsWithholdRepeatedCredentials(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -429,7 +429,7 @@ func TestMCPToolsMaskRepeatedCredentials(t *testing.T) {
 	// A short key is no less a key: the texts that have it are not shown.
 	shortID := createWorkspaceMcpServerForTest(t, "tools-echo-short", `{"url":"`+server.URL+`/mcp","headers":{"X-Pin":"012"}}`)
 	got := getMCPTools(t, memberID, workspaceToolsPath(shortID))
-	if want := []remotemcp.ServerTool{{Name: "[redacted]", Description: "[redacted]"}, {Name: "list_teams", Description: "Lists teams."}}; !slices.Equal(got.Tools, want) {
+	if want := []remotemcp.ServerTool{{NameWithheld: true, DescriptionWithheld: true}, {Name: "list_teams", Description: "Lists teams."}}; !slices.Equal(got.Tools, want) {
 		t.Fatalf("got %+v", got)
 	}
 
@@ -441,8 +441,10 @@ func TestMCPToolsMaskRepeatedCredentials(t *testing.T) {
 				t.Fatalf("the answer carries %q: %s", secret, body)
 			}
 		}
-		if !strings.Contains(body, "Lists teams.") || !strings.Contains(body, "debug_[redacted]") {
-			t.Fatalf("more than the credentials is gone: %s", body)
+		var got mcpToolsResponse
+		resp.JSON(&got)
+		if len(got.Tools) != 2 || !got.Tools[0].NameWithheld || !got.Tools[0].DescriptionWithheld || got.Tools[1].Name != "list_teams" {
+			t.Fatalf("got %+v", got)
 		}
 	}
 }

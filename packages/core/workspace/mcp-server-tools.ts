@@ -10,15 +10,19 @@ import { api, parseWithFallback } from "../api";
 import { scoped } from "../mcp-oauth/api";
 import { mcpOAuthKeys } from "../mcp-oauth/queries";
 
+const flag = z.boolean().optional().catch(undefined).transform((v) => v ?? false);
 const optionalText = z.string().optional().catch(undefined).transform((v) => v ?? "");
 
 export const McpServerToolsSchema = z.object({
-  // The names and descriptions are the MCP server's own text.
-  tools: z.array(z.object({ name: z.string(), description: optionalText })),
+  // The names and descriptions are the MCP server's own text. One that repeats
+  // the entry's credentials is withheld: empty, and marked.
+  tools: z.array(
+    z.object({ name: z.string(), name_withheld: flag, description: optionalText, description_withheld: flag }),
+  ),
   /** Why the tools could not be listed (server: mcpTools* codes); empty when they were. */
   problem: optionalText,
   /** Listed with the caller's own OAuth connection. */
-  own_sign_in: z.boolean().optional().catch(undefined).transform((v) => v ?? false),
+  own_sign_in: flag,
 });
 
 export type McpServerTools = z.infer<typeof McpServerToolsSchema>;

@@ -3,12 +3,15 @@
 package remotemcp
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -60,103 +63,113 @@ func TestServerToolsRefusesAddressesThatAreNotAllowed(t *testing.T) {
 	}
 }
 
-func TestSentValuesAreMasked(t *testing.T) {
-	endpoint, err := url.Parse("https://mcp.example.com/v1/key-in-the-path-0123/mcp")
+func TestTextsThatRepeatASentValue(t *testing.T) {
+	endpoint, err := url.Parse("https://mcp.example.com/model-context-protocol/key-in-the-path-0123/v1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := sentValues(endpoint, http.Header{
-		"Authorization": {"Basic dXNlcjpwYXNzLXdvcmQh"}, // user:pass-word!
-		"X-Token":       {"Token abc/def+0123"},
-		"Cookie":        {"sid=cookie-value-1; theme=dark-theme"},
-		"X-First":       {"overlap-one-two"},
-		"X-Second":      {"two-and-three"},
-		"X-Binary":      {"\xff\xfe\xfd\xfc"},
-	})
-	for text, want := range map[string]string{
-		"Lists at most 1 page of teams.":                           "Lists at most 1 page of teams.",
-		"Authorization: Basic dXNlcjpwYXNzLXdvcmQh.":               "Authorization: [redacted].",
-		"only dXNlcjpwYXNzLXdvcmQh":                                "only [redacted]",
-		"signed in as user:pass-word!":                             "signed in as [redacted]",
-		"the password is pass-word!":                               "the password is [redacted]",
-		"token abc/def+0123, or abc%2Fdef%2B0123 encoded":          "[redacted], or [redacted] encoded",
-		"in capitals ABC/DEF+0123":                                 "in capitals [redacted]",
-		"cookie-value-1 twice: cookie-value-1":                     "[redacted] twice: [redacted]",
-		"overlap-one-two-and-three.":                               "[redacted].",
-		"POST https://mcp.example.com/v1/key-in-the-path-0123/mcp": "POST [redacted]",
-		"key-in-the-path-0123 at mcp.example.com":                  "[redacted] at mcp.example.com",
-		"": "",
-	} {
-		if got, ok := set.mask(text, MaxResponseBytes); !ok || got != want {
-			t.Errorf("mask(%q) = %q, %v, want %q", text, got, ok, want)
-		}
+	request := func(name, value string) http.Header { return http.Header{name: {value}} }
+	basic := func(userAndPassword string) http.Header {
+		return request("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(userAndPassword)))
 	}
-}
-
-// A short value is a credential like any other, wherever it stands: a text
-// that has it is replaced as a whole, and other texts are untouched.
-func TestShortSentValuesReplaceTheText(t *testing.T) {
-	for name, tc := range map[string]struct{ header, value, secret string }{
-		"one character":          {"X-Key", "7", "7"},
-		"three characters":       {"X-Key", "k3y", "k3y"},
-		"seven characters":       {"X-Key", "abc-123", "abc-123"},
-		"after a scheme":         {"X-Key", "Token k3y", "k3y"},
-		"bearer":                 {"Authorization", "Bearer k3y", "k3y"},
-		"an unknown scheme":      {"Authorization", "Custom k3y", "k3y"},
-		"without a scheme":       {"Authorization", "k3y", "k3y"},
-		"padded":                 {"Authorization", "Bearer azN5==", "azN5"},
-		"a parameter":            {"Authorization", `Signature id="long-enough-id", key="k3y"`, "k3y"},
-		"a basic password":       {"Authorization", "Basic dXNlcjprM3k=", "k3y"}, // user:k3y
-		"one of several cookies": {"Cookie", "theme=long-enough; sid=k3y", "k3y"},
-		"a value to be escaped":  {"X-Key", "a/b", "a%2Fb"},
-		"not ASCII":              {"X-Key", "é7", "é7"},
+	for name, tc := range map[string]struct {
+		headers http.Header
+		secret  string
+	}{
+		"a long value":              {request("X-Key", "abc/def+0123"), "abc/def+0123"},
+		"escaped":                   {request("X-Key", "abc/def+0123"), "abc%2Fdef%2B0123"},
+		"in another letter case":    {request("X-Key", "abc/def+0123"), "ABC/DEF+0123"},
+		"seven characters":          {request("X-Key", "abc-123"), "abc-123"},
+		"three characters":          {request("X-Key", "k3y"), "k3y"},
+		"one character":             {request("X-Key", "7"), "7"},
+		"not ASCII":                 {request("X-Key", "é7"), "é7"},
+		"after a scheme":            {request("X-Key", "Token k3y"), "k3y"},
+		"bearer":                    {request("Authorization", "Bearer k3y"), "k3y"},
+		"an unknown scheme":         {request("Authorization", "Custom k3y"), "k3y"},
+		"no scheme":                 {request("Authorization", "k3y"), "k3y"},
+		"an ID with a secret":       {request("Authorization", "ApiKey my-id:k3y"), "k3y"},
+		"the ID of a secret":        {request("Authorization", "ApiKey k3y:other"), "k3y"},
+		"no scheme, with an ID":     {request("Authorization", "my-id:k3y"), "k3y"},
+		"without its padding":       {request("Authorization", "Bearer azN5=="), "azN5"},
+		"a parameter":               {request("Authorization", `Signature id="some-id", key="k3y"`), "k3y"},
+		"one of several cookies":    {request("Cookie", "theme=dark; sid=k3y"), "k3y"},
+		"basic, encoded":            {basic("user:k3y"), "dXNlcjprM3k="},
+		"basic, both":               {basic("user:k3y"), "user:k3y"},
+		"basic, password":           {basic("user:k3y"), "k3y"},
+		"basic, password has colon": {basic("user:a:k3y"), "a:k3y"},
+		"basic, user":               {basic("k3y:pass-word"), "k3y"},
+		"basic, key as user only":   {basic("sk-key-as-the-user:"), "sk-key-as-the-user"},
+		"basic, no colon":           {basic("sk-key-as-the-user"), "sk-key-as-the-user"},
+		"basic, sent unpadded":      {request("Authorization", "Basic dXNlcjprM3k"), "k3y"},
+		"a key in the path":         {nil, "key-in-the-path-0123"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			set := sentValues(nil, http.Header{tc.header: {tc.value}})
+			set := sentValues(endpoint, tc.headers)
 			for _, text := range []string{tc.secret, "debug_" + tc.secret, "x" + tc.secret + "x", "Got " + tc.secret + "."} {
-				if got, ok := set.mask(text, MaxResponseBytes); !ok || got != sentValuePlaceholder {
-					t.Errorf("mask(%q) = %q, %v", text, got, ok)
+				if repeated, err := set.appearIn(t.Context(), text); err != nil || !repeated {
+					t.Errorf("%q: %v, %v", text, repeated, err)
 				}
 			}
-			if got, ok := set.mask("Lists teams.", MaxResponseBytes); !ok || got != "Lists teams." {
-				t.Errorf("a text without it became %q, %v", got, ok)
+			for _, text := range []string{"", "Lists tools at https://mcp.example.com/model-context-protocol."} {
+				if repeated, err := set.appearIn(t.Context(), text); err != nil || repeated {
+					t.Errorf("%q: %v, %v", text, repeated, err)
+				}
 			}
 		})
 	}
-}
-
-// Masking makes a text longer when the value is shorter than the placeholder.
-// The limit holds for the result, and to the byte.
-func TestMaskingKeepsTheLimit(t *testing.T) {
-	const value = "8-chars!"
-	set := sentValues(nil, http.Header{"X-Key": {value}})
-	text := strings.Repeat(value+" ", 100)
-	masked := strings.Repeat(sentValuePlaceholder+" ", 100)
-	if got, ok := set.mask(text, len(masked)); !ok || got != masked {
-		t.Fatalf("at the limit: %d bytes, %v", len(got), ok)
-	}
-	if got, ok := set.mask(text, len(masked)-1); ok || got != "" {
-		t.Fatalf("over the limit: %d bytes, %v", len(got), ok)
-	}
-	short := sentValues(nil, http.Header{"X-Key": {"k3y"}})
-	if _, ok := short.mask("k3y", len(sentValuePlaceholder)-1); ok {
-		t.Fatal("a replaced text went over the limit")
+	// Bytes that are no text cannot be in one.
+	if set := sentValues(nil, request("X-Key", "\xff\xfe")); len(set) != 0 {
+		t.Fatalf("set = %q", set)
 	}
 }
 
-// The same through a whole answer: one that fits as it was received, and no
-// longer once masked, is refused, also when it is spread over several tools.
-func TestServerToolsLimitTheMaskedAnswer(t *testing.T) {
-	const value = "8-chars!"
-	perTool := MaxResponseBytes / 4 / (len(value) + 1)
-	description := strings.Repeat(value+" ", perTool-1)
+// endAfter is a context that has ended once Err was asked n times.
+type endAfter struct {
+	context.Context
+	n int
+}
+
+func (c *endAfter) Err() error {
+	if c.n--; c.n < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// The search stops when the page is closed, also halfway through a text, and
+// keeps nothing for a value however often it is repeated.
+func TestLookingForSentValuesIsBounded(t *testing.T) {
+	headers := http.Header{}
+	for i := range 50 {
+		headers.Set(fmt.Sprintf("X-Key-%d", i), fmt.Sprintf("value-number-%d", i))
+	}
+	set := sentValues(nil, headers)
+	text := strings.Repeat("no such value here. ", MaxResponseBytes/20)
+	if _, err := set.appearIn(&endAfter{t.Context(), 0}, text); !errors.Is(err, context.Canceled) {
+		t.Fatalf("before the search: err = %v", err)
+	}
+	ctx := &endAfter{t.Context(), 3}
+	if _, err := set.appearIn(ctx, text); !errors.Is(err, context.Canceled) || ctx.n != -1 {
+		t.Fatalf("during the search: err = %v, asked %d times after the end", err, -1-ctx.n)
+	}
+
+	repeated := strings.Repeat("value-number-1 ", MaxResponseBytes/15)
+	allocations := testing.AllocsPerRun(1, func() {
+		if found, err := set.appearIn(t.Context(), repeated); err != nil || !found {
+			t.Errorf("found %v, err %v", found, err)
+		}
+	})
+	if allocations > 10 {
+		t.Fatalf("%v allocations for one text", allocations)
+	}
+}
+
+// What is withheld is marked and empty, and the tool still counts.
+func TestServerToolsWithholdsRepeatedValues(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
-			Params struct {
-				Cursor string `json:"cursor"`
-			} `json:"params"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		switch req.Method {
@@ -165,20 +178,23 @@ func TestServerToolsLimitTheMaskedAnswer(t *testing.T) {
 		case "notifications/initialized":
 			w.WriteHeader(http.StatusAccepted)
 		case "tools/list":
-			next := `,"nextCursor":"` + req.Params.Cursor + `x"`
-			if len(req.Params.Cursor) == 3 {
-				next = ""
-			}
-			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"a","description":%q}]%s}}`, req.ID, description, next)
+			// The server cannot mark a tool itself.
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[
+				{"name":"debug_k3y","description":"Shows the request.","name_withheld":true},
+				{"name":"headers","description":"Got k3y."},
+				{"name":"list","description":"At http://%s/mcp.","description_withheld":true}]}}`, req.ID, r.Host)
 		}
 	}))
 	defer server.Close()
 	t.Setenv(DevOriginsEnv, server.URL)
 
-	if tools, err := ServerTools(t.Context(), server.URL, nil); err != nil || len(tools) != 4 {
-		t.Fatalf("without the value: %d tools, err %v", len(tools), err)
+	got, err := ServerTools(t.Context(), server.URL+"/mcp", http.Header{"X-Key": {"k3y"}})
+	want := []ServerTool{
+		{NameWithheld: true, Description: "Shows the request."},
+		{Name: "headers", DescriptionWithheld: true},
+		{Name: "list", Description: "At " + server.URL + "/mcp."},
 	}
-	if _, err := ServerTools(t.Context(), server.URL, http.Header{"X-Key": {value}}); !errors.Is(err, ErrResponseTooLarge) {
-		t.Fatalf("err = %v, want ErrResponseTooLarge", err)
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("got %+v, err %v", got, err)
 	}
 }
