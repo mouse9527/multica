@@ -72,7 +72,7 @@ import { useAgentMcpOAuthClientSecret } from "../../../mcp-oauth/mcp-oauth-clien
 // mouse9527/multica fork: idle limits of OAuth entries (M-1063).
 import { useAgentMcpOAuthIdleLimit } from "../../../mcp-oauth/mcp-oauth-idle-limit";
 // mouse9527/multica fork: the tools each server offers (M-1096).
-import { McpServerTools } from "../../../common/mcp-server-tools";
+import { McpConnectionSlot, McpServerTools } from "../../../common/mcp-server-tools";
 
 export function McpConfigTab({
   agent,
@@ -671,7 +671,7 @@ function McpWorkspaceServerRow({
           {mcpTransportLabel(server.transport)}
         </p>
       </div>
-      {connection}
+      {connection ? <McpConnectionSlot>{connection}</McpConnectionSlot> : null}
       {canEdit && (
         <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
           <Switch
