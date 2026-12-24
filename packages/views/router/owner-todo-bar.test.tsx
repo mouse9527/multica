@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place, the bar gone with nothing to decide (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772), the owner's own words with a choice (M-795), the first card always whole (M-1093).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and recorded choices (M-714), the compact bar that opens on open cards (M-732), whole and row cards decided with one press and undone in place, the bar gone with nothing to decide (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772), the owner's own words with a choice (M-795), the first card always whole in a Super Agent chat on the web (M-1093).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { ApiError } from "@multica/core/api";
@@ -12,6 +12,7 @@ type DecideInput = { todoId: string; optionKey: string; revision: number; note?:
 
 const state = vi.hoisted(() => ({
   flag: true,
+  superAgent: true,
   book: undefined as OwnerTodoBook | undefined,
   reads: [] as string[],
   decide: vi.fn<(input: DecideInput) => Promise<OwnerTodoDecision>>(),
@@ -71,6 +72,10 @@ vi.mock("../issues/components/issue-chip", () => ({
 vi.mock("../chat/components/collapsible-slot", () => ({
   CollapsibleSlot: ({ visible, children }: { visible: boolean; children: React.ReactNode }) =>
     visible ? <div data-testid="slot">{children}</div> : null,
+}));
+vi.mock("./router-chat-marker", () => ({
+  useRouterChatSummary: (chatId: string) =>
+    state.superAgent ? { chat_session_id: chatId, scopes: [], paused_reasons: [] } : null,
 }));
 vi.mock("sonner", () => ({ toast: { info: state.info, warning: state.warning, error: state.error, success: vi.fn() } }));
 vi.mock("@multica/core/router", async (importOriginal) => {
@@ -152,10 +157,12 @@ const undoLabel = (s: number) => en.owner_todo.undo.replace("{{s}}", String(s));
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 beforeEach(() => {
   state.flag = true;
+  state.superAgent = true;
   state.book = {
     enabled: true,
     book_rules: true,
@@ -460,8 +467,53 @@ describe("owner to-do bar", () => {
     expect(card("Rename the flag?")).toHaveAttribute("data-owner-todo-layout", "row");
   });
 
-  // The first card shrinks to its undo line while the next opens below: the
-  // undo stays in view for the choice made here, not for one made elsewhere.
+  // Review R1: the owner decided this for Super Agent chats in a browser. The
+  // desktop app and a chat that only has the book keep a row for every card,
+  // one open at a time, and nothing scrolls on a choice.
+  it.each([
+    ["in the desktop app", () => { vi.stubGlobal("desktopAPI", {}); }],
+    ["in a chat that is not a Super Agent's", () => { state.superAgent = false; }],
+  ])("keeps every one of several cards a row %s", async (_where, arrange) => {
+    arrange();
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    try {
+      state.book = threeOpen();
+      state.decide.mockResolvedValue({ todo: justDecided(10_000), wake: "scheduled" });
+      const { unmount } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+      const titles = ["Merge the release PR?", "Deploy M-700?", "Rename the flag?"];
+      const layouts = () => titles.map((title) => card(title).getAttribute("data-owner-todo-layout"));
+      expect(layouts()).toEqual(["row", "row", "row"]);
+      toggleCard("Merge the release PR?");
+      expect(layouts()).toEqual(["whole", "row", "row"]);
+      toggleCard("Deploy M-700?");
+      expect(layouts()).toEqual(["row", "whole", "row"]);
+      toggleCard("Deploy M-700?");
+      expect(layouts()).toEqual(["row", "row", "row"]);
+      unmount();
+
+      const { rerender } = renderWithI18n(<OwnerTodoBar sessionId="chat-1" />);
+      await act(async () => {
+        fireEvent.click(within(card("Merge the release PR?")).getByRole("button", { name: /B: Wait/ }));
+      });
+      const [first, ...rest] = threeOpen().todos;
+      state.book = { ...threeOpen(), todos: [justDecided(10_000, { created_at: first!.created_at }), ...rest] };
+      rerender(<OwnerTodoBar sessionId="chat-1" />);
+      expect(card("Merge the release PR?")).toHaveAttribute("data-owner-todo-settling");
+      expect(layouts().slice(1)).toEqual(["row", "row"]);
+      expect(scrolled).not.toHaveBeenCalled();
+
+      // The last open card still shows whole.
+      state.book = { ...threeOpen(), todos: rest.slice(1) };
+      rerender(<OwnerTodoBar sessionId="chat-1" />);
+      expect(card("Rename the flag?")).toHaveAttribute("data-owner-todo-layout", "whole");
+    } finally {
+      scrolled.mockRestore();
+    }
+  });
+
+  // The first card shrinks to what was chosen while the next opens below: the
+  // undo button itself stays in view (a long note can make the card taller
+  // than the region), for a choice made here, not for one made elsewhere.
   it("keeps the undo of a choice made here in view", async () => {
     const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     try {
@@ -472,11 +524,12 @@ describe("owner to-do bar", () => {
         fireEvent.click(within(card("Merge the release PR?")).getByRole("button", { name: /B: Wait/ }));
       });
       const [first, second, third] = threeOpen().todos;
-      const settled = justDecided(10_000, { created_at: first!.created_at });
+      const settled = justDecided(10_000, { created_at: first!.created_at, owner_note: "ping me first\n".repeat(40) });
       state.book = { ...threeOpen(), todos: [settled, second!, third!] };
       rerender(<OwnerTodoBar sessionId="chat-1" />);
       expect(scrolled).toHaveBeenCalledOnce();
-      expect(scrolled.mock.contexts[0]).toBe(card("Merge the release PR?"));
+      expect(scrolled.mock.contexts[0]).toBe(within(card("Merge the release PR?")).getByRole("button", { name: undoLabel(10) }));
+      expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
 
       state.book = { ...threeOpen(), todos: [settled, justDecided(10_000, { id: "t4", title: "Deploy M-700?", created_at: second!.created_at }), third!] };
       rerender(<OwnerTodoBar sessionId="chat-1" />);
