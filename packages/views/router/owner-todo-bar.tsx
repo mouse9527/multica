@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772), the owner's own words with a choice (M-795), every card whole while the region is full screen (M-938).
+// Added by the mouse9527/multica fork: the owner's to-do book in a Super Agent chat (M-700), approval cards, numbered cards and choices the agent records (M-714), a compact bar that opens on open cards (M-732), body-size cards decided with one press and undone within a few seconds (M-741), open cards numbered by their place (M-746), issue keys that open their issue (M-764), shown as the chat shows them (M-772), the owner's own words with a choice (M-795), every card whole while the region is full screen (M-938), the first card always whole (M-1093).
 //
 // Above the chat's input, in the same column as it (RouterChatDock): how many
 // decisions the chat's agent is waiting on and, open by default while any
@@ -6,11 +6,14 @@
 // With one open card the card shows whole: why the owner decides it, the
 // recommendation, each option as a full-width button with its consequence
 // (the recommended one marked), and one small line for the issue, scope,
-// HEAD and what an approval does not cover. With more, each card is one row,
-// its title and its options, and pressing the title opens that card whole
-// (one at a time). While the region above the input is full screen
-// (RouterChatDock), the bar opens and every open card shows whole: there is
-// room for all of them. Every option button is at least 44px tall.
+// HEAD and what an approval does not cover. With more, the first one (number
+// 1) always shows whole like that, with nothing to fold it (M-1093); each
+// other card is one row, its title and its options, and pressing the title
+// opens that card whole too (one of them at a time). Once the first is
+// decided or withdrawn the next one is first; an undo brings the order back.
+// While the region above the input is full screen (RouterChatDock), the bar
+// opens and every open card shows whole: there is room for all of them.
+// Every option button is at least 44px tall.
 //
 // One press decides, approvals included: no confirmation. The card then
 // shows in place what was chosen and an undo button counting down the
@@ -56,7 +59,7 @@
 // with an empty field, so words written for an earlier revision never go
 // with a choice on the new one.
 
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
 import { useFeatureEnabled } from "@multica/core/config";
@@ -204,6 +207,59 @@ function useNoteDraftsState(): NoteDrafts {
   };
 }
 
+type Caret = { start: number; end: number };
+
+/**
+ * What the owner is in the middle of while cards change shape: the caret in
+ * the note field they are typing in, handed from a card's row to the same
+ * card shown whole (and back) within one commit, and the card they just
+ * decided here, so that its undo can be kept in view.
+ */
+type Held = {
+  keepCaret: (key: string, caret: Caret) => void;
+  takeCaret: (key: string) => Caret | null;
+  dropCaret: () => void;
+  choose: (todoId: string) => void;
+  takeChosen: (todoId: string) => boolean;
+};
+
+function createHeld(): Held {
+  let caret: (Caret & { key: string }) | null = null;
+  let chosen: string | null = null;
+  return {
+    keepCaret: (key, at) => {
+      caret = { key, ...at };
+    },
+    takeCaret: (key) => {
+      if (caret?.key !== key) return null;
+      const at = caret;
+      caret = null;
+      return at;
+    },
+    dropCaret: () => {
+      caret = null;
+    },
+    choose: (todoId) => {
+      chosen = todoId;
+    },
+    takeChosen: (todoId) => {
+      if (chosen !== todoId) return false;
+      chosen = null;
+      return true;
+    },
+  };
+}
+
+const HeldContext = createContext<Held>(createHeld());
+
+function useHeldState(): Held {
+  const [held] = useState(createHeld);
+  // After the cards' own layout effects: a caret no field took in this
+  // commit belongs to a card that is gone, and must not take focus later.
+  useLayoutEffect(() => held.dropCaret());
+  return held;
+}
+
 function TodoPanel({
   chatId,
   parts,
@@ -231,6 +287,7 @@ function TodoPanel({
   const [open, setOpen] = useBarOpen(active);
   const [expanded, setExpanded] = useState<string | null>(null);
   const drafts = useNoteDraftsState();
+  const held = useHeldState();
   // Going full screen opens the bar, with every open card whole; folding it
   // by hand there still holds.
   const full = useDockFull();
@@ -239,7 +296,8 @@ function TodoPanel({
     setWasFull(full);
     if (full && !open) setOpen(true);
   }
-  const whole = full || parts.open.length === 1;
+  // The first open card, number 1 on the bar, is always whole (M-1093).
+  const firstOpen = active.find((todo) => todo.status === "open");
   // Numbered from the cache as it is now, like the report a send makes: a
   // choice or an undo patches one cached card before the book is read again.
   const places = ownerTodoNumbers({ place_numbers: placeNumbers, todos: parts.open });
@@ -269,43 +327,45 @@ function TodoPanel({
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <NoteDraftsContext.Provider value={drafts}>
-          <div className="flex flex-col gap-2 border-t border-surface-border p-2">
-            {!chatActive && parts.open.length > 0 ? (
-              <p role="note" className="px-1">
-                {t(($) => $.owner_todo.archived)}
-              </p>
-            ) : null}
-            {active.map((todo) => {
-              const number = numberOf(todo);
-              if (todo.status === "decided") {
-                return <SettlingCard key={todo.id} chatId={chatId} todo={todo} number={number} leftMs={undoLeft(todo)} />;
-              }
-              if (whole) {
-                return <WholeCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} number={number} readOnly={!chatActive} />;
-              }
-              return (
-                <RowCard
-                  key={`${todo.id}:${todo.revision}`}
-                  chatId={chatId}
-                  todo={todo}
-                  number={number}
-                  readOnly={!chatActive}
-                  open={expanded === todo.id}
-                  onOpenChange={(next) => setExpanded(next ? todo.id : null)}
-                />
-              );
-            })}
-            {waiting.length > 0 ? (
-              <ul className="flex flex-col gap-0.5">
-                {waiting.map((todo) => (
-                  <DecidedRow key={todo.id} todo={todo} agentName={agentName} />
-                ))}
-              </ul>
-            ) : null}
-            {parts.closed.length > 0 ? <History todos={parts.closed} /> : null}
-          </div>
-        </NoteDraftsContext.Provider>
+        <HeldContext.Provider value={held}>
+          <NoteDraftsContext.Provider value={drafts}>
+            <div className="flex flex-col gap-2 border-t border-surface-border p-2">
+              {!chatActive && parts.open.length > 0 ? (
+                <p role="note" className="px-1">
+                  {t(($) => $.owner_todo.archived)}
+                </p>
+              ) : null}
+              {active.map((todo) => {
+                const number = numberOf(todo);
+                if (todo.status === "decided") {
+                  return <SettlingCard key={todo.id} chatId={chatId} todo={todo} number={number} leftMs={undoLeft(todo)} />;
+                }
+                if (full || todo === firstOpen) {
+                  return <WholeCard key={`${todo.id}:${todo.revision}`} chatId={chatId} todo={todo} number={number} readOnly={!chatActive} />;
+                }
+                return (
+                  <RowCard
+                    key={`${todo.id}:${todo.revision}`}
+                    chatId={chatId}
+                    todo={todo}
+                    number={number}
+                    readOnly={!chatActive}
+                    open={expanded === todo.id}
+                    onOpenChange={(next) => setExpanded(next ? todo.id : null)}
+                  />
+                );
+              })}
+              {waiting.length > 0 ? (
+                <ul className="flex flex-col gap-0.5">
+                  {waiting.map((todo) => (
+                    <DecidedRow key={todo.id} todo={todo} agentName={agentName} />
+                  ))}
+                </ul>
+              ) : null}
+              {parts.closed.length > 0 ? <History todos={parts.closed} /> : null}
+            </div>
+          </NoteDraftsContext.Provider>
+        </HeldContext.Provider>
       </CollapsibleContent>
     </Collapsible>
   );
@@ -407,9 +467,11 @@ function useDecideFeedback(chatId: string) {
   const { t } = useT("router");
   const wsId = useWorkspaceId();
   const decide = useDecideOwnerTodo(wsId, chatId);
+  const held = useContext(HeldContext);
   const decideOn = (todo: OwnerTodo, optionKey: string, note = "") => {
     // As written; blank words are none.
     const words = note.trim() ? note : "";
+    held.choose(todo.id);
     void decide.mutateAsync({ todoId: todo.id, optionKey, revision: todo.revision, ...(words ? { note: words } : {}) }).then(
       (res) => {
         if (res.wake === "failed") {
@@ -524,8 +586,10 @@ function Options({
 /**
  * Under a card's options: what the owner writes with the choice, a note to
  * the option they press or their answer for "other". Pressing "other" with
- * nothing written says so here and moves the cursor here. Nothing on an
- * archived chat, which takes no choice.
+ * nothing written says so here and moves the cursor here. A card that turns
+ * from a row into a whole card while the owner types (the one before it was
+ * closed) gets a new field, which takes over the focus and the caret. Nothing
+ * on an archived chat, which takes no choice.
  */
 function NoteField({ todo, readOnly }: { todo: OwnerTodo; readOnly: boolean }) {
   const { t } = useT("router");
@@ -533,6 +597,21 @@ function NoteField({ todo, readOnly }: { todo: OwnerTodo; readOnly: boolean }) {
   const { text, missing } = drafts.draft(todo);
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
+  const held = useContext(HeldContext);
+  const key = draftKey(todo);
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el) return;
+    const caret = held.takeCaret(key);
+    if (caret) {
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(caret.start, caret.end);
+    }
+    // The field is still in the document when its layout effects are undone.
+    return () => {
+      if (document.activeElement === el) held.keepCaret(key, { start: el.selectionStart, end: el.selectionEnd });
+    };
+  }, [held, key]);
   useEffect(() => {
     if (missing > 0) field.current?.focus();
   }, [missing]);
@@ -581,7 +660,7 @@ function CardBody({ chatId, todo, readOnly }: { chatId: string; todo: OwnerTodo;
   );
 }
 
-/** The only open card, shown whole. */
+/** A card shown whole with nothing to fold it: the first open one, or every one in full screen. */
 function WholeCard({
   chatId,
   todo,
@@ -609,7 +688,7 @@ function WholeCard({
 }
 
 /**
- * One of several open cards: one row, its title and its options. Pressing
+ * An open card after the first: one row, its title and its options. Pressing
  * the title (the whole row up to the options, at least 44px tall) opens the
  * card whole in place, as WholeCard shows it; the panel owns which one.
  */
@@ -687,7 +766,12 @@ function useUndoFeedback(chatId: string) {
   return { undoOn, pending: undo.isPending };
 }
 
-/** A card just decided, in place: what was chosen, and an undo counting down its seconds. */
+/**
+ * A card just decided, in place: what was chosen, and an undo counting down
+ * its seconds. Decided here, it is scrolled into view: a tall card shrinks to
+ * this line above the options just pressed while the next card opens whole
+ * below, which would leave the undo out of sight.
+ */
 function SettlingCard({
   chatId,
   todo,
@@ -702,8 +786,14 @@ function SettlingCard({
   const { t } = useT("router");
   const { undoOn, pending } = useUndoFeedback(chatId);
   const choice = useChoiceText(todo);
+  const held = useContext(HeldContext);
+  const line = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (held.takeChosen(todo.id)) line.current?.scrollIntoView({ block: "nearest" });
+  }, [held, todo.id]);
   return (
     <section
+      ref={line}
       aria-label={todo.title}
       className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-brand/40 bg-background px-3 py-1.5"
       data-owner-todo={todo.id}
