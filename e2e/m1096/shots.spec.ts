@@ -51,6 +51,7 @@ for (const [lang, locale] of [["en", "en-US"], ["zh", "zh-CN"]] as const) {
         await page.screenshot({ path: `${OUT}/${lang}-${name}.png` });
       };
 
+      const top = (name: string) => view(name).evaluate((el) => el.closest("li")!.scrollIntoView({ block: "start" }));
       const settings = `/${ws.slug}/settings?tab=mcp`;
       await page.goto(settings);
       await expect(view("tracker")).toBeVisible({ timeout: 30_000 });
@@ -61,7 +62,7 @@ for (const [lang, locale] of [["en", "en-US"], ["zh", "zh-CN"]] as const) {
       await expect(counted).toBeVisible({ timeout: 30_000 });
       await shot("2-settings-list");
       await page.setViewportSize(PHONE);
-      await view("tracker").scrollIntoViewIfNeeded();
+      await top("tracker");
       await shot("2-settings-list-phone");
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow).toBeLessThanOrEqual(0);
@@ -85,6 +86,10 @@ for (const [lang, locale] of [["en", "en-US"], ["zh", "zh-CN"]] as const) {
       await view("gateway").click({ timeout: 30_000 });
       await expect(page.getByText(zh ? "用你自己的登录读取" : "Read with your own sign-in")).toBeVisible({ timeout: 30_000 });
       await shot("4-settings-oauth");
+      await page.setViewportSize(PHONE);
+      await top("gateway");
+      await shot("4-settings-oauth-phone");
+      await page.setViewportSize(DESKTOP);
 
       await page.goto(`/${ws.slug}/agents/${agent}?view=mcp_config`);
       await view("notes").click({ timeout: 30_000 });
