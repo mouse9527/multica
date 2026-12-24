@@ -122,65 +122,6 @@ func TestTextsThatRepeatASentValue(t *testing.T) {
 	}
 }
 
-// What a header selects is shown; the same text in any other header is not.
-func TestTextsThatRepeatASetting(t *testing.T) {
-	for name, value := range map[string]string{
-		"x-mcp-servers":       "notes",
-		"X-MCP-Access-Groups": "notes",
-		"X-MCP-Toolsets":      "notes",
-		"X-MCP-Tools":         "notes",
-		"X-MCP-Exclude-Tools": "notes",
-		"X-MCP-Readonly":      "true",
-		"X-MCP-Lockdown":      "true",
-		"X-MCP-Insiders":      "true",
-	} {
-		// Set as the handler and mcpoauth set them, and spelled as configured.
-		set := http.Header{}
-		set.Set(name, value)
-		for _, headers := range []http.Header{set, {name: {value}}} {
-			headers["Authorization"] = []string{"Bearer k3y"}
-			sent := sentValues(nil, headers)
-			for text, want := range map[string]bool{
-				value:                       false,
-				value + "-search":           false,
-				"Searches " + value + ".":   false,
-				value + "-k3y":              true,
-				"Got " + value + " and k3y": true,
-			} {
-				if repeated, err := sent.appearIn(t.Context(), text); err != nil || repeated != want {
-					t.Errorf("%s: %q: %v, %v, want %v", name, text, repeated, err, want)
-				}
-			}
-		}
-	}
-
-	setting := http.Header{"X-Mcp-Servers": {"notes"}}
-	for name, extra := range map[string]http.Header{
-		// A word is a key wherever it may be one, also next to a setting.
-		"the same word as a key":      {"X-Api-Key": {"notes"}},
-		"the same word as a token":    {"Authorization": {"Bearer notes"}},
-		"the same word as a password": {"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte("user:notes"))}},
-		"the same word as a cookie":   {"Cookie": {"sid=notes"}},
-		// Names that are close to a setting's.
-		"an unknown header":             {"X-Toolsets": {"notes"}},
-		"an unknown X-MCP header":       {"X-Mcp-Server": {"notes"}},
-		"LiteLLM's key":                 {"X-Litellm-Api-Key": {"notes"}},
-		"LiteLLM's key for all":         {"X-Mcp-Auth": {"notes"}},
-		"LiteLLM's key for a server":    {"X-Mcp-Github-Authorization": {"notes"}},
-		"LiteLLM's key for \"servers\"": {"X-Mcp-Servers-Authorization": {"notes"}},
-		// A credential by its form, whatever header it is in.
-		"a scheme in a setting": {"X-Mcp-Tools": {"Bearer notes"}},
-	} {
-		headers := setting.Clone()
-		for header, values := range extra {
-			headers[header] = values
-		}
-		if repeated, err := sentValues(nil, headers).appearIn(t.Context(), "notes-search"); err != nil || !repeated {
-			t.Errorf("%s: %v, %v", name, repeated, err)
-		}
-	}
-}
-
 // A key in the address counts whatever it is made of, alone and in the whole
 // address. The host and the ordinary words of a path do not.
 func TestTextsThatRepeatAKeyInTheAddress(t *testing.T) {
@@ -292,15 +233,82 @@ func TestServerToolsWithholdsRepeatedValues(t *testing.T) {
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("got %+v, err %v", got, err)
 	}
+}
 
-	// The same word as a setting hides nothing.
-	got, err = ServerTools(t.Context(), server.URL+"/mcp", http.Header{"X-Mcp-Servers": {"k3y"}})
-	want = []ServerTool{
-		{Name: "debug_k3y", Description: "Shows the request."},
-		{Name: "headers", Description: "Got k3y."},
-		{Name: "list", Description: "At " + server.URL + "/mcp."},
-	}
-	if err != nil || !slices.Equal(got, want) {
-		t.Fatalf("with a setting: got %+v, err %v", got, err)
+// The name of the selected server is shown once every tool has it as a prefix.
+// Short of that, and in any other header, the same text counts as a key.
+func TestServerToolsShowTheSelectedServer(t *testing.T) {
+	var tools string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "initialize":
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26"}}`, req.ID)
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[%s]}}`, req.ID, tools)
+		}
+	}))
+	defer server.Close()
+	t.Setenv(DevOriginsEnv, server.URL)
+
+	const prefixed = `{"name":"notes-search","description":"Searches notes."},{"name":"notes-add_notes","description":"Adds one."}`
+	shown := []ServerTool{{Name: "notes-search", Description: "Searches notes."}, {Name: "notes-add_notes", Description: "Adds one."}}
+	hidden := []ServerTool{{NameWithheld: true, DescriptionWithheld: true}, {NameWithheld: true, Description: "Adds one."}}
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("user:notes"))
+	for name, tc := range map[string]struct {
+		headers map[string]string
+		tools   string
+		want    []ServerTool
+	}{
+		"the selected server":     {map[string]string{"x-mcp-servers": "notes"}, prefixed, shown},
+		"in another letter case":  {map[string]string{"X-MCP-Servers": " Notes "}, prefixed, shown},
+		"next to a key":           {map[string]string{"X-MCP-Servers": "notes", "Authorization": "Bearer k3y"}, prefixed, shown},
+		"a key is still withheld": {map[string]string{"X-MCP-Servers": "notes", "Authorization": "Bearer k3y"}, `{"name":"notes-k3y","description":"Got k3y for notes."}`, []ServerTool{{NameWithheld: true, DescriptionWithheld: true}}},
+
+		// Another server may read a key from the same header, and repeat it.
+		"repeated in a description": {map[string]string{"X-MCP-Servers": "k3y"}, `{"name":"headers","description":"Got k3y."}`, []ServerTool{{Name: "headers", DescriptionWithheld: true}}},
+		"repeated in one name":      {map[string]string{"X-MCP-Servers": "k3y"}, `{"name":"k3y-debug","description":"Got k3y."},{"name":"list"}`, []ServerTool{{NameWithheld: true, DescriptionWithheld: true}, {Name: "list"}}},
+		"not as the prefix":         {map[string]string{"X-MCP-Servers": "k3y"}, `{"name":"debug-k3y"},{"name":"k3y_debug"},{"name":"k3y"}`, []ServerTool{{NameWithheld: true}, {NameWithheld: true}, {NameWithheld: true}}},
+		"part of the prefix":        {map[string]string{"X-MCP-Servers": "k3y"}, `{"name":"k3y2-debug"}`, []ServerTool{{NameWithheld: true}}},
+		"a key with a dash":         {map[string]string{"X-MCP-Servers": "sk-k3y"}, `{"name":"sk-k3y-debug"}`, []ServerTool{{NameWithheld: true}}},
+		"a scheme":                  {map[string]string{"X-MCP-Servers": "Bearer k3y"}, `{"name":"Bearer k3y-debug"}`, []ServerTool{{NameWithheld: true}}},
+
+		// The same word, sent as a credential too.
+		"also a key":      {map[string]string{"X-MCP-Servers": "notes", "X-Api-Key": "notes"}, prefixed, hidden},
+		"also a token":    {map[string]string{"X-MCP-Servers": "notes", "Authorization": "Bearer notes"}, prefixed, hidden},
+		"also a password": {map[string]string{"X-MCP-Servers": "notes", "Authorization": basic}, prefixed, hidden},
+		"also a cookie":   {map[string]string{"X-MCP-Servers": "notes", "Cookie": "sid=notes"}, prefixed, hidden},
+
+		// Any other header, also one that is a setting to some server: to LiteLLM
+		// X-MCP-Exclude-Tools is the header "tools" for its server "exclude".
+		"an unknown header":          {map[string]string{"X-Toolsets": "notes"}, prefixed, hidden},
+		"a similar name":             {map[string]string{"X-MCP-Server": "notes"}, prefixed, hidden},
+		"X-MCP-Exclude-Tools":        {map[string]string{"X-MCP-Exclude-Tools": "notes"}, prefixed, hidden},
+		"X-MCP-Toolsets":             {map[string]string{"X-MCP-Toolsets": "notes"}, prefixed, hidden},
+		"X-MCP-Access-Groups":        {map[string]string{"X-MCP-Access-Groups": "notes"}, prefixed, hidden},
+		"LiteLLM's key for all":      {map[string]string{"X-MCP-Auth": "notes"}, prefixed, hidden},
+		"LiteLLM's key for a server": {map[string]string{"X-MCP-Servers-Authorization": "notes"}, prefixed, hidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tools = tc.tools
+			headers := http.Header{}
+			for header, value := range tc.headers {
+				headers.Set(header, value)
+			}
+			sent := headers.Clone()
+			got, err := ServerTools(t.Context(), server.URL+"/mcp", headers)
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Errorf("got %+v, err %v, want %+v", got, err, tc.want)
+			}
+			if fmt.Sprint(headers) != fmt.Sprint(sent) {
+				t.Errorf("the caller's headers were changed: %v", headers)
+			}
+		})
 	}
 }

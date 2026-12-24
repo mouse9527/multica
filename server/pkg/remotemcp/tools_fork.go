@@ -67,7 +67,6 @@ func ServerTools(ctx context.Context, rawEndpoint string, headers http.Header) (
 	}
 	tools := make([]ServerTool, 0, min(len(listed), maxListedTools))
 	size := 0
-	sent := sentValues(session.endpoint, headers)
 	for _, raw := range listed {
 		var received struct {
 			Name        string `json:"name"`
@@ -83,7 +82,15 @@ func ServerTools(ctx context.Context, rawEndpoint string, headers http.Header) (
 		if len(tools) == maxListedTools || size > MaxResponseBytes {
 			return nil, ErrResponseTooLarge
 		}
-		tool := ServerTool{Name: received.Name, Description: received.Description}
+		tools = append(tools, ServerTool{Name: received.Name, Description: received.Description})
+	}
+	if selectsServer(headers.Values(serversHeader), tools) {
+		headers = headers.Clone()
+		headers.Del(serversHeader)
+	}
+	sent := sentValues(session.endpoint, headers)
+	for i := range tools {
+		tool := &tools[i]
 		if tool.NameWithheld, err = sent.appearIn(ctx, tool.Name); err != nil {
 			return nil, err
 		}
@@ -96,9 +103,37 @@ func ServerTools(ctx context.Context, rawEndpoint string, headers http.Header) (
 		if tool.DescriptionWithheld {
 			tool.Description = ""
 		}
-		tools = append(tools, tool)
 	}
 	return tools, nil
+}
+
+// serversHeader names the server a client wants from a LiteLLM gateway, which
+// then puts that name and a "-" in front of the name of every tool:
+// https://docs.litellm.ai/docs/mcp
+const serversHeader = "X-Mcp-Servers"
+
+// selectsServer reports whether the values of serversHeader are the name of a
+// server and no credential, so that tools may repeat it. The header's name does
+// not settle that, since another server may read a key from it. That each tool
+// has the value as its prefix does: the server uses it as a name.
+//
+// Other settings count as credentials, because nothing in the answer tells them
+// apart. LiteLLM reads any other X-Mcp-{server}-{header} as a header for one of
+// its servers, so what is a setting to one server (X-Mcp-Exclude-Tools to
+// GitHub's) can be a key to another.
+func selectsServer(values []string, tools []ServerTool) bool {
+	// Only a value of one word: "Bearer x" is a credential, and LiteLLM's
+	// prefix has no spaces.
+	if len(values) != 1 || len(strings.Fields(values[0])) != 1 {
+		return false
+	}
+	for _, tool := range tools {
+		prefix, _, found := strings.Cut(tool.Name, "-")
+		if !found || !strings.EqualFold(prefix, strings.TrimSpace(values[0])) {
+			return false
+		}
+	}
+	return true
 }
 
 // sentValueSet are texts, in lower case, that must not come back.
@@ -107,32 +142,12 @@ type sentValueSet []string
 // minKeySegment is how long a segment of the endpoint's path is to count as a key.
 const minKeySegment = 16
 
-// settingHeaders say which servers, tools or mode a request is for, and never
-// authenticate it. Their values are words that tool names are made of: LiteLLM
-// puts the name a client selects in front of every tool.
-//
-// A header is here only because a server publishes that meaning for exactly
-// this name. How a value looks says nothing, since a key can be a word, and
-// neither does a prefix: LiteLLM takes keys in X-Mcp-Auth and in
-// X-Mcp-{server}-{header}. Any other header counts as a credential.
-//
-// https://docs.litellm.ai/docs/mcp
-// https://github.com/BerriAI/litellm/blob/main/litellm/types/proxy/auth/special_headers.py
-// https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md
-var settingHeaders = []string{ // as http.CanonicalHeaderKey spells them
-	// LiteLLM
-	"X-Mcp-Servers", "X-Mcp-Access-Groups",
-	// GitHub
-	"X-Mcp-Toolsets", "X-Mcp-Tools", "X-Mcp-Exclude-Tools", "X-Mcp-Readonly", "X-Mcp-Lockdown", "X-Mcp-Insiders",
-}
-
 // sentValues are the texts of a request to endpoint with headers that a server
 // may not pass on to whoever reads its tools, whatever their length:
 //
-//   - every header value, since any of them can be a key, except in
-//     settingHeaders;
-//   - the credential after a scheme ("Bearer x"), with and without padding, also
-//     in settingHeaders;
+//   - every header value, since any of them can be a key (ServerTools leaves
+//     out a header that selectsServer);
+//   - the credential after a scheme ("Bearer x"), with and without padding;
 //   - both halves of a Basic credential or of an "id:secret";
 //   - the values of Authorization parameters and of cookies;
 //   - every segment of the endpoint's path of minKeySegment characters or more,
@@ -171,9 +186,7 @@ func sentValues(endpoint *url.URL, headers http.Header) sentValueSet {
 		name = http.CanonicalHeaderKey(name)
 		for _, value := range values {
 			value = strings.TrimSpace(value)
-			if !slices.Contains(settingHeaders, name) {
-				add(value)
-			}
+			add(value)
 			scheme, credential, found := strings.Cut(value, " ")
 			scheme = strings.ToLower(scheme)
 			switch {
