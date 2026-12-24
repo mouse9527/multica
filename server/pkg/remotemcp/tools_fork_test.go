@@ -239,6 +239,7 @@ func TestServerToolsWithholdsRepeatedValues(t *testing.T) {
 // entry has here, which the viewer knows. Any other text sent to the server
 // counts as a key, whatever the header and the tools look like.
 func TestServerToolsShowTheNameOfTheEntry(t *testing.T) {
+	var repeated string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     json.RawMessage `json:"id"`
@@ -251,7 +252,7 @@ func TestServerToolsShowTheNameOfTheEntry(t *testing.T) {
 		case "notifications/initialized":
 			w.WriteHeader(http.StatusAccepted)
 		case "tools/list":
-			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"notes-search","description":"Got notes."}]}}`, req.ID)
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"%s-search","description":"Got %s."}]}}`, req.ID, repeated, repeated)
 		}
 	}))
 	defer server.Close()
@@ -265,15 +266,18 @@ func TestServerToolsShowTheNameOfTheEntry(t *testing.T) {
 		headers   map[string]string
 		want      []ServerTool
 	}{
-		"the entry's name":       {"notes", map[string]string{"x-mcp-servers": "notes"}, shown},
-		"in another letter case": {"Notes", map[string]string{"X-MCP-Servers": "notes"}, shown},
-		"next to a key":          {"notes", map[string]string{"X-MCP-Servers": "notes", "Authorization": "Bearer k3y"}, shown},
+		"the entry's name":          {"notes", map[string]string{"x-mcp-servers": "notes"}, shown},
+		"the entry's name, capital": {"Notes", map[string]string{"X-MCP-Servers": "Notes"}, []ServerTool{{Name: "Notes-search", Description: "Got Notes."}}},
+		"next to a key":             {"notes", map[string]string{"X-MCP-Servers": "notes", "Authorization": "Bearer k3y"}, shown},
 
 		// The server may read a key from this header, and its tool may start
 		// with the same word by chance.
-		"a key, by another name":    {"tools", map[string]string{"X-MCP-Servers": "notes"}, hidden},
-		"a key, without a name":     {"", map[string]string{"X-MCP-Servers": "notes"}, hidden},
-		"a key in a longer name":    {"my-notes", map[string]string{"X-MCP-Servers": "notes"}, hidden},
+		"a key, by another name": {"tools", map[string]string{"X-MCP-Servers": "notes"}, hidden},
+		"a key, without a name":  {"", map[string]string{"X-MCP-Servers": "notes"}, hidden},
+		"a key in a longer name": {"my-notes", map[string]string{"X-MCP-Servers": "notes"}, hidden},
+		// The page does not show how the key is written.
+		"a key in mixed case":       {"notes", map[string]string{"X-MCP-Servers": "NoTeS"}, hidden},
+		"a key in lower case":       {"Notes", map[string]string{"X-MCP-Servers": "notes"}, hidden},
 		"a longer key":              {"notes", map[string]string{"X-MCP-Servers": "notes-search"}, []ServerTool{{NameWithheld: true, Description: "Got notes."}}},
 		"a key after a scheme":      {"notes", map[string]string{"X-MCP-Servers": "Bearer notes"}, hidden},
 		"another header":            {"notes", map[string]string{"X-Api-Key": "notes"}, hidden},
@@ -290,8 +294,12 @@ func TestServerToolsShowTheNameOfTheEntry(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			headers := http.Header{}
+			repeated = "notes"
 			for header, value := range tc.headers {
 				headers.Set(header, value)
+				if strings.EqualFold(value, "notes") {
+					repeated = value // as it was sent
+				}
 			}
 			got, err := ServerTools(t.Context(), tc.entryName, server.URL+"/mcp", headers)
 			if err != nil || !slices.Equal(got, tc.want) {

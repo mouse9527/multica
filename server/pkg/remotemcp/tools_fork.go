@@ -48,10 +48,10 @@ const serversHeader = "X-Mcp-Servers"
 //
 // Whoever sees the tools may not be allowed to see the headers; see ServerTool
 // for what is withheld. They do see entryName, the name this server has in
-// Multica. So a serversHeader with just that name is no secret from them, and
-// tools may repeat it. Nothing less will do: a setting to one server can be a
-// key to another, whatever the header's name, and what the server answers
-// proves nothing about what it was sent.
+// Multica. So a serversHeader with exactly that name, letter case included, is
+// no secret from them, and tools may repeat it. Nothing less will do: a setting
+// to one server can be a key to another, whatever the header's name, and what
+// the server answers proves nothing about what it was sent.
 //
 // Other errors can quote the server; they are for classifying, not for showing
 // or logging.
@@ -77,7 +77,7 @@ func ServerTools(ctx context.Context, entryName, rawEndpoint string, headers htt
 	tools := make([]ServerTool, 0, min(len(listed), maxListedTools))
 	size := 0
 	secret := headers.Clone()
-	if servers := headers.Values(serversHeader); len(servers) == 1 && strings.EqualFold(strings.TrimSpace(servers[0]), entryName) {
+	if slices.Equal(headers.Values(serversHeader), []string{entryName}) {
 		secret.Del(serversHeader)
 	}
 	sent := sentValues(session.endpoint, secret)
