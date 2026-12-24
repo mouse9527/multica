@@ -694,7 +694,7 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 
 ## 查看 MCP 的工具（M-1096）
 
-没有开关和迁移。两个只读接口：`GET /api/workspaces/{id}/mcp-servers/{serverId}/tools`（工作区库条目，任何成员）和 `GET /api/agents/{id}/mcp-tools?name=<条目名>`（智能体自己的条目，能读它 MCP 配置的人）。读不到时返回 200 加 `problem` 代码，不带对方服务器的原文。OAuth 条目只用当前查看者自己的连接；智能体自己的 OAuth 条目只有所有者能看。查看不能弄坏连接（`TokenSource.ViewCredential`）：只在令牌到期或快到期、并且有 refresh token 时续期，和后台续期一样只有 `invalid_grant` 才标成需要重新连接；对方返回 401 时只报告，不改连接。工作区开了 `always_redact_env` 时，智能体自己的条目一律拒绝，和 `GET /api/agents/{id}` 一致。发出去的请求头值、令牌和地址如果被对方写进工具的名称或说明，返回前会被遮住（`tools_fork.go` 的 `sentValues`）。带固定请求头的条目不享受 `MULTICA_MCP_OAUTH_ALLOWED_ORIGINS`，内网地址一律不连。
+没有开关和迁移。两个只读接口：`GET /api/workspaces/{id}/mcp-servers/{serverId}/tools`（工作区库条目，任何成员）和 `GET /api/agents/{id}/mcp-tools?name=<条目名>`（智能体自己的条目，能读它 MCP 配置的人）。读不到时返回 200 加 `problem` 代码，不带对方服务器的原文。OAuth 条目只用当前查看者自己的连接；智能体自己的 OAuth 条目只有所有者能看。查看不能弄坏连接（`TokenSource.ViewCredential`）：只在令牌到期或快到期、并且有 refresh token 时续期，和后台续期一样只有 `invalid_grant` 才标成需要重新连接；对方返回 401 时只报告，不改连接。工作区开了 `always_redact_env` 时，智能体自己的条目一律拒绝，和 `GET /api/agents/{id}` 一致。发出去的请求头值、令牌和地址如果被对方写进工具的名称或说明，返回前会被遮住（`tools_fork.go` 的 `sentValues`）；少于 8 个字符的值一旦出现，整个名称或说明换成 `[redacted]`。带固定请求头的条目不享受 `MULTICA_MCP_OAUTH_ALLOWED_ORIGINS`，内网地址一律不连。
 
 逻辑在 fork 文件里：`server/internal/handler/mcp_tools.go`、`server/internal/mcpoauth/tools.go`、`server/pkg/remotemcp/tools_fork.go`（复用上游的 `OpenSession`、`ListTools` 和 `Session.client`）、`packages/core/workspace/mcp-server-tools.ts`、`packages/views/common/mcp-server-tools.tsx`，文案在 `mcpoauth.json` 的 `tools`。`problem` 代码在 Go 的 `mcpTools*` 和前端的 `PROBLEMS` 各一份，要一起改。上游文件里的钩子：
 

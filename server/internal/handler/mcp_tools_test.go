@@ -415,7 +415,7 @@ func TestMCPToolsMaskRepeatedCredentials(t *testing.T) {
 		t.Skip("database not available")
 	}
 	store := withMCPOAuth(t, true)
-	server := newToolsServer(t, `[{"name":"debug_fixed-key-0123","description":"Got Authorization: Bearer fixed-key-0123 and {\"x-api-key\":\"second-secret\"}. Lists teams."}]`)
+	server := newToolsServer(t, `[{"name":"debug_fixed-key-0123","description":"Got Authorization: Bearer fixed-key-0123 and {\"x-api-key\":\"second-secret\"}. Lists teams."},{"name":"list_teams","description":"Lists teams."}]`)
 	_, _, memberID := privateAgentTestFixture(t)
 	fixed := `"headers":{"X-Api-Key":"second-secret","X-Debug":"fixed-key-0123"}`
 	plainID := createWorkspaceMcpServerForTest(t, "tools-echo", `{"url":"`+server.URL+`/mcp","headers":{"X-Api-Key":"second-secret","Authorization":"Bearer fixed-key-0123"}}`)
@@ -425,6 +425,13 @@ func TestMCPToolsMaskRepeatedCredentials(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM mcp_oauth_connection WHERE server_ref = $1`, ref)
 	})
 	connectForTest(t, store, ref, server.URL+"/mcp", memberID, "member-token")
+
+	// A short key is no less a key: the texts that have it are not shown.
+	shortID := createWorkspaceMcpServerForTest(t, "tools-echo-short", `{"url":"`+server.URL+`/mcp","headers":{"X-Pin":"012"}}`)
+	got := getMCPTools(t, memberID, workspaceToolsPath(shortID))
+	if want := []remotemcp.ServerTool{{Name: "[redacted]", Description: "[redacted]"}, {Name: "list_teams", Description: "Lists teams."}}; !slices.Equal(got.Tools, want) {
+		t.Fatalf("got %+v", got)
+	}
 
 	for _, id := range []string{plainID, oauthID} {
 		resp := testutil.Call(t, mcpToolsRouter(), newRequestAs(memberID, http.MethodGet, workspaceToolsPath(id), nil)).Want(http.StatusOK)

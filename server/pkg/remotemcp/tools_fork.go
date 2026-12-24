@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -64,7 +63,7 @@ func ServerTools(ctx context.Context, rawEndpoint string, headers http.Header) (
 		return nil, err
 	}
 	tools := make([]ServerTool, 0, min(len(listed), maxListedTools))
-	size := 0
+	size, returned := 0, 0
 	sent := sentValues(session.endpoint, headers)
 	for _, raw := range listed {
 		var tool ServerTool
@@ -74,39 +73,44 @@ func ServerTools(ctx context.Context, rawEndpoint string, headers http.Header) (
 		if strings.TrimSpace(tool.Name) == "" {
 			continue
 		}
+		// Counted as received and as returned: masking can make a text longer.
 		size += len(tool.Name) + len(tool.Description)
 		if len(tools) == maxListedTools || size > MaxResponseBytes {
 			return nil, ErrResponseTooLarge
 		}
-		tools = append(tools, ServerTool{Name: sent.mask(tool.Name), Description: sent.mask(tool.Description)})
+		for _, text := range []*string{&tool.Name, &tool.Description} {
+			masked, ok := sent.mask(*text, MaxResponseBytes-returned)
+			if !ok {
+				return nil, ErrResponseTooLarge
+			}
+			returned += len(masked)
+			*text = masked
+		}
+		tools = append(tools, tool)
 	}
 	return tools, nil
 }
 
 const (
 	sentValuePlaceholder = "[redacted]"
-	// A header value shorter than minSentValue ("1", "en") is no credential,
-	// and masking it would garble ordinary text.
-	minSentValue = 4
-	// A value shorter than wholeWordBelow is only masked as a word of its own.
-	wholeWordBelow = 8
+	// Below shortSentValue characters a value cannot be cut out of a text: what
+	// is left around the gaps would tell it. Then the whole text is replaced.
+	shortSentValue = 8
 	// minSentSegment is how long a path segment is that may be a key; "mcp" and
-	// "v1" are not.
+	// "github" are not.
 	minSentSegment = 16
 )
 
-// sentValue is one text that must not come back.
-type sentValue struct {
-	re        *regexp.Regexp
-	wholeWord bool
+// sentValueSet are texts that must not come back.
+type sentValueSet struct {
+	long  []*regexp.Regexp
+	short []string
 }
 
-type sentValueSet []sentValue
-
 // sentValues are the texts of a request to endpoint with headers that a server
-// may not pass on to whoever reads its tools: every header value, since any of
-// them can be a key, the credentials within one ("Bearer x", Basic, cookies),
-// the endpoint and any key in its path.
+// may not pass on to whoever reads its tools: every header value, whatever its
+// length, since any of them can be a key; the credentials within one ("Bearer
+// x", Basic, parameters, cookies); the endpoint and any key in its path.
 //
 // This is against a server that repeats what it got, say in a diagnostic tool.
 // One that wants to give a credential away can always disguise it.
@@ -114,35 +118,44 @@ func sentValues(endpoint *url.URL, headers http.Header) sentValueSet {
 	texts := map[string]bool{}
 	add := func(text string) {
 		text = strings.TrimSpace(text)
-		if !utf8.ValidString(text) || utf8.RuneCountInString(text) < minSentValue {
+		if text == "" || !utf8.ValidString(text) {
 			return
 		}
 		texts[text] = true
 		texts[url.QueryEscape(text)] = true
 	}
+	// addParameters adds the values of name=value pairs. The "=" that pads
+	// base64 is not one.
+	addParameters := func(pairs, separators string) {
+		for _, pair := range strings.FieldsFunc(pairs, func(r rune) bool { return strings.ContainsRune(separators, r) }) {
+			if _, value, ok := strings.Cut(pair, "="); ok && strings.Trim(value, "= ") != "" {
+				add(strings.Trim(value, `" `))
+			}
+		}
+	}
 	for name, values := range headers {
+		name = http.CanonicalHeaderKey(name)
 		for _, value := range values {
 			value = strings.TrimSpace(value)
 			add(value)
 			scheme, rest, _ := strings.Cut(value, " ")
-			switch strings.ToLower(scheme) {
-			case "basic":
+			scheme, rest = strings.ToLower(scheme), strings.TrimSpace(rest)
+			if name == "Authorization" || slices.Contains([]string{"basic", "bearer", "token", "apikey", "api-key", "key"}, scheme) {
 				add(rest)
-				if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(rest)); err == nil {
+				add(strings.TrimRight(rest, "="))
+			}
+			if scheme == "basic" {
+				if decoded, err := base64.StdEncoding.DecodeString(rest); err == nil {
 					_, password, _ := strings.Cut(string(decoded), ":")
 					add(string(decoded))
 					add(password)
 				}
-			case "bearer", "token", "apikey", "api-key", "key":
-				add(rest)
 			}
-			// Both can hold several, as name=value.
-			if name := http.CanonicalHeaderKey(name); name == "Authorization" || name == "Cookie" {
-				for _, piece := range strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune(" \t;,=:\"'", r) }) {
-					if len(piece) >= wholeWordBelow {
-						add(piece)
-					}
-				}
+			switch name {
+			case "Authorization":
+				addParameters(value, " ,;")
+			case "Cookie":
+				addParameters(value, ";")
 			}
 		}
 	}
@@ -157,52 +170,54 @@ func sentValues(endpoint *url.URL, headers http.Header) sentValueSet {
 		}
 	}
 
-	// The longest first: masking a part would leave the rest of the whole.
-	ordered := make([]string, 0, len(texts))
+	var set sentValueSet
 	for text := range texts {
-		ordered = append(ordered, text)
-	}
-	slices.SortFunc(ordered, func(a, b string) int {
-		if len(a) != len(b) {
-			return len(b) - len(a)
+		if utf8.RuneCountInString(text) < shortSentValue {
+			set.short = append(set.short, text)
+		} else {
+			set.long = append(set.long, regexp.MustCompile(`(?i)`+regexp.QuoteMeta(text)))
 		}
-		return strings.Compare(a, b)
-	})
-	set := make(sentValueSet, 0, len(ordered))
-	for _, text := range ordered {
-		set = append(set, sentValue{
-			re:        regexp.MustCompile(`(?i)` + regexp.QuoteMeta(text)),
-			wholeWord: utf8.RuneCountInString(text) < wholeWordBelow,
-		})
 	}
 	return set
 }
 
-func (set sentValueSet) mask(text string) string {
-	for _, value := range set {
-		found := value.re.FindAllStringIndex(text, -1)
-		if len(found) == 0 {
-			continue
+// mask returns text without the set's values, or false when that would be
+// longer than limit bytes; it stops there rather than building it.
+func (set sentValueSet) mask(text string, limit int) (string, bool) {
+	for _, value := range set.short {
+		if strings.Contains(text, value) {
+			return sentValuePlaceholder, len(sentValuePlaceholder) <= limit
 		}
-		var out strings.Builder
-		end := 0
-		for _, at := range found {
-			if value.wholeWord && !isWholeWord(text, at[0], at[1]) {
-				continue
-			}
-			out.WriteString(text[end:at[0]])
-			out.WriteString(sentValuePlaceholder)
-			end = at[1]
-		}
-		out.WriteString(text[end:])
-		text = out.String()
 	}
-	return text
-}
+	// All are looked up in the text as it came, so that one that overlaps
+	// another is not missed and a placeholder is never searched.
+	var found [][]int
+	for _, value := range set.long {
+		found = append(found, value.FindAllStringIndex(text, -1)...)
+	}
+	slices.SortFunc(found, func(a, b []int) int { return a[0] - b[0] })
 
-func isWholeWord(text string, start, end int) bool {
-	inWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
-	before, _ := utf8.DecodeLastRuneInString(text[:start])
-	after, _ := utf8.DecodeRuneInString(text[end:])
-	return !inWord(before) && !inWord(after)
+	var out strings.Builder
+	write := func(part string) bool {
+		if out.Len()+len(part) > limit {
+			return false
+		}
+		out.WriteString(part)
+		return true
+	}
+	end := 0
+	for i := 0; i < len(found); {
+		start, stop := found[i][0], found[i][1]
+		for i++; i < len(found) && found[i][0] < stop; i++ {
+			stop = max(stop, found[i][1])
+		}
+		if !write(text[end:start]) || !write(sentValuePlaceholder) {
+			return "", false
+		}
+		end = stop
+	}
+	if !write(text[end:]) {
+		return "", false
+	}
+	return out.String(), true
 }
