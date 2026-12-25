@@ -1006,19 +1006,3 @@ func (h *Handler) ownerTodoBookOfTask(ctx context.Context, task *db.AgentTaskQue
 	}
 	return ownerTodoBook{}
 }
-
-// ownerTodoTurnNote is the to-do line of a chat turn, or "" when the chat
-// has no book or the read fails, which must not cost the turn.
-func (h *Handler) ownerTodoTurnNote(ctx context.Context, task *db.AgentTaskQueue, agent db.Agent, book ownerTodoBook) string {
-	if !book.has {
-		return ""
-	}
-	chat := agentrouter.OwnerTodoChat{WorkspaceID: uuidToString(agent.WorkspaceID), ChatSessionID: uuidToString(task.ChatSessionID)}
-	open, decided, settling, err := h.routerStore().OwnerTodoCounts(ctx, chat.WorkspaceID, chat.ChatSessionID)
-	if err != nil {
-		slog.Warn("owner to-do: turn note read failed; claiming without it",
-			"task_id", uuidToString(task.ID), "chat_session_id", uuidToString(task.ChatSessionID), "error", err)
-		return ""
-	}
-	return agentrouter.OwnerTodoTurnNote(open, decided, settling, book.rules)
-}

@@ -1514,29 +1514,40 @@ func MoveOwnerTodos(ctx context.Context, tx pgx.Tx, workspaceID, fromChatID, toC
 	return tag.RowsAffected(), nil
 }
 
-// OwnerTodoTurnNote is the line every turn of a chat with the book gets, so
-// a decision is read even when the message that announced it never started a
-// turn. settling counts the owner's choices that can still be undone, which
-// are not decisions yet. record says the chat runs on the book's rules
-// (OwnerTodoScope.All), where the agent records the choices the owner types;
-// a pilot chat without them gets the line it had before.
-func OwnerTodoTurnNote(open, decided, settling int, record bool) string {
+// OwnerTodoTurnNote is what the instructions of every turn of a chat with the
+// book say about it. It takes no counts on purpose: the instructions must read
+// the same on every turn of a session (M-1112), and OwnerTodoCountsLine, ahead
+// of the turn's message, says how the book stands. record says the chat runs
+// on the book's rules (OwnerTodoScope.All), where the agent records the
+// choices the owner types; a pilot chat is not told to.
+func OwnerTodoTurnNote(record bool) string {
 	var b strings.Builder
 	b.WriteString("## Owner to-dos\n\n")
-	fmt.Fprintf(&b, "This chat's to-do book has %d open item(s) and %d new decision(s) from the owner.", open, decided)
-	if decided > 0 {
-		b.WriteString(" Read them with `multica todo list`, act on each decision, then `multica todo ack <id>`.")
-	} else {
-		b.WriteString(" Read them with `multica todo list`.")
-	}
-	if settling > 0 {
-		fmt.Fprintf(&b, " %d more choice(s) the owner just made can still be undone for a few seconds (status `settling`): "+
-			"do not act on them; they come into the chat as the owner's message once they settle, choices made together in one message.", settling)
-	}
+	b.WriteString("Each turn's message opens with a line from the platform, not from the owner, that says how many items of this chat's to-do book are open " +
+		"and how many decisions of the owner's are new. " +
+		"Read them with `multica todo list`, act on each new decision, then `multica todo ack <id>`. " +
+		"A choice with status `settling` can still be undone for a few seconds: " +
+		"do not act on it; it comes into the chat as the owner's message once it settles, choices made together in one message.")
 	if record {
 		b.WriteString(" A plain choice the owner types in the chat instead (\"2B\": the card's place on their to-do bar while they wrote, and the option) goes on its card with `multica todo record`.")
 	}
 	b.WriteString(" How to write and read the book: \"Owner 待办账本\" in `multica router guide`.")
+	return b.String()
+}
+
+// OwnerTodoCountsLine opens the message of every turn of a chat with the book,
+// so a decision is read even when the message that announced it never started
+// a turn. settling counts the owner's choices that can still be undone, which
+// are not decisions yet. The label keeps it from reading as the owner's words.
+func OwnerTodoCountsLine(open, decided, settling int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[Owner to-dos · added by the platform, not written by the owner] This chat's to-do book has %d open item(s) and %d new decision(s) from the owner.", open, decided)
+	if decided > 0 {
+		b.WriteString(" Read the new decision(s) with `multica todo list`, act on each, then `multica todo ack <id>`.")
+	}
+	if settling > 0 {
+		fmt.Fprintf(&b, " %d more choice(s) the owner just made can still be undone for a few seconds (status `settling`): do not act on them yet.", settling)
+	}
 	return b.String()
 }
 
