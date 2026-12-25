@@ -434,14 +434,14 @@ func TestOwnerTodoTurnNote(t *testing.T) {
 	settleOwnerTodo(t, decided.ID)
 
 	sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "anything new?")
-	turn := claimChatTurn(t, rc.runtimeID)
+	prompt, instructions := claimChatTurn(t, rc.runtimeID)
 	for _, want := range []string{"## Owner to-dos", "`multica todo ack <id>`", superAgentNoteMarker} {
-		if !strings.Contains(turn.Agent.Instructions, want) {
-			t.Errorf("instructions lack %q:\n%s", want, turn.Agent.Instructions)
+		if !strings.Contains(instructions, want) {
+			t.Errorf("instructions lack %q:\n%s", want, instructions)
 		}
 	}
-	if want := agentrouter.OwnerTodoCountsLine(1, 1, 0) + "\n\n---\n\nanything new?"; turn.ChatMessage != want {
-		t.Errorf("turn message = %q, want %q", turn.ChatMessage, want)
+	if want := agentrouter.OwnerTodoCountsLine(1, 1, 0) + "\n\n---\n\nanything new?"; prompt != want {
+		t.Errorf("turn message = %q, want %q", prompt, want)
 	}
 
 	for name, setup := range map[string]func(){
@@ -454,12 +454,12 @@ func TestOwnerTodoTurnNote(t *testing.T) {
 		setup()
 		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE chat_session_id = $1 AND status IN ('queued', 'dispatched', 'running')`, rc.sessionID)
 		sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "and now?")
-		turn := claimChatTurn(t, rc.runtimeID)
-		if strings.Contains(turn.Agent.Instructions, "## Owner to-dos") {
-			t.Errorf("%s: instructions still carry the to-do section:\n%s", name, turn.Agent.Instructions)
+		prompt, instructions := claimChatTurn(t, rc.runtimeID)
+		if strings.Contains(instructions, "## Owner to-dos") {
+			t.Errorf("%s: instructions still carry the to-do section:\n%s", name, instructions)
 		}
-		if turn.ChatMessage != "and now?" {
-			t.Errorf("%s: turn message = %q, want the owner's words only", name, turn.ChatMessage)
+		if prompt != "and now?" {
+			t.Errorf("%s: turn message = %q, want the owner's words only", name, prompt)
 		}
 	}
 }

@@ -4,36 +4,12 @@ package handler
 
 import (
 	"context"
-	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
 	"github.com/multica-ai/multica/server/internal/service"
-	"github.com/multica-ai/multica/server/internal/testutil"
 )
-
-// claimedChatTurn is what the daemon reads of a claimed chat turn.
-type claimedChatTurn struct {
-	ID          string        `json:"id"`
-	ChatMessage string        `json:"chat_message"`
-	ThreadName  string        `json:"thread_name"`
-	Agent       TaskAgentData `json:"agent"`
-}
-
-func claimChatTurn(t *testing.T, runtimeID string) claimedChatTurn {
-	t.Helper()
-	dbfx.Exec(t, `UPDATE agent_runtime SET status = 'online', last_seen_at = now() WHERE id = $1`, runtimeID)
-	req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/claim", nil), "runtimeId", runtimeID)
-	var resp struct {
-		Task *claimedChatTurn `json:"task"`
-	}
-	testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK).JSON(&resp)
-	if resp.Task == nil {
-		t.Fatal("no turn to claim")
-	}
-	return *resp.Task
-}
 
 // One session, one turn of each kind, with the book changing before every
 // turn: the instructions stay the same to the byte, each turn's message opens
@@ -61,23 +37,22 @@ func TestOwnerTodoCountsRideInTheMessage(t *testing.T) {
 	}
 
 	var instructions string
-	take := func(kind string, open, decided int, input string) claimedChatTurn {
+	take := func(kind string, open, decided int, input string) {
 		t.Helper()
-		turn := claimChatTurn(t, rc.runtimeID)
-		rest, ok := strings.CutPrefix(turn.ChatMessage, agentrouter.OwnerTodoCountsLine(open, decided, 0)+"\n\n---\n\n")
+		prompt, got := claimChatTurn(t, rc.runtimeID)
+		rest, ok := strings.CutPrefix(prompt, agentrouter.OwnerTodoCountsLine(open, decided, 0)+"\n\n---\n\n")
 		if !ok || !strings.Contains(rest, input) {
-			t.Errorf("%s turn: message = %q, want %d open and %d decided ahead of %q", kind, turn.ChatMessage, open, decided, input)
+			t.Errorf("%s turn: message = %q, want %d open and %d decided ahead of %q", kind, prompt, open, decided, input)
 		}
-		if !strings.Contains(turn.Agent.Instructions, "## Owner to-dos") {
+		if !strings.Contains(got, "## Owner to-dos") {
 			t.Errorf("%s turn: instructions lack the to-do section", kind)
 		}
 		if instructions == "" {
-			instructions = turn.Agent.Instructions
-		} else if turn.Agent.Instructions != instructions {
-			t.Errorf("%s turn: instructions changed with the book:\n%s\n\nwere:\n%s", kind, turn.Agent.Instructions, instructions)
+			instructions = got
+		} else if got != instructions {
+			t.Errorf("%s turn: instructions changed with the book:\n%s\n\nwere:\n%s", kind, got, instructions)
 		}
-		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, turn.ID)
-		return turn
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE chat_session_id = $1 AND status = 'dispatched'`, rc.sessionID)
 	}
 
 	first := add("First")
@@ -87,8 +62,8 @@ func TestOwnerTodoCountsRideInTheMessage(t *testing.T) {
 	take("batch", 1, 0, agentrouter.RouterBatchLabel)
 
 	add("Second")
-	sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "anything new?")
-	owner := take("owner", 2, 0, "anything new?")
+	ownerTask := sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "anything new?")
+	take("owner", 2, 0, "anything new?")
 
 	if _, err := store.DecideOwnerTodo(ctx, todoChat, first.ID, "A", 1); err != nil {
 		t.Fatal(err)
@@ -98,7 +73,7 @@ func TestOwnerTodoCountsRideInTheMessage(t *testing.T) {
 	take("decision", 1, 1, agentrouter.OwnerTodoDecisionMessagePrefix)
 
 	add("Third")
-	source, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(owner.ID))
+	source, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(ownerTask))
 	if err != nil {
 		t.Fatal(err)
 	}
