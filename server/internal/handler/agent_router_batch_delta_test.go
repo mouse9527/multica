@@ -34,6 +34,8 @@ type deltaChat struct {
 	store  *agentrouter.Store
 	subID  string
 	events int
+	// capabilities is the claiming daemon's X-Client-Capabilities.
+	capabilities string
 }
 
 type deltaTurn struct {
@@ -93,6 +95,7 @@ func (c *deltaChat) claim() deltaTurn {
 	dbfx.Exec(c.t, `UPDATE agent_runtime SET status = 'online', last_seen_at = now() WHERE id = $1`, c.runtimeID)
 	w := httptest.NewRecorder()
 	req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/runtimes/"+c.runtimeID+"/claim", nil), "runtimeId", c.runtimeID)
+	req.Header.Set("X-Client-Capabilities", c.capabilities)
 	testHandler.ClaimTaskByRuntime(w, req)
 	var resp struct {
 		Task *deltaTurn `json:"task"`
@@ -186,6 +189,54 @@ func TestResumedBatchRepeatsOnlyAChangedState(t *testing.T) {
 	}
 }
 
+// A daemon that does not report compaction counts as not compacted, so the
+// short form needs no daemon upgrade. A later report of one still counts.
+func TestResumedBatchIsShortWithoutACompactionReport(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	c := newDeltaChat(t, true)
+	first := c.batch()
+	c.wantWhole(first)
+	c.complete(first, "session-a", "")
+	for range 2 {
+		turn := c.batch()
+		if short := c.wantShort(turn); strings.Contains(short, "LEDGER-") || !strings.Contains(short, "State (revision 1)") {
+			t.Errorf("unchanged state: want its revision and not its text:\n%s", short)
+		}
+		c.complete(turn, "session-a", "")
+	}
+	c.complete(c.ownerTurn(), "session-a", protocol.ContextCompacted)
+	c.wantWhole(c.batch())
+}
+
+// The codex and hermes adapters open a new thread themselves when a resume is
+// refused. An older daemon would send that thread the short form, so it is
+// never offered one.
+func TestResumedBatchComesWholeWhereANewThreadWouldGetTheShortForm(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	for _, provider := range []string{"codex", "hermes"} {
+		t.Run(provider, func(t *testing.T) {
+			c := newDeltaChat(t, true)
+			dbfx.Exec(t, `UPDATE agent_runtime SET provider = $2 WHERE id = $1`, c.runtimeID, provider)
+			c.complete(c.batch(), "session-a", "")
+			old := c.batch()
+			if old.PriorSessionID != "session-a" {
+				t.Fatalf("prior session = %q, want a resumed turn", old.PriorSessionID)
+			}
+			c.wantWhole(old)
+			c.complete(old, "session-a", "")
+
+			c.capabilities = protocol.DaemonCapabilityFreshThreadWholeInputV1
+			if short := c.wantShort(c.batch()); strings.Contains(short, "LEDGER-") {
+				t.Errorf("unchanged state repeated for a daemon with the capability:\n%s", short)
+			}
+		})
+	}
+}
+
 // Whatever leaves it unproven that the session read the earlier batch gets
 // the whole one.
 func TestResumedBatchComesWholeWhenUnsure(t *testing.T) {
@@ -200,9 +251,6 @@ func TestResumedBatchComesWholeWhenUnsure(t *testing.T) {
 		},
 		"owner turn compacted the session": func(c *deltaChat) {
 			c.complete(c.ownerTurn(), "session-a", protocol.ContextCompacted)
-		},
-		"daemon does not report compaction": func(c *deltaChat) {
-			c.complete(c.batch(), "session-a", "")
 		},
 		"last batch run failed": func(c *deltaChat) {
 			if _, err := testHandler.TaskService.FailTask(c.ctx, parseUUID(c.batch().ID), "run timed out", "session-a", "/work/delta", "", "timeout", false, "", ""); err != nil {

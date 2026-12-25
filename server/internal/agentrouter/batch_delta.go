@@ -25,8 +25,9 @@ import (
 // batch.
 //
 // What the session has is never remembered separately, it is read back from
-// the chat: see ResumedChatBatch. Anything that cannot be proven falls back to
-// the whole batch.
+// the chat: see ResumedChatBatch, also for the one thing taken on trust, a run
+// that does not report compaction. Anything else that cannot be proven falls
+// back to the whole batch.
 
 const (
 	// FlagBatchDelta is the feature flag (FF_ROUTER_BATCH_DELTA). It only takes
@@ -93,32 +94,25 @@ func splitChatBatch(content string) (batchSections, bool) {
 // slimChatBatch is content without what the session already read: the rules
 // when lastBatch, the newest batch of any subscription in the session, had the
 // same ones, and the open issues and state against previous, the
-// subscription's own newest batch there. It returns false when nothing gets
-// shorter.
+// subscription's own newest batch there. What the session read decides, not
+// the size: a state of one line is not repeated either. It returns false when
+// the session read none of it.
 func slimChatBatch(content, lastBatch, previous string) (string, bool) {
 	cur, ok := splitChatBatch(content)
 	if !ok {
 		return "", false
 	}
-	out := cur
+	out, seen := cur, false
 	if last, ok := splitChatBatch(lastBatch); ok && last.rules == cur.rules {
-		out.rules = shorter(seenRules(cur.rules), cur.rules)
+		out.rules, seen = seenRules(cur.rules), true
 	}
 	if prev, ok := splitChatBatch(previous); ok && prev.subscriptionID == cur.subscriptionID {
-		out.issues = shorter(changedIssues(prev, cur), cur.issues)
+		out.issues, seen = changedIssues(prev, cur), true
 		if prev.state == cur.state {
-			out.state = shorter(seenState(cur), cur.state)
+			out.state = seenState(cur)
 		}
 	}
-	slim := out.head + out.rules + out.events + out.issues + out.state
-	return slim, len(slim) < len(content)
-}
-
-func shorter(a, b string) string {
-	if len(a) < len(b) {
-		return a
-	}
-	return b
+	return out.head + out.rules + out.events + out.issues + out.state, seen
 }
 
 // seenRules stands in for rules the session already read. It repeats the few
@@ -223,12 +217,17 @@ func changedIssues(prev, cur batchSections) string {
 // leaves out.
 //
 // The session has read a batch when every run of the chat from that batch's
-// turn on completed in this same session and reported that its context was not
-// compacted. So the runs are walked back from the newest and the walk ends at
-// the first that failed or was cancelled, ran in another session, was
-// compacted, or does not say. The oldest batch in such a stretch was delivered
-// whole, or short because the session had read it already, so what later ones
-// left out is in the session too.
+// turn on completed in this same session and none reported that its context
+// was compacted. So the runs are walked back from the newest and the walk ends
+// at the first that failed or was cancelled, ran in another session, or was
+// compacted. The oldest batch in such a stretch was delivered whole, or short
+// because the session had read it already, so what later ones left out is in
+// the session too.
+//
+// A run that does not say (an older daemon, a runtime that cannot tell) counts
+// as not compacted, by the owner's decision: if it was, the turn misses the
+// state's text, and the short form still has its revision and the command that
+// reads it.
 func (s *Store) ResumedChatBatch(ctx context.Context, chatSessionID, taskID, providerSession, input string) (string, bool, error) {
 	cur, ok := splitChatBatch(input)
 	if !ok || providerSession == "" {
@@ -238,7 +237,7 @@ func (s *Store) ResumedChatBatch(ctx context.Context, chatSessionID, taskID, pro
 	err := s.DB.QueryRow(ctx, `
 		WITH ran AS (
 		    SELECT COALESCE(t.chat_input_task_id, t.id) AS input_id,
-		           (t.status = 'completed' AND t.session_id = $3::text AND t.result->>'context_compaction' = $6::text) IS TRUE AS kept,
+		           (t.status = 'completed' AND t.session_id = $3::text AND t.result->>'context_compaction' IS DISTINCT FROM $6::text) IS TRUE AS kept,
 		           row_number() OVER (ORDER BY COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC, t.created_at DESC, t.id DESC) AS n
 		    FROM agent_task_queue t
 		    WHERE t.chat_session_id = $1::uuid AND t.id <> $2::uuid AND t.status NOT IN ('queued', 'deferred')
@@ -255,7 +254,7 @@ func (s *Store) ResumedChatBatch(ctx context.Context, chatSessionID, taskID, pro
 		    JOIN chat_message m ON m.task_id = COALESCE(t.chat_input_task_id, t.id)
 		    WHERE t.id = $2::uuid AND m.role = 'user' AND m.message_kind = 'router_batch' AND m.content = $4::text)`,
 		chatSessionID, taskID, providerSession, input,
-		RouterBatchLabel+"\n"+batchHeadPrefix+cur.subscriptionID+" (", protocol.ContextNotCompacted,
+		RouterBatchLabel+"\n"+batchHeadPrefix+cur.subscriptionID+" (", protocol.ContextCompacted,
 	).Scan(&last, &previous)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil

@@ -107,6 +107,48 @@ func TestSlimChatBatchCarriesAChangedState(t *testing.T) {
 	}
 }
 
+// What was read decides, not the size: a state and an issue list shorter than
+// the lines that stand in for them are not repeated either.
+func TestSlimChatBatchLeavesOutShortSectionsToo(t *testing.T) {
+	small := func(revision int64) noteInput {
+		in := deltaInput(revision)
+		in.sub.State = "等回复"
+		in.inflight, in.inflightTotal = in.inflight[:1], 1
+		return in
+	}
+	prev := buildNote(small(3))
+	s, ok := splitChatBatch(mustSlim(t, buildNote(small(3)), prev, prev))
+	if !ok {
+		t.Fatal("a slim batch still splits")
+	}
+	if strings.Contains(s.issues, "- RT-101 [") || !strings.Contains(s.issues, "(1 of 1)") || !strings.Contains(s.issues, "- no change\n") {
+		t.Errorf("the one unchanged issue is repeated:\n%s", s.issues)
+	}
+	if strings.Contains(s.state, "等回复") {
+		t.Errorf("a short unchanged state is repeated:\n%s", s.state)
+	}
+	for _, want := range []string{
+		"State (revision 3)",
+		"`multica router state set " + deltaSub + " --expect-revision 3 --state-file <path>`",
+		"`multica router state get " + deltaSub + "`",
+	} {
+		if !strings.Contains(s.state, want) {
+			t.Errorf("state lacks %q:\n%s", want, s.state)
+		}
+	}
+
+	s, _ = splitChatBatch(mustSlim(t, buildNote(small(4)), prev, prev))
+	if !strings.Contains(s.state, "State (revision 4)") || !strings.Contains(s.state, "等回复") {
+		t.Errorf("a short state at a new revision must come whole:\n%s", s.state)
+	}
+	next := small(3)
+	next.inflight[0].Status = "in_review"
+	s, _ = splitChatBatch(mustSlim(t, buildNote(next), prev, prev))
+	if !strings.Contains(s.issues, "- RT-101 [in_review]") || strings.Contains(s.state, "等回复") {
+		t.Errorf("want the changed issue and not the unchanged state:\n%s%s", s.issues, s.state)
+	}
+}
+
 func TestSlimChatBatchListsOnlyChangedIssues(t *testing.T) {
 	prev := buildNote(deltaInput(3))
 	next := deltaInput(3)

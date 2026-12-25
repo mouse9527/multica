@@ -399,10 +399,11 @@ Super Agent 的使用说明不再作为 skill 维护（手工导入的 skill 不
 - **每一轮的 Super Agent 说明用短版（M-423）**：上面几条规则原来以简短版（`routerSubscribedMeans`、`routerWakeupSplit`、`routerOwnerDecisions`、`routerReplyFormat`）原样进每一轮的「## Super Agent」段，约 3.6KB。这一段在每一轮的 instructions 里，长期运行的 Super Agent chat 每开一个新会话都要付一遍。现在每一轮的说明改用 `chat_turn.go` 里的短版（`turnSubscribedMeans`、`turnWakeupSplit`、`turnOwnerDecisions`、`turnReplyFormat`），只删重复和举例，规则本身都在：「订阅」只指范围、范围外先问 Owner；范围内的 issue 不建 chat wakeup；决定要能独立成立；回复末尾的「需要你处理」只列 Owner 现在能做的事、每次列全、没有写「目前没有」；没事可报的批次不弹通知（`[无需你处理]`），静默回复也列全部未结事项；时区、已合并不等于已修好、转述前读最新状态。末尾一句把原因和例子指向 `multica router guide` 的对应各节。一个订阅时这一段从 3,605 字符降到 2,124 字符。批次说明（包括锚点运行和 `router_batch_slim` 关闭时的 chat 批次）仍用原来的长版，不变。
 - **续接会话的批次只带变化（M-1113，开关 `router_batch_delta`）**：批次写进 chat 时始终是全文。领取时如果这一轮续接 provider 会话，服务端读回这个会话已经读过的批次，另外生成一份短版放进 `chat_resume_message`，全文仍在 `chat_message`。
   - **短版**：固定规则换成几句提醒（不是 Owner 写的、`[无需你处理]` 约定、待办进账本、规则在哪里）；未关 issue 只列和本订阅上一批相比有变化的（只有「多久前更新」不同不算）和不再列出的；`state` 版本没变时只留版本号和读写命令，版本变了（不管谁改的）就带全文。事件照旧全部列出。
-  - **什么算已经读过**：从最近一次运行往回看，每一次都要在同一个会话里正常完成，并且 daemon 报告没有压缩上下文（完成回调的 `context_compaction` 为 `none`）。遇到失败、取消、别的会话、压缩过或没报告的运行就停，更早的批次都不算。换了新 chat、没有会话可续接、读取出错时也带全文。
-  - **续接失败**：daemon 改开新会话时用 `chat_message` 全文，包括 Codex、Hermes 在适配器内部改开新线程的情况。
-  - **需要新 daemon**：旧 daemon 不报告压缩，服务端就一直给全文，行为和之前一样。目前 claude、codex、zcode 会报告，其他运行时一直是全文。
-  - **剩下的缺口**：压缩如果恰好发生在正要读短版的这一轮里，短版已经发出。短版写明了用 `multica router state get` 重读，下一批恢复全文。
+  - **什么算已经读过**：从最近一次运行往回看，每一次都要在同一个会话里正常完成，并且 daemon 没有报告压缩过上下文（完成回调的 `context_compaction` 不是 `compacted`）。遇到失败、取消、别的会话或压缩过的运行就停，更早的批次都不算。省不省略只看会话读没读过，不比字节数，很短的 `state` 也不重复。换了新 chat、没有会话可续接、读取出错时也带全文。
+  - **没报告压缩时**：按没压缩过处理，照样给短版（Owner 2026-12-25）。旧 daemon 都不报告；新 daemon 只有 claude、codex、zcode 会报告。代价：上下文如果真被压缩过，智能体可能漏看之前的 `state`；短版仍写着版本号和重读命令。
+  - **续接失败**：daemon 改开新会话时用 `chat_message` 全文。codex 和 hermes 例外：它们的适配器会自己改开新线程，旧 daemon 这时发出去的是短版。所以领取这两种运行时（含同协议的内置运行时）的 daemon 必须带能力 `fresh-thread-whole-input-v1`，服务端才给短版，否则一直给全文。
+  - **要不要升级 daemon**：claude 等其他运行时不用，上线服务端并打开开关就生效；codex、hermes 要升级后才有短版。升级还会带来压缩报告，压缩之后的下一批恢复全文。
+  - **剩下的缺口**：压缩如果恰好发生在正要读短版的这一轮里，短版已经发出。短版写明了用 `multica router state get` 重读，daemon 报告了压缩的话，下一批恢复全文。
 
 ### 提示词分层：Super Agent 的内容只来自 chat 层（M-250）
 

@@ -239,6 +239,8 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityMCPOAuthProxyV1,
 		// mouse9527/multica fork (M-820).
 		protocol.DaemonCapabilityMCPOAuthProxyHeadersV1,
+		// mouse9527/multica fork (M-1113).
+		protocol.DaemonCapabilityFreshThreadWholeInputV1,
 	}
 }
 

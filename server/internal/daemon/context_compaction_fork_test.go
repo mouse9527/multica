@@ -59,6 +59,12 @@ func TestCompletedReportCarriesContextCompaction(t *testing.T) {
 // A refused resume starts a new session, inside the backend
 // (FreshFallbackPrompt) or by the daemon's own retry: both get the whole batch.
 func TestRefusedResumeGetsTheWholeBatch(t *testing.T) {
+	// Without it the server never shortens a batch for codex and hermes.
+	for _, advertised := range []string{daemonClientCapabilities(), daemonHTTPClientCapabilities()} {
+		if !strings.Contains(advertised, protocol.DaemonCapabilityFreshThreadWholeInputV1) {
+			t.Errorf("capabilities %q lack %q", advertised, protocol.DaemonCapabilityFreshThreadWholeInputV1)
+		}
+	}
 	slim := "SHORT batch"
 	task := Task{ChatSessionID: "chat", PriorSessionID: "session", ChatMessage: "WHOLE batch", ChatResumeMessage: &slim}
 	if p := buildChatPrompt(task); !strings.Contains(p, "SHORT batch") || strings.Contains(p, "WHOLE batch") {

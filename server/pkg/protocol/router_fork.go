@@ -9,9 +9,15 @@ package protocol
 // it (M-141).
 const ChatMessageKindRouterBatch = "router_batch"
 
+// DaemonCapabilityFreshThreadWholeInputV1 advertises that when a runtime
+// adapter opens a new thread itself after a refused resume, the daemon gives
+// that thread chat_message and not chat_resume_message. An older daemon gives
+// it the short one (M-1113).
+const DaemonCapabilityFreshThreadWholeInputV1 = "fresh-thread-whole-input-v1"
+
 // What a daemon reports in a completed run's context_compaction (M-1113). A
-// run without either (an older daemon, a runtime that does not say) may have
-// been compacted.
+// run without either (an older daemon, a runtime that does not say) is taken
+// as not compacted.
 const (
 	ContextNotCompacted = "none"
 	ContextCompacted    = "compacted"

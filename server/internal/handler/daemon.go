@@ -4784,8 +4784,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if strings.TrimSpace(resp.ThreadName) == "" && resp.ChatMessage != "" {
 			resp.ThreadName = resp.ChatMessage
 		}
-		h.forkChatIterationClaim(r.Context(), task, cs, &resp) // mouse9527/multica fork (M-353)
-		h.forkResumedBatchClaim(r.Context(), task, &resp)      // mouse9527/multica fork (M-1113)
+		h.forkChatIterationClaim(r.Context(), task, cs, &resp)    // mouse9527/multica fork (M-353)
+		h.forkResumedBatchClaim(r, task, runtime.Provider, &resp) // mouse9527/multica fork (M-1113)
 	}
 
 	// Autopilot run_only task: resolve workspace from autopilot_run →
