@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353), with the owner's to-do book (M-714).
+// Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353), with the owner's to-do book (M-714), and the events of the batches it keeps (M-1113).
 
 package chatiterate
 
@@ -196,9 +196,9 @@ type recentEntry struct {
 
 // foldQuietBatches drops each Super Agent event batch whose turn ended with a
 // quiet reply, together with that reply, and leaves a count where they stood
-// (M-423). A batch is truncated to its fixed preamble in the carryover, and
-// the quiet reply only says the owner had nothing to do, so the pair costs
-// the new session context and tells it nothing the open items do not. The
+// (M-423). The quiet reply only says the owner had nothing to do about the
+// batch's events, so the pair costs the new session context and tells it
+// little the open items do not. The
 // pair is one turn only when the reply follows the batch directly: a turn
 // that ran several queued batches has them back to back before the reply,
 // and any other message in between (an owner message, a failed reply) keeps
@@ -240,9 +240,9 @@ func foldQuietBatches(recent []HistoryMessage) []recentEntry {
 
 // foldOlderBatches keeps the text of the newest keep event batches that
 // foldQuietBatches left and drops the older ones, returning how many it
-// dropped (M-450). A batch truncated to 1500 bytes is mostly its fixed
-// preamble, and the reply that handled it, the open items and the owner's
-// messages all stay, so only the newest batches are worth their size. Quiet
+// dropped (M-450). The reply that handled a batch, the open items and the
+// owner's messages all stay, so only the newest batches' events are worth
+// their size. Quiet
 // folds are already counted by themselves and are neither counted again nor
 // counted toward keep. A batch that foldQuietBatches kept is never followed
 // directly by a fold (a run of batches before a quiet reply folds whole), so
@@ -361,11 +361,16 @@ func speaker(h HistoryMessage, agentName string) string {
 }
 
 func renderBody(h HistoryMessage) string {
-	limit := maxMessageBytes
+	content, limit := strings.TrimSpace(h.Content), maxMessageBytes
 	if h.Kind == "router_batch" {
 		limit = maxBatchBytes
+		// Its events, not the rules it opens with, which alone are longer
+		// than the limit (M-1113).
+		if excerpt, ok := agentrouter.ChatBatchExcerpt(content, limit); ok {
+			content = excerpt
+		}
 	}
-	body := truncateBytes(strings.TrimSpace(h.Content), limit)
+	body := truncateBytes(content, limit)
 	if h.FailureReason != "" {
 		if body != "" {
 			body += "\n"

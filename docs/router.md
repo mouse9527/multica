@@ -13,6 +13,7 @@
 - `router_inbox_rules`（S3b，M-133），默认关闭，`FF_ROUTER_INBOX_RULES=true` 打开，**只在影子钩子注册时生效**（`router_hold_shadow` 及它依赖的开关都打开），启动时读一次。另外只在工作区设置里有 `router_inbox_rules`（规则清单）的工作区生效。任一缺失时影子行照旧写、不带判定，收件箱写入与关闭时完全一样。开关常量放在 `internal/agentrouter/inbox_rules.go`，没有改 `featureflags/keys.go`。
 - `router_chat_quiet`（M-210），默认关闭，`FF_ROUTER_CHAT_QUIET=true` 打开，**只在 `router_chat` 也打开时生效**，启动时读一次。打开后批次轮次可以「静默结束」：回复留在 chat 里，但不弹 chat 回复通知（见后文「通知与显示」）。关闭时批次说明和通知都与上游一致。开关常量放在 `internal/agentrouter/chat_quiet.go`，没有改 `featureflags/keys.go`。
 - `router_batch_slim`（M-240），默认关闭，`FF_ROUTER_BATCH_SLIM=true` 打开，**只在 `router_chat` 也打开时生效**，启动时读一次。打开后 chat 批次不再重复每一轮「## Super Agent」说明里已有的四段规则（见后文「使用说明随 CLI 发布」里的「每次回复的格式」一条）；锚点运行不受影响。关闭时批次说明逐字不变。开关常量放在 `internal/agentrouter/chat_slim.go`，没有改 `featureflags/keys.go`。
+- `router_batch_delta`（M-1113），默认关闭，`FF_ROUTER_BATCH_DELTA=true` 打开，**只在 `router_chat` 也打开时生效**，每次领取时读。打开后，续接同一个 provider 会话的批次轮次不再重复会话里已有的内容，见后文「续接会话的批次只带变化（M-1113）」。关闭时交给智能体的批次与之前逐字一致。开关常量在 `internal/agentrouter/batch_delta.go`，没有改 `featureflags/keys.go`。
 - `router_chat_working`（M-356），默认关闭，`FF_ROUTER_CHAT_WORKING=true` 打开，**只在 `router_chat` 也生效时生效**，每次请求时读。打开后 Super Agent chat 的头部多一个「正在工作」入口，chat 列表里 Super Agent chat 的条目也显示谁在干活（M-363）（见后文「chat 里的工作状态（M-356）」）。关闭时 `/api/router/chats/{id}/working`、`/scope-issues` 和 `/api/router/chats/working`、`/api/router/chats/scope-issues` 返回 404，头部和列表都不渲染、不发请求，与上游一致。
 - `MULTICA_ROUTER_RECONCILE_INTERVAL`：对账周期（Go duration，如 `5m`），默认 5 分钟，最小 30 秒。
 
@@ -396,6 +397,12 @@ Super Agent 的使用说明不再作为 skill 维护（手工导入的 skill 不
   - **项目订阅先查重叠再建看板**：直接执行以后，「有没有重叠」是靠执行 `router subscribe` 才知道的；而订阅项目时 CLI 原来先建看板任务、再由服务端查重叠，被拒后才删看板，删除失败还不报。现在 `POST /api/router/subscriptions` 多了 `check_only`：所有校验（权限、chat 绑定、范围、重叠）照常执行，通过时回 200 `{"check_only": true, "overlaps": [...]}`，不建订阅；有重叠照样回 409。CLI 订阅项目并绑定 chat、又没有给 `--anchor` 时，先发一次 `check_only`（不带看板），有重叠就在建看板之前停下；通过后才建看板、正式订阅。比 `check_only` 旧的服务端会忽略这个字段，又因为请求里没有看板而回 400（绑定 chat 的订阅需要锚点），CLI 只认这一种回答（400，错误里写着绑定 chat 的订阅缺锚点），照旧流程继续，由服务端在正式订阅时检查；其他拒绝（例如 `router_chat` 没开时的 400、权限 403）在建看板之前就原样返回。正式订阅失败后删看板如果出错，CLI 在 stderr 报出来，不再静默。任务树订阅不建看板，流程不变。
   - **之前保留的订阅不直接接回**：订阅报 409「already subscribes to this scope」、找到的是 `release --keep` 留下的订阅时，原来 guide 让智能体复述后就接回并恢复；接回会沿用旧的设置和排除，保留期间别的智能体也可能已经接手这些 issue，而恢复不会再检查重叠。现在这算有歧义：先读出它的设置和排除问 Owner（有账本写成待办）；Owner 选接回时只接回、保持暂停，不 `router resume`，汇报里写明已接回、仍暂停、恢复要另做。恢复前怎么完整核对重叠（暂停的订阅 `router scope` 列不出范围）另开任务处理，不在这里做。
 - **每一轮的 Super Agent 说明用短版（M-423）**：上面几条规则原来以简短版（`routerSubscribedMeans`、`routerWakeupSplit`、`routerOwnerDecisions`、`routerReplyFormat`）原样进每一轮的「## Super Agent」段，约 3.6KB。这一段在每一轮的 instructions 里，长期运行的 Super Agent chat 每开一个新会话都要付一遍。现在每一轮的说明改用 `chat_turn.go` 里的短版（`turnSubscribedMeans`、`turnWakeupSplit`、`turnOwnerDecisions`、`turnReplyFormat`），只删重复和举例，规则本身都在：「订阅」只指范围、范围外先问 Owner；范围内的 issue 不建 chat wakeup；决定要能独立成立；回复末尾的「需要你处理」只列 Owner 现在能做的事、每次列全、没有写「目前没有」；没事可报的批次不弹通知（`[无需你处理]`），静默回复也列全部未结事项；时区、已合并不等于已修好、转述前读最新状态。末尾一句把原因和例子指向 `multica router guide` 的对应各节。一个订阅时这一段从 3,605 字符降到 2,124 字符。批次说明（包括锚点运行和 `router_batch_slim` 关闭时的 chat 批次）仍用原来的长版，不变。
+- **续接会话的批次只带变化（M-1113，开关 `router_batch_delta`）**：批次写进 chat 时始终是全文。领取时如果这一轮续接 provider 会话，服务端读回这个会话已经读过的批次，另外生成一份短版放进 `chat_resume_message`，全文仍在 `chat_message`。
+  - **短版**：固定规则换成几句提醒（不是 Owner 写的、`[无需你处理]` 约定、待办进账本、规则在哪里）；未关 issue 只列和本订阅上一批相比有变化的（只有「多久前更新」不同不算）和不再列出的；`state` 版本没变时只留版本号和读写命令，版本变了（不管谁改的）就带全文。事件照旧全部列出。
+  - **什么算已经读过**：从最近一次运行往回看，每一次都要在同一个会话里正常完成，并且 daemon 报告没有压缩上下文（完成回调的 `context_compaction` 为 `none`）。遇到失败、取消、别的会话、压缩过或没报告的运行就停，更早的批次都不算。换了新 chat、没有会话可续接、读取出错时也带全文。
+  - **续接失败**：daemon 改开新会话时用 `chat_message` 全文，包括 Codex、Hermes 在适配器内部改开新线程的情况。
+  - **需要新 daemon**：旧 daemon 不报告压缩，服务端就一直给全文，行为和之前一样。目前 claude、codex、zcode 会报告，其他运行时一直是全文。
+  - **剩下的缺口**：压缩如果恰好发生在正要读短版的这一轮里，短版已经发出。短版写明了用 `multica router state get` 重读，下一批恢复全文。
 
 ### 提示词分层：Super Agent 的内容只来自 chat 层（M-250）
 

@@ -8,3 +8,11 @@ package protocol
 // kinds in messages.go, so a kind upstream adds there does not collide with
 // it (M-141).
 const ChatMessageKindRouterBatch = "router_batch"
+
+// What a daemon reports in a completed run's context_compaction (M-1113). A
+// run without either (an older daemon, a runtime that does not say) may have
+// been compacted.
+const (
+	ContextNotCompacted = "none"
+	ContextCompacted    = "compacted"
+)

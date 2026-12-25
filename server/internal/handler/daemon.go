@@ -4785,6 +4785,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.ThreadName = resp.ChatMessage
 		}
 		h.forkChatIterationClaim(r.Context(), task, cs, &resp) // mouse9527/multica fork (M-353)
+		h.forkResumedBatchClaim(r.Context(), task, &resp)      // mouse9527/multica fork (M-1113)
 	}
 
 	// Autopilot run_only task: resolve workspace from autopilot_run →
@@ -5900,6 +5901,9 @@ type TaskCompleteRequest struct {
 	// to report" — this says "never hand this id to a later run". Older
 	// daemons omit it, which is exactly the pre-fix behaviour.
 	RetiredSessionID string `json:"retired_session_id,omitempty"`
+	// ContextCompaction: protocol.ContextNotCompacted or ContextCompacted; kept
+	// in the task's result. mouse9527/multica fork (M-1113)
+	ContextCompaction string `json:"context_compaction,omitempty"`
 }
 
 // sanitizeTaskCompleteRequest / sanitizeTaskFailRequest scrub every
@@ -5917,6 +5921,7 @@ func sanitizeTaskCompleteRequest(req *TaskCompleteRequest) {
 	req.DurableWorkDir = util.SanitizeTextForPostgres(req.DurableWorkDir)
 	req.BranchName = util.SanitizeTextForPostgres(req.BranchName)
 	req.RetiredSessionID = util.SanitizeTextForPostgres(req.RetiredSessionID)
+	req.ContextCompaction = util.SanitizeTextForPostgres(req.ContextCompaction)
 }
 
 func sanitizeTaskFailRequest(req *protocol.TaskFailRequest) {

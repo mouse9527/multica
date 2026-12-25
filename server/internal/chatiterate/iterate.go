@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353), with the owner's to-do book (M-714).
+// Added by the mouse9527/multica fork: iterate a chat into a new chat (M-353), with the owner's to-do book (M-714), and without closed issues among its open items (M-1113).
 //
 // Package chatiterate continues a long-running chat in a new chat. A chat
 // resumes the same provider session on every turn, so its context only grows;
@@ -552,6 +552,10 @@ func IsSuperAgentChat(ctx context.Context, q Querier, chatSessionID pgtype.UUID)
 // budget keeps far fewer.
 const historyLimit = 200
 
+// maxBatchRead caps how many characters of an event batch are read: enough for
+// the rules it opens with and all its events, which are what is kept of it.
+const maxBatchRead = 20_000
+
 // loadMaterial reads what the carryover is built from. The input of turns
 // owned by inputOwners is left out: those messages move to the new chat.
 func (s *Service) loadMaterial(ctx context.Context, q Querier, old db.ChatSession, subscriptions []string, inputOwners []pgtype.UUID) (Material, error) {
@@ -565,13 +569,13 @@ func (s *Service) loadMaterial(ctx context.Context, q Querier, old db.ChatSessio
 		return Material{}, fmt.Errorf("load agent name: %w", err)
 	}
 	rows, err := q.Query(ctx, `
-		SELECT role, left(content, $3), message_kind, COALESCE(failure_reason, ''), created_at
+		SELECT role, left(content, CASE WHEN message_kind = 'router_batch' THEN $8::int ELSE $3::int END), message_kind, COALESCE(failure_reason, ''), created_at
 		FROM chat_message
 		WHERE chat_session_id = $1
 		  AND message_kind NOT IN ('no_response', 'channel_command', 'onboarding_kickoff', $4, $5, $7)
 		  AND NOT (role = 'user' AND task_id IS NOT NULL AND task_id = ANY(COALESCE($6::uuid[], '{}'::uuid[])))
 		ORDER BY created_at DESC, id DESC
-		LIMIT $2`, old.ID, historyLimit, maxMessageBytes, KindCarryover, KindNotice, inputOwners, KindHandoff)
+		LIMIT $2`, old.ID, historyLimit, maxMessageBytes, KindCarryover, KindNotice, inputOwners, KindHandoff, maxBatchRead)
 	if err != nil {
 		return Material{}, fmt.Errorf("load chat history: %w", err)
 	}
@@ -598,7 +602,8 @@ func (s *Service) loadMaterial(ctx context.Context, q Querier, old db.ChatSessio
 }
 
 // openItems lists the issues the subscriptions track that wait on a person:
-// not in backlog, done or cancelled, not in progress, and in a status whose
+// not in backlog, in progress, done or closed (a status's category is 'closed'
+// or, in older rows, 'cancelled'), and in a status whose
 // step in the issue's project workflow hands the issue to no one (a project
 // without a workflow uses the workspace default; no workflow at all hands
 // nothing off). Newest change first.
@@ -615,8 +620,8 @@ func openItems(ctx context.Context, q Querier, workspaceID pgtype.UUID, subscrip
 		    LEFT JOIN issue_status st ON st.workspace_id = i.workspace_id AND st.key = i.status
 		    LEFT JOIN project p ON p.id = i.project_id
 		    WHERE seen.workspace_id = $1 AND seen.subscription_id = ANY($2::uuid[])
-		      AND COALESCE(st.category, i.status) NOT IN ('backlog', 'done', 'cancelled')
-		      AND i.status <> 'in_progress'
+		      AND i.status NOT IN ('backlog', 'in_progress', 'done', 'cancelled')
+		      AND COALESCE(st.category, '') NOT IN ('backlog', 'done', 'cancelled', 'closed')
 		    ORDER BY i.id
 		) x
 		ORDER BY updated_at DESC
