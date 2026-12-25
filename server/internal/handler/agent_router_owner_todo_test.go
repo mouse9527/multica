@@ -406,8 +406,8 @@ func TestOwnerTodoArchivedChatTakesNoDecision(t *testing.T) {
 
 // Every turn of a chat with the book is told how many items are open and how
 // many decisions are new, so a decision whose message never started a turn
-// is still read on the next one. Without the flag, or outside the pilot, the
-// instructions are as before.
+// is still read on the next one. Without the flag, or outside the pilot,
+// neither the instructions nor the message mention the book.
 func TestOwnerTodoTurnNote(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -434,16 +434,14 @@ func TestOwnerTodoTurnNote(t *testing.T) {
 	settleOwnerTodo(t, decided.ID)
 
 	sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "anything new?")
-	got := claimAndDecodeAgent(t, rc.runtimeID).Instructions
-	for _, want := range []string{
-		"## Owner to-dos",
-		"This chat's to-do book has 1 open item(s) and 1 new decision(s) from the owner.",
-		"`multica todo ack <id>`",
-		superAgentNoteMarker,
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("instructions lack %q:\n%s", want, got)
+	turn := claimChatTurn(t, rc.runtimeID)
+	for _, want := range []string{"## Owner to-dos", "`multica todo ack <id>`", superAgentNoteMarker} {
+		if !strings.Contains(turn.Agent.Instructions, want) {
+			t.Errorf("instructions lack %q:\n%s", want, turn.Agent.Instructions)
 		}
+	}
+	if want := agentrouter.OwnerTodoCountsLine(1, 1, 0) + "\n\n---\n\nanything new?"; turn.ChatMessage != want {
+		t.Errorf("turn message = %q, want %q", turn.ChatMessage, want)
 	}
 
 	for name, setup := range map[string]func(){
@@ -456,8 +454,12 @@ func TestOwnerTodoTurnNote(t *testing.T) {
 		setup()
 		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE chat_session_id = $1 AND status IN ('queued', 'dispatched', 'running')`, rc.sessionID)
 		sendDirectChat(t, ctx, rc.agentID, rc.sessionID, "and now?")
-		if got := claimAndDecodeAgent(t, rc.runtimeID).Instructions; strings.Contains(got, "## Owner to-dos") {
-			t.Errorf("%s: instructions still carry the to-do line:\n%s", name, got)
+		turn := claimChatTurn(t, rc.runtimeID)
+		if strings.Contains(turn.Agent.Instructions, "## Owner to-dos") {
+			t.Errorf("%s: instructions still carry the to-do section:\n%s", name, turn.Agent.Instructions)
+		}
+		if turn.ChatMessage != "and now?" {
+			t.Errorf("%s: turn message = %q, want the owner's words only", name, turn.ChatMessage)
 		}
 	}
 }

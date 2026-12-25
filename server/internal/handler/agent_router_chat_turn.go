@@ -1,4 +1,4 @@
-// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), and the chat layer that owns all Super Agent prompt content (M-250), the owner's to-do line (M-700), the to-do book's rules (M-714), and passing on an MCP sign-in link (M-1070).
+// Added by the mouse9527/multica fork: the Super Agent note on every chat turn (M-175), and the chat layer that owns all Super Agent prompt content (M-250), the owner's to-do section (M-700; without its counts, M-1112), the to-do book's rules (M-714), and passing on an MCP sign-in link (M-1070).
 
 package handler
 
@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/multica-ai/multica/server/internal/agentrouter"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/mcpsignin"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -26,11 +27,16 @@ import (
 //     have one (Mika, router_v1 on).
 //
 //   - A turn in a chat with the owner's to-do book (owner_todo_v1, and
-//     owner_todo_all or the pilot list) also gets the count of open items and
-//     new decisions, so a decision is read even when its message never
-//     started a turn. With owner_todo_all on its Super Agent note carries the
+//     owner_todo_all or the pilot list) also gets how to read the book. The
+//     counts of open items and new decisions are in the turn's message
+//     (forkOwnerTodoCounts). With owner_todo_all on its Super Agent note carries the
 //     book's rules in place of the 「需要你处理」 list; a pilot chat with it off
 //     keeps the pilot's rules.
+//
+// Keep what changes from turn to turn out of this layer: the daemon writes the
+// instructions to a file that Claude Code sends again in full on any change
+// (M-1112). What is left changes rarely: the scopes and whether each runs, the
+// flags, and the agent's own prompt.
 //
 // Issue tasks get instructions unchanged; so does a failed note read, which
 // must not cost the owner their turn.
@@ -39,7 +45,10 @@ func (h *Handler) withSuperAgentChatLayer(ctx context.Context, task *db.AgentTas
 		return instructions
 	}
 	book := h.ownerTodoBookOfTask(ctx, task, agent)
-	todos := h.ownerTodoTurnNote(ctx, task, agent, book)
+	todos := ""
+	if book.has {
+		todos = agentrouter.OwnerTodoTurnNote(book.rules)
+	}
 	if note := h.superAgentChatNote(ctx, task, agent, book.rules); note != "" {
 		if own, ok := service.SuperAgentTurnInstructions(agent.SystemKey.String, agent.Name, agent.Instructions); ok {
 			instructions = own

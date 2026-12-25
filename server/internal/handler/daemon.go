@@ -4785,6 +4785,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.ThreadName = resp.ChatMessage
 		}
 		h.forkChatIterationClaim(r.Context(), task, cs, &resp) // mouse9527/multica fork (M-353)
+		h.forkOwnerTodoCounts(r.Context(), task, agent, &resp) // mouse9527/multica fork (M-1112); keep last
 	}
 
 	// Autopilot run_only task: resolve workspace from autopilot_run →
