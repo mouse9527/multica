@@ -36,6 +36,8 @@ type deltaChat struct {
 	events int
 	// capabilities is the claiming daemon's X-Client-Capabilities.
 	capabilities string
+	// ahead is what the claim puts before the turn's input.
+	ahead string
 }
 
 type deltaTurn struct {
@@ -45,10 +47,10 @@ type deltaTurn struct {
 	Resume         *string `json:"chat_resume_message"`
 }
 
-func newDeltaChat(t *testing.T, delta bool) *deltaChat {
+func newDeltaChat(t *testing.T, delta bool, flags ...string) *deltaChat {
 	t.Helper()
 	provider := featureflag.NewStaticProvider()
-	for _, key := range []string{featureflags.RouterV1, featureflags.RouterDispatch, featureflags.RouterChat} {
+	for _, key := range append([]string{featureflags.RouterV1, featureflags.RouterDispatch, featureflags.RouterChat}, flags...) {
 		provider.Set(key, featureflag.Rule{Default: true})
 	}
 	provider.Set(agentrouter.FlagBatchDelta, featureflag.Rule{Default: delta})
@@ -84,7 +86,7 @@ func (c *deltaChat) batch() deltaTurn {
 		c.t.Fatalf("dispatch: %v", err)
 	}
 	turn := c.claim()
-	if !strings.HasPrefix(turn.Message, agentrouter.RouterBatchLabel) || !strings.Contains(turn.Message, "LEDGER-") {
+	if !strings.HasPrefix(turn.Message, c.ahead+agentrouter.RouterBatchLabel) || !strings.Contains(turn.Message, "LEDGER-") {
 		c.t.Fatalf("chat_message must be the whole batch, got:\n%s", turn.Message)
 	}
 	return turn
@@ -208,6 +210,52 @@ func TestResumedBatchIsShortWithoutACompactionReport(t *testing.T) {
 	}
 	c.complete(c.ownerTurn(), "session-a", protocol.ContextCompacted)
 	c.wantWhole(c.batch())
+}
+
+// In a chat with the owner's to-do book both forms of a resumed batch open
+// with the counts, and the short one still leaves out an unchanged state.
+func TestResumedBatchCarriesTheOwnerTodoCountsInBothForms(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	t.Setenv(featureflags.OwnerTodoChatsEnv, "")
+	holdOwnerTodoHandOvers(t)
+	c := newDeltaChat(t, true, featureflags.OwnerTodoV1, featureflags.OwnerTodoAll)
+	cleanupOwnerTodos(t, c.sessionID)
+	cleanupOwnerTodoDetails(t, c.sessionID)
+	open := 0
+	addTodo := func(title string) {
+		t.Helper()
+		if _, err := c.store.AddOwnerTodo(c.ctx,
+			agentrouter.OwnerTodoChat{WorkspaceID: testWorkspaceID, ChatSessionID: c.sessionID, AgentID: c.agentID, OwnerUserID: testUserID}, "",
+			agentrouter.OwnerTodoInput{Title: &title, Options: []agentrouter.OwnerTodoOption{{Key: "A", Label: "Yes"}, {Key: "B", Label: "No"}}}); err != nil {
+			t.Fatal(err)
+		}
+		open++
+		c.ahead = agentrouter.OwnerTodoCountsLine(open, 0, 0) + "\n\n---\n\n"
+	}
+
+	// batch() checks that the whole form opens with c.ahead.
+	addTodo("First")
+	first := c.batch()
+	c.wantWhole(first)
+	c.complete(first, "session-a", notCompacted)
+
+	addTodo("Second")
+	second := c.batch()
+	short := c.wantShort(second)
+	if !strings.HasPrefix(short, c.ahead+agentrouter.RouterBatchLabel) {
+		t.Errorf("the short form must open with the counts too:\n%s", short)
+	}
+	if strings.Contains(short, "LEDGER-") || !strings.Contains(short, "State (revision 1)") {
+		t.Errorf("unchanged state: want its revision and not its text:\n%s", short)
+	}
+	c.complete(second, "session-a", notCompacted)
+
+	c.setState(deltaStateTwo, 1)
+	if short := c.wantShort(c.batch()); !strings.HasPrefix(short, c.ahead+agentrouter.RouterBatchLabel) || !strings.Contains(short, deltaStateTwo) {
+		t.Errorf("changed state: want the counts and the whole state:\n%s", short)
+	}
 }
 
 // The codex and hermes adapters open a new thread themselves when a resume is

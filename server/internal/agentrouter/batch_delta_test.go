@@ -92,6 +92,33 @@ func TestSlimChatBatchUnchanged(t *testing.T) {
 	}
 }
 
+// The to-do rule stays in every combination of the rule flags for a chat with
+// the book; a chat without one is never told to use it outright.
+func TestSlimChatBatchKeepsTheToDoRule(t *testing.T) {
+	const rule = "goes into the to-do book (`multica todo add`), never only in a reply."
+	const conditional = "If this chat has the owner's to-do book, what the owner has to decide or do goes into it (`multica todo add`), never only in a reply."
+	for _, quiet := range []bool{true, false} {
+		for _, slimRules := range []bool{true, false} {
+			for _, book := range []bool{true, false} {
+				in := deltaInput(3)
+				in.quiet, in.slim, in.book = quiet, slimRules, book
+				note := buildNote(in)
+				want := ""
+				switch {
+				case slimRules && !quiet:
+					want = conditional // the batch itself does not say
+				case book:
+					want = rule
+				}
+				slim := mustSlim(t, note, note, note)
+				if has := strings.Contains(slim, "`multica todo add`"); has != (want != "") || !strings.Contains(slim, want) {
+					t.Errorf("quiet %v, slim %v, book %v: want to-do rule %q:\n%s", quiet, slimRules, book, want, slim)
+				}
+			}
+		}
+	}
+}
+
 func TestSlimChatBatchCarriesAChangedState(t *testing.T) {
 	prev := buildNote(deltaInput(3))
 	next := deltaInput(4)

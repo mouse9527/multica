@@ -130,8 +130,12 @@ func seenRules(rules string) string {
 	} else {
 		b.WriteString("Any text you reply here notifies the owner: finish without a reply when nothing needs them.\n")
 	}
-	if strings.Contains(rules, chatBatchReplyRuleBook(true)) || strings.Contains(rules, turnOwnerDecisionsBook) {
+	switch {
+	case strings.Contains(rules, chatBatchReplyRuleBook(true)) || strings.Contains(rules, turnOwnerDecisionsBook):
 		b.WriteString("What the owner has to decide or do goes into the to-do book (`multica todo add`), never only in a reply.\n")
+	case strings.Contains(rules, chatBatchRulesPointer) && !strings.Contains(rules, QuietReplyMarker):
+		// Slim rules without the quiet reply read the same with and without a book.
+		b.WriteString("If this chat has the owner's to-do book, what the owner has to decide or do goes into it (`multica todo add`), never only in a reply.\n")
 	}
 	b.WriteString("\n")
 	return b.String()

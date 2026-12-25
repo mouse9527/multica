@@ -27,8 +27,9 @@ func refusedResumeGetsWholeInput(r *http.Request, provider string) bool {
 	return known && family != "codex" && family != "hermes"
 }
 
-// forkResumedBatchClaim runs last in a chat claim, once it is settled whether
-// the turn resumes a session. A Super Agent batch that does gets a short form
+// forkResumedBatchClaim runs in a chat claim once it is settled whether the
+// turn resumes a session, and before forkOwnerTodoCounts: it needs the batch as
+// it is stored, and the counts then go ahead of both forms. A Super Agent batch that does gets a short form
 // in ChatResumeMessage (agentrouter.ResumedChatBatch); ChatMessage stays whole
 // for the daemon to use when the resume fails, and a daemon that would not gets
 // no short form. A failed check leaves the turn with the whole batch.
