@@ -352,7 +352,7 @@ func TestOwnerTodoReportIsReadyForTheTurn(t *testing.T) {
 }
 
 // A turn of a Super Agent chat with the book gets the book's rules and the
-// to-do line, without the 「需要你处理」 list; with owner_todo_all off the same
+// to-do section, without the 「需要你处理」 list; with owner_todo_all off the same
 // chat gets the earlier rules and no to-do line.
 func TestOwnerTodoAllTurnRules(t *testing.T) {
 	if testHandler == nil {
@@ -371,7 +371,6 @@ func TestOwnerTodoAllTurnRules(t *testing.T) {
 		"`multica todo record <id>",
 		"Do not end a reply with a 「需要你处理」",
 		"## Owner to-dos",
-		"This chat's to-do book has 0 open item(s) and 0 new decision(s) from the owner.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("instructions with the book lack %q:\n%s", want, got)

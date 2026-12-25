@@ -10,23 +10,36 @@ import (
 	"time"
 )
 
-func TestOwnerTodoTurnNote(t *testing.T) {
-	quiet := OwnerTodoTurnNote(2, 0, 0, false)
-	if !strings.Contains(quiet, "2 open item(s) and 0 new decision(s)") || strings.Contains(quiet, "todo ack") || strings.Contains(quiet, "todo record") ||
-		strings.Contains(quiet, "settling") {
-		t.Errorf("note without decisions = %q", quiet)
+func TestOwnerTodoCountsLine(t *testing.T) {
+	const label = "[Owner to-dos · added by the platform, not written by the owner] "
+	quiet := OwnerTodoCountsLine(2, 0, 0)
+	if quiet != label+"This chat's to-do book has 2 open item(s) and 0 new decision(s) from the owner." {
+		t.Errorf("line without decisions = %q", quiet)
 	}
-	withDecision := OwnerTodoTurnNote(0, 1, 0, false)
-	for _, want := range []string{"## Owner to-dos", "0 open item(s) and 1 new decision(s)", "`multica todo list`", "`multica todo ack <id>`", "Owner 待办账本"} {
+	withDecision := OwnerTodoCountsLine(0, 1, 0)
+	for _, want := range []string{label, "0 open item(s) and 1 new decision(s)", "`multica todo list`", "`multica todo ack <id>`"} {
 		if !strings.Contains(withDecision, want) {
-			t.Errorf("note with a decision lacks %q: %q", want, withDecision)
+			t.Errorf("line with a decision lacks %q: %q", want, withDecision)
 		}
 	}
-	settling := OwnerTodoTurnNote(1, 0, 2, true)
-	for _, want := range []string{"1 open item(s) and 0 new decision(s)", "2 more choice(s)", "`settling`", "do not act on them", "choices made together in one message"} {
+	settling := OwnerTodoCountsLine(1, 0, 2)
+	for _, want := range []string{"1 open item(s) and 0 new decision(s)", "2 more choice(s)", "`settling`", "do not act on them"} {
 		if !strings.Contains(settling, want) {
-			t.Errorf("note with settling choices lacks %q: %q", want, settling)
+			t.Errorf("line with settling choices lacks %q: %q", want, settling)
 		}
+	}
+}
+
+func TestOwnerTodoTurnNote(t *testing.T) {
+	note := OwnerTodoTurnNote(false)
+	for _, want := range []string{"## Owner to-dos", "Each turn's message opens with a line from the platform", "`multica todo list`", "`multica todo ack <id>`",
+		"`settling`", "do not act on it", "choices made together in one message", "Owner 待办账本"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note lacks %q: %q", want, note)
+		}
+	}
+	if strings.Contains(note, "todo record") {
+		t.Errorf("a pilot chat's note mentions recording: %q", note)
 	}
 }
 

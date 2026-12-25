@@ -413,9 +413,11 @@ Super Agent 的使用说明不再作为 skill 维护（手工导入的 skill 不
 
 1. **智能体自己的提示词**：内置智能体是随二进制发布的系统部分加工作区备注（Mika 用 `ComposeMikaInstructions`，进化用 `ComposeForkSystemInstructions`）；用户自建智能体是它自己的 instructions。这一层不出现任何 Super Agent 内容（`builtin_agents_super_agent_test.go` 断言 Mika 和进化的提示词里没有 `Super Agent`、`multica router`）。
 2. **chat 层**（`withSuperAgentChatLayer`，只对 chat 轮次）：
-   - 这一轮的 chat 绑定了订阅（`router_chat` 打开）：末尾加每一轮的 Super Agent 说明（见上）。批次轮次和 Owner 发起的轮次都是这样。同时，登记了「Super Agent 轮次只带身份」的内置智能体，第 1 层换成它的**身份**加工作区备注，任务规则不带（见下）。
+   - 这一轮的 chat 绑定了订阅（`router_chat` 打开）：末尾加每一轮的 Super Agent 说明（见上）。批次轮次和 Owner 发起的轮次都是这样。有待办账本的 chat 再加一节固定的「## Owner to-dos」，件数在本轮消息最前面，不在说明里（M-1112，见 [owner-todo.md](owner-todo.md)「回合说明」）。同时，登记了「Super Agent 轮次只带身份」的内置智能体，第 1 层换成它的**身份**加工作区备注，任务规则不带（见下）。
    - 其他 chat：Mika 加设置入口（见上）；其他智能体不变。
 3. issue 任务（包括进化的分析运行和 Mika 的 issue 任务）不经过 chat 层，提示词与改动前一致。
+
+**每轮会变的内容不进 chat 层（M-1112）**：说明一变，Claude Code 就把整份 `CLAUDE.md` 重新发进对话。chat 层里剩下的很少变：范围列表（增删订阅、项目改名）、每个范围的运行状态（手动暂停和恢复、智能体或 chat 不可用时自动暂停）、账本规则和 MCP 登录两个开关、智能体自己的提示词。这些变了就该让智能体重新读到，所以留在说明里。以后要加随轮次变化的内容，照 `forkOwnerTodoCounts` 放到本轮消息前面。
 
 **身份和任务规则怎么分**：内置提示词 `INSTRUCTIONS.md` 的第一个 `## ` 标题之前的引言就是身份（「你是谁、负责什么」），标题之后是任务规则。Super Agent 轮次只带引言，靠文件自身的结构切，不再为每个智能体另写一份「Super Agent 用的身份」。哪些智能体这样做登记在 `service.superAgentIdentityOnly`（`builtin_agents_super_agent.go`）：
 

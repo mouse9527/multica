@@ -167,7 +167,16 @@ Owner（chat 的创建人，不能是智能体运行）：
 
 ## 回合说明
 
-账本开着的 chat，每一轮的说明末尾多一行「## Owner to-dos」：这个 chat 有几件未结、几件 Owner 新做的决定，以及用 `multica todo list` / `multica todo ack` 处理。还能撤销的选择不算新决定；有这样的卡时多一句「N more choice(s) the owner just made can still be undone … do not act on them」。所以即使叫醒消息没发出去，智能体下一轮也会读到决定。怎么写卡、怎么读决定写在 `multica router guide` 的「Owner 待办账本」一节。
+账本开着的 chat，每一轮拿到两样东西（M-1112 起分开）：
+
+- **说明末尾的「## Owner to-dos」一节**（`agentrouter.OwnerTodoTurnNote`）：固定的用法，怎么用 `multica todo list` / `multica todo ack` 处理。它不含件数，内容不随账本变化。
+- **本轮消息最前面的一行**（`agentrouter.OwnerTodoCountsLine`）：这个 chat 有几件未结、几件 Owner 新做的决定，标明是平台加的、不是 Owner 说的话。还能撤销的选择不算新决定；有这样的卡时多一句「N more choice(s) the owner just made can still be undone … do not act on them yet」。Owner 消息、决定消息、事件批次、chat wakeup 都是领取同一种 chat 轮次，都有这一行。
+
+件数不能写进说明：daemon 把说明写进 `CLAUDE.md`，Claude Code 发现文件变了就把整份重新发进对话，件数每变一次就多占一份说明的上下文。这一行由服务端在领取的最后一步加到领取响应的 `chat_message`（续接重试时还有 `chat_resume_message`）前面（`handler.forkOwnerTodoCounts`），不写进 `chat_message` 表，所以 Owner 的聊天记录里没有它。领取时 chat 正好迭代的，读的是新 chat 的账本。daemon 一直把 `chat_message` 原样放进本轮提示词，不用升级。没有单独的开关：没有账本的 chat（包括关掉 `owner_todo_v1`）说明和消息都不变；要退回旧做法只能退回旧版服务端。
+
+上线后量效果，看 Claude Code 的会话记录和 chat 迭代次数，上线前后各取同样长的一段：每个会话里 `CLAUDE.md` 被重复注入的次数，相邻两版的差异里只改了「## Owner to-dos」的有几次（应为 0），以及每周迭代次数。
+
+所以即使叫醒消息没发出去，智能体下一轮也会读到决定。怎么写卡、怎么读决定写在 `multica router guide` 的「Owner 待办账本」一节。
 
 ## 撤销（M-741）
 
