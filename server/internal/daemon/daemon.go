@@ -329,6 +329,8 @@ type terminalTaskReport struct {
 	// run on the issue or chat can select it again, however many clean rows
 	// still reference it.
 	retiredSessionID string
+	// contextCompaction: see contextCompactionReport. mouse9527/multica fork (M-1113)
+	contextCompaction string
 }
 
 type terminalReportSendFunc func(context.Context, terminalTaskReport, []time.Duration) error
@@ -7526,6 +7528,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			durableWorkDir:        result.DurableWorkDir,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
+			contextCompaction:     result.ContextCompaction,
 		})
 		if err == nil {
 			return
@@ -7671,7 +7674,7 @@ func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report terminalTask
 	}
 	switch report.kind {
 	case terminalTaskReportComplete:
-		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, schedule)
+		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.contextCompaction, schedule)
 	case terminalTaskReportFail:
 		return d.client.failTaskWithRetrySchedule(ctx, report, schedule)
 	default:
@@ -11264,6 +11267,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// returns (SessionID is already blanked above); reportTaskResult forwards it
 	// as session_rollout_missing on the terminal callback (MUL-5305).
 	defer func() { taskResult.SessionRolloutMissing = sessionRolloutMissing }()
+	contextCompaction := contextCompactionReport(provider, result.ContextCompacted) // mouse9527/multica fork (M-1113)
+	defer func() { taskResult.ContextCompaction = contextCompaction }()
 
 	_, poisonedCompleted := classifyPoisonedOutput(result.Output)
 	cleanCompletion := result.Status == "completed" && !poisonedCompleted && !result.ContextCompacted &&
@@ -11687,6 +11692,7 @@ func mergeWorktreeRepairResult(original agent.Result, originalTools int32, repai
 	if repair.Status == "completed" && repair.SessionID != "" {
 		original.SessionID = repair.SessionID
 	}
+	original.ContextCompacted = original.ContextCompacted || repair.ContextCompacted // mouse9527/multica fork (M-1113)
 	return original, originalTools + repairTools
 }
 

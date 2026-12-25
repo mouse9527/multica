@@ -423,6 +423,10 @@ type TaskResult struct {
 	// precisely when the abandoned id would otherwise stay selectable.
 	RetiredSessionID string           `json:"-"`
 	Usage            []TaskUsageEntry `json:"usage,omitempty"` // per-model token usage
+
+	// ContextCompaction is contextCompactionReport's answer for the run.
+	// mouse9527/multica fork (M-1113)
+	ContextCompaction string `json:"-"`
 }
 
 // PluginHookTool is one agent-trigger plugin hook, as the agent will see it.
