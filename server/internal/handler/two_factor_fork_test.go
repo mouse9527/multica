@@ -15,6 +15,30 @@ import (
 	"github.com/multica-ai/multica/server/internal/twofactor"
 )
 
+// wantForkSecondFactorChallenge is upstream's wantSecondFactorChallenge for a
+// sign-in that may clear a cookie of its own: an OpenID Connect exchange always
+// drops its one-time transaction cookie. No cookie may carry a value.
+func wantForkSecondFactorChallenge(t *testing.T, resp *testutil.Response) string {
+	t.Helper()
+	body := resp.Want(http.StatusForbidden).Map()
+	if body["code"] != twoFactorRequiredCode {
+		t.Fatalf("first factor response = %v, want %s", body, twoFactorRequiredCode)
+	}
+	if _, has := body["token"]; has {
+		t.Fatal("the first factor must not return a token when a second factor is required")
+	}
+	for _, c := range resp.Result().Cookies() {
+		if c.Value != "" {
+			t.Fatalf("the first factor must not set cookies when a second factor is required, got %s", c.Name)
+		}
+	}
+	challenge, _ := body["challenge"].(string)
+	if challenge == "" {
+		t.Fatalf("first factor response has no challenge: %v", body)
+	}
+	return challenge
+}
+
 // checkForkSignInSecondFactor runs a fork sign-in for an account that has
 // two-step verification on: the first factor alone must give no session, the
 // second must complete it, and without two-step verification, or with the
@@ -22,15 +46,14 @@ import (
 func checkForkSignInSecondFactor(t *testing.T, userID, secret string, recoveryCodes []string, signIn func() *testutil.Response) {
 	t.Helper()
 
-	// wantSecondFactorChallenge fails on a token or any cookie.
-	challenge := wantSecondFactorChallenge(t, signIn())
+	challenge := wantForkSecondFactorChallenge(t, signIn())
 	completeSignIn(t, challenge, twoFactorMethodTOTP, "000000x").WantOneOf(http.StatusBadRequest, http.StatusUnauthorized)
 	var login LoginResponse
 	resp := completeSignIn(t, challenge, twoFactorMethodTOTP, freshTOTP(t, userID, secret)).Want(http.StatusOK).JSON(&login)
 	if login.Token == "" || login.User.ID != userID || !hasAuthCookie(resp) {
 		t.Fatalf("second step = token present %t, cookie %t, user %+v", login.Token != "", hasAuthCookie(resp), login.User)
 	}
-	completeSignIn(t, wantSecondFactorChallenge(t, signIn()), twoFactorMethodRecoveryCode, recoveryCodes[0]).Want(http.StatusOK)
+	completeSignIn(t, wantForkSecondFactorChallenge(t, signIn()), twoFactorMethodRecoveryCode, recoveryCodes[0]).Want(http.StatusOK)
 
 	wantSignedIn := func(when string) {
 		t.Helper()
