@@ -11,6 +11,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentrouter"
 	"github.com/multica-ai/multica/server/internal/chatiterate"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
@@ -340,7 +341,7 @@ func TestOwnerTodoPilotSurvivesAnIterationWhileOff(t *testing.T) {
 	}
 	next := util.UUIDToString(res.New.ID)
 	cleanupOwnerTodos(t, next)
-	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM chat_session WHERE id = $1`, next) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteChatSessionByID, next) })
 	routerCall(t, newRequest("GET", "/api/router/chats/"+next+"/todos", nil)).Want(http.StatusNotFound)
 
 	withOwnerTodoFlags(t, true)

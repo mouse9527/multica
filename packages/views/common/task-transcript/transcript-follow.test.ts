@@ -182,15 +182,6 @@ describe("createLiveEndFollow", () => {
     expect(follow.onResize(100)).toBe(true); // and grew back: the system's 60px
   });
 
-  it("takes a distance the surface judged itself as the reader's resting place", () => {
-    const { follow } = makeFollow();
-    follow.resync(80);
-    expect(follow.onScroll(80)).toBe(false);
-    expect(follow.onResize(80)).toBe(false);
-    expect(follow.isFollowing()).toBe(true);
-    expect(follow.onResize(260)).toBe(true);
-  });
-
   it("releases for wheel notches spaced past the intent window", () => {
     // A discrete mouse wheel at reading pace: one notch per event, far more
     // than the window apart. Attributed displacement accumulates across

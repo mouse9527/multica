@@ -76,7 +76,6 @@ function dock(sessionId: string | null = "chat-1") {
       sessionId={sessionId}
       agentName="Mika"
       wakeup={state.empty ? null : <div data-testid="wakeup" />}
-      queue={state.empty ? null : <div data-testid="queue" />}
     />,
   );
 }
@@ -87,22 +86,22 @@ function order(el: Element) {
 }
 
 describe("the region above a Super Agent chat's input", () => {
-  it("leaves the strip and the queue as upstream while the fork's flags are off", () => {
+  it("leaves the strip as upstream while the fork's flags are off", () => {
     state.superAgent = true;
     const { container } = dock();
-    expect(order(container)).toEqual(["wakeup", "queue"]);
+    expect(order(container)).toEqual(["wakeup"]);
     expect(state.bars).toEqual([]);
   });
 
-  it("leaves them as upstream in a chat that is neither a Super Agent nor has the book", () => {
+  it("leaves it as upstream in a chat that is neither a Super Agent nor has the book", () => {
     state.flags = new Set(["router_chat", "owner_todo_v1"]);
     state.book = { enabled: false, book_rules: false, chat_active: true, todos: [] };
     const { container } = dock();
-    expect(order(container)).toEqual(["wakeup", "queue"]);
+    expect(order(container)).toEqual(["wakeup"]);
     expect(container.querySelector('[data-slot="router-chat-dock"]')).toBeNull();
   });
 
-  it("puts the strip, the fork's bars and the queue in one region in the input's column", () => {
+  it("puts the strip and the fork's bars in one region in the input's column", () => {
     state.flags = new Set(["router_chat", "owner_todo_v1"]);
     state.superAgent = true;
     const { container } = dock();
@@ -110,7 +109,7 @@ describe("the region above a Super Agent chat's input", () => {
     expect(region).not.toBeNull();
     expect(order(container)).toEqual(["router-chat-dock"]);
     const column = region!.querySelector("[data-dock-column]")!;
-    expect(order(column)).toEqual(["wakeup", "bars", "queue"]);
+    expect(order(column)).toEqual(["wakeup", "bars"]);
     // The column scrolls inside the region's height cap, never sideways:
     // long words and hashes break to its width.
     expect(region!.className).toMatch(/max-h-/);
@@ -132,7 +131,7 @@ describe("the region above a Super Agent chat's input", () => {
     state.flags = new Set(["router_chat", "owner_todo_v1"]);
     state.superAgent = true;
     const { container } = dock(null);
-    expect(order(container)).toEqual(["wakeup", "queue"]);
+    expect(order(container)).toEqual(["wakeup"]);
   });
 });
 
@@ -811,7 +810,7 @@ describe("the region with the soft keyboard up (M-938)", () => {
     expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("200px");
     state.keyboard = null;
     rerender(
-      <RouterChatDock sessionId="chat-1" agentName="Mika" wakeup={<div data-testid="wakeup" />} queue={<div data-testid="queue" />} />,
+      <RouterChatDock sessionId="chat-1" agentName="Mika" wakeup={<div data-testid="wakeup" />} />,
     );
     expect(region().style.getPropertyValue("--dock-keyboard-lift")).toBe("");
     expect(region().style.getPropertyValue("--dock-keyboard-cap")).toBe("");
@@ -952,7 +951,7 @@ describe("a Super Agent chat collapsed on a phone or a tablet (M-1094)", () => {
   const snap = () => region().getAttribute("data-dock-snap");
   const chat = (sessionId = "chat-1") => (
     <>
-      <RouterChatDock sessionId={sessionId} agentName="Mika" wakeup={null} queue={null} />
+      <RouterChatDock sessionId={sessionId} agentName="Mika" wakeup={null} />
       <input data-testid="composer" />
     </>
   );

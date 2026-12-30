@@ -16,7 +16,9 @@
 #      832 and 819-831 (scripts/fork-rollback-m1009.sh);
 #   6. so can the upstream v0.17.1 migrations (858-963), alone and followed by
 #      the ones above, and the foreign keys they drop can come back on their
-#      own (scripts/fork-rollback-m1010.sh).
+#      own (scripts/fork-rollback-m1010.sh);
+#   7. so can the upstream v0.17.2 migrations (964-992), alone and followed by
+#      858-963 (scripts/fork-rollback-v0172.sh).
 #
 # Fork migrations are the versions numbered FORK_MIGRATION_FLOOR and above.
 # Upstream ships forward-only migrations whose down files raise on purpose, so
@@ -211,6 +213,10 @@ check_rollback_m1009
 # shellcheck source=scripts/fork-rollback-m1010.sh
 source "$head_repo/scripts/fork-rollback-m1010.sh"
 check_rollback_m1010
+
+# shellcheck source=scripts/fork-rollback-v0172.sh
+source "$head_repo/scripts/fork-rollback-v0172.sh"
+check_rollback_v0172
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures comparison(s) failed"

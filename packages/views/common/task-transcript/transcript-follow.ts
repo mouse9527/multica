@@ -92,12 +92,6 @@ export interface LiveEndFollow {
    * Never attributes displacement to the reader; returns whether to pin back.
    */
   onResize(distance: number): boolean;
-  /**
-   * mouse9527/multica fork (M-555): the surface judged a gesture itself
-   * (chat/components/touch-follow.ts) and the list rests at `distance` by the
-   * reader's choice. Takes it as the baseline, with no verdict.
-   */
-  resync(distance: number): void;
 }
 
 export function createLiveEndFollow(now: () => number = () => Date.now()): LiveEndFollow {
@@ -314,16 +308,6 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
       }
       lastDistance = distance;
       return false;
-    },
-    resync(distance: number) {
-      if (!active) return;
-      lastDistance = distance;
-      restDistance = distance;
-      awayBudget = 0;
-      towardBudget = 0;
-      motionDirection = 0;
-      motionSource = null;
-      motionCarry = 0;
     },
   };
 }

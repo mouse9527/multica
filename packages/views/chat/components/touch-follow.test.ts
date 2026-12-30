@@ -2,7 +2,7 @@
 // against a fake latch. Wiring to the chat list is covered in
 // chat-message-list.autoscroll.test.tsx.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LiveEndFollow } from "../../common/task-transcript/transcript-follow";
+import { distanceFromBottom, type ChatBottomFollow, type ScrollMetrics } from "./stick-to-bottom";
 import { createTouchFollow, TOUCH_SETTLE_MS } from "./touch-follow";
 
 const VIEWPORT = 600;
@@ -20,10 +20,15 @@ function makeFollow() {
     disengage: () => {
       following = false;
     },
-    resync: (distance: number) => {
-      resynced.push(distance);
+    reset: () => {
+      following = true;
     },
-  } as unknown as LiveEndFollow;
+    touchStart: () => {},
+    touchEnd: () => {},
+    resync: (metrics: ScrollMetrics) => {
+      resynced.push(distanceFromBottom(metrics));
+    },
+  } as unknown as ChatBottomFollow;
   return { follow, resynced, isFollowing: () => following };
 }
 
@@ -73,7 +78,12 @@ afterEach(() => {
 
 function setup() {
   const latch = makeFollow();
-  const touch = createTouchFollow(scrollEl, latch.follow, () => clock);
+  const touch = createTouchFollow(
+    scrollEl,
+    latch.follow,
+    { disengagePx: 120, reengagePx: 48 },
+    () => clock,
+  );
   return { ...latch, touch };
 }
 
@@ -94,7 +104,7 @@ describe("createTouchFollow", () => {
     expect(touch.settleIn()).toBe(0);
   });
 
-  it("releases the follow once the reader's movement passes the edge threshold", () => {
+  it("releases the follow once the reader's movement passes the release threshold", () => {
     const { touch, isFollowing } = setup();
     mountRow(3500);
 
@@ -157,7 +167,7 @@ describe("createTouchFollow", () => {
     clock += TOUCH_SETTLE_MS;
 
     expect(touch.settle()).toBe(true);
-    expect(resynced).toEqual([0]);
+    expect(resynced).toEqual([170]); // the list has not been pinned yet
   });
 
   it("leaves the list where the reader put it when nothing else moved", () => {
@@ -173,6 +183,38 @@ describe("createTouchFollow", () => {
     expect(touch.settle()).toBe(false);
     expect(resynced).toEqual([distance()]);
     expect(touch.settle()).toBeNull(); // nothing pending any more
+  });
+
+  it("re-engages a released follow when the reader drags back to the live end", () => {
+    const { touch, isFollowing } = setup();
+    mountRow(3300);
+
+    touch.touchStart();
+    scrollUp(150);
+    touch.observe();
+    expect(isFollowing()).toBe(false);
+    scrollUp(-90); // 60px from the end: not there yet
+    touch.observe();
+    expect(isFollowing()).toBe(false);
+    scrollUp(-20);
+    touch.observe();
+    expect(isFollowing()).toBe(true);
+    // Resting inside the edge is the reader's, so a small move up stays there.
+    scrollUp(5);
+    touch.observe();
+    expect(isFollowing()).toBe(true);
+  });
+
+  it("does not release the follow when a tap moves nothing", () => {
+    const { touch, isFollowing } = setup();
+    mountRow(3500);
+    state.contentHeight += 200; // grew, not pinned yet
+
+    touch.touchStart();
+    touch.observe();
+    touch.touchEnd();
+
+    expect(isFollowing()).toBe(true);
   });
 
   it("does not settle while a finger is down", () => {

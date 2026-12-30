@@ -321,7 +321,7 @@ func TestOwnerTodoHandOverSweep(t *testing.T) {
 	}
 	next := util.UUIDToString(res.New.ID)
 	cleanupOwnerTodos(t, next)
-	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM chat_session WHERE id = $1`, next) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteChatSessionByID, next) })
 	if got, err := testHandler.routerStore().GetOwnerTodo(ctx, testWorkspaceID, next, kept.ID); err != nil || got.Status != agentrouter.TodoDecided {
 		t.Fatalf("the decided card in the new chat = %+v (%v)", got, err)
 	}
@@ -487,7 +487,7 @@ func TestOwnerTodoHandOverClaimedBeforeTheSend(t *testing.T) {
 	}
 	next := util.UUIDToString(res.New.ID)
 	cleanupOwnerTodos(t, next)
-	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM chat_session WHERE id = $1`, next) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteChatSessionByID, next) })
 	w := httptest.NewRecorder()
 	testHandler.DeleteChatSession(w, withChatTestWorkspaceCtx(t,
 		withURLParams(newRequest(http.MethodDelete, "/api/chat/sessions/"+chat, nil), "sessionId", chat)))

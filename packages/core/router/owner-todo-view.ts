@@ -169,6 +169,12 @@ function sameText(shown: string, draft: string): boolean {
   return shown.replace(/\s+/g, "") === draft.replace(/\s+/g, "");
 }
 
+/** Where a draft began: the bar then, the cards that moved since, and whether a bar since was numbered by place. */
+type DraftStart = { atStart: OwnerTodoViewCard[] | null; moved: Set<string>; byPlace: boolean };
+
+/** The start of a draft handed to a send, with the draft's text, until the send's outcome is known. */
+export type OwnerTodoHeldDraft = DraftStart & { text: string; failed: boolean };
+
 /**
  * Follows one chat's draft: the bar when the owner began writing it. The
  * start is the owner's first insertion into an empty composer (onEdit, from
@@ -188,6 +194,18 @@ function sameText(shown: string, draft: string): boolean {
  * another session), reports nothing, and a typed choice in it is not
  * recorded.
  *
+ * The composer clears the draft right before it hands the message to the
+ * send, in the same tick, so that the owner can go on writing. The start of
+ * the draft just cleared is therefore kept until that tick ends: the send
+ * reads it then, and nothing later does.
+ *
+ * A send that fails puts the text back without the owner typing it. The send
+ * therefore holds the start it took (hold) until its outcome is known
+ * (settle): the same text put back right after a failure goes on from that
+ * start, with every bar since counted, the time the send was under way
+ * included. A send that went through drops it, so the same text put back
+ * later has no start, and a draft the owner began meanwhile keeps its own.
+ *
  * Between the start and the send the bar can change and change back: a card
  * decided, then undone (M-746 review R2). Every bar the cache holds meanwhile
  * goes through onBar, and a card that was not on it unchanged and at its
@@ -196,6 +214,12 @@ function sameText(shown: string, draft: string): boolean {
  */
 export class OwnerTodoDraftTracker {
   private started: boolean;
+  // The start of a draft cleared in this tick, for the send that cleared it.
+  private cleared: OwnerTodoHeldDraft | null = null;
+  // The drafts of sends under way, oldest first: several can be queued.
+  private held: OwnerTodoHeldDraft[] = [];
+  // The draft as the store last had it, until it is cleared.
+  private text: string;
   private atStart: OwnerTodoViewCard[] | null = null;
   // The cards of atStart that moved since: see onBar.
   private moved = new Set<string>();
@@ -217,6 +241,7 @@ export class OwnerTodoDraftTracker {
     draft: string,
   ) {
     this.started = draft.trim() !== "";
+    this.text = draft;
   }
 
   /**
@@ -239,6 +264,10 @@ export class OwnerTodoDraftTracker {
       markMoved(this.atStart, bar, this.moved);
       this.byPlace = this.byPlace || numberedByPlace(book);
     }
+    for (const h of this.held) {
+      if (h.atStart) markMoved(h.atStart, bar, h.moved);
+      h.byPlace = h.byPlace || numberedByPlace(book);
+    }
     if (this.edited) {
       markMoved(this.edited, bar, this.editedMoved);
       this.editedByPlace = this.editedByPlace || numberedByPlace(book);
@@ -253,30 +282,71 @@ export class OwnerTodoDraftTracker {
   /** Called with the chat's draft on every change. */
   onDraft(draft: string): void {
     if (draft.trim() === "") {
+      if (this.started) {
+        const cleared = { atStart: this.atStart, moved: this.moved, byPlace: this.byPlace, text: this.text, failed: false };
+        this.cleared = cleared;
+        queueMicrotask(() => {
+          if (this.cleared === cleared) this.cleared = null;
+        });
+      }
       this.started = false;
       this.atStart = null;
       this.moved = new Set();
       this.byPlace = false;
       return;
     }
+    this.text = draft;
     if (this.started) return;
     this.started = true;
+    this.cleared = null;
     const typedHere = this.edited !== undefined && this.typed !== undefined && sameText(this.typed, draft);
-    this.atStart = typedHere ? (this.edited ?? null) : null;
-    this.moved = typedHere ? this.editedMoved : new Set();
-    this.byPlace = typedHere && this.editedByPlace;
+    const back = typedHere ? undefined : this.held.find((h) => h.failed && sameText(h.text, draft));
+    if (back) this.held = this.held.filter((h) => h !== back);
+    this.atStart = typedHere ? (this.edited ?? null) : (back?.atStart ?? null);
+    this.moved = typedHere ? this.editedMoved : (back?.moved ?? new Set());
+    this.byPlace = typedHere ? this.editedByPlace : (back?.byPlace ?? false);
     this.edited = undefined;
     this.editedMoved = new Set();
     this.editedByPlace = false;
     this.typed = undefined;
   }
 
+  /**
+   * Called when a send begins: takes the start of the draft it just cleared,
+   * to be settled with its outcome. Null when it cleared none.
+   */
+  hold(): OwnerTodoHeldDraft | null {
+    const draft = this.cleared;
+    if (draft && !this.held.includes(draft)) this.held.push(draft);
+    return draft;
+  }
+
+  /**
+   * Called with the outcome of the send that held draft, before the composer
+   * hears of it. The composer puts a failed text back at once if at all, so
+   * the start waits for that only until the current task ends.
+   */
+  settle(draft: OwnerTodoHeldDraft, sent: boolean): void {
+    const drop = () => {
+      this.held = this.held.filter((h) => h !== draft);
+    };
+    if (sent) return drop();
+    draft.failed = true;
+    setTimeout(drop, 0);
+  }
+
+  /** The draft being sent: the one in the composer, or the one the send just cleared. */
+  private sending(): DraftStart | null {
+    return this.started ? { atStart: this.atStart, moved: this.moved, byPlace: this.byPlace } : this.cleared;
+  }
+
   /** The report for sending the draft now, given the bar now. */
   reportAtSend(book: OwnerTodoBook | undefined): OwnerTodoReportCard[] | null {
-    if (!this.started) return null;
+    const draft = this.sending();
+    if (!draft) return null;
     const atSend = ownerTodoViewOf(book);
-    if (this.atStart) markMoved(this.atStart, atSend, this.moved);
-    return ownerTodoReportOf(this.atStart, atSend, this.moved);
+    if (draft.atStart) markMoved(draft.atStart, atSend, draft.moved);
+    return ownerTodoReportOf(draft.atStart, atSend, draft.moved);
   }
 
   /**
@@ -284,7 +354,7 @@ export class OwnerTodoDraftTracker {
    * the draft's start to the send, book included, was numbered by place.
    */
   byPlaceAtSend(book: OwnerTodoBook | undefined): boolean {
-    return this.byPlace || numberedByPlace(book);
+    return (this.sending()?.byPlace ?? false) || numberedByPlace(book);
   }
 }
 
@@ -355,6 +425,11 @@ export type OwnerTodoSend = {
   markEdit: () => void;
   /** The composer's text after an edit the owner made. */
   markTyped: (text: string) => void;
+  /**
+   * Wraps the chat's send, which resolves to whether the message went out, so
+   * that a draft put back after a failure keeps the start it had.
+   */
+  follow: <A extends unknown[]>(send: (...args: A) => Promise<boolean>) => (...args: A) => Promise<boolean>;
 };
 
 /** Follows the draft of the chat the composer is on, for the report a send makes. */
@@ -397,5 +472,20 @@ export function useOwnerTodoSend(wsId: string, chatId: string | null): OwnerTodo
   const markTyped = useCallback((text: string) => {
     tracker.current?.onTyped(text);
   }, []);
-  return { report, markEdit, markTyped };
+  const follow = useCallback(
+    <A extends unknown[]>(send: (...args: A) => Promise<boolean>) =>
+      async (...args: A): Promise<boolean> => {
+        const t = tracker.current;
+        const draft = t?.hold() ?? null;
+        let sent = false;
+        try {
+          sent = await send(...args);
+          return sent;
+        } finally {
+          if (t && draft) t.settle(draft, sent);
+        }
+      },
+    [],
+  );
+  return { report, markEdit, markTyped, follow };
 }

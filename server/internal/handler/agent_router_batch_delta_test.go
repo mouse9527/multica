@@ -14,6 +14,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentrouter"
 	"github.com/multica-ai/multica/server/internal/chatiterate"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -329,7 +330,7 @@ func TestResumedBatchComesWholeWhenUnsure(t *testing.T) {
 			c.t.Cleanup(func() {
 				dbfx.Exec(c.t, `DELETE FROM chat_message WHERE chat_session_id = $1`, next)
 				dbfx.Exec(c.t, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, next)
-				dbfx.Exec(c.t, `DELETE FROM chat_session WHERE id = $1`, next)
+				dbfx.Exec(c.t, testutil.DeleteChatSessionByID, next)
 			})
 			// The new chat's first turn, which answers the owner.
 			c.complete(c.claim(), "session-b", notCompacted)

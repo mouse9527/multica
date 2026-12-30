@@ -626,6 +626,104 @@ CI 的 `migrations-roundtrip` 执行这个脚本（`scripts/fork-rollback-m1009.
 
 CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.sh`）：90 个版本各停一次（已执行没登记，每 10 个再测一次已登记）；两个脚本各抽样断开（24 处、16 处），在有项目、会话、自动化的库上分别验证重跑和改为继续升级，继续升级后数据与原来一致；工作台留下的每一种数据单独存在时（隐藏提示、暂停的 `chat_turn` 自动化、没有提示的主会话、只剩主会话标志、只剩 Lead Agent），两个脚本都拒绝，结构、登记和数据都没变；密钥扫描按上面的命令备份、回滚、升级、放回后一致。另外覆盖孤儿行的三种处理、恢复后级联删除生效、已在 857、有更新的迁移、没到 857，以及连着退到 818 再升级回来。
 
+## 2026-12-30 同步：v0.17.2
+
+合并基 `bfdc2dcd8`（v0.17.1，M-1010），上游 tag `v0.17.2`（`a1b38eb19`），192 个提交，不带 tag 之后的提交。合并提交 `735d8dbc5` 只解决文本冲突，语义修复是之后的单独提交。
+
+**文本冲突 26 个文件**（`git merge-tree` 重放）：25 个文件共 43 处，另外 1 个是上游删、fork 改。没有舍弃 fork 功能，也没有改上游行为：
+
+| 文件 | 处数 | 解法 |
+|---|---|---|
+| `server/cmd/multica/cmd_daemon.go` | 1 | 取上游的新注释，保留 fork 的 `underOwnLaunchAgent` 条件 |
+| `server/cmd/server/router.go` | 1 | fork 的 `/cross-read-grants` 与上游的 `/storage-cleanup` 并存 |
+| 9 种语言的 `packages/views/locales/*/settings.json` | 各 1 | 两边的文案都留 |
+| `packages/views/settings/components/`：`mcp-tab.tsx`、`preferences-tab.tsx`、`preferences-tab.test.tsx`、`use-settings-tabs.ts`、`workspace-tab.tsx` | 1、3、1、2、1 | 上游的新布局，加 fork 的 OAuth 状态、默认落地页、Router / 进化两页、迭代阈值 |
+| `packages/views/agents/components/agent-detail-inspector.description.test.tsx` | 删 / 改 | 上游删了（#13512），跟着删 |
+| `packages/views/common/task-transcript/agent-transcript-dialog.tsx` | 3 | 上游的瀑布图，加 fork 的 API 重试行（M-316） |
+| `packages/views/chat/chat-page.tsx`、`components/chat-window.tsx`、`use-chat-controller.ts`、`chat-session-header.tsx` | 3、2、4、1 | 取上游。会话逻辑挪到了 `use-chat-conversation.ts`、`chat-conversation-body.tsx`，fork 的钩子跟着搬过去，见下 |
+| `packages/views/chat/components/chat-message-list.tsx` 及两个测试 | 5、1、1 | 见下 |
+| `packages/views/chat/components/stick-to-bottom.ts` | 4 | 见下 |
+
+三处要多说一句：
+
+- **聊天页、悬浮窗、项目主会话共用一套会话代码**：以前 fork 的钩子在聊天页和悬浮窗各有一份，现在只在共用的 `use-chat-conversation.ts`（发到已归档会话时的提示、待办栏的上报）和 `chat-conversation-body.tsx`（「已在新对话中继续」横幅）里。
+- **思考过程的新样式**：上游把过程、工具、错误合成一条时间线。流式输出时，fork 的 API 重试行仍放在时间线下面、答案上面；旧的折叠块随上游删掉，`isFailureStep` 没有调用了，和它的测试一起删。
+- **滚动跟随**：上游改成按滚动位置判断（上滑超过 24 像素停止跟随，离底部 48 像素以内恢复）。fork 的触摸跟随（M-555）接到新的判断上，抖动不停止跟随、拖回底部恢复跟随都还在。`transcript-follow.ts` 的 `resync` 没有调用了，和它的测试一起删。
+
+**文本合并不报、需要单独修的**：
+
+- **打字选待办（M-714）**：上游在调用发送**之前**就清空输入框，待办栏的起点跟着丢了，手打的「2B」会发出去但记不上。起点现在保留到这一轮事件结束，发送时还读得到。`chat-conversation-integration.test.tsx` 从点发送开始检查这个先后。发送失败后上游把文字放回输入框，没有新的输入事件；发送途中保留起点并继续跟踪卡片，原样放回时接着用，直接重发照样记得上，途中变过的卡片不确认。发送成功就丢掉起点。跟踪包在 `use-chat-conversation.ts` 返回的 `handleSend` 外面，所有失败出口都经过它。
+- **API 重试被标成错误**：重试存成 `error` 类型的行，上游的瀑布图和结束后的过程列表会把它画成红色。两处都排除。
+- **排队的消息**：上游删了输入框上方的队列列表，改成对话末尾的虚线气泡。`RouterChatDock` 去掉 `queue`；Super Agent 会话里排队的消息也显示在对话里，不在输入框上方那一块。
+- **lean brief**：运行结束会杀掉它起的所有进程，要长期运行的服务只能用 `multica env start`；评论可以带回复按钮（`--action`）。`TestLeanBriefFollowsUpstreamSync1230V0172` 检查。
+- **测试清理**：直接 `DELETE FROM chat_session` / `agent` 不再带走消息，fork 测试改用 `testutil.DeleteChatSessionByID`、`DeleteAgentsWhere`。
+
+**删掉的 16 个外键，对 fork 的影响**：
+
+- 9000 段迁移没有任何外键或级联，不受影响。
+- fork 的生产代码只在两处删这些父行：迭代时删平台自己写的交接消息（`chatiterate/handoff.go`，不带附件），恢复草稿时删消息（`service/chat_api_retry_restore.go`，先解绑附件）。会话、评论、项目、工作区的删除都走上游的清理。不需要补清理代码。
+- 写入侧：上游要求写子行前先锁父行。fork 往 `chat_message` 写的三处（迭代交接、批次、系统提示）都先锁会话；进化建 issue 用上游的 `CreateIssue`，自带项目锁。
+
+**看过、不用改的**：
+
+- **双方都改过的 123 个文件**：除上面改到的外，两边的增删行都完整保留；只有上游改过的文件，除有意加钩子的两个外与 tag 完全相同。Go 的重名声明、两个方向上改了签名的函数、TS 的导入导出和被删的文案 key 都用脚本查过，没有发现问题。
+- **迁移按数字排序（#13379）**：以前按字符串排，9000 段在 `899_` 与 `900_` 之间执行；现在排在最后，以后上游的 1000 段也在它前面。已有数据库按版本名登记，不会重跑。9000 段只建、改 fork 自己的表，全新库换了顺序结果不变，`migrations-roundtrip` 的 `upgrade-matches-fresh` 检查。
+- **运行结束杀进程（#13109）**：靠进程组和环境变量 `MULTICA_RUN_SCOPE` 认。fork 没有在运行里起常驻进程：OAuth MCP 代理在 daemon 进程里，launchd 起的 daemon 不带这个变量。但在运行里用 `&`、`nohup` 或不经 launchd 的 `multica daemon start` 起的东西会被一起杀掉。要退回旧做法设 `MULTICA_AGENT_PROCESS_CLEANUP=group`。
+- **跨工作区只读（M-307）**：新的读接口（`GET /api/issues/{id}/tree`、`GET /api/chat/history/search`）不在白名单里，默认拒绝。
+- **`GET /api/issues` 不再返回 `description`（#13580）**：fork 的代码不从列表读它。
+- **项目会话的滚动摘要（#13530）**：只对项目主会话生效，和 fork 的会话迭代（M-353）不重叠；主会话本来就不能迭代。同一个提交还让所有会话在上下文超限失败后不再续接旧的模型会话；Super Agent 的增量批次（M-1113）遇到新会话本来就发完整批次，不受影响。
+- **Multica 1.0 的单侧栏布局**在 `multica_v1` 后面，默认关闭。fork 的待办徽标（M-733）和默认落地页（M-752）接在现有侧栏上，新侧栏里没有核对。
+
+**认证**：没有新的登录入口，`Auth` / `DaemonAuth` 没改。限流读整条 `X-Forwarded-For`（#13554），有空的或解析不了的一段就退回直连地址；密码登录用同一个函数，跟着变。登录页只把跳转收进一个函数。
+
+**行为变化（release notes 只是提交列表，没有标出破坏性变更）**：
+
+- 运行结束时，它起的所有进程都会被结束，见上。
+- 系统代发的最终回复里提到的智能体、小队会被叫起来（#13439），以前不会。
+- 智能体提问只通知该回答的人（#13488）。
+- `GET /api/issues` 不再返回 `description`；直接调接口的脚本要改成逐个读 issue。
+- 标题留空也能建 issue，配置了 `MULTICA_LLM_*` 时由模型起标题，会把描述发给它（过长时只发首尾）；没配置时取描述的第一句。
+- 暂停、停用或归档的自动化，排队中的 webhook 作废（#13448）。
+- 同一个智能体的 Codex MCP 登录在各次运行之间共享（#13491）。
+- `local_directory` 的运行用固定的 worktree 路径（#13434）。
+- Linux 上 daemon 更新时原地替换自己（#13438）。
+- 副本数大于 1 又没有可用的 `REDIS_URL` 时后端拒绝启动，副本数从 `MULTICA_BACKEND_REPLICAS` 读（#13080）。
+- 设置页合并了几个标签：API 令牌和 Multica MCP 归「访问」，标签和属性归一页；旧链接仍可用。
+
+没有必填的新变量，没有新的功能开关。
+
+**迁移 964–992（上游，29 个）**：与 fork 的 9000 段不冲突，不改 fork 的表。**不是只加表**：
+
+| 迁移 | 内容 | 存量数据 |
+|---|---|---|
+| 964、992 | 清理附件的预览表及索引 | 新表 |
+| 965 | `project` 加 `checkin_quiet_hours` | 空 |
+| 966–981 | **删 16 个外键**：指向会话 5 个、会话消息 1 个、评论 4 个、项目 3 个、skill 2 个、成员 1 个 | 不改数据；清理改由应用代码做 |
+| 982、983、990 | 3 个索引 | 不改数据 |
+| 984–986、989 | 新表 `qoder_session_cleanup` 及 3 个索引 | 新表 |
+| 987 | `issue_view_preference` 的 CHECK 多一种 `v1_sidebar` | 不变 |
+| 988 | `comment` 加 `reply_actions` | 空 |
+| 991 | `chat_session` 加 5 列（滚动摘要） | 空 |
+
+索引都是单语句 `CONCURRENTLY`。删外键每条都要短暂独占子表和父表，`lock_timeout` 2 秒，拿不到就失败，下次启动重试；上游建议在低峰期先手工逐条执行，语句在 `server/cmd/migrate/README.md`。上游还要求先把带清理代码的版本**全部**换上再执行，v0.17.1 就是，所以必须从 v0.17.1 升级，不能从更早的版本滚动过来。
+
+**退不回原状的**：966–981 的 down 是空操作（`SELECT 1`），外键不会回来。其余 13 个的 down 可用，但会丢掉这些列和表里的数据。
+
+**回滚**：
+
+1. **只换回 v0.17.1 镜像，数据库留在新版**：可以，不用跑脚本。v0.17.1 已经自己清理子行，不靠这 16 个外键；新加的列都可以为空，旧版不读。旧版看不到评论上的按钮和项目的安静时段。
+2. **数据库也退到 963**（例如还要继续往更早的版本退）：停掉全部新版实例，等请求结束，确认不会被自动拉起，再执行
+
+   ```sh
+   psql "$DATABASE_URL" -X -f server/rollback/v0172_964_992.sql
+   ```
+
+   看到最后一行 `rolled back 964-992: …` 再启动旧镜像。它把 16 个外键也恢复，父行已经不在的子行按原来的规则删除或置空，并打印条数。
+3. 库里有新版才有的数据（安静时段、评论按钮、会话摘要、新侧栏偏好、还没归档的 Qoder 会话）时，脚本列出条数并拒绝，什么都不改。确认可以丢，加 `-v accept_data_loss=1`。
+4. 再往前退：接着按上一节执行 `m1010_858_963.sql` 等。
+
+脚本中断后可以直接重跑，也可以改为 `migrate up` 继续升级。CI 的 `migrations-roundtrip` 执行它（`scripts/fork-rollback-v0172.sh`）。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：

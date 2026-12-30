@@ -1203,6 +1203,10 @@ func TestListIssuesPropertyFilterAndSort(t *testing.T) {
 	}
 
 	// OR within a definition: "true" plus "no value" covers set and unset.
+	// mouse9527/multica fork: the target goes first. At the last position it
+	// drops off the page once other tests have left enough issues without the
+	// property in the shared workspace, as when the whole package runs at once.
+	setPosition(target, -1)
 	both := ids(listIssues(noValueQuery("true", "__none__")))
 	if _, present := both[target]; !present {
 		t.Fatalf("OR no-value filter missed the set issue")

@@ -155,7 +155,7 @@ export function McpOAuthConnection({
       <Tooltip>
         <TooltipTrigger
           render={
-            <span tabIndex={0} className="shrink-0 rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+            <span tabIndex={0} className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring">
               <Badge variant="destructive">{t(($) => $.status.invalid)}</Badge>
             </span>
           }

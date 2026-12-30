@@ -151,7 +151,7 @@ func TestUnusableChatPausesDispatchAndTellsTheOwner(t *testing.T) {
 		"archived": func(e *env, chat string) {
 			e.fx.Exec(e.t, `UPDATE chat_session SET status = 'archived' WHERE id = $1`, chat)
 		},
-		"deleted": func(e *env, chat string) { e.fx.Exec(e.t, `DELETE FROM chat_session WHERE id = $1`, chat) },
+		"deleted": func(e *env, chat string) { e.fx.Exec(e.t, testutil.DeleteChatSessionByID, chat) },
 		"owner left": func(e *env, chat string) {
 			e.fx.Exec(e.t, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, e.ws, e.user)
 		},

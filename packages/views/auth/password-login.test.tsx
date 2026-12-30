@@ -70,6 +70,7 @@ vi.mock("@multica/core/api", async () => {
   };
 });
 
+import { externalNavigation } from "./cli-callback";
 import { LoginPage } from "./login-page";
 
 function apiError(status: number, code: string) {
@@ -78,19 +79,18 @@ function apiError(status: number, code: string) {
 
 describe("LoginPage password mode", () => {
   const onSuccess = vi.fn();
+  let navigate: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
     mockApiGetMe.mockRejectedValue(new Error("unauthorized"));
     passwordAuthConfigStore.getState().setPasswordLoginEnabled(true);
-    Object.defineProperty(window, "location", {
-      writable: true,
-      value: { href: "http://localhost:3000" },
-    });
+    navigate = vi.spyOn(externalNavigation, "assign").mockImplementation(() => {});
   });
 
   afterEach(() => {
+    navigate.mockRestore();
     passwordAuthConfigStore.getState().setPasswordLoginEnabled(false);
   });
 
@@ -214,13 +214,11 @@ describe("LoginPage password mode", () => {
 
     // The same confirmation as the code login, naming the callback host.
     await waitFor(() => expect(screen.getByTestId("cli-callback-host")).toBeInTheDocument());
-    expect(window.location.href).not.toContain("token=cli-jwt");
+    expect(navigate).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: /^authorize$/i }));
     await waitFor(() =>
-      expect(window.location.href).toBe(
-        "http://localhost:9876/callback?token=cli-jwt&state=s1",
-      ),
+      expect(navigate).toHaveBeenLastCalledWith("http://localhost:9876/callback?token=cli-jwt&state=s1"),
     );
     expect(mockApiRequest).toHaveBeenCalledWith("/auth/password-login", {
       method: "POST",
