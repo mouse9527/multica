@@ -2,7 +2,7 @@
 // (M-881). The protocol lives in internal/oidcauth; this file is the HTTP
 // surface and maps the verified identity to an account.
 // Modified for the mouse9527/multica fork: accounts bound to the provider's
-// user id (M-891).
+// user id (M-891), two-step verification.
 
 package handler
 
@@ -235,6 +235,10 @@ func (h *Handler) oidcExchange(w http.ResponseWriter, r *http.Request, provider 
 				user = updated
 			}
 		}
+	}
+
+	if h.requireSecondFactorForForkLogin(w, r, user, forkFirstFactorOIDC) {
+		return
 	}
 
 	tokenString, err := h.issueJWT(user)

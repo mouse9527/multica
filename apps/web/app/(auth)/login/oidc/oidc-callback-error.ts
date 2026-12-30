@@ -1,5 +1,5 @@
 // Added by the mouse9527/multica fork: OIDC login (M-881).
-// Modified for the mouse9527/multica fork: identity conflict and deleted account (M-891).
+// Modified for the mouse9527/multica fork: identity conflict and deleted account (M-891), two-step verification.
 import { ApiError, clientErrorMessage, errorCode } from "@multica/core/api";
 
 export type OIDCCallbackError =
@@ -16,7 +16,8 @@ export type OIDCCallbackError =
         | "email_unverified"
         | "identity_conflict"
         | "account_deleted"
-        | "code_invalid";
+        | "code_invalid"
+        | "two_factor_expired";
     }
   | { kind: "raw"; text: string };
 

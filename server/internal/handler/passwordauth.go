@@ -1,5 +1,6 @@
 // Added by the mouse9527/multica fork: password login (M-41). The policy
 // lives in internal/passwordauth; this file is the HTTP surface.
+// Modified for the mouse9527/multica fork: two-step verification.
 
 package handler
 
@@ -151,6 +152,10 @@ func (h *Handler) passwordLogin(w http.ResponseWriter, r *http.Request, svc *pas
 		}
 		slog.Warn("password login: access allowlist check failed", append(logger.RequestAttrs(r), "error", err, "user_id", uuidToString(user.ID))...)
 		writeError(w, http.StatusServiceUnavailable, "failed to verify account access")
+		return
+	}
+
+	if h.requireSecondFactorForForkLogin(w, r, user, forkFirstFactorPassword) {
 		return
 	}
 

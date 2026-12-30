@@ -52,8 +52,9 @@ export interface AuthState {
   retryAuthentication: () => void;
   sendCode: (email: string) => Promise<void>;
   /**
-   * `verifyCode` and `loginWithGoogle` reject without signing anyone in when
-   * the account has two-step verification on. Read the challenge off that
+   * `verifyCode` and `loginWithGoogle` (and the fork's `loginWithPassword` and
+   * `loginWithOIDC`) reject without signing anyone in when the account has
+   * two-step verification on. Read the challenge off that
    * rejection with `twoFactorChallengeFromError` (`@multica/core/two-factor`)
    * and finish with `completeTwoFactor`.
    */
@@ -131,31 +132,12 @@ export function createAuthStore(options: AuthStoreOptions) {
       return user;
     },
 
-    // Modified by the mouse9527/multica fork (M-43): same session setup as verifyCode.
-    loginWithPassword: async (email: string, password: string) => {
-      const { token, user } = await passwordLogin(api, email, password);
-      if (!cookieAuth) {
-        storage.setItem("multica_token", token);
-        api.setToken(token);
-      }
-      onLogin?.();
-      identifyAnalytics(user.id, { email: user.email, name: user.name });
-      set({ user, isLoading: false, status: "authenticated", expired: false });
-      return user;
-    },
+    // Modified by the mouse9527/multica fork (M-43, M-881): password and OIDC login.
+    loginWithPassword: async (email: string, password: string) =>
+      startSession(await passwordLogin(api, email, password)),
 
-    // Modified by the mouse9527/multica fork (M-881): same session setup as loginWithGoogle.
-    loginWithOIDC: async (code: string, state: string) => {
-      const { token, user } = await oidcExchange(api, code, state);
-      if (!cookieAuth) {
-        storage.setItem("multica_token", token);
-        api.setToken(token);
-      }
-      onLogin?.();
-      identifyAnalytics(user.id, { email: user.email, name: user.name });
-      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
-      return user;
-    },
+    loginWithOIDC: async (code: string, state: string) =>
+      startSession(await oidcExchange(api, code, state)),
 
     logout: () => {
       if (cookieAuth) {

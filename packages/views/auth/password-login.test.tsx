@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, afterAll, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
@@ -30,6 +30,8 @@ function renderWithI18n(ui: ReactElement) {
 
 const mockSendCode = vi.hoisted(() => vi.fn());
 const mockLoginWithPassword = vi.hoisted(() => vi.fn());
+const mockCompleteTwoFactor = vi.hoisted(() => vi.fn());
+const mockVerifyTwoFactorLogin = vi.hoisted(() => vi.fn());
 const mockApiListWorkspaces = vi.hoisted(() => vi.fn());
 const mockApiRequest = vi.hoisted(() => vi.fn());
 const mockApiSetToken = vi.hoisted(() => vi.fn());
@@ -47,6 +49,7 @@ vi.mock("@multica/core/auth", () => {
   const state = {
     sendCode: mockSendCode,
     loginWithPassword: mockLoginWithPassword,
+    completeTwoFactor: mockCompleteTwoFactor,
     expired: false,
   };
   return {
@@ -66,6 +69,7 @@ vi.mock("@multica/core/api", async () => {
       request: mockApiRequest,
       setToken: mockApiSetToken,
       getMe: mockApiGetMe,
+      verifyTwoFactorLogin: mockVerifyTwoFactorLogin,
     },
   };
 });
@@ -225,5 +229,79 @@ describe("LoginPage password mode", () => {
       body: JSON.stringify({ email: "a@example.com", password: FAKE_PASSWORD }),
     });
     expect(mockLoginWithPassword).not.toHaveBeenCalled();
+  });
+
+  describe("two-step verification", () => {
+    // input-otp leaves short selection-sync timers behind; let the last
+    // test's fire before the jsdom environment is torn down.
+    afterAll(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
+
+    const twoFactorRequired = () =>
+      new ApiError("two-step verification required", 403, "Forbidden", {
+        error: "two-step verification required",
+        code: "two_factor_required",
+        challenge: "challenge-1",
+        methods: ["totp", "recovery_code"],
+        expires_in: 600,
+      });
+
+    async function signInWithPassword() {
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText(/email/i), "a@example.com");
+      await user.type(screen.getByLabelText("Password"), FAKE_PASSWORD);
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
+      expect(await screen.findByText("Two-step verification")).toBeInTheDocument();
+      return user;
+    }
+
+    it("asks for the second step before there is a session", async () => {
+      mockLoginWithPassword.mockRejectedValueOnce(twoFactorRequired());
+      mockCompleteTwoFactor.mockResolvedValueOnce({ id: "u1" });
+      mockApiListWorkspaces.mockResolvedValueOnce([{ id: "ws-1" }]);
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+
+      const user = await signInWithPassword();
+      expect(mockApiListWorkspaces).not.toHaveBeenCalled();
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      await user.type(screen.getByLabelText("Authenticator code"), "654321");
+      await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+      expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", {
+        method: "totp",
+        code: "654321",
+      });
+    });
+
+    it("goes back to an empty password field", async () => {
+      mockLoginWithPassword.mockRejectedValueOnce(twoFactorRequired());
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+
+      const user = await signInWithPassword();
+      await user.click(screen.getByRole("button", { name: "Back" }));
+      expect(await screen.findByLabelText("Password")).toHaveValue("");
+      expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
+    });
+
+    it("answers it before the CLI callback is confirmed", async () => {
+      mockApiRequest.mockRejectedValueOnce(twoFactorRequired());
+      mockVerifyTwoFactorLogin.mockResolvedValueOnce({ token: "cli-jwt", user: { id: "u1", email: "a@example.com" } });
+      renderWithI18n(
+        <LoginPage
+          onSuccess={onSuccess}
+          cliCallback={{ url: "http://localhost:9876/callback", state: "s1" }}
+        />,
+      );
+
+      const user = await signInWithPassword();
+      expect(localStorage.getItem("multica_token")).toBeNull();
+      await user.type(screen.getByLabelText("Authenticator code"), "654321");
+      await waitFor(() => expect(screen.getByTestId("cli-callback-host")).toBeInTheDocument());
+      expect(mockVerifyTwoFactorLogin).toHaveBeenCalledWith({
+        challenge: "challenge-1",
+        method: "totp",
+        code: "654321",
+      });
+      expect(navigate).not.toHaveBeenCalled();
+    });
   });
 });

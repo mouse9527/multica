@@ -178,6 +178,11 @@ export function LoginPage({
           setLoading(false);
         }
       : undefined,
+    onTwoFactor: (challenge) => {
+      setTwoFactor(challenge);
+      setCode("");
+      setStep("two_factor");
+    },
     onTokenObtained,
     onSuccess,
     setError,
