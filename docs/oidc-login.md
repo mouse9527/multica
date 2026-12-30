@@ -32,6 +32,8 @@
 4. 服务端核对 `state`，用 client secret 和 verifier 换 token，校验 ID Token 的签名、`iss`、`aud`、`exp` 和 `nonce`，取出 `sub` 和邮箱，按下面「账号对应」找到账号，然后和其他登录方式一样签发会话（`issueJWT`、`SetAuthCookies`）。事务 cookie 用一次就清掉。
 5. 页面跳到 `next`；没有 `next` 时和 Google 登录一样决定去处。CLI 授权时先显示确认卡片，用户点「授权」才把令牌交给 CLI。
 
+账号开了两步验证（上游的 `two_factor_auth`，默认关）时，第 4 步不签发会话，只返回一个 challenge，页面接着要第二步，完成后才登录。IdP 自己做过多因素也一样要，服务端不看 `amr` / `acr`。实现在 `server/internal/handler/two_factor_fork.go`，`TestOIDCSignInRequiresSecondFactor` 检查。
+
 登出只登出 Multica（现有的 `/auth/logout`），不联动 IdP。
 
 ## 账号对应

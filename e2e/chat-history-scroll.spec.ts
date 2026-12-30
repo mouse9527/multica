@@ -2,13 +2,11 @@
  * E2E (mouse9527/multica fork, M-360): reading history in a chat keeps the
  * reader where they are, and a reader at the bottom keeps following.
  *
- * Real Virtuoso in a real browser, which the jsdom suites cannot give. The
- * history cases come down to row height estimates: before it has measured
- * anything, Virtuoso renders the first loaded message alone and takes its
- * height as the estimate for every row it has not measured. When that message
- * is long — an iterated chat's carryover, a long report — every older row is
- * estimated thousands of pixels tall, and measuring one shrinks the list by
- * more than a reader near the bottom is from it.
+ * The real virtual list in a real browser, which the jsdom suites cannot give.
+ * The history cases come down to row height estimates: with a long message
+ * loaded first — an iterated chat's carryover, a long report — a list that
+ * takes its height as the estimate for the rows above shrinks by more than a
+ * reader near the bottom is from it as it measures them.
  */
 import "./env";
 import { test, expect, type Locator, type Page } from "@playwright/test";

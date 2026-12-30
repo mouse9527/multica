@@ -92,6 +92,8 @@ argon2id（`golang.org/x/crypto/argon2`）。
 | 修改时当前密码错误 | 403 | `current_password_incorrect` |
 | 修改时库里的哈希超出内存预算（见下文） | 409 | `password_reset_required` |
 
+账号开了两步验证（上游的 `two_factor_auth`，默认关）时，密码正确也不签发会话，只返回一个 challenge，完成第二步后才登录。实现在 `server/internal/handler/two_factor_fork.go`，`TestPasswordLoginRequiresSecondFactor` 检查。
+
 上游临时停用名单（`server/internal/auth/temporary_disabled_users.go`）里的用户，密码正确时也返回与验证码登录相同的 403，签发不了会话。
 
 设置了上游的 `ACCESS_ALLOWED_EMAILS` 时，名单外的账号密码正确也签发不了会话：返回与 API 中间件相同的 403（`access_not_allowed`），不设 Cookie。名单只在密码核对通过之后才检查，密码错误照旧是 401，未登录的调用方看不出谁在名单里（M-343）。

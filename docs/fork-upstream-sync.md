@@ -636,7 +636,7 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 |---|---|---|
 | `server/cmd/multica/cmd_daemon.go` | 1 | 取上游的新注释，保留 fork 的 `underOwnLaunchAgent` 条件 |
 | `server/cmd/server/router.go` | 1 | fork 的 `/cross-read-grants` 与上游的 `/storage-cleanup` 并存 |
-| 9 种语言的 `packages/views/locales/*/settings.json` | 各 1 | 两边的文案都留 |
+| 9 种语言的 `packages/views/locales/*/settings.json` | 各 1 | 用 fork 的 MCP 配置文案 |
 | `packages/views/settings/components/`：`mcp-tab.tsx`、`preferences-tab.tsx`、`preferences-tab.test.tsx`、`use-settings-tabs.ts`、`workspace-tab.tsx` | 1、3、1、2、1 | 上游的新布局，加 fork 的 OAuth 状态、默认落地页、Router / 进化两页、迭代阈值 |
 | `packages/views/agents/components/agent-detail-inspector.description.test.tsx` | 删 / 改 | 上游删了（#13512），跟着删 |
 | `packages/views/common/task-transcript/agent-transcript-dialog.tsx` | 3 | 上游的瀑布图，加 fork 的 API 重试行（M-316） |
@@ -652,7 +652,7 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 
 **文本合并不报、需要单独修的**：
 
-- **打字选待办（M-714）**：上游在调用发送**之前**就清空输入框，待办栏的起点跟着丢了，手打的「2B」会发出去但记不上。起点现在保留到这一轮事件结束，发送时还读得到。`chat-conversation-integration.test.tsx` 从点发送开始检查这个先后。发送失败后上游把文字放回输入框，没有新的输入事件；发送途中保留起点并继续跟踪卡片，原样放回时接着用，直接重发照样记得上，途中变过的卡片不确认。发送成功就丢掉起点。跟踪包在 `use-chat-conversation.ts` 返回的 `handleSend` 外面，所有失败出口都经过它。
+- **打字选待办（M-714）**：上游在调用发送**之前**就清空输入框，待办栏的起点跟着丢了，手打的「2B」会发出去但记不上。起点现在保留到这一轮事件结束，发送时还读得到。`chat-conversation-integration.test.tsx` 从点发送开始检查这个先后。发送失败后上游把文字放回输入框，没有新的输入事件；发送途中保留起点并继续跟踪卡片，原样放回时接着用，直接重发照样记得上，途中变过的卡片不确认。这个保证只限同一会话内的本地回填，不含点 Stop 和服务端异步恢复的草稿。发送成功就丢掉起点。跟踪包在 `use-chat-conversation.ts` 返回的 `handleSend` 外面，所有失败出口都经过它。
 - **API 重试被标成错误**：重试存成 `error` 类型的行，上游的瀑布图和结束后的过程列表会把它画成红色。两处都排除。
 - **排队的消息**：上游删了输入框上方的队列列表，改成对话末尾的虚线气泡。`RouterChatDock` 去掉 `queue`；Super Agent 会话里排队的消息也显示在对话里，不在输入框上方那一块。
 - **lean brief**：运行结束会杀掉它起的所有进程，要长期运行的服务只能用 `multica env start`；评论可以带回复按钮（`--action`）。`TestLeanBriefFollowsUpstreamSync1230V0172` 检查。
@@ -723,6 +723,97 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 4. 再往前退：接着按上一节执行 `m1010_858_963.sql` 等。
 
 脚本中断后可以直接重跑，也可以改为 `migrate up` 继续升级。CI 的 `migrations-roundtrip` 执行它（`scripts/fork-rollback-v0172.sh`）。
+
+## 2026-12-30 同步：v0.17.3
+
+合并基 `a1b38eb19`（v0.17.2），上游 tag `v0.17.3`（`3c2aec8b4`），88 个提交，不带 tag 之后的提交。合并提交 `6ae17bb20` 只解决文本冲突，语义修复是之后的单独提交。
+
+**文本冲突 12 个文件、17 处**，没有舍弃 fork 功能，也没有改上游行为：
+
+| 文件 | 处数 | 解法 |
+|---|---|---|
+| `Dockerfile` | 1 | fork 的 `reset_password` 与上游的 `reset_two_factor` 都构建 |
+| `packages/core/api/client.ts` | 1 | 发消息的请求体同时带 `submission_id` 和 `quoted_message_id` |
+| `packages/core/platform/auth-initializer.tsx` | 2 | 两边读的配置都留 |
+| `packages/core/realtime/use-realtime-sync-ws-instance.test.tsx` | 1 | 类型导入合并 |
+| `packages/views/auth/login-page.tsx` | 2 | 密码、OIDC 与 passkey 按钮并存；passkey 进行中其他按钮都禁用 |
+| `packages/views/chat/chat-page.tsx` | 1 | `RouterChatDock` 里放上游按 `multica_v1` 选择的唤醒条 |
+| `packages/views/chat/components/chat-message-list.tsx` | 3 | 见下 |
+| `packages/views/chat/components/chat-message-list.autoscroll.test.tsx` | 1 | 保留 fork 的行位置模型（M-555） |
+| `server/cmd/server/main.go` | 1 | fork 的注册加上游的新注释 |
+| `server/go.mod` | 1 | 间接依赖取并集 |
+| `server/internal/handler/config.go` | 2 | passkey 字段与密码、OIDC 字段并存 |
+| `server/pkg/db/generated/models.go` | 1 | 生成文件，两边的结构体都在，`sqlc-check` 核对 |
+
+**聊天列表换掉了 Virtuoso**：上游改用自己的 `chat-virtual-list.tsx`（`@tanstack/react-virtual`），按行的 key 和行内偏移保持阅读位置，没量过的行按角色给固定估计值。fork 给 Virtuoso 打的两个补丁（M-360 的 `stable-first-item-index.ts`、`row-height-estimate.ts`）没有对象了，连同测试删掉。`e2e/chat-history-scroll.spec.ts` 不依赖列表的实现，留作验收。`McpSignInButtons` 照旧包在列表外面。
+
+**文本合并不报、需要单独修的**：
+
+- **两步验证漏掉 fork 的登录方式**：上游只在邮箱验证码和 Google 登录后检查第二步。密码登录和 OIDC 登录现在签发会话前也检查（`server/internal/handler/two_factor_fork.go`），网页端两处都接了第二步的页面。以后上游再加登录检查，要同时看 `passwordLogin` 和 `oidcExchange`。`TestPasswordLoginRequiresSecondFactor`、`TestOIDCSignInRequiresSecondFactor` 检查：开了两步验证的账号拿不到令牌和 cookie，完成第二步后才有。
+- **折叠的运行会吞掉结果通知**：上游按「请求」归并通知，由这个请求里**最后结束**的运行判断结果。fork 折叠重复运行（M-280）时，被折叠的那次在真正完成的那次之后才标成取消；两次出自同一个请求时，请求会被当成中止，结果通知就丢了。现在被折叠的运行的结束时间记在覆盖它的运行之前。`TestForkRunDedup_FoldKeepsTheRequestResult` 检查。
+- **恢复草稿丢引用**：消息可以引用本会话的旧消息了。`service/chat_api_retry_restore.go` 把重试失败的消息放回输入框时，要把引用一起带上。
+- **lean brief**：问题卡自己能带附件；唤醒不会通知人。`TestLeanBriefFollowsUpstreamSync1230V0173` 检查。
+- **待办选择气泡的内边距**：上游的检查不再允许 `px-3.5`，跟着聊天气泡改成 `px-4`。
+- **测试清理**：直接 `DELETE FROM issue`、`agent_task_queue`、`chat_session`、`issue_label` 不再带走子行，fork 测试改用 `testutil` 的删除函数。
+
+**删掉的 39 个外键，对 fork 的影响**：
+
+- 9000 段迁移没有任何外键或级联，不受影响。
+- fork 的生产代码不删这些父行（会话、issue、运行、智能体、运行时、标签、小队、自动化、飞书安装），删除都走上游自带清理的入口，不需要补清理代码。
+- fork 写子行的两处用的是上游带父行锁的查询：迭代建会话（`chatiterate/iterate.go`）、进化写评论（`evolution/apply.go`）。
+
+**看过、不用改的**：
+
+- **最终回复在事务里预留**：完成运行的事务先在 `issue_pending_report` 登记，评论随后写，没写成由扫描补。fork 的三个钩子（取代、折叠、自动迭代）位置和先后不变。
+- **收件箱写入放进了事务**：Router 的拦截器（M-97）仍走自己的连接，最多等 250 毫秒，只读 issue 和评论、只写 `router_hold`，不与事务抢锁。事务失败重试时，影子记录可能多一条。
+- **智能体列表精简（#13672）**：不再带说明和描述，老版本的网页和桌面端除外。fork 的三处调用（用量、进化配置、Router 页）和提示词只用它找 ID。
+- **跨工作区只读（M-307）**：没有新的读接口进白名单，默认拒绝。
+- **带引用的批次**：Super Agent 的增量批次（M-1113）要求内容与存库的逐字相同，一起送达的消息带引用时发完整批次。
+
+**已知限制**：会话迭代（M-353）把排队的消息移到新会话时，消息引用的旧消息留在原会话，新会话里显示引用不可用，智能体看到的是「原消息已不存在」。消息正文不受影响。
+
+**行为变化**：
+
+- `GET /api/issues?open_only=true` 返回 400（#13628），改用 `status_categories=unstarted,started` 加分页。
+- `GET /api/agents` 不带说明和描述（#13672），要用就逐个读；`GET /api/agents/{id}/tasks` 的 `result` 恒为空（#13668）。
+- 通知按请求归并：一个 issue 上互不相干的请求各自通知，不再互相覆盖。
+- 平台自己安排的唤醒按智能体的 Access 设置判断（#13686）；任务令牌的限流算在智能体所有者头上（#13627）。
+- 项目访问权限在运行领取时再查一次，撤权后排队的运行会被取消，原因是 `project_access_revoked`（#13670）。
+- 小队成员把活交给人时，不再叫醒外部小队的组长（#13631）。
+- 引用聊天里的旧消息；工作区和自动化可以设安静时段。
+
+**新的可选变量**，没有必填的：`FF_TWO_FACTOR_AUTH`（两步验证，默认关）、`MULTICA_TWO_FACTOR_SECRET_KEY`（验证器密钥的加密密钥，不设就不能绑定验证器）、`MULTICA_PASSKEY_RP_ID`。
+
+**迁移 993–1045（上游，53 个）**：与 fork 的 9000 段不冲突，不改 fork 的表。**不是只加表**：
+
+| 迁移 | 内容 | 存量数据 |
+|---|---|---|
+| 993–1026 | **删 39 个外键**：指向 issue 13 个、智能体 7 个、运行 6 个、飞书安装 5 个、运行时 3 个、自动化 3 个、小队 1 个、标签 1 个 | 不改数据；清理由应用代码做，v0.17.2 就已经在做 |
+| 1028 | 新表 `issue_pending_report` | 新表 |
+| 1029、1030、1031、1033、1034、1035、1044 | 加列（含安静时段、检查说明、引用、项目频道、验证器） | 不改已有列 |
+| 1031、1036、1041 | 项目频道、两步验证、passkey 的新表 | 新表 |
+| 1027、1032、1037、1038、1042、1043 | 索引 | 不改数据 |
+| 1039、1040 | **改现有约束**：`verification_code.purpose` 的 CHECK 多一种 `two_factor`，先 `NOT VALID` 再校验 | 旧约束只允许 `login`、`account_deletion`，是新约束的子集，存量数据必然满足 |
+| 1045 | 重写触发器函数并加列 | 不改已有数据 |
+
+删外键要短暂独占子表和父表，`lock_timeout` 2 秒，拿不到就失败，下次启动重试；放在低峰期。上游要求先把带清理代码的版本**全部**换上再执行，所以必须从 v0.17.2 升级。
+
+**退不回原状的**：993–1026 和 1040 的 down 是空操作（`SELECT 1`）。其余的 down 可用，但会丢掉这些列和表里的数据，包括两步验证的绑定。
+
+**回滚**：
+
+1. **只换回 v0.17.2 镜像，数据库留在新版**：可以，不用跑脚本。v0.17.2 已经自己清理子行。**但旧镜像不认识两步验证，开了的账号只凭第一步就能登录**，直到再升级；绑定的数据还在。
+2. **数据库也退到 992**：停掉全部新版实例，等请求结束，确认不会被自动拉起，再执行
+
+   ```sh
+   psql "$DATABASE_URL" -X -f server/rollback/v0173_993_1045.sql
+   ```
+
+   看到最后一行 `rolled back 993-1045: …` 再启动旧镜像。它把 39 个外键也恢复，父行已经不在的子行按原来的规则删除或置空，并打印条数；智能体的运行时或小队的组长不存在时先停下，什么都不改，人工改好再跑。
+3. 库里有新版才有的数据（两步验证、passkey、项目频道、安静时段、检查说明、引用、还没送达的报告）时，脚本列出条数并拒绝，什么都不改。确认可以丢，加 `-v accept_data_loss=1`。
+4. 再往前退：接着按上一节执行 `v0172_964_992.sql` 等。
+
+脚本中断后可以直接重跑，也可以改为 `migrate up` 继续升级。CI 的 `migrations-roundtrip` 执行它（`scripts/fork-rollback-v0173.sh`）。
 
 ## 一次操作只起一次运行（M-280）
 
