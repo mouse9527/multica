@@ -95,9 +95,13 @@ WHERE t.id = ANY(sqlc.arg(folded_task_ids)::uuid[])
 --
 -- The checks run in the UPDATE itself, so a comment merged into the queued run
 -- concurrently is re-checked against the row it lands on.
+--
+-- A folded run ends just before the run it is folded into. Notifications read
+-- how a request went from its run that ended last (RequestRuns.Progress); a
+-- cancelled run ending after the completed one would drop the request's result.
 WITH done AS (
     SELECT t.id, t.issue_id, t.agent_id, t.squad_id, t.is_leader_task,
-           t.created_at, t.dispatched_at,
+           t.created_at, t.dispatched_at, t.completed_at,
            COALESCE(t.delivered_comment_ids, '{}'::uuid[]) AS delivered_comment_ids,
            t.context->>'head_sha' AS head_sha,
            t.workflow_step,
@@ -113,7 +117,7 @@ WITH done AS (
 )
 UPDATE agent_task_queue b
 SET status = 'cancelled',
-    completed_at = now(),
+    completed_at = done.completed_at - interval '1 microsecond',
     prepare_lease_expires_at = NULL,
     error = 'Folded into run ' || done.id::text || ', which received every input of this run.',
     failure_reason = sqlc.arg(failure_reason)::text,
