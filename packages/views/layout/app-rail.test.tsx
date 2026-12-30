@@ -23,7 +23,7 @@ const state = vi.hoisted(() => ({
   inboxItems: undefined as InboxItem[] | undefined,
   appForeground: true,
   inboxUnread: 0,
-  chatSessions: [] as { id: string; unread_count?: number }[],
+  chatSessions: [] as { id: string; unread_count?: number; owner_todo_open?: number }[],
   chat: { activeSessionId: null as string | null, isOpen: false },
   offlineRuns: null as { count: number } | null,
   desktop: false,
@@ -524,6 +524,19 @@ describe("AppRail chat badge", () => {
     state.pathname = "/acme/chat";
     state.chat = { activeSessionId: "a", isOpen: true };
     state.appForeground = false;
+    renderRail();
+    expect(chatBadge()).toHaveAttribute("aria-label", "5");
+  });
+
+  // Fork: open owner to-do cards count too, even in the chat being read.
+  it("counts open owner to-dos, in the chat being read as well", () => {
+    state.chatSessions = [
+      { id: "a", unread_count: 2, owner_todo_open: 1 },
+      { id: "b", unread_count: 3, owner_todo_open: 0 },
+      { id: "c", unread_count: 4 },
+    ];
+    state.pathname = "/acme/chat";
+    state.chat = { activeSessionId: "a", isOpen: false };
     renderRail();
     expect(chatBadge()).toHaveAttribute("aria-label", "5");
   });

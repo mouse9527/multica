@@ -1080,6 +1080,18 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     );
   });
 
+  // Fork: open owner to-do cards count too, even in the chat being read.
+  it("counts open owner to-dos on Chat", async () => {
+    navState.sessions = [{ ...navState.sessions[0], unread_count: 2, owner_todo_open: 1 }];
+    navState.pathname = "/acme/chat";
+    navState.chat = { activeSessionId: "sess-ag-1", isOpen: true };
+
+    const { container } = renderV1Sidebar();
+    await waitFor(() =>
+      expect(container.querySelector('[data-slot="v1-chat-unread-badge"]')?.textContent).toBe("1"),
+    );
+  });
+
   it("offers no agents row under Customize sidebar and marks Inbox and Chat as fixed", async () => {
     renderV1Sidebar();
     await screen.findByText("Multica 1.0");
