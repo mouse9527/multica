@@ -184,7 +184,7 @@ func writeAvailableCommandsLean(b *strings.Builder, ctx TaskContextForEnv) {
 	if ctx.DocsEnabled {
 		b.WriteString("- `multica doc list|search|get|edit|update|move|history|restore|comment|folder` — read and maintain existing workspace docs (the shared knowledge base / SSOT). People may be editing live: change part with `doc edit <id> --old <exact text> --new <text>`; `doc update` rewrites the whole doc and needs `--base-revision` from `doc get`; `doc comment list <id>` / `doc comment add <id> --parent <comment-id>` for review threads (details: `--help`). Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.\n")
 	}
-	b.WriteString("- Also: `multica issue assign` (assigning to an agent can start a run), `multica issue wakeup create` (persist a later run; prefer one `--until-*` condition), `multica issue children`, `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` (its output says when it kept an existing checkout), `multica app list` / `multica app feishu <args...>` (attached external apps and CLI-backed apps such as Feishu / Lark through Multica's auth proxy; never run raw `lark-cli` from `PATH`).\n\n")
+	b.WriteString("- Also: `multica issue assign` (assigning to an agent can start a run), `multica issue wakeup create` (persist a later run; prefer one `--until-*` condition; it notifies nobody, so when a person has to act first, also ask that person), `multica issue children`, `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` (its output says when it kept an existing checkout), `multica app list` / `multica app feishu <args...>` (attached external apps and CLI-backed apps such as Feishu / Lark through Multica's auth proxy; never run raw `lark-cli` from `PATH`).\n\n")
 	if ctx.IsSquadLeader {
 		b.WriteString("### Squad maintenance\n")
 		b.WriteString("- `multica squad member set-role <squad-id> --member-id <id> --member-type <agent|member> --role <role> [--output json]` — change role in place (use this instead of remove+add).\n\n")
@@ -434,7 +434,11 @@ func writeOutputLean(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		b.WriteString(" (" + where + " says how to tell)")
 	}
 	b.WriteString("; a blocked target is reported with its `reason_code`, never mentioned again. A wakeup run whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead when nothing needs a reply. State the outcome, not the process.\n\n")
-	b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a file reaches the reader.\n")
+	if askQuestionsInBrief(ctx) {
+		b.WriteString(askQuestionFileDeliveryLine)
+	} else {
+		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a file reaches the reader.\n")
+	}
 	writeInlineBlocksPolicy(b)
 	writeDocsBoundary(b, kind, ctx)
 	b.WriteString("\n")
