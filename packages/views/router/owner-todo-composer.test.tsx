@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
 
-const send = vi.hoisted(() => ({ report: vi.fn(() => null), markEdit: vi.fn(), markTyped: vi.fn() }));
+const send = vi.hoisted(() => ({ report: vi.fn(() => null), markEdit: vi.fn(), markTyped: vi.fn(), follow: vi.fn() }));
 vi.mock("@multica/core/router/owner-todo-view", () => ({ useOwnerTodoSend: () => send }));
 
 import { isInsertIntoEmptyComposer, useOwnerTodoComposerSend } from "./owner-todo-composer";

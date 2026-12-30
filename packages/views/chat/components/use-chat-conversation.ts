@@ -1429,6 +1429,11 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     ],
   );
 
+  // mouse9527/multica fork (M-714): a failed send's draft, put back by the
+  // composer, keeps the to-do bar it was written against, whichever way it failed.
+  const followOwnerTodoSend = ownerTodoSend.follow;
+  const handleTrackedSend = useMemo(() => followOwnerTodoSend(handleSend), [followOwnerTodoSend, handleSend]);
+
   const handleStop = useCallback(() => {
     stopGenRef.current.set(
       currentSessionKey,
@@ -1528,7 +1533,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     handleDraftInsertApplied,
     insertIntoDraft,
     // Actions
-    handleSend,
+    handleSend: handleTrackedSend, // mouse9527/multica fork (M-714)
     handleStop,
     cancelChatTask,
     handleSendQueuedTaskNow,

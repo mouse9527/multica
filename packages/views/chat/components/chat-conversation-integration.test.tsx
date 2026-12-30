@@ -10,6 +10,7 @@ import { chatKeys, chatSessionsOptions } from "@multica/core/chat/queries";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
+import { ownerTodoKey, type OwnerTodoBook } from "@multica/core/router"; // mouse9527/multica fork
 import type {
   Agent,
   ChatDraftRestore,
@@ -43,6 +44,8 @@ const mocks = vi.hoisted(() => ({
   listAppRequests: vi.fn(),
   listTaskMessages: vi.fn(),
   ownerTodoReport: vi.fn(),
+  ownerTodoSend: { current: null as null | { markEdit: () => void; markTyped: (text: string) => void } },
+  apiRequest: vi.fn(),
 }));
 
 vi.mock("@multica/core/hooks", async (importOriginal) => ({
@@ -75,6 +78,7 @@ vi.mock("@multica/core/api", async (importOriginal) => {
     ...actual,
     api: {
       ...actual.api,
+      request: (...args: unknown[]) => mocks.apiRequest(...args), // mouse9527/multica fork
       sendChatMessage: (...args: unknown[]) => mocks.sendChatMessage(...args),
       cancelTaskById: (...args: unknown[]) => mocks.cancelTaskById(...args),
       listChatDraftRestores: (...args: unknown[]) => mocks.listChatDraftRestores(...args),
@@ -252,10 +256,25 @@ vi.mock("../../voice", () => ({
   VoiceStrip: () => null,
 }));
 
-// mouse9527/multica fork: the owner's to-do bar report read at each send.
-vi.mock("../../router/owner-todo-composer", () => ({
-  useOwnerTodoComposerSend: () => ({ report: mocks.ownerTodoReport, markEdit: () => {}, markTyped: () => {} }),
-}));
+// mouse9527/multica fork: the owner's to-do bar report read at each send. The
+// mock editor is a textarea without the composer's input events, so tests mark
+// the owner's edits themselves; ownerTodoReport sees each read.
+vi.mock("../../router/owner-todo-composer", async () => {
+  const { useOwnerTodoSend } = await import("@multica/core/router/owner-todo-view");
+  return {
+    useOwnerTodoComposerSend: (wsId: string, chatId: string | null) => {
+      const send = useOwnerTodoSend(wsId, chatId);
+      mocks.ownerTodoSend.current = send;
+      return {
+        ...send,
+        report: (sentChatId: string) => {
+          mocks.ownerTodoReport();
+          return send.report(sentChatId);
+        },
+      };
+    },
+  };
+});
 
 const TEST_RESOURCES = { en: { common, chat, editor, issues, projects } };
 
@@ -566,7 +585,6 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
     const seen: boolean[] = [];
     mocks.ownerTodoReport.mockImplementation(() => {
       seen.push(clearedThisTick || draft() !== "");
-      return null;
     });
 
     fireEvent.click(screen.getByRole("button", { name: chat.input.send_tooltip }));
@@ -575,6 +593,83 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
 
     expect(before).toBe("");
     expect(seen).toEqual([true]);
+  });
+
+  // mouse9527/multica fork: upstream clears the composer before the request and
+  // puts the text back when it fails, with no edit by the owner. Sending it
+  // again as is still reports the bar it was written against.
+  it.each([
+    { label: "confirms the card when it did not change", change: false },
+    { label: "does not confirm a card that changed and changed back during the failed send", change: true },
+  ])("sends a typed to-do choice again after a failed send: $label", async ({ change }) => {
+    const qc = makeQueryClient();
+    useChatStore.setState({ activeSessionId: SESSION_A });
+    const book = (revision: number) => ({
+      enabled: true,
+      book_rules: true,
+      chat_active: true,
+      place_numbers: true,
+      todos: [
+        {
+          id: "todo-1",
+          status: "open",
+          number: 1,
+          revision,
+          options: [{ key: "A" }, { key: "B" }],
+          created_at: "2026-12-20T00:00:00Z",
+        },
+      ],
+    });
+    const setBook = (revision: number) =>
+      act(() => {
+        qc.setQueryData(ownerTodoKey("ws-1", SESSION_A), book(revision) as unknown as OwnerTodoBook);
+      });
+    setBook(1);
+    let failSend: (err: Error) => void = () => {};
+    mocks.sendChatMessage.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failSend = reject;
+        }),
+    );
+    mocks.sendChatMessage.mockResolvedValue({
+      message_id: "msg-todo",
+      task_id: TASK_1,
+      created_at: "2026-12-20T00:02:00Z",
+      supports_queue: true,
+    });
+    renderWithProviders(qc, <ChatPage />);
+    const draft = () => useChatStore.getState().inputDrafts[SESSION_A] ?? "";
+    const reports = () =>
+      mocks.apiRequest.mock.calls
+        .filter(([path]) => String(path).includes("/todos/view"))
+        .map(([, init]) => JSON.parse((init as { body: string }).body));
+
+    act(() => {
+      mocks.ownerTodoSend.current?.markEdit();
+      mocks.ownerTodoSend.current?.markTyped("1B");
+    });
+    fireEvent.change(screen.getByTestId("chat-composer"), { target: { value: "1B" } });
+    fireEvent.click(screen.getByRole("button", { name: chat.input.send_tooltip }));
+    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
+    expect(draft()).toBe("");
+    if (change) {
+      setBook(2);
+      setBook(1);
+    }
+    await act(async () => failSend(new Error("offline")));
+    await waitFor(() => expect(draft()).toBe("1B"));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: chat.input.send_tooltip })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: chat.input.send_tooltip }));
+    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(2));
+
+    expect(reports().map((r) => [r.content, r.cards[0].confirmed])).toEqual([
+      ["1B", true],
+      ["1B", !change],
+    ]);
+    // The retry goes out under its own report.
+    expect(mocks.sendChatMessage.mock.calls[1]?.[3]).toMatchObject({ submissionId: reports()[1].submission_id });
   });
 
   describe("Must-fix #2: real-click Stop button during delayed first send across all three surfaces", () => {

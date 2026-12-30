@@ -758,13 +758,115 @@ describe("owner to-do view", () => {
       expect(tracker.byPlaceAtSend(old)).toBe(false);
 
       // A card that changed meanwhile is not confirmed, and text put back in
-      // the same tick has no start.
+      // the same tick, with no failed send behind it, has no start.
       type(tracker, book(), "1A");
       tracker.onDraft("1A");
       tracker.onDraft("");
       expect(tracker.reportAtSend(book({ todos: [todo({ revision: 3 })] }))?.[0]?.confirmed).toBe(false);
       tracker.onDraft("1A");
       expect(tracker.reportAtSend(book())).toBeNull();
+    });
+
+    // Upstream v0.17.2 clears the composer before the send's outcome is known
+    // and puts the text back when it fails, with no edit by the owner.
+    describe("a draft cleared for a send under way", () => {
+      const sendOff = (tracker: OwnerTodoDraftTracker, bar: OwnerTodoBook, text = "1A") => {
+        type(tracker, bar, text);
+        tracker.onDraft(text);
+        tracker.onDraft("");
+        const held = tracker.hold();
+        if (!held) throw new Error("no draft held");
+        return held;
+      };
+      const confirmed = (tracker: OwnerTodoDraftTracker, bar: OwnerTodoBook) =>
+        tracker.reportAtSend(bar)?.map((c) => c.confirmed) ?? null;
+
+      it("keeps its start when the send fails and the same text is put back", async () => {
+        const tracker = new OwnerTodoDraftTracker("chat-1", "");
+        const first = sendOff(tracker, book());
+        await Promise.resolve();
+        tracker.settle(first, false);
+        tracker.onDraft("1A");
+        expect(confirmed(tracker, book())).toEqual([true]);
+        // And again when the retry fails too.
+        tracker.onDraft("");
+        const second = tracker.hold();
+        await Promise.resolve();
+        tracker.settle(second!, false);
+        tracker.onDraft("1A");
+        expect(confirmed(tracker, book())).toEqual([true]);
+      });
+
+      it("does not confirm a card that changed during or after the failed send, even if it changed back", async () => {
+        const changed = book({ todos: [todo({ revision: 3 })] });
+        const during = new OwnerTodoDraftTracker("chat-1", "");
+        const held = sendOff(during, book());
+        await Promise.resolve();
+        during.onBar(changed);
+        during.onBar(book());
+        during.settle(held, false);
+        during.onDraft("1A");
+        expect(confirmed(during, book())).toEqual([false]);
+
+        const after = new OwnerTodoDraftTracker("chat-1", "");
+        after.settle(sendOff(after, book()), false);
+        after.onDraft("1A");
+        after.onBar(changed);
+        after.onBar(book());
+        expect(confirmed(after, book())).toEqual([false]);
+      });
+
+      it("counts a bar numbered by place while the send was under way", () => {
+        const old = book({ place_numbers: undefined });
+        const tracker = new OwnerTodoDraftTracker("chat-1", "");
+        const held = sendOff(tracker, old);
+        tracker.onBar(book());
+        tracker.onBar(old);
+        tracker.settle(held, false);
+        tracker.onDraft("1A");
+        expect(tracker.byPlaceAtSend(old)).toBe(true);
+      });
+
+      it("drops its start once the send went through, for other text, or when nothing was put back", async () => {
+        const sent = new OwnerTodoDraftTracker("chat-1", "");
+        sent.settle(sendOff(sent, book()), true);
+        sent.onDraft("1A");
+        expect(sent.reportAtSend(book())).toBeNull();
+
+        const other = new OwnerTodoDraftTracker("chat-1", "");
+        other.settle(sendOff(other, book()), false);
+        other.onDraft("1B");
+        expect(other.reportAtSend(book())).toBeNull();
+
+        const late = new OwnerTodoDraftTracker("chat-1", "");
+        late.settle(sendOff(late, book()), false);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        late.onDraft("1A");
+        expect(late.reportAtSend(book())).toBeNull();
+      });
+
+      it("leaves a draft the owner began meanwhile with its own start", () => {
+        const now = book({ todos: [todo({ revision: 3 })] });
+        const tracker = new OwnerTodoDraftTracker("chat-1", "");
+        const held = sendOff(tracker, book());
+        tracker.onBar(now);
+        type(tracker, now, "1A");
+        tracker.settle(held, false);
+        tracker.onDraft("1A");
+        expect(tracker.reportAtSend(now)).toEqual([{ id: "t1", number: 1, revision: 3, keys: ["A", "B"], confirmed: true }]);
+      });
+
+      it("keeps the starts of several sends under way apart", () => {
+        const now = book({ todos: [todo({ revision: 3 })] });
+        const tracker = new OwnerTodoDraftTracker("chat-1", "");
+        const first = sendOff(tracker, book());
+        tracker.onBar(now);
+        const second = sendOff(tracker, now, "1B");
+        tracker.settle(first, true);
+        tracker.settle(second, false);
+        tracker.onDraft("1B");
+        expect(tracker.reportAtSend(now)).toEqual([{ id: "t1", number: 1, revision: 3, keys: ["A", "B"], confirmed: true }]);
+      });
     });
 
     it("keeps the draft's start across a failed send, and starts over after a sent one", async () => {
