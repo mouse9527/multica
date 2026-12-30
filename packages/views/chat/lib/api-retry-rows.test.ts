@@ -2,7 +2,7 @@
 // Added by the mouse9527/multica fork (M-898, M-316).
 import { describe, it, expect } from "vitest";
 import type { ChatTimelineItem } from "@multica/core/chat";
-import { isFailureStep, liftAPIRetryRows } from "./api-retry-rows";
+import { liftAPIRetryRows } from "./api-retry-rows";
 
 function item(
   seq: number,
@@ -34,14 +34,5 @@ describe("liftAPIRetryRows", () => {
   it("does not treat a tool call named api_retry as a retry", () => {
     const call = item(1, "tool_use", { tool: "api_retry" });
     expect(liftAPIRetryRows([call]).retries).toEqual([]);
-  });
-});
-
-describe("isFailureStep", () => {
-  it("is true only for a real error", () => {
-    expect(isFailureStep(item(1, "error", { content: "the turn failed" }))).toBe(true);
-    expect(isFailureStep(item(1, "error", { tool: "api_retry" }))).toBe(false);
-    expect(isFailureStep(item(1, "thinking"))).toBe(false);
-    expect(isFailureStep(undefined)).toBe(false);
   });
 });

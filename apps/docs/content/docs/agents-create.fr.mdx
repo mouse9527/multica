@@ -104,7 +104,7 @@ L'Accès détermine quels membres peuvent exécuter cet agent (l'assigner, l'@me
 |---|---|
 | **Moi uniquement** | Vous seul pouvez l'exécuter. Valeur par défaut. |
 | **Tout l'espace de travail** | Les membres ayant le rôle `owner`, `admin` ou `member`. |
-| **Personnes précises** | Seuls vous et les membres sélectionnés pouvez l'exécuter. Sur Multica Cloud, cette option nécessite le forfait Business ; voir [Forfaits et facturation](/billing#business-features). |
+| **Personnes précises** | Seuls vous et les membres sélectionnés pouvez l'exécuter. Sur Multica Cloud, cette option nécessite le forfait Business ou Scale ; voir [Forfaits et facturation](/billing#business-features). |
 
 ![Paramètres d'Accès : Moi uniquement, Tout l'espace de travail, Personnes précises](/images/docs/agent-access-settings.webp)
 
@@ -166,12 +166,12 @@ Cliquez sur **Voir les outils** sous un serveur, ici ou dans **Paramètres → S
 
 ### Serveurs MCP partagés de l'espace de travail
 
-Quand plusieurs agents ont besoin du même serveur MCP, inutile de saisir son URL et son jeton sur chacun. Un `owner` ou un `admin` de l'espace de travail l'ajoute une fois dans **Paramètres → Serveurs MCP**, puis l'assigne aux agents qui en ont besoin.
+Quand plusieurs agents ont besoin du même serveur MCP, inutile de saisir son URL et son jeton sur chacun. Un `owner` ou un `admin` de l'espace de travail l'ajoute une fois dans **Paramètres → Outils MCP partagés**, puis l'assigne aux agents qui en ont besoin.
 
 <Steps>
 <Step>
 
-Un administrateur ouvre **Paramètres → Serveurs MCP**, clique sur **Ajouter un serveur** et saisit un nom et une configuration.
+Un administrateur ouvre **Paramètres → Outils MCP partagés**, clique sur **Ajouter un serveur** et saisit un nom et une configuration.
 
 </Step>
 <Step>
@@ -186,7 +186,7 @@ Chaque assignation a son propre interrupteur : vous pouvez désactiver un serveu
 </Step>
 </Steps>
 
-Dans la liste **Paramètres → Serveurs MCP**, chaque serveur indique « Utilisé par N agents » ou « Attribué à aucun agent ». À savoir :
+Dans la liste **Paramètres → Outils MCP partagés**, chaque serveur indique « Utilisé par N agents » ou « Attribué à aucun agent ». À savoir :
 
 - **Seuls les owners et admins voient la configuration.** La liste affiche les noms et les transports. Pour modifier un serveur, cliquez sur **Modifier la configuration** : le formulaire s'ouvre sur l'URL, la commande, les en-têtes et les valeurs d'environnement enregistrés, jetons et clés compris, et ce que vous ne touchez pas est enregistré tel quel. Seuls les `owner` et `admin` de l'espace de travail peuvent l'ouvrir. Renommer conserve la configuration et toutes les assignations.
 - **La suppression touche tous les agents.** Supprimer un serveur dans les paramètres le retire aussi de tous les agents auxquels il était assigné, à partir de leur prochaine exécution. Pour qu'un seul agent cesse de l'utiliser, désactivez-le ou retirez-le dans l'onglet **MCP** de cet agent.

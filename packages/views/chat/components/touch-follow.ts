@@ -23,10 +23,7 @@
 // When in doubt, movement is the reader's: over-crediting can at worst
 // release the follow early, while under-crediting pulls the reader back.
 
-import {
-  FOLLOW_EDGE_THRESHOLD,
-  type LiveEndFollow,
-} from "../../common/task-transcript/transcript-follow";
+import type { ChatBottomFollow } from "./stick-to-bottom";
 
 /**
  * How long after its last movement a gesture still owns the list. Momentum
@@ -34,6 +31,14 @@ import {
  * touchmove and the scroll it causes.
  */
 export const TOUCH_SETTLE_MS = 300;
+
+/** The latch's own distances, so a gesture is judged like any other input. */
+export interface TouchFollowThresholds {
+  /** Travel away from the live end that releases the follow. */
+  disengagePx: number;
+  /** Distance from the live end at which moving back down re-engages it. */
+  reengagePx: number;
+}
 
 // Scroll offsets snap to device pixels; a shift under this is rounding.
 const SHIFT_SLACK_PX = 1;
@@ -67,7 +72,8 @@ interface Sample {
 
 export function createTouchFollow(
   scrollEl: HTMLElement,
-  follow: LiveEndFollow,
+  follow: ChatBottomFollow,
+  { disengagePx, reengagePx }: TouchFollowThresholds,
   now: () => number = () => Date.now(),
 ): TouchFollow {
   let pending = false;
@@ -75,6 +81,8 @@ export function createTouchFollow(
   let fingerMoved = false;
   let lastActivityAt = -TOUCH_SETTLE_MS;
   let startDistance = 0;
+  // Added to `readerMoved` for how far the reader has gone from the live end.
+  let awayBase = 0;
   let readerMoved = 0;
   let last: Sample | null = null;
 
@@ -126,8 +134,13 @@ export function createTouchFollow(
       readerMoved += moved;
       lastActivityAt = now();
     }
-    if (follow.isFollowing() && startDistance + readerMoved > FOLLOW_EDGE_THRESHOLD) {
-      follow.disengage();
+    if (follow.isFollowing()) {
+      if (readerMoved > 0 && awayBase + readerMoved > disengagePx) follow.disengage();
+    } else if (moved < 0 && distance() <= reengagePx) {
+      // The reader brought the list back to the live end.
+      follow.reset();
+      if (held) follow.touchStart();
+      awayBase = -readerMoved;
     }
   };
 
@@ -140,11 +153,13 @@ export function createTouchFollow(
       } else {
         pending = true;
         startDistance = distance();
+        awayBase = startDistance;
         readerMoved = 0;
         last = takeSample();
       }
       held = true;
       fingerMoved = false;
+      follow.touchStart();
     },
     touchMove() {
       if (!held) return;
@@ -155,6 +170,7 @@ export function createTouchFollow(
       // The drag's scrolls may still be on their way.
       if (held && fingerMoved) lastActivityAt = now();
       held = false;
+      follow.touchEnd();
     },
     observe,
     settleIn() {
@@ -169,7 +185,7 @@ export function createTouchFollow(
       const settled = distance();
       const pinBack =
         follow.isFollowing() && settled - startDistance - readerMoved > SHIFT_SLACK_PX;
-      follow.resync(pinBack ? 0 : settled);
+      follow.resync(scrollEl);
       return pinBack;
     },
     reset() {
