@@ -71,7 +71,7 @@ func cleanupOwnerTodos(t *testing.T, chats ...string) {
 			dbfx.Exec(t, `DELETE FROM router_owner_todo WHERE chat_session_id = $1`, chat)
 			dbfx.Exec(t, `DELETE FROM router_owner_todo_pilot WHERE chat_session_id = $1`, chat)
 			dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id = $1`, chat)
-			dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chat)
+			dbfx.Exec(t, testutil.DeleteTasksWhere(`chat_session_id = $1`), chat)
 		}
 	})
 }

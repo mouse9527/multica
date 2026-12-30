@@ -84,7 +84,7 @@ func newDispatchEnv(t *testing.T) (*env, *Dispatcher, *fakeRuns) {
 	d := NewDispatcher(e.store, runs, NewNotifier(e.store, ChatAdapter{Store: e.store, Poster: runs}, InboxAdapter{Queries: db.New(pool)}))
 	t.Cleanup(func() {
 		e.fx.Exec(t, `DELETE FROM inbox_item WHERE workspace_id = $1`, e.ws)
-		e.fx.Exec(t, `DELETE FROM agent_task_queue WHERE agent_id = ANY($1::uuid[])`, []string{e.agentA, e.agentB})
+		e.fx.Exec(t, testutil.DeleteTasksWhere(`agent_id = ANY($1::uuid[])`), []string{e.agentA, e.agentB})
 	})
 	return e, d, runs
 }

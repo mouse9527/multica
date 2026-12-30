@@ -21,7 +21,7 @@ import (
 func TestIssueEventsNameTheActingRun(t *testing.T) {
 	agentID := createHandlerTestAgent(t, "M-193 actor task agent", nil)
 	issueID := dbfx.Issue(t, "M-193 actor task issue")
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	taskID := createHandlerTestTaskForAgentOnIssue(t, agentID, issueID)
 
 	got := make(chan events.Event, 16)
@@ -71,7 +71,7 @@ func TestIssueEventsNameTheActingRun(t *testing.T) {
 		ID string `json:"id"`
 	}
 	resp.JSON(&created)
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, created.ID)
+	dbfx.Cleanup(t, testutil.DeleteIssueByID, created.ID)
 	if e := next("agent create"); e.Type != protocol.EventIssueCreated || e.ActorTaskID != taskID {
 		t.Fatalf("agent create event type=%s task=%q, want issue:created and %s", e.Type, e.ActorTaskID, taskID)
 	}

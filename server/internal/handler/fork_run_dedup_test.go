@@ -32,7 +32,7 @@ func forkDedupIssue(t *testing.T, title, status, agentID string) string {
 		"assignee_type": "agent",
 		"assignee_id":   agentID,
 	})
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	dbfx.Cleanup(t, `DELETE FROM activity_log WHERE issue_id = $1`, issueID)
 	return issueID
 }
@@ -618,7 +618,7 @@ func forkDedupHandoffIssue(t *testing.T, title, agentID string) string {
 	setProjectWorkflow(t, projectID, map[string]any{"workflow_id": wf.ID}).Want(http.StatusOK)
 	setWorkflowHandoff(t, wf.ID, "in_review", handToAgent(agentID, "")).Want(http.StatusOK)
 	issueID := dbfx.Issue(t, title, testutil.Cols{"project_id": projectID, "status": "todo"})
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	dbfx.Cleanup(t, `DELETE FROM activity_log WHERE issue_id = $1`, issueID)
 	return issueID

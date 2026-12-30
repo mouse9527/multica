@@ -317,7 +317,7 @@ func TestClaim_EvolutionLayersSystemPromptOverNotes(t *testing.T) {
 		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority)
 		VALUES ($1, $2, $3, 'queued', 0) RETURNING id
 	`, agentID, runtimeID, issueID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	got, instr, _, raw := claimAgentInstructionsForTest(t, runtimeID)
 	if got != taskID {

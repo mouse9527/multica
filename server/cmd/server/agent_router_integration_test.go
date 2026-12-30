@@ -89,7 +89,7 @@ func TestRouterCapturesRealWrites(t *testing.T) {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM router_event WHERE agent_id = $1`, agent)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM router_issue_seen WHERE subscription_id IN (SELECT id FROM router_subscription WHERE agent_id = $1)`, agent)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM router_subscription WHERE agent_id = $1`, agent)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1 OR parent_issue_id = $1`, rootID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`id = $1 OR parent_issue_id = $1`), rootID)
 	})
 
 	var sub map[string]any

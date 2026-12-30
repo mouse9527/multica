@@ -195,7 +195,7 @@ func newRouterChat(t *testing.T, ctx context.Context) routerChat {
 	cleanupRouterChat(t, sub.ID)
 	t.Cleanup(func() {
 		dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id = $1`, rc.sessionID)
-		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, rc.agentID)
+		dbfx.Exec(t, testutil.DeleteTasksWhere(`agent_id = $1`), rc.agentID)
 	})
 	if _, err := store.Update(ctx, testWorkspaceID, sub.ID, agentrouter.UpdateParams{
 		AnchorChatSessionID: &rc.sessionID, Change: agentrouter.Change{ActorType: "system"},
@@ -525,7 +525,7 @@ func TestRouterChatKeepsThePrivateProjectFence(t *testing.T) {
 			cleanupRouterChat(t, sub.ID)
 			t.Cleanup(func() {
 				dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id = $1`, chat)
-				dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agent)
+				dbfx.Exec(t, testutil.DeleteTasksWhere(`agent_id = $1`), agent)
 				dbfx.Exec(t, `DELETE FROM inbox_item WHERE workspace_id = $1 AND type = $2`, testWorkspaceID, agentrouter.InboxNoticeType)
 			})
 			system := agentrouter.Change{ActorType: "system"}
