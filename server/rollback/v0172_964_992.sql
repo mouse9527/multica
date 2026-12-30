@@ -69,7 +69,7 @@ BEGIN
         SELECT * FROM (VALUES
             ('project', 'checkin_quiet_hours', 'checkin_quiet_hours IS NOT NULL', 'project(s) with quiet hours'),
             ('comment', 'reply_actions', 'reply_actions IS NOT NULL', 'comment(s) with buttons'),
-            ('chat_session', 'rolling_summary', 'rolling_summary IS NOT NULL OR session_rollover_at IS NOT NULL', 'chat(s) with a summary'),
+            ('chat_session', 'rolling_summary', 'rolling_summary IS NOT NULL OR session_rollover_at IS NOT NULL', 'chat(s) with a summary or a session rollover'),
             ('issue_view_preference', 'scope_type', 'scope_type = ''v1_sidebar''', 'v1 sidebar preference(s)'),
             ('qoder_session_cleanup', 'status', 'status IN (''pending'', ''in_progress'')', 'Qoder session(s) still to be archived')
         ) AS v (tbl, col, cond, label)

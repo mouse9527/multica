@@ -194,7 +194,7 @@ INSERT INTO qoder_session_cleanup (workspace_id, session_id)
 VALUES ('00000000-0000-0000-0000-000000000a10', 'session');
 SQL
   m1010_fails v0172-data-stops-rollback v0172_rollback "$db" \
-    'would drop for good: 1 project(s) with quiet hours; 1 chat(s) with a summary; 1 Qoder session(s) still to be archived'
+    'would drop for good: 1 project(s) with quiet hours; 1 chat(s) with a summary or a session rollover; 1 Qoder session(s) still to be archived'
   dump_schema "$db" v0172-refused
   compare v0172-refused-schema-unchanged v0172-upgraded v0172-refused
   m1010_query v0172-refused-data-unchanged "$db" 1 "SELECT count(*) FROM chat_session WHERE rolling_summary = 'summary';"

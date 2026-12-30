@@ -671,7 +671,7 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 - **运行结束杀进程（#13109）**：靠进程组和环境变量 `MULTICA_RUN_SCOPE` 认。fork 没有在运行里起常驻进程：OAuth MCP 代理在 daemon 进程里，launchd 起的 daemon 不带这个变量。但在运行里用 `&`、`nohup` 或不经 launchd 的 `multica daemon start` 起的东西会被一起杀掉。要退回旧做法设 `MULTICA_AGENT_PROCESS_CLEANUP=group`。
 - **跨工作区只读（M-307）**：新的读接口（`GET /api/issues/{id}/tree`、`GET /api/chat/history/search`）不在白名单里，默认拒绝。
 - **`GET /api/issues` 不再返回 `description`（#13580）**：fork 的代码不从列表读它。
-- **项目会话的滚动摘要（#13530）**：只对项目主会话生效，和 fork 的会话迭代（M-353）不重叠；主会话本来就不能迭代。
+- **项目会话的滚动摘要（#13530）**：只对项目主会话生效，和 fork 的会话迭代（M-353）不重叠；主会话本来就不能迭代。同一个提交还让所有会话在上下文超限失败后不再续接旧的模型会话；Super Agent 的增量批次（M-1113）遇到新会话本来就发完整批次，不受影响。
 - **Multica 1.0 的单侧栏布局**在 `multica_v1` 后面，默认关闭。fork 的待办徽标（M-733）和默认落地页（M-752）接在现有侧栏上，新侧栏里没有核对。
 
 **认证**：没有新的登录入口，`Auth` / `DaemonAuth` 没改。限流读整条 `X-Forwarded-For`（#13554），有空的或解析不了的一段就退回直连地址；密码登录用同一个函数，跟着变。登录页只把跳转收进一个函数。
