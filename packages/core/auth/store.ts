@@ -52,10 +52,10 @@ export interface AuthState {
   retryAuthentication: () => void;
   sendCode: (email: string) => Promise<void>;
   /**
-   * `verifyCode` and `loginWithGoogle` (and the fork's `loginWithPassword` and
-   * `loginWithOIDC`) reject without signing anyone in when the account has
-   * two-step verification on. Read the challenge off that
-   * rejection with `twoFactorChallengeFromError` (`@multica/core/two-factor`)
+   * `verifyCode` and `loginWithGoogle` (and the fork's `loginWithPassword`)
+   * reject without signing anyone in when the account has two-step
+   * verification on. Read the challenge off that rejection with
+   * `twoFactorChallengeFromError` (`@multica/core/two-factor`)
    * and finish with `completeTwoFactor`.
    */
   verifyCode: (email: string, code: string) => Promise<User>;

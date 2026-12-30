@@ -155,7 +155,7 @@ func (h *Handler) passwordLogin(w http.ResponseWriter, r *http.Request, svc *pas
 		return
 	}
 
-	if h.requireSecondFactorForForkLogin(w, r, user, forkFirstFactorPassword) {
+	if h.requireSecondFactorForPasswordLogin(w, r, user) {
 		return
 	}
 

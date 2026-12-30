@@ -749,7 +749,8 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 
 **文本合并不报、需要单独修的**：
 
-- **两步验证漏掉 fork 的登录方式**：上游只在邮箱验证码和 Google 登录后检查第二步。密码登录和 OIDC 登录现在签发会话前也检查（`server/internal/handler/two_factor_fork.go`），网页端两处都接了第二步的页面。以后上游再加登录检查，要同时看 `passwordLogin` 和 `oidcExchange`。`TestPasswordLoginRequiresSecondFactor`、`TestOIDCSignInRequiresSecondFactor` 检查：开了两步验证的账号拿不到令牌和 cookie，完成第二步后才有。
+- **两步验证漏掉 fork 的密码登录**：上游只在邮箱验证码和 Google 登录后检查第二步。密码登录现在签发会话前也检查（`server/internal/handler/two_factor_fork.go`），网页端接了第二步的页面。以后上游再加登录检查，要同时看 `passwordLogin`。`TestPasswordLoginRequiresSecondFactor` 检查：开了两步验证的账号拿不到令牌和 cookie，完成第二步后才有。
+- **OIDC 登录有意不过两步验证**（Owner 2026-12-30）：多因素交给 IdP 负责，`oidcExchange` 成功后直接签发会话，不看 `amr` / `acr`，也没有开关。代价是 IdP 没有强制多因素时，从 OIDC 进来会绕过账号自己开的两步验证。以后同步不要把它当成漏掉的检查补上。`TestOIDCSignInSkipsSecondFactor` 检查：同一个账号走 OIDC 直接登录，走密码和邮箱验证码仍要第二步。
 - **折叠的运行会吞掉结果通知**：上游按「请求」归并通知，由这个请求里**最后结束**的运行判断结果。fork 折叠重复运行（M-280）时，被折叠的那次在真正完成的那次之后才标成取消；两次出自同一个请求时，请求会被当成中止，结果通知就丢了。现在被折叠的运行的结束时间记在覆盖它的运行之前。`TestForkRunDedup_FoldKeepsTheRequestResult` 检查。
 - **恢复草稿丢引用**：消息可以引用本会话的旧消息了。`service/chat_api_retry_restore.go` 把重试失败的消息放回输入框时，要把引用一起带上。
 - **lean brief**：问题卡自己能带附件；唤醒不会通知人。`TestLeanBriefFollowsUpstreamSync1230V0173` 检查。
@@ -783,6 +784,8 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 - 引用聊天里的旧消息；工作区和自动化可以设安静时段。
 
 **新的可选变量**，没有必填的：`FF_TWO_FACTOR_AUTH`（两步验证，默认关）、`MULTICA_TWO_FACTOR_SECRET_KEY`（验证器密钥的加密密钥，不设就不能绑定验证器）、`MULTICA_PASSKEY_RP_ID`。
+
+**打开两步验证之前**：它不管 OIDC 登录（见上）。要让从 OIDC 进来的人也过多因素，在 IdP 上强制。
 
 **迁移 993–1045（上游，53 个）**：与 fork 的 9000 段不冲突，不改 fork 的表。**不是只加表**：
 

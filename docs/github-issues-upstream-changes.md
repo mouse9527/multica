@@ -63,7 +63,7 @@
 | `packages/views/settings/components/settings-page.tsx` | M-105、M-135、M-1010 | 两个 import，`renderTabContent` 里 `routers`、`evolution` 两个 `case` | 有 |
 | `packages/views/i18n/resources-types.ts` | M-105、M-135、M-881 | 登记 `router`、`evolution` 命名空间的类型；M-881 登记 `oidcauth` 命名空间的类型（紧挨 `passwordauth`） | 有 |
 | `packages/views/locales/{en,zh-Hans,zh-Hant,ja,ko,ru,fr,es,pt-BR}.ts`（9 个） | M-105、M-135、M-881 | 登记 `router`、`evolution` 命名空间（各一个 import、一个条目，`evolution` 紧挨 `router`）；M-881 在这 9 个语言入口登记 `oidcauth` 命名空间，紧挨 `passwordauth`（`pt-BR.ts` 是上游在基线之后新增的语言入口） | 有 |
-| `packages/core/auth/store.ts` | M-43、M-881 | M-43 加 `loginWithPassword`；M-881 紧挨着加 `loginWithOIDC`（与 `loginWithGoogle` 相同的会话设置），各一个 import；v0.17.3 同步起两个方法都可能返回第二步的 challenge，经上游的 `startSession` 建会话 | 有 |
+| `packages/core/auth/store.ts` | M-43、M-881 | M-43 加 `loginWithPassword`；M-881 紧挨着加 `loginWithOIDC`（与 `loginWithGoogle` 相同的会话设置），各一个 import；v0.17.3 同步起两个方法都经上游的 `startSession` 建会话，只有 `loginWithPassword` 可能要第二步 | 有 |
 | `packages/views/auth/login-page.tsx` | M-43、M-881 | M-43 密码登录；M-881 加可选属性 `oidc`（不传就没有按钮，桌面端不传），在 Google 按钮下面渲染 `OIDCLoginButton`（一个 import、一个类型、一处渲染） | 有 |
 | `packages/views/auth/index.ts` | M-881 | 导出 `OIDCLoginButton` | 有 |
 | `apps/web/app/(auth)/login/page.tsx` | M-881 | 开关打开且地址不带 `platform=desktop` 时，给 `LoginPage` 传 `oidc`（只要带 `platform=desktop` 就隐藏按钮，不论是不是桌面端交接、有没有 `cli_callback`；只带 `cli_callback`、不带 `platform=desktop` 时照常显示）：按钮文案来自 `/api/config`，点击时调用 `startOIDCLogin` 保存 `next` / CLI 回调后跳到 `/auth/oidc/start` | 有 |

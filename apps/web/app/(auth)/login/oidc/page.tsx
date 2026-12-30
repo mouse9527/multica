@@ -1,8 +1,7 @@
 "use client";
 
 // Added by the mouse9527/multica fork: OIDC login (M-881).
-// Modified for the mouse9527/multica fork: identity conflict and deleted account (M-891),
-// two-step verification.
+// Modified for the mouse9527/multica fork: identity conflict and deleted account (M-891).
 //
 // The identity provider redirects here (MULTICA_OIDC_REDIRECT_URI). The page
 // posts the code and state to /auth/oidc/exchange as a same-site fetch, so
@@ -10,7 +9,7 @@
 // a server-side redirect from the provider would arrive cross-site and the
 // first page load would go without it.
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { sanitizeNextUrl, useAuthStore } from "@multica/core/auth";
@@ -20,11 +19,8 @@ import { paths, resolvePostAuthDestination } from "@multica/core/paths";
 import { api } from "@multica/core/api";
 import { oidcExchange } from "@multica/core/oidcauth";
 import { createLogger } from "@multica/core/logger";
-import { twoFactorChallengeFromError } from "@multica/core/two-factor";
-import type { TwoFactorChallenge, TwoFactorVerification, User } from "@multica/core/types";
 import {
   CliAuthorizeCard,
-  TwoFactorStep,
   validateCliCallback,
   redirectToCliCallback,
 } from "@multica/views/auth";
@@ -54,31 +50,6 @@ interface PendingCliAuth {
   cliState: string;
 }
 
-/**
- * The account asked for a second step after the exchange. `flow` is where this
- * callback was headed, so answering the challenge ends in the same place the
- * exchange alone would have. Same as the Google callback page.
- */
-interface PendingTwoFactor {
-  challenge: TwoFactorChallenge;
-  flow:
-    | { kind: "cli"; callbackUrl: string; cliState: string }
-    | { kind: "web"; nextUrl: string | null };
-}
-
-/** The sign-in page as the flow first opened it, so signing in again ends in the same place. */
-function loginUrlFor(flow: PendingTwoFactor["flow"]): string {
-  const params = new URLSearchParams();
-  if (flow.kind === "cli") {
-    params.set("cli_callback", flow.callbackUrl);
-    if (flow.cliState) params.set("cli_state", flow.cliState);
-  } else if (flow.nextUrl) {
-    params.set("next", flow.nextUrl);
-  }
-  const query = params.toString();
-  return query ? `${paths.login()}?${query}` : paths.login();
-}
-
 function OIDCCallbackContent() {
   const { t } = useT("auth");
   const { t: to } = useT("oidcauth");
@@ -86,48 +57,15 @@ function OIDCCallbackContent() {
   const searchParams = useSearchParams();
   const qc = useQueryClient();
   const loginWithOIDC = useAuthStore((s) => s.loginWithOIDC);
-  const completeTwoFactor = useAuthStore((s) => s.completeTwoFactor);
   const allowPrivateCliCallback = useConfigStore((s) => s.allowPrivateCliCallback);
   const configStatus = useConfigStore((s) => s.configStatus);
   const [error, setError] = useState<OIDCCallbackError | null>(null);
   const [pendingCliAuth, setPendingCliAuth] = useState<PendingCliAuth | null>(null);
   const [cliAuthorizing, setCliAuthorizing] = useState(false);
-  const [twoFactor, setTwoFactor] = useState<PendingTwoFactor | null>(null);
-  // Where "Back to sign in" leads once the second step has timed out.
-  const [retryUrl, setRetryUrl] = useState<string | null>(null);
   // The code is single-use and the metadata is read once: neither may run
   // twice even if React StrictMode re-invokes mount effects.
   const startedRef = useRef(false);
   const metadataRef = useRef<OIDCLoginMetadata | null>(null);
-
-  // Where a web sign-in goes once there is a session, whether the exchange
-  // alone produced it or the second step did.
-  const continueWebLogin = useCallback(
-    async (loggedInUser: User, nextUrl: string | null) => {
-      const wsList = await api.listWorkspaces();
-      qc.setQueryData(workspaceKeys.list(), wsList);
-      const onboarded = loggedInUser.onboarded_at != null;
-
-      if (nextUrl) {
-        router.replace(nextUrl);
-        return;
-      }
-      if (!onboarded) {
-        try {
-          const invites = await api.listMyInvitations();
-          if (invites.length > 0) {
-            qc.setQueryData(workspaceKeys.myInvitations(), invites);
-            router.replace(paths.invitations());
-            return;
-          }
-        } catch {
-          // Non-fatal: fall through to the default destination.
-        }
-      }
-      router.replace(resolvePostAuthDestination(wsList, onboarded));
-    },
-    [qc, router],
-  );
 
   useEffect(() => {
     if (startedRef.current) return;
@@ -180,55 +118,42 @@ function OIDCCallbackContent() {
           });
         })
         .catch((err) => {
-          const challenge = twoFactorChallengeFromError(err);
-          if (challenge) {
-            setTwoFactor({
-              challenge,
-              flow: { kind: "cli", callbackUrl: cliCallback, cliState: meta.cliState ?? "" },
-            });
-            return;
-          }
           authLogger.error("CLI OIDC callback failed", err);
           setError(oidcCallbackErrorFrom(err));
         });
       return;
     }
 
-    const nextUrl = sanitizeNextUrl(meta.next ?? null);
     loginWithOIDC(code, state)
-      .then((loggedInUser) => continueWebLogin(loggedInUser, nextUrl))
-      .catch((err) => {
-        const challenge = twoFactorChallengeFromError(err);
-        if (challenge) {
-          setTwoFactor({ challenge, flow: { kind: "web", nextUrl } });
+      .then(async (loggedInUser) => {
+        const wsList = await api.listWorkspaces();
+        qc.setQueryData(workspaceKeys.list(), wsList);
+        const onboarded = loggedInUser.onboarded_at != null;
+
+        const nextUrl = sanitizeNextUrl(meta.next ?? null);
+        if (nextUrl) {
+          router.replace(nextUrl);
           return;
         }
+        if (!onboarded) {
+          try {
+            const invites = await api.listMyInvitations();
+            if (invites.length > 0) {
+              qc.setQueryData(workspaceKeys.myInvitations(), invites);
+              router.replace(paths.invitations());
+              return;
+            }
+          } catch {
+            // Non-fatal: fall through to the default destination.
+          }
+        }
+        router.replace(resolvePostAuthDestination(wsList, onboarded));
+      })
+      .catch((err) => {
         authLogger.error("Web OIDC callback failed", err);
         setError(oidcCallbackErrorFrom(err));
       });
-  }, [searchParams, loginWithOIDC, continueWebLogin, allowPrivateCliCallback, configStatus]);
-
-  // Answers the second step, then picks up where the exchange left off.
-  const handleTwoFactorVerify = async (proof: TwoFactorVerification) => {
-    if (!twoFactor) return;
-    const { challenge, flow } = twoFactor;
-    if (flow.kind === "web") {
-      const loggedInUser = await completeTwoFactor(challenge.challenge, proof);
-      await continueWebLogin(loggedInUser, flow.nextUrl);
-      return;
-    }
-    const { token, user } = await api.verifyTwoFactorLogin({
-      challenge: challenge.challenge,
-      ...proof,
-    });
-    setPendingCliAuth({
-      token,
-      email: user.email,
-      callbackUrl: flow.callbackUrl,
-      cliState: flow.cliState,
-    });
-    setTwoFactor(null);
-  };
+  }, [searchParams, loginWithOIDC, router, qc, allowPrivateCliCallback, configStatus]);
 
   const errorDescription = (() => {
     if (!error) return null;
@@ -259,28 +184,8 @@ function OIDCCallbackContent() {
         return to(($) => $.callback.account_deleted);
       case "code_invalid":
         return to(($) => $.callback.code_invalid);
-      case "two_factor_expired":
-        return t(($) => $.two_factor.expired);
     }
   })();
-
-  if (twoFactor) {
-    return (
-      <TwoFactorStep
-        methods={twoFactor.challenge.methods}
-        onVerify={handleTwoFactorVerify}
-        onPasskeyBegin={() => api.beginTwoFactorLoginPasskey(twoFactor.challenge.challenge)}
-        onExpired={() => {
-          setRetryUrl(loginUrlFor(twoFactor.flow));
-          setTwoFactor(null);
-          setError({ kind: "two_factor_expired" });
-        }}
-        onBack={() => {
-          router.push(loginUrlFor(twoFactor.flow));
-        }}
-      />
-    );
-  }
 
   if (pendingCliAuth) {
     return (
@@ -318,7 +223,7 @@ function OIDCCallbackContent() {
             <CardDescription>{errorDescription}</CardDescription>
           </CardHeader>
           <CardContent className="flex justify-center">
-            <a href={retryUrl ?? paths.login()} className="text-primary underline-offset-4 hover:underline">
+            <a href={paths.login()} className="text-primary underline-offset-4 hover:underline">
               {t(($) => $.web.callback.back_to_login)}
             </a>
           </CardContent>
