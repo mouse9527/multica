@@ -35,6 +35,22 @@ describe("PrependAnchor", () => {
     expect(anchor.offset(geometry([["older", 100], ["opener", 500]]), "older", 10, 999)).toBe(30);
   });
 
+  it("follows a header that changed size without a commit", () => {
+    const anchor = new PrependAnchor();
+    anchor.remember(geometry([["header", 80], ["opener", 500]]), "opener", 1);
+    anchor.refresh(geometry([["header", 30], ["opener", 500]]), "opener", 1);
+    // The opener started at 46, not 96, when the older row took the header's place.
+    expect(anchor.offset(geometry([["older", 100], ["opener", 500]]), "older", 10, 999)).toBe(80);
+  });
+
+  it("keeps what it remembers while inserted rows are being measured", () => {
+    const anchor = new PrependAnchor();
+    anchor.remember(geometry([["opener", 500]]), "opener", 0);
+    const after = geometry([["older", 100], ["opener", 500]]);
+    anchor.refresh(after, "older", 0);
+    expect(anchor.offset(after, "older", 10, 999)).toBe(110);
+  });
+
   it("leaves the offset alone when nothing was inserted before the first row", () => {
     const anchor = new PrependAnchor();
     const list = geometry([["opener", 500]]);

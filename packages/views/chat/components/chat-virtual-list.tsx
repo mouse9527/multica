@@ -90,7 +90,10 @@ export function ChatVirtualList<T extends Row>({
     // and the scroll position clamped to the old extent in between.
     directDomUpdates: true,
     directDomUpdatesMode: "position",
-    onChange: (instance) => reportHeight(instance.getTotalSize()),
+    onChange: (instance) => {
+      reportHeight(instance.getTotalSize());
+      prepend.refresh(instance, data[0]?.key, first); // mouse9527/multica fork (M-360)
+    },
     count,
     getItemKey,
     getScrollElement: () => scroller,
