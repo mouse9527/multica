@@ -329,7 +329,7 @@ func TestResumedBatchComesWholeWhenUnsure(t *testing.T) {
 			next := uuidToString(res.New.ID)
 			c.t.Cleanup(func() {
 				dbfx.Exec(c.t, `DELETE FROM chat_message WHERE chat_session_id = $1`, next)
-				dbfx.Exec(c.t, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, next)
+				dbfx.Exec(c.t, testutil.DeleteTasksWhere(`chat_session_id = $1`), next)
 				dbfx.Exec(c.t, testutil.DeleteChatSessionByID, next)
 			})
 			// The new chat's first turn, which answers the owner.

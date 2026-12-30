@@ -84,7 +84,7 @@ func TestRouterDispatchesRealAnchorRun(t *testing.T) {
 	t.Cleanup(func() {
 		bg := context.Background()
 		for _, q := range []string{
-			`DELETE FROM agent_task_queue WHERE agent_id = $1`,
+			testutil.DeleteTasksWhere(`agent_id = $1`),
 			`DELETE FROM router_event WHERE agent_id = $1`,
 			`DELETE FROM router_dispatch WHERE agent_id = $1`,
 			`DELETE FROM router_issue_seen WHERE subscription_id IN (SELECT id FROM router_subscription WHERE agent_id = $1)`,
@@ -95,7 +95,7 @@ func TestRouterDispatchesRealAnchorRun(t *testing.T) {
 			_, _ = testPool.Exec(bg, q, agent)
 		}
 		_, _ = testPool.Exec(bg, `DELETE FROM inbox_item WHERE workspace_id = $1 AND type = $2`, testWorkspaceID, agentrouter.InboxNoticeType)
-		_, _ = testPool.Exec(bg, `DELETE FROM issue WHERE id = $1 OR parent_issue_id = $1`, rootID)
+		_, _ = testPool.Exec(bg, testutil.DeleteIssuesWhere(`id = $1 OR parent_issue_id = $1`), rootID)
 	})
 
 	var sub map[string]any

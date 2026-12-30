@@ -29,8 +29,8 @@ func TestIterateChatSession(t *testing.T) {
 	agentID := createHandlerTestAgent(t, "ChatIterateAgent", []byte("[]"))
 	t.Cleanup(func() {
 		dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id IN (SELECT id FROM chat_session WHERE agent_id = $1)`, agentID)
-		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
-		dbfx.Exec(t, `DELETE FROM chat_session WHERE agent_id = $1`, agentID)
+		dbfx.Exec(t, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
+		dbfx.Exec(t, testutil.DeleteChatSessionsWhere(`agent_id = $1`), agentID)
 	})
 	sessionID := createHandlerTestChatSession(t, agentID)
 	dbfx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, 'user', 'where were we')`, sessionID)
@@ -130,8 +130,8 @@ func TestAutoIterationQueuesTheFirstReply(t *testing.T) {
 	t.Cleanup(func() {
 		dbfx.Exec(t, `DELETE FROM task_usage WHERE task_id IN (SELECT id FROM agent_task_queue WHERE agent_id = $1)`, agentID)
 		dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id IN (SELECT id FROM chat_session WHERE agent_id = $1)`, agentID)
-		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
-		dbfx.Exec(t, `DELETE FROM chat_session WHERE agent_id = $1`, agentID)
+		dbfx.Exec(t, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
+		dbfx.Exec(t, testutil.DeleteChatSessionsWhere(`agent_id = $1`), agentID)
 	})
 	withFeatureFlag(t, testHandler, featureflags.ChatIterateV1, true)
 	ctx := context.Background()

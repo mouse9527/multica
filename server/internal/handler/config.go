@@ -63,6 +63,11 @@ type AppConfig struct {
 	// so the app shows no Browse entry and makes no store requests.
 	ThemeStoreEnabled bool `json:"theme_store_enabled,omitempty"`
 
+	// PasskeySignInAvailable tells the sign-in page that POST /auth/passkey/*
+	// exists and is on, so it can offer signing in with a passkey. Omitted
+	// when it is off, and by older servers, so the page offers nothing.
+	PasskeySignInAvailable bool `json:"passkey_sign_in_available,omitempty"`
+
 	// Modified for the mouse9527/multica fork: password login (M-41) and its
 	// configured minimum length in characters (M-184). Omitted unless its
 	// routes are registered.
@@ -184,6 +189,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	config.DaemonSetupTarget = "self_host"
 	config.VCSIntegrationAvailable = h.cfg.VCSIntegrationEnabled
 	config.ThemeStoreEnabled = h.ThemeStore != nil
+	config.PasskeySignInAvailable = h.passkeySignInAvailable(r.Context())
 	if h.PasswordAuth != nil {
 		config.PasswordLoginEnabled = true
 		config.PasswordMinLength = h.PasswordAuth.MinPasswordRunes()

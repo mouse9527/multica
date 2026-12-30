@@ -232,7 +232,7 @@ func TestInboxResolveThroughBatchUpdate(t *testing.T) {
 	project := fx.Project(t, "inbox resolve batch project")
 	t.Cleanup(func() {
 		ctx := context.Background()
-		_, _ = testPool.Exec(ctx, `DELETE FROM issue WHERE project_id = $1`, project)
+		_, _ = testPool.Exec(ctx, testutil.DeleteIssuesWhere(`project_id = $1`), project)
 		_, _ = testPool.Exec(ctx, `UPDATE project SET workflow_id = NULL WHERE id = $1`, project)
 		_, _ = testPool.Exec(ctx, `DELETE FROM issue_workflow WHERE id = $1`, workflowID)
 	})
@@ -266,7 +266,7 @@ func TestInboxResolveThroughBatchUpdate(t *testing.T) {
 			issueID := fx.Issue(t, "inbox resolve batch "+name, cols)
 			t.Cleanup(func() {
 				cleanupActivities(t, issueID)
-				_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+				_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 				_, _ = testPool.Exec(context.Background(), `DELETE FROM inbox_item WHERE issue_id = $1`, issueID)
 			})
 			itemID := ownerItem(t, issueID, "new_comment")

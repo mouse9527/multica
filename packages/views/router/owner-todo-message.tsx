@@ -49,7 +49,7 @@ export function OwnerTodoDecisionBubble({ decisions }: { decisions: OwnerTodoDec
       <div
         data-mc="chat-bubble"
         data-owner-todo-decision={decisions.map((d) => d.todoId).join(" ")}
-        className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl bg-muted px-3.5 py-2 text-body"
+        className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-2 text-body"
       >
         {decisions.length === 1 && only ? (
           lineOf(only)

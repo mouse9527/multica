@@ -471,7 +471,7 @@ func TestExclusionOfADeletedIssueHidesItsReason(t *testing.T) {
 	gone := e.issue("gone", testutil.Cols{"parent_issue_id": root})
 	sub := e.subscribe(e.agentA, ScopeIssueTree, root)
 	e.exclude(sub, gone)
-	e.fx.Exec(t, `DELETE FROM issue WHERE id = $1`, gone)
+	e.fx.Exec(t, testutil.DeleteIssueByID, gone)
 	list, err := e.store.ListExclusions(e.ctx, e.ws, sub.ID, nil)
 	if err != nil || len(list) != 1 || list[0].IssueID != gone || list[0].Identifier != "" || list[0].Title != "" || list[0].Reason != "" {
 		t.Fatalf("exclusions after the issue was deleted = %+v (%v)", list, err)

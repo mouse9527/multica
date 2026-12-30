@@ -175,7 +175,7 @@ func TestIssueCreateInSuperAgentChatReportsScope(t *testing.T) {
 		var issue map[string]any
 		testutil.Call(t, testHandler.CreateIssue, req).Want(http.StatusCreated).JSON(&issue)
 		id := issue["id"].(string)
-		t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM issue WHERE id = $1`, id) })
+		t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteIssueByID, id) })
 		return issue
 	}
 	scopeOf := func(issue map[string]any) map[string]any {

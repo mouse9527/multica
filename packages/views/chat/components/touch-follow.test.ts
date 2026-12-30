@@ -32,7 +32,7 @@ function makeFollow() {
   return { follow, resynced, isFollowing: () => following };
 }
 
-/** A 200px row `contentTop` px into the content, as Virtuoso mounts it. */
+/** A 200px row `contentTop` px into the content, as the list mounts it. */
 function mountRow(contentTop: number): HTMLElement {
   const row = document.createElement("div");
   row.setAttribute("data-mc", "chat-message");

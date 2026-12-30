@@ -23,7 +23,7 @@ func chatRun(t *testing.T, f routerFixture, chat, originator string) string {
 		cols["accountable_user_id"] = originator
 	}
 	task := dbfx.Task(t, f.agentA, cols)
-	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id = $1`, task) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTaskByID, task) })
 	return task
 }
 

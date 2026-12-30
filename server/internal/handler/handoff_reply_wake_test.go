@@ -36,7 +36,7 @@ func newHandoffWakeFixture(t *testing.T) handoffWakeFixture {
 		"assignee_type": "agent", "assignee_id": f.assignee, "status": issuestatus.InReview,
 	})
 	t.Cleanup(func() {
-		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+		dbfx.Exec(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 	})
 	load := func(id string) db.Comment {
 		t.Helper()

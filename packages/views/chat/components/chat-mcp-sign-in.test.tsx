@@ -19,8 +19,8 @@ import { RichContent } from "../../rich-content";
 import { ChatMessageList } from "./chat-message-list";
 
 // As in chat-message-list.test.tsx: the real list renders no rows in jsdom.
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({ data, itemContent }: { data: unknown[]; itemContent: (i: number, item: unknown) => ReactElement }) => (
+vi.mock("./chat-virtual-list", () => ({
+  ChatVirtualList: ({ data, itemContent }: { data: unknown[]; itemContent: (i: number, item: unknown) => ReactElement }) => (
     <div>
       {data.map((item, i) => (
         <div key={i}>{itemContent(i, item)}</div>

@@ -9,6 +9,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
@@ -96,7 +97,7 @@ func TestSuperAgentChatNoteSkipsOrdinaryChats(t *testing.T) {
 	agentID, sessionID, runtimeID, _ := setupDirectChatSession(t, ctx, "ordinary chat")
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 	})
 	sendDirectChat(t, ctx, agentID, sessionID, "hello")
 	if got := claimAndDecodeAgent(t, runtimeID).Instructions; strings.Contains(got, superAgentNoteMarker) {
@@ -178,7 +179,7 @@ func TestOrdinaryChatEvolutionPromptUnchanged(t *testing.T) {
 	agentID, sessionID, runtimeID, _ := setupDirectChatSession(t, ctx, "ordinary evolution chat")
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 	})
 	sendDirectChat(t, ctx, agentID, sessionID, "hello")
 	name := asSystemAgent(t, ctx, agentID, service.EvolutionSystemKey, "")
@@ -221,7 +222,7 @@ func TestOrdinaryChatMikaGetsTheSetupPointer(t *testing.T) {
 	agentID, sessionID, runtimeID, _ := setupDirectChatSession(t, ctx, "ordinary mika chat")
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 	})
 	sendDirectChat(t, ctx, agentID, sessionID, "make this chat a Super Agent")
 	name := asSystemAgent(t, ctx, agentID, service.MikaSystemKey, "")

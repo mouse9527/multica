@@ -11,6 +11,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // forkDedupAgent returns the workspace agent with a runtime that the other
@@ -32,7 +33,7 @@ func forkDedupIssue(t *testing.T, title, status, agentID string) string {
 		"assignee_type": "agent",
 		"assignee_id":   agentID,
 	})
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	dbfx.Cleanup(t, `DELETE FROM activity_log WHERE issue_id = $1`, issueID)
 	return issueID
 }
@@ -234,6 +235,60 @@ func TestForkRunDedup_CommentBeforeClaimFoldsIntoRun(t *testing.T) {
 	}
 	if n := pendingTaskCountForAgentIssue(t, issueID, agentID); n != 0 {
 		t.Fatalf("expected no pending run after the fold, got %d", n)
+	}
+}
+
+// Both runs come from one earlier run, which mentioned the agent and handed the
+// issue to it, so they work on one request. The folded run is cancelled after
+// the other completed, but must not make the request look aborted: its result
+// would then reach nobody.
+func TestForkRunDedup_FoldKeepsTheRequestResult(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.RunDedupV1, true)
+	agentID, runtimeID := forkDedupAgent(t)
+	issueID := forkDedupIssue(t, "run dedup: fold keeps the result", "in_review", agentID)
+
+	source := forkDedupRun(t, agentID, runtimeID, issueID, "in_progress", "now() - interval '120 seconds'", "now() - interval '110 seconds'")
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() - interval '52 seconds' WHERE id = $1`, source)
+	first := forkDedupRun(t, agentID, runtimeID, issueID, "in_review", "now() - interval '60 seconds'", "now() - interval '50 seconds'")
+	second := forkDedupCommentRun(t, agentID, runtimeID, issueID, "now() - interval '55 seconds'")
+	dbfx.Exec(t, `UPDATE agent_task_queue SET delegated_from_task_id = $1 WHERE id = ANY($2::uuid[])`, source, []string{first, second})
+	resultID := dbfx.Comment(t, issueID, "the result", testutil.Cols{
+		"author_type":    "agent",
+		"author_id":      agentID,
+		"source_task_id": first,
+		"created_at":     testutil.Raw("now() - interval '10 seconds'"),
+	})
+
+	forkDedupComplete(t, first)
+	if status, reason := forkDedupTaskState(t, second); status != "cancelled" || reason != service.ForkFoldFailureReason {
+		t.Fatalf("comment run: got status %q reason %q, want cancelled %q", status, reason, service.ForkFoldFailureReason)
+	}
+
+	ctx := context.Background()
+	result, err := testHandler.Queries.GetComment(ctx, parseUUID(resultID))
+	if err != nil {
+		t.Fatalf("load result: %v", err)
+	}
+	report := db.IssuePendingReport{
+		IssueID: result.IssueID, CommentID: result.ID, WorkspaceID: result.WorkspaceID,
+		RequestTaskID: parseUUID(source), CreatedAt: result.CreatedAt,
+	}
+	runs, err := service.LoadRequestRuns(ctx, testHandler.Queries, result.IssueID, parseUUID(second), []db.IssuePendingReport{report})
+	if err != nil {
+		t.Fatalf("load request runs: %v", err)
+	}
+	if got := runs.Request(parseUUID(second)); got != parseUUID(source) {
+		t.Fatalf("the folded run belongs to request %s, want %s", uuidToString(got), source)
+	}
+	progress, err := runs.Progress(ctx, report)
+	if err != nil {
+		t.Fatalf("request progress: %v", err)
+	}
+	if progress != service.RequestFinished {
+		t.Fatalf("request progress after the fold = %d, want finished (%d)", progress, service.RequestFinished)
 	}
 }
 
@@ -618,7 +673,7 @@ func forkDedupHandoffIssue(t *testing.T, title, agentID string) string {
 	setProjectWorkflow(t, projectID, map[string]any{"workflow_id": wf.ID}).Want(http.StatusOK)
 	setWorkflowHandoff(t, wf.ID, "in_review", handToAgent(agentID, "")).Want(http.StatusOK)
 	issueID := dbfx.Issue(t, title, testutil.Cols{"project_id": projectID, "status": "todo"})
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	dbfx.Cleanup(t, `DELETE FROM activity_log WHERE issue_id = $1`, issueID)
 	return issueID

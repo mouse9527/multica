@@ -855,6 +855,28 @@ func TestLeanBriefFollowsUpstreamSync1230V0172(t *testing.T) {
 	}
 }
 
+// TestLeanBriefFollowsUpstreamSync1230V0173 checks the upstream brief changes
+// of v0.17.3 that the heading comparison cannot see.
+func TestLeanBriefFollowsUpstreamSync1230V0173(t *testing.T) {
+	t.Parallel()
+	contexts := leanTestContexts()
+	issue := buildMetaSkillContentLean("claude", leanTestIssueContext())
+	if want := "it notifies nobody, so when a person has to act first, also ask that person"; !strings.Contains(issue, want) {
+		t.Errorf("lean issue brief lacks %q", want)
+	}
+
+	// A question card carries its own files (MUL-12055), so the file line must
+	// not send the agent to a second comment.
+	const commentOnly = "pass `--attachment <path>` to `multica issue comment add` (repeatable)"
+	questions := buildMetaSkillContentLean("claude", contexts["issue-questions"])
+	if !strings.Contains(questions, askQuestionFileDeliveryLine) || strings.Contains(questions, commentOnly) {
+		t.Error("lean brief with questions does not say a card carries its own files")
+	}
+	if strings.Contains(issue, askQuestionFileDeliveryLine) || !strings.Contains(issue, commentOnly) {
+		t.Error("lean brief without questions mentions the question command for files")
+	}
+}
+
 // Which statuses park an agent is per workspace since MUL-11419.
 func TestLeanBriefParkedStatuses(t *testing.T) {
 	t.Parallel()

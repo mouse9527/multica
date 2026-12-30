@@ -20,6 +20,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/mcpoauth"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -50,7 +51,7 @@ func mcpOAuthClaimFixture(t *testing.T, name, agentMcpConfig string) (runtimeID,
 		VALUES ($1, $2, $3, 'queued', 0) RETURNING id`, agentID, runtimeID, issueID).Scan(&taskID); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 	return runtimeID, agentID, taskID
 }
 

@@ -24,7 +24,7 @@ func TestQuickActionCommentRecordsTheAgentsRun(t *testing.T) {
 	agentID := createHandlerTestAgent(t, "M-233 quick action agent", nil)
 	issueID := dbfx.Issue(t, "M-233 quick action issue")
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	taskID := createHandlerTestTaskForAgentOnIssue(t, agentID, issueID)
 	run := func() *http.Request {
 		return testutil.WithURLParams(newRequest(http.MethodPost, "/api/issues/"+issueID+"/quick-actions/"+action.ID+"/run", nil),

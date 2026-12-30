@@ -33,6 +33,12 @@ func passThrough(next http.Handler) http.Handler { return next }
 // test uses, and the bindings made under its issuer go when the test ends.
 func oidcRoutes(t *testing.T, cfg Config) (chi.Router, *oidctest.Server) {
 	t.Helper()
+	return oidcRoutesOn(t, newOIDCTestHandler(cfg))
+}
+
+// oidcRoutesOn is oidcRoutes on a handler the test already has.
+func oidcRoutesOn(t *testing.T, h *Handler) (chi.Router, *oidctest.Server) {
+	t.Helper()
 	idp := oidctest.New(t)
 	provider, err := oidcauth.New(context.Background(), oidcauth.Config{
 		Issuer:       idp.URL,
@@ -49,7 +55,6 @@ func oidcRoutes(t *testing.T, cfg Config) (chi.Router, *oidctest.Server) {
 	}
 	idp.Set(func(s *oidctest.Server) { s.Subject = oidcTestSubject("subject") })
 	dbfx.Cleanup(t, `DELETE FROM user_oidc_identity WHERE issuer = $1`, idp.URL)
-	h := newOIDCTestHandler(cfg)
 	r := chi.NewRouter()
 	h.mountOIDCAuth(r, provider, passThrough)
 	return r, idp

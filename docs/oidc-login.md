@@ -32,6 +32,8 @@
 4. 服务端核对 `state`，用 client secret 和 verifier 换 token，校验 ID Token 的签名、`iss`、`aud`、`exp` 和 `nonce`，取出 `sub` 和邮箱，按下面「账号对应」找到账号，然后和其他登录方式一样签发会话（`issueJWT`、`SetAuthCookies`）。事务 cookie 用一次就清掉。
 5. 页面跳到 `next`；没有 `next` 时和 Google 登录一样决定去处。CLI 授权时先显示确认卡片，用户点「授权」才把令牌交给 CLI。
 
+账号开了两步验证（上游的 `two_factor_auth`，默认关）时，OIDC 登录**也不要第二步**，第 4 步照常签发会话。这是有意的取舍：多因素由 IdP 负责，服务端不看 `amr` / `acr`，也没有开关。IdP 没有强制多因素时，从 OIDC 进来就绕过了账号自己的两步验证，所以要在 IdP 上强制多因素。邮箱验证码、Google 和密码登录仍要第二步。`TestOIDCSignInSkipsSecondFactor` 检查。
+
 登出只登出 Multica（现有的 `/auth/logout`），不联动 IdP。
 
 ## 账号对应

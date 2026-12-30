@@ -20,6 +20,7 @@ import {
   SettingsSection,
   SettingsTab,
 } from "./settings-layout";
+import { TwoFactorSection } from "./two-factor-section";
 import { useAutoSave } from "./use-auto-save";
 // Modified by the mouse9527/multica fork (M-43): the password section.
 import { PasswordSettingsSection } from "./password-section";
@@ -212,6 +213,8 @@ export function AccountTab() {
       </SettingsSection>
 
       <GitIdentitySection />
+
+      <TwoFactorSection />
 
       <SettingsSection title={t(($) => $.workspace.danger_zone)}>
         <SettingsCard>

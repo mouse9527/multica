@@ -39,8 +39,8 @@ func cleanupProposalIssues(t *testing.T) {
 		proposals := `SELECT id FROM issue WHERE workspace_id = $1 AND metadata ? 'evolution_fingerprint'`
 		testPool.Exec(ctx, `DELETE FROM comment WHERE issue_id IN (`+proposals+`)`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM issue_to_label WHERE issue_id IN (`+proposals+`)`, testWorkspaceID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id IN (`+proposals+`)`, testWorkspaceID)
-		testPool.Exec(ctx, `DELETE FROM issue_label WHERE workspace_id = $1 AND resource_type = 'issue' AND lower(name) = $2`,
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere(`id IN (`+proposals+`)`), testWorkspaceID)
+		testPool.Exec(ctx, testutil.DeleteLabelsWhere(`workspace_id = $1 AND resource_type = 'issue' AND lower(name) = $2`),
 			testWorkspaceID, evolution.ProposalLabel)
 	})
 }

@@ -7,21 +7,19 @@ import type { ChatMessage } from "@multica/core/types";
 import type { ReactElement } from "react";
 import enChat from "../../locales/en/chat.json";
 
-// Same stub as chat-message-list.test.tsx: real react-virtuoso renders no
-// data rows under jsdom's zero-height viewport.
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({
+// Same stub as chat-message-list.test.tsx: the real virtual list renders no
+// rows under jsdom's zero-height viewport.
+vi.mock("./chat-virtual-list", () => ({
+  ChatVirtualList: ({
     data,
     itemContent,
-    computeItemKey,
   }: {
-    data: unknown[];
+    data: { key: string }[];
     itemContent: (i: number, item: unknown) => ReactElement;
-    computeItemKey: (i: number, item: unknown) => string;
   }) => (
     <div>
       {data.map((item, i) => (
-        <div key={computeItemKey(i, item)}>{itemContent(i, item)}</div>
+        <div key={item.key}>{itemContent(i, item)}</div>
       ))}
     </div>
   ),

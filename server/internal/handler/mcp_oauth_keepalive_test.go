@@ -176,7 +176,7 @@ func TestKeepAlivePassStops(t *testing.T) {
 			dbfx.Exec(t, `UPDATE agent_task_queue SET dispatched_at = now() - interval '7 days 1 minute' WHERE agent_id = $1`, f.agentID)
 		}},
 		"never used": {workspace, func(t *testing.T, f keepAliveFixture) {
-			dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, f.agentID)
+			dbfx.Exec(t, testutil.DeleteTasksWhere(`agent_id = $1`), f.agentID)
 		}},
 		"the user left the workspace": {workspace, func(t *testing.T, f keepAliveFixture) {
 			dbfx.Exec(t, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, f.ownerID)

@@ -70,11 +70,11 @@ func newEnv(t *testing.T) *env {
 		for _, sql := range []string{
 			`DELETE FROM task_usage WHERE task_id IN (SELECT id FROM agent_task_queue WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id = $1))`,
 			`DELETE FROM task_message WHERE task_id IN (SELECT id FROM agent_task_queue WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id = $1))`,
-			`DELETE FROM agent_task_queue WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id = $1)`,
+			testutil.DeleteTasksWhere(`agent_id IN (SELECT id FROM agent WHERE workspace_id = $1)`),
 			`DELETE FROM chat_wakeup WHERE workspace_id = $1`,
 			`DELETE FROM channel_chat_session_binding WHERE chat_session_id IN (SELECT id FROM chat_session WHERE workspace_id = $1)`,
 			`DELETE FROM chat_message WHERE chat_session_id IN (SELECT id FROM chat_session WHERE workspace_id = $1)`,
-			`DELETE FROM chat_session WHERE workspace_id = $1`,
+			testutil.DeleteChatSessionsWhere(`workspace_id = $1`),
 		} {
 			_, _ = pool.Exec(ctx, sql, ws)
 		}

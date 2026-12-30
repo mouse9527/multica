@@ -1,7 +1,7 @@
 import { create } from "zustand";
-import type { User, StorageAdapter } from "../types";
+import type { PasskeySignInAnswer, User, StorageAdapter, TwoFactorVerification } from "../types";
 import { identify as identifyAnalytics, resetAnalytics } from "../analytics";
-import type { ApiClient, SessionEndReason } from "../api/client";
+import type { ApiClient, LoginResponse, SessionEndReason } from "../api/client";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
 // Modified by the mouse9527/multica fork (M-43): password login.
 import { passwordLogin } from "../passwordauth/api";
@@ -51,8 +51,19 @@ export interface AuthState {
 
   retryAuthentication: () => void;
   sendCode: (email: string) => Promise<void>;
+  /**
+   * `verifyCode` and `loginWithGoogle` (and the fork's `loginWithPassword`)
+   * reject without signing anyone in when the account has two-step
+   * verification on. Read the challenge off that rejection with
+   * `twoFactorChallengeFromError` (`@multica/core/two-factor`)
+   * and finish with `completeTwoFactor`.
+   */
   verifyCode: (email: string, code: string) => Promise<User>;
   loginWithGoogle: (code: string, redirectUri: string) => Promise<User>;
+  /** Answers the second step and signs in exactly as the first step would have. */
+  completeTwoFactor: (challenge: string, proof: TwoFactorVerification) => Promise<User>;
+  /** Signs in with a passkey's answer alone; it takes no second step. */
+  loginWithPasskey: (answer: PasskeySignInAnswer) => Promise<User>;
   loginWithToken: (token: string) => Promise<User>;
   loginWithPassword: (email: string, password: string) => Promise<User>;
   loginWithOIDC: (code: string, state: string) => Promise<User>;
@@ -66,7 +77,20 @@ export function createAuthStore(options: AuthStoreOptions) {
   const { api, storage, onLogin, onLogout, onSessionExpired, cookieAuth } =
     options;
 
-  return create<AuthState>((set, get) => ({
+  // Every way of signing in with fresh credentials ends the same way.
+  function startSession({ token, user }: LoginResponse): User {
+    if (!cookieAuth) {
+      // Token mode: persist for Electron / legacy.
+      storage.setItem("multica_token", token);
+      api.setToken(token);
+    }
+    onLogin?.();
+    identifyAnalytics(user.id, { email: user.email, name: user.name });
+    store.setState({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
+    return user;
+  }
+
+  const store = create<AuthState>((set, get) => ({
     user: null,
     isLoading: true,
     status: "authenticating",
@@ -86,30 +110,17 @@ export function createAuthStore(options: AuthStoreOptions) {
       await api.sendCode(email);
     },
 
-    verifyCode: async (email: string, code: string) => {
-      const { token, user } = await api.verifyCode(email, code);
-      if (!cookieAuth) {
-        // Token mode: persist for Electron / legacy.
-        storage.setItem("multica_token", token);
-        api.setToken(token);
-      }
-      onLogin?.();
-      identifyAnalytics(user.id, { email: user.email, name: user.name });
-      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
-      return user;
-    },
+    verifyCode: async (email: string, code: string) =>
+      startSession(await api.verifyCode(email, code)),
 
-    loginWithGoogle: async (code: string, redirectUri: string) => {
-      const { token, user } = await api.googleLogin(code, redirectUri);
-      if (!cookieAuth) {
-        storage.setItem("multica_token", token);
-        api.setToken(token);
-      }
-      onLogin?.();
-      identifyAnalytics(user.id, { email: user.email, name: user.name });
-      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
-      return user;
-    },
+    loginWithGoogle: async (code: string, redirectUri: string) =>
+      startSession(await api.googleLogin(code, redirectUri)),
+
+    completeTwoFactor: async (challenge: string, proof: TwoFactorVerification) =>
+      startSession(await api.verifyTwoFactorLogin({ challenge, ...proof })),
+
+    loginWithPasskey: async (answer: PasskeySignInAnswer) =>
+      startSession(await api.completePasskeyLogin(answer)),
 
     loginWithToken: async (token: string) => {
       storage.setItem("multica_token", token);
@@ -121,31 +132,12 @@ export function createAuthStore(options: AuthStoreOptions) {
       return user;
     },
 
-    // Modified by the mouse9527/multica fork (M-43): same session setup as verifyCode.
-    loginWithPassword: async (email: string, password: string) => {
-      const { token, user } = await passwordLogin(api, email, password);
-      if (!cookieAuth) {
-        storage.setItem("multica_token", token);
-        api.setToken(token);
-      }
-      onLogin?.();
-      identifyAnalytics(user.id, { email: user.email, name: user.name });
-      set({ user, isLoading: false, status: "authenticated", expired: false });
-      return user;
-    },
+    // Modified by the mouse9527/multica fork (M-43, M-881): password and OIDC login.
+    loginWithPassword: async (email: string, password: string) =>
+      startSession(await passwordLogin(api, email, password)),
 
-    // Modified by the mouse9527/multica fork (M-881): same session setup as loginWithGoogle.
-    loginWithOIDC: async (code: string, state: string) => {
-      const { token, user } = await oidcExchange(api, code, state);
-      if (!cookieAuth) {
-        storage.setItem("multica_token", token);
-        api.setToken(token);
-      }
-      onLogin?.();
-      identifyAnalytics(user.id, { email: user.email, name: user.name });
-      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
-      return user;
-    },
+    loginWithOIDC: async (code: string, state: string) =>
+      startSession(await oidcExchange(api, code, state)),
 
     logout: () => {
       if (cookieAuth) {
@@ -237,4 +229,6 @@ export function createAuthStore(options: AuthStoreOptions) {
       set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
     },
   }));
+
+  return store;
 }
