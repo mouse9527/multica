@@ -50,6 +50,8 @@ import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { createLogger } from "@multica/core/logger";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useLocale, useT } from "../../i18n";
+import { useAppShell } from "../../layout/app-shell-context";
+import { V1_UNREAD_BADGE_CLASS } from "../../layout/rail-styles";
 import { resolveChatFailureMeta } from "../lib/chat-failure";
 import { SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
@@ -89,7 +91,7 @@ function toPreview(content: string): string {
 
 /**
  * IM-style conversation list: each row is agent avatar + session title + agent
- * name + last-message preview + time, with a red unread *count* badge. An
+ * name + last-message preview + time, with an unread *count* badge. An
  * in-flight agent shows a "typing…" indicator; a failed last reply shows a
  * destructive hint. Rows are rendered in the server's order (most-recent
  * activity first). A row can be renamed from its ⋯/right-click menu or by
@@ -106,6 +108,7 @@ function toPreview(content: string): string {
 export function ChatThreadList({
   sessions,
   agents,
+  agentsLoading,
   activeSessionId,
   onSelectSession,
   onArchive,
@@ -113,6 +116,7 @@ export function ChatThreadList({
 }: {
   sessions: ChatSession[];
   agents: Agent[];
+  agentsLoading?: boolean;
   activeSessionId: string | null;
   onSelectSession: (session: ChatSession) => void;
   // Archiving is owned by the parent so the selection advance stays layout-
@@ -125,6 +129,7 @@ export function ChatThreadList({
   const { t } = useT("chat");
   const { t: tLayout } = useT("layout");
   const ownerTodoBadgeLabel = useOwnerTodoBadgeLabel(); // mouse9527/multica fork (M-733)
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
   const locale = useLocale();
   const wsId = useWorkspaceId();
   // Null-safe slug (not useWorkspacePaths, which throws): the list renders in
@@ -544,7 +549,7 @@ export function ChatThreadList({
           </div>
 
           {/* Line 2: preview + unread badge, or an inline confirm prompt */}
-          <div className="mt-0.5 flex items-center gap-2">
+          <div className="mt-0.5 flex min-h-4 items-center gap-2">
             {isConfirmingDelete ? (
                 <ConfirmRow
                   label={t(($) => $.session_history.delete_dialog.title)}
@@ -584,14 +589,18 @@ export function ChatThreadList({
                         </span>
                       </>
                     )}
-                    <div className="min-w-0 flex-1 overflow-hidden">{previewNode}</div>
+                    <div className="min-w-0 flex-1 overflow-hidden">{agentsLoading && !agent ? null : previewNode}</div>
                   </div>
                   {unread > 0 && (
                     <span
                       aria-label={ownerTodoBadgeLabel(session) ?? t(($) => $.session_history.row_subtitle.new_reply)}
-                      // Softer, warmer red than the vivid `destructive` token —
-                      // an IM unread badge, not an error.
-                      className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[oklch(0.62_0.14_18)] px-1 text-micro font-semibold text-white"
+                      className={
+                        v1Enabled
+                          ? V1_UNREAD_BADGE_CLASS
+                          : // Softer, warmer red than the vivid `destructive` token —
+                            // an IM unread badge, not an error.
+                            "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[oklch(0.62_0.14_18)] px-1 text-micro font-semibold text-white"
+                      }
                     >
                       {unread > 99 ? "99+" : unread}
                     </span>

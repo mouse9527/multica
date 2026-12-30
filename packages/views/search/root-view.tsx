@@ -8,8 +8,9 @@ import { useCommandFrecencyStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { inboxUnreadSummaryOptions, unreadWorkspaceIds } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { issueViewTarget } from "@multica/core/issue-views/view-target";
-import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+import { useWorkspaceFeatureEnabled, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 // Modified by the mouse9527/multica fork (M-752): switching opens the personal landing page.
 import { landingPathFor } from "@multica/core/paths/landing-page-store";
 import { projectListOptions } from "@multica/core/projects/queries";
@@ -31,6 +32,7 @@ import { useIssueTargetWriter } from "./issue-target";
 import { usePalette } from "./palette-context";
 import { CommandGroupView, CommandRow, PaletteGroup, ROW_CLASS, ROW_ICON_CLASS, RowHint } from "./rows";
 import { ActorRow, AgentPresenceText, IssueResultRow, ObjectRow, ProjectResultRow } from "./result-rows";
+import { ServerSearchStatus } from "./server-search-status";
 import type { IssueTarget } from "./types";
 import type { PaletteView } from "./use-object-search";
 import type { BestMatch, HandToAgentSeed, RootModel } from "./use-root-model";
@@ -478,6 +480,7 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
 
   return (
     <>
+      <ServerSearchStatus search={server} empty={nothing} />
       {best && (
         <BestMatchGroups
           best={best}
@@ -518,11 +521,6 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
         gone.
       */}
       {server.isLoading && nothing && <LoadingRow />}
-      {/* A plain div, not cmdk's Empty: the hand-to-agent row below is an
-          item, so cmdk never considers this list empty. */}
-      {!server.isLoading && nothing && (
-        <div className="py-10 text-center text-body text-muted-foreground">{t(($) => $.empty.no_results)}</div>
-      )}
       {model.handToAgent && !guest && <HandToAgentRow seed={model.handToAgent} disabled={server.stale} />}
     </>
   );
@@ -536,6 +534,7 @@ function ViewResultRow({ view, query }: { view: PaletteView; query: string }) {
   const { t } = useT("issues");
   const palette = usePalette();
   const wsId = useWorkspaceId();
+  const workbenchEnabled = useWorkspaceFeatureEnabled(MULTICA_V1_FLAG);
   const p = useWorkspacePaths();
   const builtinNav = useBuiltinViewNavigation();
   const setActive = useActiveIssueViewStore((s) => s.setActive);
@@ -556,7 +555,7 @@ function ViewResultRow({ view, query }: { view: PaletteView; query: string }) {
   }
 
   const saved = view.view;
-  const target = issueViewTarget(wsId, saved, p);
+  const target = issueViewTarget(wsId, saved, p, workbenchEnabled);
   const location = projectId
     ? (projects?.find((project) => project.id === projectId)?.title ?? t(($) => $.views.directory.location_project))
     : saved.scope_type === "my"
@@ -800,6 +799,7 @@ function EmptyState({ model }: { model: RootModel }) {
   const { t } = useT("search");
   const palette = usePalette();
   const wsId = useWorkspaceId();
+  const workbenchEnabled = useWorkspaceFeatureEnabled(MULTICA_V1_FLAG);
   const p = useWorkspacePaths();
   const setActiveView = useActiveIssueViewStore((s) => s.setActive);
 
@@ -929,7 +929,7 @@ function EmptyState({ model }: { model: RootModel }) {
                   />
                 );
               case "view": {
-                const target = issueViewTarget(wsId, item.view, p);
+                const target = issueViewTarget(wsId, item.view, p, workbenchEnabled);
                 return (
                   <ObjectRow
                     key={`view:${item.id}`}
