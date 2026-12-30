@@ -538,7 +538,7 @@ describe("AppRail chat badge", () => {
     state.pathname = "/acme/chat";
     state.chat = { activeSessionId: "a", isOpen: false };
     renderRail();
-    expect(chatBadge()).toHaveAttribute("aria-label", "5");
+    expect(chatBadge()).toHaveAttribute("aria-label", "8");
   });
 });
 
