@@ -73,6 +73,19 @@ func TestFailTask_APIRetryGaveUp_RestoresDraftDespiteRetryRows(t *testing.T) {
 	f := createCancelFinalizeFixture(t, ctx, pool, "running", true)
 	attachmentID := f.attachUserMessageAttachment(t, ctx)
 	f.insertAPIRetryRows(t, ctx, 4)
+	var quotedID string
+	if err := pool.QueryRow(ctx, `
+		WITH quoted AS (
+			INSERT INTO chat_message (chat_session_id, role, content, created_at)
+			SELECT chat_session_id, 'assistant', 'an earlier answer', created_at - interval '1 minute'
+			FROM chat_message WHERE id = $1
+			RETURNING id
+		)
+		UPDATE chat_message SET quoted_message_id = (SELECT id FROM quoted) WHERE id = $1
+		RETURNING quoted_message_id::text
+	`, f.userMessageID).Scan(&quotedID); err != nil {
+		t.Fatalf("quote an earlier message: %v", err)
+	}
 	bus := events.New()
 	rec := recordCancelFinalizedEvents(bus)
 	svc := NewTaskService(db.New(pool), pool, nil, bus)
@@ -98,6 +111,9 @@ func TestFailTask_APIRetryGaveUp_RestoresDraftDespiteRetryRows(t *testing.T) {
 	}
 	if restores[0].Content != "run the thing" {
 		t.Errorf("restore content = %q, want %q", restores[0].Content, "run the thing")
+	}
+	if got := util.UUIDToString(restores[0].QuotedMessageID); got != quotedID {
+		t.Errorf("restore quoted message = %q, want %q", got, quotedID)
 	}
 	if len(restores[0].AttachmentIds) != 1 || util.UUIDToString(restores[0].AttachmentIds[0]) != attachmentID {
 		t.Errorf("restore attachment ids = %v, want [%s]", restores[0].AttachmentIds, attachmentID)

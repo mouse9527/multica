@@ -101,12 +101,13 @@ func restoreChatDraftAfterAPIRetryGaveUp(ctx context.Context, qtx *db.Queries, t
 			attachmentIDs = append(attachmentIDs, a.ID)
 		}
 		if _, err := qtx.CreateChatDraftRestore(ctx, db.CreateChatDraftRestoreParams{
-			ID:            message.ID,
-			ChatSessionID: task.ChatSessionID,
-			TaskID:        task.ID,
-			Content:       message.Content,
-			AttachmentIds: attachmentIDs,
-			CreatedAt:     message.CreatedAt,
+			ID:              message.ID,
+			ChatSessionID:   task.ChatSessionID,
+			TaskID:          task.ID,
+			Content:         message.Content,
+			AttachmentIds:   attachmentIDs,
+			CreatedAt:       message.CreatedAt,
+			QuotedMessageID: message.QuotedMessageID,
 		}); err != nil {
 			return nil, fmt.Errorf("create api-retry failed chat draft restore: %w", err)
 		}
