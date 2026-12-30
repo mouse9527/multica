@@ -83,6 +83,9 @@ func leanTestContexts() map[string]TaskContextForEnv {
 	questions := docs
 	questions.AgentQuestionsEnabled = true
 
+	replyActions := issue
+	replyActions.ReplyActionsEnabled = true
+
 	projectMain := TaskContextForEnv{ChatSessionID: "chat-1", IsProjectMainChat: true, AgentID: leanTestAgentID, AgentName: "Dev", ProjectID: "proj-1", ProjectTitle: "app"}
 
 	return map[string]TaskContextForEnv{
@@ -96,6 +99,7 @@ func leanTestContexts() map[string]TaskContextForEnv {
 		"issue-status-map-leader": statusMapLeader,
 		"issue-docs":              docs,
 		"issue-questions":         questions,
+		"issue-reply-actions":     replyActions,
 		"doc-comment":             {DocID: "doc-1", DocsEnabled: true, AgentID: leanTestAgentID, AgentName: "Dev", Repos: leanTestRepos(2), AgentSkills: []SkillContextForEnv{platformSkillFixture()}},
 		"chat-web":                {ChatSessionID: "chat-1", AgentID: leanTestAgentID, AgentName: "Dev", Repos: leanTestRepos(2), AgentSkills: []SkillContextForEnv{platformSkillFixture()}},
 		"chat-slack":              {ChatSessionID: "chat-1", ChatChannelType: ChannelTypeSlack, AgentID: leanTestAgentID, AgentName: "Dev"},
@@ -810,6 +814,44 @@ func TestLeanBriefFollowsUpstreamSync1223V0171(t *testing.T) {
 	}
 	if strings.Contains(buildMetaSkillContentLean("claude", contexts["chat-web"]), "Project Lead Agent Contract") {
 		t.Error("lean chat brief carries the Lead Agent contract outside a project main chat")
+	}
+}
+
+// TestLeanBriefFollowsUpstreamSync1230V0172 checks the upstream brief changes
+// of v0.17.2 that the heading comparison cannot see.
+func TestLeanBriefFollowsUpstreamSync1230V0172(t *testing.T) {
+	t.Parallel()
+	contexts := leanTestContexts()
+	issue := buildMetaSkillContentLean("claude", leanTestIssueContext())
+	for _, want := range []string{
+		// The daemon stops what a run started (MUL-11505): a detached service
+		// is no longer best-effort, it is gone.
+		"the daemon stops every process it started, including ones detached with `&`, `nohup`, or `setsid`",
+		"only a service started with `multica env start <name>`",
+		"say the service stops when the run ends",
+		// Only the latest copy of the brief counts in a resumed session.
+		"Follow only the latest copy",
+	} {
+		if !strings.Contains(issue, want) {
+			t.Errorf("lean issue brief lacks %q", want)
+		}
+	}
+
+	// One-click reply actions (MUL-11939), only when the server offers them.
+	const flag = "[--action <spec>]"
+	actions := buildMetaSkillContentLean("claude", contexts["issue-reply-actions"])
+	for _, want := range []string{flag, "### Built-in reply actions", "`duplicate=<issue-id>`"} {
+		if !strings.Contains(actions, want) {
+			t.Errorf("lean brief with reply actions lacks %q", want)
+		}
+		if strings.Contains(issue, want) {
+			t.Errorf("lean brief mentions %q although the server did not offer reply actions", want)
+		}
+	}
+
+	// Chats can search their stored history (MUL-11913).
+	if !strings.Contains(buildMetaSkillContentLean("claude", contexts["chat-web"]), "`multica chat search \"<keywords>\"`") {
+		t.Error("lean chat brief lacks chat search")
 	}
 }
 
