@@ -818,6 +818,90 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 
 脚本中断后可以直接重跑，也可以改为 `migrate up` 继续升级。CI 的 `migrations-roundtrip` 执行它（`scripts/fork-rollback-v0173.sh`）。
 
+## 2026-12-30 同步：v0.17.4
+
+合并基 `3c2aec8b4`（v0.17.3），上游 tag `v0.17.4`（`62f74502c`），79 个提交，不带 tag 之后的提交。合并提交 `0c00a8341` 解决文本冲突，并把待办计数移进上游新的共享 hook；其余语义修复是之后的单独提交。
+
+**文本冲突 20 个文件、23 处**，没有舍弃 fork 功能，也没有改上游行为：
+
+| 文件 | 处数 | 解法 |
+|---|---|---|
+| `packages/views/chat/components/chat-session-header.tsx` | 1 | 上游的加载骨架加 fork 的 Super Agent 标记 |
+| `packages/views/chat/components/chat-thread-list.tsx` | 2 | 两边的 hook 都留；徽标用上游样式，读屏标签用 fork 的待办说法 |
+| `packages/views/chat/components/chat-virtual-list.tsx` | 1 | fork 的阅读位置锚点与上游的 `reportHeight` 都留 |
+| `packages/views/chat/components/stick-to-bottom.ts` | 1 | effect 依赖取并集 |
+| `packages/views/layout/app-rail.tsx` | 2 | 用上游的共享 hook `useChatUnreadCount` |
+| `packages/views/locales/*/settings.json`（8 种语言） | 8 | fork 的「默认落地页」与上游的「布局」文案都留 |
+| `packages/views/search/root-view.tsx` | 1 | 导入合并，保留 `landingPathFor` |
+| `packages/views/search/search-command.test.tsx` | 1 | 用上游的相对时间 |
+| `packages/views/settings/components/preferences-tab.tsx` | 2 | 「启动」与「布局」两节都留 |
+| `packages/views/settings/components/workspace-tab.tsx` | 1 | fork 的会话迭代阈值与上游的加载判断都留 |
+| `server/internal/handler/issue.go` | 1 | 上游的 `processChildEvents` 与 fork 的 `SuperAgentScope` 都留 |
+| `server/internal/handler/project_access.go` | 1 | 先执行 fork 的跨工作区附件拒绝，再执行上游的项目聊天附件检查 |
+| `server/internal/service/task.go` | 1 | 项目聊天走上游的 `publishProjectChatActivity`，其他聊天仍受 fork 的回复提醒规则控制 |
+
+**文本合并不报、需要单独修的**：
+
+- **新侧栏的 Chat 数字漏掉待办**：上游的新旧侧栏共用 `useChatUnreadCount`，fork 的待办计数（M-733）改在这个 hook 里做，两个侧栏都算。`app-rail.test.tsx`、`v1-sidebar.test.tsx` 检查。
+- **收件箱对账会误归档后到的结果**：上游的一条交接通知可以后来变成请求的结果，到达时间记在新列 `result_at`。fork 的对账（`agentrouter/inbox_resolve.go`）原来只看 `created_at`，会把「issue 离开等待之后才到的结果」归档。现在取两者中较晚的。`TestInboxResolveReconcileKeepsAResultThatArrivedLater` 检查。
+- **聊天列表的锚点会过期**：上游让行高变化直接改 DOM，不再触发 React 渲染，fork 的 `chat-prepend-anchor.ts` 就记不到新位置。现在列表变化时也刷新；插入更早的消息到写回之间不刷新。`chat-prepend-anchor.test.ts` 和 `e2e/chat-history-scroll.spec.ts` 检查。
+
+**每人自己的 Lead Agent 聊天（#13752）、新侧栏（#13731）**：都在 `multica_v1` 后面，默认关，本段没有改任何开关的默认值。项目聊天不参与 fork 的会话迭代（`chatiterate` 排除 `IsProjectMain`）；跨工作区只读（M-307）没有把新接口 `/api/chat/project-activity` 放进白名单，默认拒绝。
+
+**凭据打码**：评论、提问和系统回复写库前统一打码的改动（#13862）**不在 v0.17.4，在 v0.18.0**。本段只扩充了 `pkg/redact` 的规则（#13735、#13773、#13791）。合入 v0.18.0 时要核对 fork 自己写正文、现在没有经过 `redact` 的地方：
+
+- `evolution/apply.go`（提案的评论）、`evolution/notice.go`、`evolution/effect_store.go`
+- `service/router_chat_notice.go`、`service/router_chat_run.go`（批次消息）
+- `service/chat_iteration_handoff_fork.go`、`chatiterate/iterate.go`（会话迭代的交接）
+- `agentrouter/notice.go`（收件箱通知）、`agentrouter/owner_todo.go`（待办卡和备注）
+
+**认证与权限**：登录流程没有改动。项目聊天的会话、附件和运行现在跟随项目的可见性。
+
+**行为变化**：
+
+- 排队顺序改为：优先级每高一级相当于多等一小时，低优先级不会一直排不到；改 issue 的优先级会带动它排队中的运行。
+- 子任务每一波全部关闭时都会唤醒父任务（#13751），不再只唤醒一次。
+- `no_agent_route` 的适用范围扩大。
+- 搜索超时会返回部分结果，用 `comments_incomplete` 标出。
+- 项目聊天不能移到其他项目，附件不能转给 issue。
+- PR 正文里的「Requested by」不再带 `@`。
+
+**升级 daemon 才有的**（先升服务端，再升 daemon；旧 daemon 能继续用）：
+
+- Go 构建缓存由 daemon 管理，默认上限 20 GiB。
+- 磁盘剩余低于 30 GiB 或 15% 时加紧清理；低于 5 GiB 或 10% 时**停止领取新任务**。小盘的运行环境升级前先核对剩余空间。
+- 自己重启时等服务端恢复；空闲看门狗准时触发。
+
+**新的可选变量**，没有必填的：`MULTICA_GC_GO_CACHE_MAX_BYTES`（0 为关闭）、`MULTICA_GC_DISK_LOW_WATERMARK`、`MULTICA_GC_DISK_CRITICAL_WATERMARK`。
+
+**迁移 1046–1054（上游，9 个）**：与 fork 的 9000 段不冲突，不改 fork 的表，不删外键。**不是只加表**：
+
+| 迁移 | 内容 | 存量数据 |
+|---|---|---|
+| 1046、1048、1051、1054 | 索引，`CONCURRENTLY` | 不改数据 |
+| 1047 | 新表 `project_member_chat` | 新表 |
+| 1049 | **改现有约束**：`issue_view_preference.scope_type` 的 CHECK 多一种 `v1_projects` | 旧约束是新约束的子集，存量数据必然满足；重建时短暂独占这张表并校验全表，`lock_timeout` 2 秒，拿不到就失败，下次启动重试 |
+| 1050 | `user.layout_tour_seen_at` 列 | 不改已有列 |
+| 1052 | **删索引** `idx_agent_task_queue_claim_candidates`，由 1051 代替 | 不改数据；旧镜像仍能用 004 建的索引 |
+| 1053 | `inbox_item.settled_at`、`result_at` 列 | 不改已有列 |
+
+**退不回原状的**：结构都能退回。数据会丢：成员自己的项目聊天的关联（1047）、新侧栏的项目列表设置（1049）、谁看过布局引导（1050）、收件箱的「已处理」标记和结果到达时间（1053）。
+
+**回滚**：
+
+1. **只换回 v0.17.3 镜像，数据库留在新版**：可以，不用跑脚本。成员自己的项目聊天在旧版里看不到，再升级就回来。
+2. **数据库也退到 1045**：停掉全部新版实例，等请求结束，确认不会被自动拉起，再执行
+
+   ```sh
+   psql "$DATABASE_URL" -X -f server/rollback/v0174_1046_1054.sql
+   ```
+
+   看到最后一行 `rolled back 1046-1054: …` 再启动旧镜像。
+3. 库里有成员自己的项目聊天或新侧栏的项目列表时，脚本列出条数并拒绝，什么都不改。确认可以丢，加 `-v accept_data_loss=1`；聊天的消息还在，但和项目的关联不会再回来。1050 和 1053 的数据不计数，直接丢。
+4. 再往前退：接着按上一节执行 `v0173_993_1045.sql` 等。
+
+脚本中断后可以直接重跑，也可以改为 `migrate up` 继续升级。CI 的 `migrations-roundtrip` 执行它（`scripts/fork-rollback-v0174.sh`）。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：
