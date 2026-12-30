@@ -37,7 +37,7 @@ func cleanupEvolution(t *testing.T) {
 			`DELETE FROM agent_invocation_target WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id = $1 AND system_key = $2)`,
 			testWorkspaceID, service.EvolutionSystemKey)
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent WHERE workspace_id = $1 AND system_key = $2`,
+			testutil.DeleteAgentsWhere("workspace_id = $1 AND system_key = $2"),
 			testWorkspaceID, service.EvolutionSystemKey)
 	}
 	del()
@@ -269,7 +269,7 @@ func TestCreateAgent_CannotForgeEvolutionSystemKey(t *testing.T) {
 	cleanupEvolution(t)
 	const name = "Forged Evolution"
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE workspace_id = $1 AND name = $2`, testWorkspaceID, name)
+		testPool.Exec(context.Background(), testutil.DeleteAgentsWhere("workspace_id = $1 AND name = $2"), testWorkspaceID, name)
 	})
 
 	w := httptest.NewRecorder()
