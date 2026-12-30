@@ -45,7 +45,7 @@ export function McpServerTools({ name, entry }: { name: string; entry: McpServer
       >
         <ChevronRight
           aria-hidden="true"
-          className="size-3.5 shrink-0 transition-transform duration-[180ms] ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
+          className="size-3.5 shrink-0 transition-transform duration-200 ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
         />
         {t(($) => $.tools.view)}
       </CollapsibleTrigger>
