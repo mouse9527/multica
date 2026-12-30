@@ -12,6 +12,9 @@ import {
 } from "react";
 import { elementScroll, measureElement, useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatSessionScrollState } from "./chat-view-memory";
+// Modified for the mouse9527/multica fork (M-360): the row being read stays put
+// when older messages load. See chat-prepend-anchor.ts.
+import { PrependAnchor } from "./chat-prepend-anchor";
 
 interface Row {
   key: string;
@@ -74,6 +77,7 @@ export function ChatVirtualList<T extends Row>({
   // Expanding an existing work log or loading an image below it must not
   // re-apply that correction. Unmounted rows are released automatically.
   const pendingHistory = useMemo(() => new WeakSet<Element>(), []);
+  const prepend = useMemo(() => new PrependAnchor(), []); // mouse9527/multica fork (M-360)
   const list = useVirtualizer({
     count,
     getItemKey,
@@ -109,6 +113,11 @@ export function ChatVirtualList<T extends Row>({
       // Index jumps can reconcile for several frames. New input cancels
       // those retries, but never a measurement or prepend adjustment.
       if (options.behavior && !canJump()) return;
+      // mouse9527/multica fork (M-360): the write that follows inserted rows.
+      if (!options.behavior && options.adjustments === undefined) {
+        offset = prepend.offset(instance, data[0]?.key, scroller.scrollTop, offset);
+        instance.scrollOffset = offset;
+      }
       elementScroll(offset, options, instance);
     },
   });
@@ -119,7 +128,9 @@ export function ChatVirtualList<T extends Row>({
     const hasNewPrefix = !!element && pendingHistory.has(element) &&
       !!element.querySelector('[data-slot="chat-thinking-stream"]');
     if (hasNewPrefix) pendingHistory.delete(element);
-    return shiftsReadingPosition(row, scroller.scrollTop, scroller.clientHeight, hasNewPrefix && delta > 0);
+    // mouse9527/multica fork (M-360): at the very top the first row starts INSET
+    // px down, so the row inserted just above it counts as above the reader.
+    return shiftsReadingPosition(row, scroller.scrollTop + INSET, scroller.clientHeight, hasNewPrefix && delta > 0);
   };
 
   useImperativeHandle(ref, () => ({
@@ -140,6 +151,8 @@ export function ChatVirtualList<T extends Row>({
   const nearStart = rows.length > 0 && (list.scrollOffset ?? Infinity) < 300 &&
     (!following || height <= (list.scrollRect?.height ?? 0));
   const firstKey = data[0]?.key;
+  // mouse9527/multica fork (M-360): after the virtualizer's own layout effect.
+  useLayoutEffect(() => prepend.remember(list, firstKey, first));
   const requestedBefore = useRef<string | undefined>(undefined);
   useEffect(() => {
     // A failed page must not start a request loop while the reader stays

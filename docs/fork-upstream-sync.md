@@ -745,7 +745,7 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 | `server/internal/handler/config.go` | 2 | passkey 字段与密码、OIDC 字段并存 |
 | `server/pkg/db/generated/models.go` | 1 | 生成文件，两边的结构体都在，`sqlc-check` 核对 |
 
-**聊天列表换掉了 Virtuoso**：上游改用自己的 `chat-virtual-list.tsx`（`@tanstack/react-virtual`），按行的 key 和行内偏移保持阅读位置，没量过的行按角色给固定估计值。fork 给 Virtuoso 打的两个补丁（M-360 的 `stable-first-item-index.ts`、`row-height-estimate.ts`）没有对象了，连同测试删掉。`e2e/chat-history-scroll.spec.ts` 不依赖列表的实现，留作验收。`McpSignInButtons` 照旧包在列表外面。
+**聊天列表换掉了 Virtuoso**：上游改用自己的 `chat-virtual-list.tsx`（`@tanstack/react-virtual`），按行的 key 和行内偏移保持阅读位置，没量过的行按角色给固定估计值。fork 给 Virtuoso 打的两个补丁（M-360 的 `stable-first-item-index.ts`、`row-height-estimate.ts`）没有对象了，连同测试删掉。`e2e/chat-history-scroll.spec.ts` 不依赖列表的实现，留作验收：它查出新列表在顶端加载更早消息时，正在看的那行会跳（测到 333 像素），因为库把按估算高度算的位置写回页面，丢掉了刚量到的差额。fork 文件 `chat-prepend-anchor.ts` 在写回那一步按真实高度重算，`chat-virtual-list.tsx` 里有四处钩子；上游自己修了就可以删。`McpSignInButtons` 照旧包在列表外面。
 
 **文本合并不报、需要单独修的**：
 
