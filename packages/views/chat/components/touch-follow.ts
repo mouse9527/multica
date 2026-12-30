@@ -8,14 +8,14 @@
 //   the scroll a touchmove causes can land a frame or more after its claim
 //   was dropped, and a quick flick's scrolls can all land after touchend.
 // - The distance also moves when the newest row grows, and when a row above
-//   is measured and Virtuoso compensates for it; scroll events and height
+//   is measured and the list compensates for it; scroll events and height
 //   callbacks arrive in either order, so no reading of the scroll geometry
 //   can separate those from the reader's own movement.
 //
 // So for the length of a gesture (finger down, then until its scrolls and
 // momentum stop landing) the latch is left out. The reader's movement is
 // measured from the rows on screen instead: they move only when the list
-// itself scrolls, since growth at the end happens below them and Virtuoso
+// itself scrolls, since growth at the end happens below them and the list
 // holds them in place when a row above is measured. Once the gesture
 // settles, whatever the distance changed beyond the reader's movement is the
 // system's, and only that is pinned back.
@@ -108,7 +108,7 @@ export function createTouchFollow(
   // the list scrolling away from the live end.
   //
   // Measured on a row rendered in both samples, preferring the topmost one on
-  // screen: Virtuoso holds those in place when a row above is measured, while
+  // screen: the list holds those in place when a row above is measured, while
   // a row in the overscan above the viewport can move with its own size. A
   // fast flick can carry every row out of the rendered window between two
   // samples; then the movement is estimated from the scroll geometry, taking
