@@ -12,6 +12,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -297,6 +299,75 @@ func TestInboxResolveReconcileKeepsAResultThatArrivedLater(t *testing.T) {
 	}
 	e.assertArchived("became a result after the issue left the wait", false, result)
 	e.assertArchived("became a result before it left", true, early)
+}
+
+// A pass that picked a handoff and then waited for the transaction turning it
+// into a result leaves the result alone.
+func TestInboxResolveReconcileRacingAResult(t *testing.T) {
+	e := newInboxEnv(t)
+	issue := e.issue("left before the result", testutil.Cols{"status": "todo"})
+	e.activity(issue, "status_changed", `{"from":"started_2","to":"todo"}`, 30*time.Minute)
+	handoff := e.item(e.user, issue, time.Hour)
+	other := e.item(e.user, issue, time.Hour)
+	comment := e.fx.Comment(t, issue, "the report")
+	e.fx.Exec(t, `UPDATE inbox_item SET type = 'new_comment',
+		details = jsonb_build_object('comment_id', $2::text, 'squad_handoff', 'true') WHERE id = $1`, handoff, comment)
+
+	tx, err := pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var pid int
+	if err := tx.QueryRow(e.ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.New(tx).MarkHandoffAsResult(e.ctx, db.MarkHandoffAsResultParams{
+		ResultDetails: []byte(`{"squad_result":"true"}`),
+		IssueID:       util.MustParseUUID(issue), CommentID: util.MustParseUUID(comment),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	type outcome struct {
+		res InboxReconcileResult
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		res, err := e.resolver.ReconcileWorkspace(e.ctx, e.ws)
+		done <- outcome{res, err}
+	}()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var waiting bool
+		if err := pool.QueryRow(e.ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`, pid).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case got := <-done:
+			t.Fatalf("the pass did not wait for the result: %+v", got)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the pass never waited for the result")
+		}
+	}
+	if err := tx.Commit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if got.res.Archived != 1 {
+		t.Fatalf("archived %d items, want only the one that did not change", got.res.Archived)
+	}
+	e.assertArchived("became a result while the pass waited", false, handoff)
+	e.assertArchived("did not change", true, other)
 }
 
 // TestInboxResolveReconcileOnReplicas: passes running at once archive and

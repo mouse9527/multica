@@ -843,7 +843,7 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 **文本合并不报、需要单独修的**：
 
 - **新侧栏的 Chat 数字漏掉待办**：上游的新旧侧栏共用 `useChatUnreadCount`，fork 的待办计数（M-733）改在这个 hook 里做，两个侧栏都算。`app-rail.test.tsx`、`v1-sidebar.test.tsx` 检查。
-- **收件箱对账会误归档后到的结果**：上游的一条交接通知可以后来变成请求的结果，到达时间记在新列 `result_at`。fork 的对账（`agentrouter/inbox_resolve.go`）原来只看 `created_at`，会把「issue 离开等待之后才到的结果」归档。现在取两者中较晚的。`TestInboxResolveReconcileKeepsAResultThatArrivedLater` 检查。
+- **收件箱对账会误归档后到的结果**：上游的一条交接通知可以后来变成请求的结果，到达时间记在新列 `result_at`。fork 的对账（`agentrouter/inbox_resolve.go`）原来只看 `created_at`，会把「issue 离开等待之后才到的结果」归档。现在取两者中较晚的；归档那一步再核对 `result_at` 没变，因为等行锁期间通知可能正好变成结果。`TestInboxResolveReconcileKeepsAResultThatArrivedLater`、`TestInboxResolveReconcileRacingAResult` 检查。
 - **聊天列表的锚点会过期**：上游让行高变化直接改 DOM，不再触发 React 渲染，fork 的 `chat-prepend-anchor.ts` 就记不到新位置。现在列表变化时也刷新；插入更早的消息到写回之间不刷新。`chat-prepend-anchor.test.ts` 和 `e2e/chat-history-scroll.spec.ts` 检查。
 
 **每人自己的 Lead Agent 聊天（#13752）、新侧栏（#13731）**：都在 `multica_v1` 后面，默认关，本段没有改任何开关的默认值。项目聊天不参与 fork 的会话迭代（`chatiterate` 排除 `IsProjectMain`）；跨工作区只读（M-307）没有把新接口 `/api/chat/project-activity` 放进白名单，默认拒绝。
