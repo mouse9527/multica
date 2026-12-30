@@ -1032,9 +1032,12 @@ func main() {
 	agentrouter.Register(context.Background(), flags, bus, pool, schedulerMgr, taskSvc)
 	// mouse9527/multica fork: the Evolution daily analysis (M-136). Inert unless evolution_v1 is on.
 	evolution.Register(context.Background(), flags, pool, queries, schedulerMgr, h.IssueService, bus)
-	// MUL-10967, MUL-11687: self-heals pending agent turns whose autonomous
-	// work ended without a completion event on this issue; one replica per bucket.
+	// MUL-10967, MUL-11687: delivers results whose request finished without a
+	// completion event being handled; one replica per bucket.
 	if err := schedulerMgr.Register(scheduler.IssueNotifySweepJob(func(ctx context.Context) (int, error) {
+		if err := postOverdueReplies(ctx, pool, queries, taskSvc); err != nil {
+			slog.Warn("issue notify sweep: list overdue replies failed", "error", err)
+		}
 		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus)
 	})); err != nil {
 		slog.Error("scheduler: register issue notify sweep", "error", err)
