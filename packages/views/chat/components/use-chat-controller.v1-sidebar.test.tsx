@@ -125,6 +125,8 @@ vi.mock("@multica/core/api", () => ({
     sendChatMessage: (...args: unknown[]) => h.sendChatMessage(...args),
   },
   dispatchReasonCode: () => null,
+  // mouse9527/multica fork: a failed send is checked for an archived chat.
+  ApiError: class ApiError extends Error {},
 }));
 
 vi.mock("@multica/core/navigation", async (importOriginal) => {

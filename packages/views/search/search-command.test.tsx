@@ -1463,7 +1463,8 @@ describe("SearchCommand", () => {
         {
           issue_id: issue.id,
           item_id: "inbox-1",
-          snoozed_until: "2026-12-25T09:00:00Z",
+          // mouse9527/multica fork: far ahead, so the snooze does not run out on the calendar.
+          snoozed_until: "2099-12-25T09:00:00Z",
           standalone: true,
         },
       ]);
