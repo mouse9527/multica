@@ -238,9 +238,10 @@ func (h *Handler) oidcExchange(w http.ResponseWriter, r *http.Request, provider 
 	}
 
 	// Deliberately no two-step verification here, unlike the email code,
-	// Google and password sign-ins: multi-factor is the identity provider's job, and its answer is trusted as
-	// is. amr and acr are not checked, so a provider that does not enforce
-	// multi-factor lets an account in without its own second factor.
+	// Google and password sign-ins: multi-factor is the identity provider's job, and
+	// its answer is trusted as is. amr and acr are not checked, so a provider
+	// that does not enforce multi-factor lets an account in without its own
+	// second factor.
 	tokenString, err := h.issueJWT(user)
 	if err != nil {
 		if errors.Is(err, auth.ErrAccountDeleted) {
