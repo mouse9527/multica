@@ -261,14 +261,16 @@ const (
 	inboxWaitedBeforeSQL = `COALESCE(` + inboxStatusBeforeSQL + ` = ANY($3::text[])
 	    OR (` + inboxOwnerBeforeSQL + ` AND NOT COALESCE(` + inboxClosedBeforeSQL + `, false)), false)`
 	// inboxLeftAfterItemSQL is "issue i waited for the owner after inbox item
-	// ii was written" (it does not wait now; inboxOwnerItemsSQL checks), with
+	// ii arrived" (it does not wait now; inboxOwnerItemsSQL checks). A handoff
+	// that became a result arrived when it did, at result_at, as in
+	// ArchiveInboxByIssueKeepingQuestions. With
 	// $4 the slack and $5 the grace in seconds. Change rows younger than the
 	// grace are left to the listener.
 	inboxLeftAfterItemSQL = `EXISTS (
 	    SELECT 1 FROM activity_log a` + inboxStateBeforeSQL + `
 	    WHERE a.issue_id = i.id
 	      AND a.action IN ('status_changed', 'assignee_changed', 'duplicate_marked', 'duplicate_unmarked')
-	      AND a.created_at >= ii.created_at - make_interval(secs => $4)
+	      AND a.created_at >= GREATEST(ii.created_at, ii.result_at) - make_interval(secs => $4)
 	      AND a.created_at < now() - make_interval(secs => $5)
 	      AND ` + inboxWaitedBeforeSQL + `)`
 	// inboxOwnerItemsSQL selects the owner's unarchived items on issues that

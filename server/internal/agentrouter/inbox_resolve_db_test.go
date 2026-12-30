@@ -279,6 +279,26 @@ func TestInboxResolveReconcileArchivesWhatTheListenerMissed(t *testing.T) {
 	}
 }
 
+// A handoff that became its request's result arrived when it did (upstream
+// v0.17.4 records it in result_at), so an issue that left the wait before that
+// does not archive it.
+func TestInboxResolveReconcileKeepsAResultThatArrivedLater(t *testing.T) {
+	e := newInboxEnv(t)
+	issue := e.issue("left before the result", testutil.Cols{"status": "todo"})
+	e.activity(issue, "status_changed", `{"from":"started_2","to":"todo"}`, 30*time.Minute)
+	result := e.item(e.user, issue, time.Hour)
+	early := e.item(e.user, issue, time.Hour)
+	for id, minutes := range map[string]int{result: 10, early: 45} {
+		e.fx.Exec(t, `UPDATE inbox_item SET result_at = now() - make_interval(mins => $2) WHERE id = $1`, id, minutes)
+	}
+
+	if _, err := e.resolver.ReconcileWorkspace(e.ctx, e.ws); err != nil {
+		t.Fatal(err)
+	}
+	e.assertArchived("became a result after the issue left the wait", false, result)
+	e.assertArchived("became a result before it left", true, early)
+}
+
 // TestInboxResolveReconcileOnReplicas: passes running at once archive and
 // count each row once.
 func TestInboxResolveReconcileOnReplicas(t *testing.T) {
