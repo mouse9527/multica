@@ -6,6 +6,7 @@ import {
   type TraceCallStep,
 } from "../../common/task-transcript/build-steps";
 import {
+  isAPIRetryEvent,
   readImageResult,
   shortenTracePath,
   stripShellWrapper,
@@ -75,6 +76,8 @@ export type ThinkingStepEntry =
       key: string;
       seq: number;
       content: string;
+      /** mouse9527/multica fork: a model API retry, shown as progress rather than a failure. */
+      retry?: true;
     };
 
 export interface ThinkingStepLabels extends TraceSummaryLabels {
@@ -496,6 +499,7 @@ export function buildThinkingEntries(
           key: `err:${step.seq}`,
           seq: step.seq,
           content: text,
+          ...(isAPIRetryEvent(step.item) ? { retry: true as const } : {}),
         });
       }
       i += 1;

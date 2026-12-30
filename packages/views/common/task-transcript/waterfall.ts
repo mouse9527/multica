@@ -5,6 +5,7 @@ import {
   type TraceGroupRow,
   type TraceStep,
 } from "./build-steps";
+import { isAPIRetryEvent } from "./trace-event-presenter";
 
 export interface WaterfallWindow {
   /** Epoch ms for the left edge of the axis. */
@@ -137,7 +138,7 @@ export function computeStepSpans(
       spanDuration = startEpoch - prevEndMs;
     }
 
-    const tone: WaterfallBarTone = step.kind === "error" ? "error" : "model";
+    const tone: WaterfallBarTone = step.kind === "error" && !isAPIRetryEvent(step.item) ? "error" : "model"; // mouse9527/multica fork: a model API retry is progress, not a failure
     spans.set(step.seq, clampSpan(spanStart - window.startMs, spanDuration, window.totalMs, tone));
     const effectiveEnd = spanStart + spanDuration;
     if (effectiveEnd > prevEndMs) prevEndMs = effectiveEnd;

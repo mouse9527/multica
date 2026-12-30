@@ -58,6 +58,31 @@ describe("ChatThinkingStream", () => {
     expect(screen.getByText("Waiting for multica (MUL-42)")).toBeInTheDocument();
   });
 
+  it("shows a model API retry as progress, not as an error", () => {
+    resetChatViewMemory();
+    render(
+      wrap(
+        <ChatThinkingStream
+          sessionId="sess-retry"
+          foldKey="task-retry-1"
+          items={[
+            { seq: 1, type: "error", tool: "api_retry", content: "Retrying (1/10)" },
+            { seq: 2, type: "error", content: "boom" },
+          ]}
+          isStreaming={false}
+          isActivePhase={false}
+          elapsedMs={18000}
+        />,
+      ),
+    );
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: /Worked for 18s/i }));
+    });
+
+    expect(screen.getByText("Retrying (1/10)")).not.toHaveClass("text-destructive");
+    expect(screen.getByText("boom")).toHaveClass("text-destructive");
+  });
+
   it("expands +N more source chips inline and supports silent click-to-inspect details", () => {
     resetChatViewMemory();
     const results = [

@@ -7,6 +7,7 @@ import {
   FileCode,
   FileSearch,
   Globe,
+  RotateCw,
 } from "@multica/ui/icons";
 import {
   Collapsible,
@@ -627,18 +628,25 @@ function ThinkingStepRow({
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
 
   if (entry.kind === "error") {
+    const retry = entry.retry === true; // mouse9527/multica fork: a model API retry is not a failure
     return (
       <li
         className={cn(
           "chat-think__item",
           isLiveArrival && "chat-think__item--live",
         )}
-        data-kind="error"
+        data-kind={retry ? "retry" : "error"}
       >
         <span className="grid h-5 w-4 place-items-center" aria-hidden="true">
-          <AlertCircle className="size-3.5 text-destructive" />
+          {retry ? (
+            <RotateCw className="size-3.5 text-muted-foreground" />
+          ) : (
+            <AlertCircle className="size-3.5 text-destructive" />
+          )}
         </span>
-        <div className="min-w-0 leading-5 text-destructive">{entry.content}</div>
+        <div className={cn("min-w-0 leading-5", retry ? "text-muted-foreground" : "text-destructive")}>
+          {entry.content}
+        </div>
       </li>
     );
   }

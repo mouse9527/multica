@@ -66,6 +66,20 @@ describe("extractWebSources", () => {
 });
 
 describe("buildThinkingEntries", () => {
+  it("marks a model API retry apart from an error", () => {
+    const { entries } = buildThinkingEntries(
+      [
+        { seq: 1, type: "error", tool: "api_retry", content: "Retrying (1/10)" },
+        { seq: 2, type: "error", content: "boom" },
+      ],
+      LABELS,
+    );
+    expect(entries).toEqual([
+      { kind: "error", key: "err:1", seq: 1, content: "Retrying (1/10)", retry: true },
+      { kind: "error", key: "err:2", seq: 2, content: "boom" },
+    ]);
+  });
+
   it("splits web search sources beyond VISIBLE_SOURCE_CHIPS into moreSources", () => {
     const results = Array.from({ length: VISIBLE_SOURCE_CHIPS + 2 }, (_, idx) => ({
       title: `Source ${idx + 1}`,

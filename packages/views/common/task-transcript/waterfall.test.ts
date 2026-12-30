@@ -66,6 +66,17 @@ describe("computeStepSpans", () => {
     expect(spans.get(4)).toEqual({ startMs: 45_000, durationMs: 15_000, tone: "error" });
   });
 
+  it("does not color a model API retry as an error", () => {
+    const steps = buildSteps([
+      { seq: 1, type: "error", tool: "api_retry", content: "Retrying", created_at: at(0) },
+      { seq: 2, type: "error", content: "boom", created_at: at(10) },
+    ]);
+    const spans = computeStepSpans(steps, buildWaterfallWindow(steps, at(0), at(20))!, false);
+
+    expect(spans.get(1)?.tone).toBe("model");
+    expect(spans.get(2)?.tone).toBe("error");
+  });
+
   it("grows an unfinished call to the live window end", () => {
     const steps = buildSteps([
       { seq: 1, type: "tool_use", tool: "Bash", created_at: at(10) },
