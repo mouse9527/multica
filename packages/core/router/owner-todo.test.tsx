@@ -743,7 +743,31 @@ describe("owner to-do view", () => {
       expect(early.reportAtSend(book())).toBeNull();
     });
 
-    it("keeps the draft's start across a failed send, and starts over after a sent one", () => {
+    // The composer clears the draft before it hands the message over, in the
+    // same tick; only the send in that tick reads the start it had.
+    it("reports the draft the send just cleared, until the end of the tick", async () => {
+      const old = book({ place_numbers: undefined });
+      const tracker = new OwnerTodoDraftTracker("chat-1", "");
+      type(tracker, book(), "1A");
+      tracker.onDraft("1A");
+      tracker.onDraft("");
+      expect(tracker.reportAtSend(old)).toEqual([{ id: "t1", number: 1, revision: 2, keys: ["A", "B"], confirmed: true }]);
+      expect(tracker.byPlaceAtSend(old)).toBe(true);
+      await Promise.resolve();
+      expect(tracker.reportAtSend(old)).toBeNull();
+      expect(tracker.byPlaceAtSend(old)).toBe(false);
+
+      // A card that changed meanwhile is not confirmed, and text put back in
+      // the same tick has no start.
+      type(tracker, book(), "1A");
+      tracker.onDraft("1A");
+      tracker.onDraft("");
+      expect(tracker.reportAtSend(book({ todos: [todo({ revision: 3 })] }))?.[0]?.confirmed).toBe(false);
+      tracker.onDraft("1A");
+      expect(tracker.reportAtSend(book())).toBeNull();
+    });
+
+    it("keeps the draft's start across a failed send, and starts over after a sent one", async () => {
       let current = book();
       const tracker = new OwnerTodoDraftTracker("chat-1", "");
       type(tracker, current, "1A");
@@ -754,6 +778,7 @@ describe("owner to-do view", () => {
       // The draft clears once a send goes through; the same text put back
       // later has no start of its own.
       tracker.onDraft("");
+      await Promise.resolve();
       expect(tracker.reportAtSend(current)).toBeNull();
       tracker.onDraft("1A");
       expect(tracker.reportAtSend(current)).toBeNull();
@@ -762,7 +787,7 @@ describe("owner to-do view", () => {
 
   // M-732: a typed choice on an approval or on a card changed since it was
   // written is sent and reported like any other; nothing holds it back.
-  it("reports every open card on the bar with the send, approvals and changed cards included", () => {
+  it("reports every open card on the bar with the send, approvals and changed cards included", async () => {
     registerChatStore(createChatStore({ storage: defaultStorage }));
     const { qc, wrapper } = setup();
     qc.setQueryData(
@@ -784,6 +809,9 @@ describe("owner to-do view", () => {
     });
     expect(result.current.report("chat-2")).toBeNull();
     act(() => useChatStore.getState().clearInputDraft("chat-1"));
+    // The send that cleared the draft still reports it; a later one does not.
+    expect(result.current.report("chat-1")?.cards.map((c) => c.confirmed)).toEqual([true, true]);
+    await Promise.resolve();
     expect(result.current.report("chat-1")).toBeNull();
   });
 

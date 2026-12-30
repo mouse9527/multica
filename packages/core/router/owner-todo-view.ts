@@ -169,6 +169,9 @@ function sameText(shown: string, draft: string): boolean {
   return shown.replace(/\s+/g, "") === draft.replace(/\s+/g, "");
 }
 
+/** Where a draft began: the bar then, the cards that moved since, and whether a bar since was numbered by place. */
+type DraftStart = { atStart: OwnerTodoViewCard[] | null; moved: Set<string>; byPlace: boolean };
+
 /**
  * Follows one chat's draft: the bar when the owner began writing it. The
  * start is the owner's first insertion into an empty composer (onEdit, from
@@ -188,6 +191,12 @@ function sameText(shown: string, draft: string): boolean {
  * another session), reports nothing, and a typed choice in it is not
  * recorded.
  *
+ * The composer clears the draft right before it hands the message to the
+ * send, in the same tick, so that the owner can go on writing. The start of
+ * the draft just cleared is therefore kept until that tick ends: the send
+ * reads it then, and nothing later does. A send that fails puts the text back
+ * without the owner typing it, so it reports nothing when sent again.
+ *
  * Between the start and the send the bar can change and change back: a card
  * decided, then undone (M-746 review R2). Every bar the cache holds meanwhile
  * goes through onBar, and a card that was not on it unchanged and at its
@@ -196,6 +205,8 @@ function sameText(shown: string, draft: string): boolean {
  */
 export class OwnerTodoDraftTracker {
   private started: boolean;
+  // The start of a draft cleared in this tick, for the send that cleared it.
+  private cleared: DraftStart | null = null;
   private atStart: OwnerTodoViewCard[] | null = null;
   // The cards of atStart that moved since: see onBar.
   private moved = new Set<string>();
@@ -253,6 +264,13 @@ export class OwnerTodoDraftTracker {
   /** Called with the chat's draft on every change. */
   onDraft(draft: string): void {
     if (draft.trim() === "") {
+      if (this.started) {
+        const cleared: DraftStart = { atStart: this.atStart, moved: this.moved, byPlace: this.byPlace };
+        this.cleared = cleared;
+        queueMicrotask(() => {
+          if (this.cleared === cleared) this.cleared = null;
+        });
+      }
       this.started = false;
       this.atStart = null;
       this.moved = new Set();
@@ -261,6 +279,7 @@ export class OwnerTodoDraftTracker {
     }
     if (this.started) return;
     this.started = true;
+    this.cleared = null;
     const typedHere = this.edited !== undefined && this.typed !== undefined && sameText(this.typed, draft);
     this.atStart = typedHere ? (this.edited ?? null) : null;
     this.moved = typedHere ? this.editedMoved : new Set();
@@ -271,12 +290,18 @@ export class OwnerTodoDraftTracker {
     this.typed = undefined;
   }
 
+  /** The draft being sent: the one in the composer, or the one the send just cleared. */
+  private sending(): DraftStart | null {
+    return this.started ? { atStart: this.atStart, moved: this.moved, byPlace: this.byPlace } : this.cleared;
+  }
+
   /** The report for sending the draft now, given the bar now. */
   reportAtSend(book: OwnerTodoBook | undefined): OwnerTodoReportCard[] | null {
-    if (!this.started) return null;
+    const draft = this.sending();
+    if (!draft) return null;
     const atSend = ownerTodoViewOf(book);
-    if (this.atStart) markMoved(this.atStart, atSend, this.moved);
-    return ownerTodoReportOf(this.atStart, atSend, this.moved);
+    if (draft.atStart) markMoved(draft.atStart, atSend, draft.moved);
+    return ownerTodoReportOf(draft.atStart, atSend, draft.moved);
   }
 
   /**
@@ -284,7 +309,7 @@ export class OwnerTodoDraftTracker {
    * the draft's start to the send, book included, was numbered by place.
    */
   byPlaceAtSend(book: OwnerTodoBook | undefined): boolean {
-    return this.byPlace || numberedByPlace(book);
+    return (this.sending()?.byPlace ?? false) || numberedByPlace(book);
   }
 }
 

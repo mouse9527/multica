@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   markChatSessionRead: vi.fn(),
   listAppRequests: vi.fn(),
   listTaskMessages: vi.fn(),
+  ownerTodoReport: vi.fn(),
 }));
 
 vi.mock("@multica/core/hooks", async (importOriginal) => ({
@@ -249,6 +250,11 @@ vi.mock("../../voice", () => ({
   VoiceMicButton: () => null,
   VoiceSetupDialog: () => null,
   VoiceStrip: () => null,
+}));
+
+// mouse9527/multica fork: the owner's to-do bar report read at each send.
+vi.mock("../../router/owner-todo-composer", () => ({
+  useOwnerTodoComposerSend: () => ({ report: mocks.ownerTodoReport, markEdit: () => {}, markTyped: () => {} }),
 }));
 
 const TEST_RESOURCES = { en: { common, chat, editor, issues, projects } };
@@ -530,6 +536,45 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
         expect(countMessagesPageObservers(qc)).toBe(0);
       });
     });
+  });
+
+  // mouse9527/multica fork: OwnerTodoDraftTracker keeps a cleared draft's start
+  // only until the end of the tick, so the send must read it in that tick.
+  it("reads the owner's to-do report in the tick the composer clears the draft", async () => {
+    const qc = makeQueryClient();
+    useChatStore.setState({ activeSessionId: SESSION_A });
+    mocks.sendChatMessage.mockResolvedValue({
+      message_id: "msg-todo",
+      task_id: TASK_1,
+      created_at: "2026-12-20T00:02:00Z",
+      supports_queue: true,
+    });
+    renderWithProviders(qc, <ChatPage />);
+    fireEvent.change(screen.getByTestId("chat-composer"), { target: { value: "1A" } });
+    let clearedThisTick = false;
+    const draft = () => useChatStore.getState().inputDrafts[SESSION_A] ?? "";
+    let before = draft();
+    const unsubscribe = useChatStore.subscribe(() => {
+      if (before !== "" && draft() === "") {
+        clearedThisTick = true;
+        queueMicrotask(() => {
+          clearedThisTick = false;
+        });
+      }
+      before = draft();
+    });
+    const seen: boolean[] = [];
+    mocks.ownerTodoReport.mockImplementation(() => {
+      seen.push(clearedThisTick || draft() !== "");
+      return null;
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: chat.input.send_tooltip }));
+    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
+    unsubscribe();
+
+    expect(before).toBe("");
+    expect(seen).toEqual([true]);
   });
 
   describe("Must-fix #2: real-click Stop button during delayed first send across all three surfaces", () => {
