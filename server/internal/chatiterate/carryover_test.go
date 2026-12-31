@@ -17,10 +17,17 @@ func TestNextTitle(t *testing.T) {
 		{"周报（续 9）", "", "周报（续 10）"},
 		{"", "Mika", "Mika（续 2）"},
 		{"  ", "", "Chat（续 2）"},
+		{"leaked " + maskedToken, "Mika", "leaked [REDACTED GITHUB TOKEN]（续 2）"},
+		{maskedToken + "（续 2）", "Mika", "[REDACTED GITHUB TOKEN]（续 3）"},
+		{"", "Mika " + maskedToken, "Mika [REDACTED GITHUB TOKEN]（续 2）"},
 	} {
 		if got := NextTitle(tc.old, tc.agent); got != tc.want {
 			t.Errorf("NextTitle(%q, %q) = %q, want %q", tc.old, tc.agent, got, tc.want)
 		}
+	}
+	// The cut falls into the credential.
+	if got := NextTitle(strings.Repeat("长", maxTitleRunes-20)+" "+maskedToken, ""); strings.Contains(got, maskedToken[:8]) {
+		t.Errorf("the cut left a part of the credential: %q", got)
 	}
 	long := NextTitle(strings.Repeat("长", 300), "")
 	if n := utf8.RuneCountInString(long); n != maxTitleRunes || !strings.HasSuffix(long, "（续 2）") {

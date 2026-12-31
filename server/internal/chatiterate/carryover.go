@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/agentrouter"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // Message kinds this package writes. Both are assistant-role rows with no
@@ -29,9 +30,12 @@ const (
 
 // Budgets for the carried-over material, in bytes of UTF-8.
 const (
-	RecentBudget       = 30 * 1024
-	maxMessageBytes    = 4000
-	maxBatchBytes      = 1500
+	RecentBudget    = 30 * 1024
+	maxMessageBytes = 4000
+	maxBatchBytes   = 1500
+	// redactMargin is read past maxMessageBytes so that a credential the cut
+	// falls into is still recognized and masked before the cut is made.
+	redactMargin       = 4096
 	maxReplyBytes      = 2000
 	maxCarriedReplies  = 5
 	maxCarriedBatches  = 3
@@ -407,9 +411,10 @@ var continuationSuffix = regexp.MustCompile(`（续 (\d+)）$`)
 
 // NextTitle names the new chat after the old one with a continuation number:
 // "Mika" becomes "Mika（续 2）", and "Mika（续 2）" becomes "Mika（续 3）".
-// An untitled chat is named after its agent.
+// An untitled chat is named after its agent. Credentials are masked before the
+// cut, which could leave a part of one that is no longer recognized.
 func NextTitle(oldTitle, agentName string) string {
-	base := strings.TrimSpace(oldTitle)
+	base := strings.TrimSpace(redact.Comment(oldTitle))
 	n := 2
 	if m := continuationSuffix.FindStringSubmatchIndex(base); m != nil {
 		if k, err := strconv.Atoi(base[m[2]:m[3]]); err == nil {
@@ -418,7 +423,7 @@ func NextTitle(oldTitle, agentName string) string {
 		base = strings.TrimSpace(base[:m[0]])
 	}
 	if base == "" {
-		base = strings.TrimSpace(agentName)
+		base = strings.TrimSpace(redact.Comment(agentName))
 	}
 	if base == "" {
 		base = "Chat"

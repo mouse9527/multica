@@ -13,6 +13,7 @@ func TestRedactReplacesSensitiveText(t *testing.T) {
 	}{
 		{"multica token", "use mul_abcdefghijklmnop1234 to log in", "mul_abcdefghijklmnop1234", "[redacted:token]"},
 		{"github token", "GH ghp_ABCDEFGHIJKLMNOPQRSTUVWX1234 here", "ghp_ABCDEFGHIJKLMNOPQRSTUVWX1234", "[redacted:token]"},
+		{"daemon token", "use mdt_" + strings.Repeat("0a", 20) + " here", "mdt_", "use [REDACTED_MULTICA_TOKEN] here"},
 		{"api key", "export sk-ant-api03-abcdefghijklmnop", "sk-ant-api03-abcdefghijklmnop", "[redacted:token]"},
 		{"aws key", "AKIAABCDEFGHIJKLMNOP", "AKIAABCDEFGHIJKLMNOP", "[redacted:token]"},
 		{"jwt", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlMTIz", "eyJhbGciOiJIUzI1NiJ9", "[redacted:token]"},
@@ -56,6 +57,7 @@ func TestRedactLeavesOrdinaryTextAlone(t *testing.T) {
 		"task-assignment handler 01a1ed8e-bce0-7505-822b-f98c4ab3a6ca failed twice",
 		"see https://github.com/mouse9527/multica/pull/113 for the diff",
 		"commit 3c42201aec70ee518575b93235dfa59f5de5943a",
+		"set mdt_config before npm_config_registry",
 		"进化建议：把验收标准写进 Issue 正文",
 	} {
 		if got, n := Redact(in); got != in || n != 0 {

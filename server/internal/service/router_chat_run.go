@@ -18,6 +18,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // RouterChatPriority ranks a Router batch turn below a member's chat turn
@@ -91,6 +92,8 @@ func (s *TaskService) EnqueueRouterChatRunInTx(ctx context.Context, outer pgx.Tx
 // on begin (the pool, or a savepoint of the caller's transaction) and returns
 // what to announce once those writes are durable.
 func (s *TaskService) enqueueRouterChatRun(ctx context.Context, begin TxStarter, sessionID, agentID, anchorIssueID pgtype.UUID, batch string) (db.AgentTaskQueue, func(), error) {
+	// A batch copies titles, comments and the subscription state into the chat.
+	batch = redact.Comment(batch)
 	fail := func(err error) (db.AgentTaskQueue, func(), error) { return db.AgentTaskQueue{}, nil, err }
 	session, err := s.Queries.GetChatSession(ctx, sessionID)
 	if errors.Is(err, pgx.ErrNoRows) {

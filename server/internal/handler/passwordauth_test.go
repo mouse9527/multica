@@ -45,7 +45,7 @@ func pwSession(t *testing.T, userID string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := testHandler.issueJWT(user)
+	token, err := testHandler.issueJWT(user, auth.SessionClientLogin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,15 @@ func TestPasswordLogin(t *testing.T) {
 	}
 	var authCookie bool
 	for _, c := range rec.Result().Cookies() {
-		authCookie = authCookie || (c.Name == auth.AuthCookieName && c.Value == resp.Token)
+		if c.Name != auth.AuthCookieName {
+			continue
+		}
+		// The cookie is a browser session of its own, not the body's token.
+		claims, err := auth.ParseSessionToken(c.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authCookie = claims["sub"] == userID && claims[auth.SessionClientClaim] == auth.SessionClientLogin
 	}
 	if !authCookie {
 		t.Fatal("login did not set the auth cookie")
@@ -524,7 +532,7 @@ func TestSetMyPassword(t *testing.T) {
 func TestSetMyPasswordNeedsExistingUser(t *testing.T) {
 	s := newPasswordTestServer(t)
 	ghost := "00000000-0000-4000-8000-00000000abcd"
-	session, err := testHandler.issueJWT(db.User{ID: parseUUID(ghost), Email: "pw-ghost@example.test"})
+	session, err := testHandler.issueJWT(db.User{ID: parseUUID(ghost), Email: "pw-ghost@example.test"}, auth.SessionClientLogin)
 	if err != nil {
 		t.Fatal(err)
 	}

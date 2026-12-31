@@ -22,6 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // ProposalLabel is the issue label every proposal carries.
@@ -225,13 +226,15 @@ func (s *Proposals) File(ctx context.Context, req FileRequest) (FileResult, erro
 	}
 	lang := proposalLanguage(req.AgentName)
 	agentID := util.MustParseUUID(req.AgentID)
+	// The issue is what people read, so credentials are masked in it. What an
+	// apply writes comes from the proposal record, which stays exact.
 	created, err := s.Issues.Create(ctx, service.IssueCreateParams{
 		WorkspaceID: util.MustParseUUID(req.WorkspaceID),
-		Title:       proposalTitlePrefix[lang] + " · " + p.Title,
-		Description: pgtype.Text{String: proposalView{
+		Title:       redact.Comment(proposalTitlePrefix[lang] + " · " + p.Title),
+		Description: pgtype.Text{String: redact.Comment(proposalView{
 			lang: lang, p: p, snap: snap, evidence: evidence, runIssueID: run.IssueID, runIdentifier: runIssue,
 			loc: req.Config.Location(), measure: measure, proposedRunes: utf8.RuneCountInString(proposed), cfg: req.Config,
-		}.render(), Valid: true},
+		}.render()), Valid: true},
 		ProjectID: outputProject(ctx, s.DB, req.WorkspaceID, req.Config),
 		// Unassigned and parked: a proposal waits for an owner and starts
 		// nothing.

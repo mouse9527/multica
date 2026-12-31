@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // The hold puts the Router between the inbox and its owner: an inbox item for
@@ -252,6 +253,7 @@ func issueScope(ctx context.Context, q Querier, workspaceID, issueID string) ([]
 // transaction: a failed insert there would abort the writer's work.
 // note is the rule verdict, if any; decided_at is set with it.
 func (h *HoldShadow) recordShadow(ctx context.Context, sub holdSub, p db.CreateInboxItemParams, note *string, took time.Duration) error {
+	p.Title, p.Body.String = redact.Comment(p.Title), redact.Comment(p.Body.String)
 	item, err := json.Marshal(inboxItemJSON(p))
 	if err != nil {
 		return err

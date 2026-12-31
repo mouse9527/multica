@@ -17,6 +17,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // PostRouterChatNotice writes a Router system notice (a dispatch pause, a busy
@@ -29,6 +30,8 @@ import (
 // The chat must be active and still with agentID. Errors to expect:
 // ErrChatSessionArchived, ErrRouterChatUnavailable.
 func (s *TaskService) PostRouterChatNotice(ctx context.Context, sessionID, agentID pgtype.UUID, content string) (db.ChatMessage, error) {
+	// Masked before it is stored; the events below carry the stored row.
+	content = redact.Comment(content)
 	var session db.ChatSession
 	var msg db.ChatMessage
 	err := s.runInTx(ctx, func(qtx *db.Queries) error {

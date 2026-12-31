@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // AfterRun is the automatic trigger, called once a chat run has reached a
@@ -163,7 +164,7 @@ func (s *Service) fresh(ctx context.Context, chat db.ChatSession, trigger string
 	}
 	material.Trigger, material.EstimatedTokens, material.Threshold = trigger, estimate, threshold
 	material.Fresh = true
-	return ClaimDecision{Outcome: ClaimFresh, Carryover: BuildCarryover(material)}, nil
+	return ClaimDecision{Outcome: ClaimFresh, Carryover: redact.Comment(BuildCarryover(material))}, nil
 }
 
 func isRefusal(err error) bool {

@@ -78,6 +78,9 @@ func TestProposalValidate(t *testing.T) {
 		{"long quote", func(p *ProposalRequest) { p.Evidence[0].Quote = strings.Repeat("长", MaxQuoteRunes+1) }, RejectQuote},
 		{"email", func(p *ProposalRequest) { p.Problem += " Ask bob@example.com." }, RejectSensitive},
 		{"token in the diff", func(p *ProposalRequest) { p.Change.After = "Use ghp_abcdefghijklmnopqrstuvwx." }, RejectSensitive},
+		// Only upstream's rules know these two.
+		{"daemon token in the change", func(p *ProposalRequest) { p.Change.After = "Use mdt_" + strings.Repeat("0a", 20) }, RejectSensitive},
+		{"npm token in the change", func(p *ProposalRequest) { p.Change.After = "Use npm_" + strings.Repeat("aB1", 12) }, RejectSensitive},
 		{"internal host in a note", func(p *ProposalRequest) { p.Evidence[1].Note = "see build.corp" }, RejectSensitive},
 	}
 	for _, tc := range cases {

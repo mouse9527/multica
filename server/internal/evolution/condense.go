@@ -20,6 +20,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // ReviewCondense is the one review kind: once a month, agents whose
@@ -248,6 +249,8 @@ func condenseCandidates(ctx context.Context, q Querier, workspaceID string, cfg 
 		if err := rows.Scan(&c.AgentID, &c.Name, &instructions); err != nil {
 			return nil, err
 		}
+		// The name is copied into the review and its issue.
+		c.Name = redact.Comment(c.Name)
 		c.InstructionsMeasure = MeasureInstructions(instructions)
 		if c.Exceeds(cfg) {
 			out = append(out, c)

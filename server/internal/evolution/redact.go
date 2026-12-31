@@ -5,6 +5,8 @@ package evolution
 import (
 	"regexp"
 	"strings"
+
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // redactionRule replaces every match of pattern. When keep is set, the
@@ -51,6 +53,7 @@ var redactionRules = []redactionRule{
 
 // Redact replaces secrets, credentials, contact details, internal hosts, and
 // URL query strings in s with placeholders and reports how many it replaced.
+// Credentials only upstream's rules recognize count as one replacement.
 func Redact(s string) (string, int) {
 	total := 0
 	for _, rule := range redactionRules {
@@ -76,6 +79,9 @@ func Redact(s string) (string, int) {
 			}
 			return rule.placeholder
 		})
+	}
+	if masked := redact.Comment(s); masked != s {
+		s, total = masked, total+1
 	}
 	return s, total
 }

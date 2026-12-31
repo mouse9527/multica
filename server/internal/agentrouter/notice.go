@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // The owner notice is the Router's one outlet to a person: the sender writes
@@ -184,6 +185,8 @@ func insertNotice(ctx context.Context, q Querier, in NoticeInput) (Notice, bool,
 	if err := in.Validate(); err != nil {
 		return Notice{}, false, err
 	}
+	// Every channel delivers the stored row, so masking here covers them all.
+	in.Title, in.Body = redact.Comment(in.Title), redact.Comment(in.Body)
 	refs := in.Refs
 	if refs == nil {
 		refs = []string{}

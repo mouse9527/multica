@@ -13,7 +13,7 @@
 | `MULTICA_PASSWORD_ARGON2_MEMORY_BUDGET_KIB` | 262144 | 同一进程同时进行的哈希计算合计可占的内存（默认 256 MiB，约 4 个并发） |
 | `MULTICA_PASSWORD_MIN_LENGTH` | 12 | 新密码最短多少个字符（按 Unicode 字符计）。最低 6：设得更低按 6 处理，不是整数按 12 处理，这两种情况启动时都记一条 warn 日志 `password minimum length: ...`。设置页的提示和检查跟着变（经 `/api/config` 的 `password_min_length`）。调低之前读下文「已接受的风险」 |
 | `MULTICA_PASSWORD_IP_LIMIT` | 开 | 按 IP 限流的开关。`0` 或 `false` 为关：不再按地址计数，只剩按账号锁定，启动日志有 `password login: per-IP limit off`。关之前读下文「已接受的风险」 |
-| `RATE_LIMIT_TRUSTED_PROXIES` | 空 | 上游已有的变量。服务在反向代理或 Ingress 后面时**必须**配上代理的地址段，见下文「上线前检查清单」 |
+| `MULTICA_TRUSTED_PROXIES` | 空 | 上游已有的变量；旧名 `RATE_LIMIT_TRUSTED_PROXIES` 已弃用，仍然有效。服务在反向代理或 Ingress 后面时**必须**配上代理的地址段，见下文「上线前检查清单」 |
 | `DATABASE_URL` | — | 管理员重置命令 `reset_password` 用，容器里已有 |
 
 - 最短长度只在设置、修改、管理员重置密码时检查。改了之后，已经设好的密码不重新检查，照样能登录；调高也不会让已有的短密码失效，要换只能让用户自己改或管理员重置。
@@ -58,7 +58,7 @@
 - [ ] **先在测试库演练**：在测试实例上把下面的「Owner 实测清单」完整走一遍。
 - [ ] **备份数据库**，并在副本上验证迁移 `9018_passwordauth_user_credential` 的 up 和 down（运维做）。迁移只新建 `user_credential` 表，不改现有表；回滚会删掉所有已设的密码，用户仍可用验证码登录。
 - [ ] 部署的镜像包含 `reset_password`：`kubectl exec deploy/<后端> -- ls /app` 能看到它。
-- [ ] **`RATE_LIMIT_TRUSTED_PROXIES`**（按 IP 限流开着时）：服务在反向代理或 Ingress 后面时，把代理的地址段配进去。否则所有用户看起来来自同一个代理地址，全站共用每分钟 10 次的配额，任何人连续输错 10 次就能让所有人收到「尝试次数过多」。打开后用实测清单第 7 步核对：日志里 `user logged in with password` 的 `ip` 应是真实客户端地址，不是代理地址。
+- [ ] **`MULTICA_TRUSTED_PROXIES`**（按 IP 限流开着时）：服务在反向代理或 Ingress 后面时，把代理的地址段配进去。否则所有用户看起来来自同一个代理地址，全站共用每分钟 10 次的配额，任何人连续输错 10 次就能让所有人收到「尝试次数过多」。打开后用实测清单第 7 步核对：日志里 `user logged in with password` 的 `ip` 应是真实客户端地址，不是代理地址。
 - [ ] argon2id 变量要么不设，要么合规：重启后日志里没有 `password login disabled: invalid argon2id settings`，`/api/config` 返回 `"password_login_enabled": true`。
 - [ ] **`MULTICA_PASSWORD_MIN_LENGTH`** 要么不设（默认 12），要么设成 Owner 选定的值：重启后 `/api/config` 的 `password_min_length` 等于这个值，日志里没有 `password minimum length:` 的 warn（有就说明值低于 6 或不是整数）。
 - [ ] 后端容器的内存上限为哈希预算（默认 256 MiB）留出余量。

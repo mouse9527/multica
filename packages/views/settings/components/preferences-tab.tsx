@@ -39,6 +39,7 @@ import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
+import { useDesktopAutoOpenPreference } from "@multica/core/desktop-handoff";
 import {
   useCommentComposerStore,
   type CommentImageLayout,
@@ -47,6 +48,7 @@ import {
 import {
   useIssueOpeningStore,
   type IssueOpenMode,
+  type NewTabTarget,
 } from "@multica/core/issues/stores/issue-opening-store";
 import {
   DEFAULT_ISSUE_CREATE_FIELDS,
@@ -63,6 +65,7 @@ import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useLanguageSwitch } from "../../common/use-language-switch";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useT } from "../../i18n";
+import { isDesktopShell } from "../../platform/local-directory";
 import { QuickChatAgentRow } from "./quick-chat-agent-row";
 import {
   SETTINGS_ANCHOR_ATTR,
@@ -114,6 +117,14 @@ export function PreferencesTab() {
           <LandingPageRow />
         </SettingsCard>
       </SettingsSection>
+
+      {!isDesktopShell() && (
+        <SettingsSection title={t(($) => $.preferences.desktop_app_title)} anchor="desktop-links">
+          <SettingsCard>
+            <AutoOpenInDesktopRow />
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       {canToggleLayout && (
         <SettingsSection title={t(($) => $.preferences.layout_title)} anchor="layout">
@@ -167,10 +178,31 @@ export function PreferencesTab() {
       >
         <SettingsCard>
           <IssueOpeningRow />
+          {isDesktopShell() && <NewTabRow />}
           <IssueFieldsBlock />
         </SettingsCard>
       </SettingsSection>
     </SettingsTab>
+  );
+}
+
+function AutoOpenInDesktopRow() {
+  const { t } = useT("settings");
+  const [enabled, setEnabled] = useDesktopAutoOpenPreference();
+  const label = t(($) => $.preferences.auto_open_in_desktop.title);
+
+  return (
+    <SettingsRow
+      anchor="auto-open-in-desktop"
+      label={label}
+      description={t(($) => $.preferences.auto_open_in_desktop.hint)}
+    >
+      <Switch
+        checked={enabled}
+        onCheckedChange={setEnabled}
+        aria-label={label}
+      />
+    </SettingsRow>
   );
 }
 
@@ -378,6 +410,28 @@ function LandingPageRow() {
           options={[
             ["issues", t(($) => $.preferences.landing_page.issues)],
             ["chat", t(($) => $.preferences.landing_page.chat)],
+          ]}
+        />
+      </div>
+    </SettingsRow>
+  );
+}
+
+function NewTabRow() {
+  const { t } = useT("settings");
+  const target = useIssueOpeningStore((s) => s.newTabTarget);
+  const setTarget = useIssueOpeningStore((s) => s.setNewTabTarget);
+  const label = t(($) => $.issue.new_tab.label);
+  return (
+    <SettingsRow anchor="new-tab" label={label} description={t(($) => $.issue.new_tab.hint)}>
+      <div role="group" aria-label={label}>
+        <SegmentedToggle<NewTabTarget>
+          value={target}
+          onChange={setTarget}
+          buttonClassName="px-3 py-1 text-caption"
+          options={[
+            ["create", t(($) => $.issue.new_tab.create)],
+            ["issues", t(($) => $.issue.new_tab.issues)],
           ]}
         />
       </div>
