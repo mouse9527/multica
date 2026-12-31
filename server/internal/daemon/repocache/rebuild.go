@@ -384,6 +384,11 @@ func cloneBareContext(ctx context.Context, url, dest string, opts cloneOptions) 
 	if err := configureRepoCABundleContext(ctx, dest); err != nil {
 		return err
 	}
+	// Bitmaps make `git gc` fail once a partial-clone cache holds local commits
+	// from linked worktrees (upstream #14028).
+	if out, err := runGitCombinedOutputContext(ctx, "-C", dest, "config", "repack.writeBitmaps", "false"); err != nil {
+		return fmt.Errorf("configure repack.writeBitmaps: %s: %w", strings.TrimSpace(string(out)), err)
+	}
 	// `git clone --bare` populates refs/heads/* as a snapshot and defaults to
 	// a mirror-style fetch refspec. Convert the bare repo to the standard
 	// remote-tracking layout immediately so subsequent fetches write to
@@ -499,7 +504,9 @@ var runGitFetchOutput = runGitFetchOutputContext
 func runGitFetchOutputContext(ctx context.Context, barePath string) ([]byte, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, repoCacheGitTimeout)
 	defer cancel()
-	cmd := newGitCommandContext(cmdCtx, "-C", barePath, "fetch", "--prune", "origin")
+	// No bitmaps from fetch's own `gc --auto` either: caches cloned before
+	// cloneBareContext recorded the setting lack it (upstream #14028).
+	cmd := newGitCommandContext(cmdCtx, "-C", barePath, "-c", "repack.writeBitmaps=false", "fetch", "--prune", "origin")
 	cmd.Env = append(cmd.Env, "LC_ALL=C", "LANGUAGE=")
 	out, err := processtree.CombinedOutput(cmdCtx, cmd, 5*time.Second)
 	out = scrubRemoteAuth(cmdCtx, out)

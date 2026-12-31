@@ -381,6 +381,7 @@
       "output": "Output",
       "error": "Error",
       "retrying": "Retrying",
+      "notice": "Notice",
       "unknown_tool": "Unknown tool",
       "truncated": "This output was truncated when saved.",
       "diagnostics": "Technical details",

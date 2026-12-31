@@ -22,5 +22,5 @@ import (
 // ErrAttributionFailClosed, and a plain error for an archived agent or one
 // without a runtime.
 func (s *TaskService) EnqueueRouterRun(ctx context.Context, issue db.Issue, agentID pgtype.UUID, handoffNote string) (db.AgentTaskQueue, error) {
-	return s.enqueueMentionTask(ctx, issue, agentID, pgtype.UUID{}, false, pgtype.UUID{}, false, handoffNote, pgtype.UUID{}, pgtype.UUID{}, OriginDerived)
+	return s.enqueueMentionTask(ctx, issue, agentID, pgtype.UUID{}, false, pgtype.UUID{}, false, handoffNote, RunActor{}, pgtype.UUID{}, OriginDerived)
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, RotateCw, ScrollText, Square, Terminal } from "@multica/ui/icons";
+import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, RotateCw, ScrollText, Square, Terminal, TriangleAlert } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -263,7 +263,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const elapsed = end !== undefined && Number.isFinite(Date.parse(start)) && Number.isFinite(end)
     ? formatDuration(start, end) : "";
   const output = !hasReply ? commentRunOutput(task) : null;
-  const latest = steps.findLast((step) => step.kind !== "text" || step.item.content?.trim());
+  const latest = steps.findLast((step) => step.kind !== "notice" && (step.kind !== "text" || step.item.content?.trim()));
   const pendingCall = lastPendingCall(steps);
   const current = pendingCall ?? latest;
   // Keep the last activity visible after a tool returns, until new progress arrives.
@@ -551,7 +551,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
   // A model API retry is progress, not the failure the run ended with.
   const retry = !grouped && !call && isAPIRetryEvent((row as TraceMessageStep).item);
   const error = !grouped && !call && row.kind === "error" && !retry;
-  const Icon = grouped || call ? Terminal : retry ? RotateCw : row.kind === "text" ? MessageSquare : row.kind === "thinking" ? Brain : AlertCircle;
+  const Icon = grouped || call ? Terminal : retry ? RotateCw : row.kind === "text" ? MessageSquare : row.kind === "thinking" ? Brain : row.kind === "notice" ? TriangleAlert : AlertCircle;
   const previewCall = grouped ? row.steps[0] : call ? row : undefined;
   const toolSummary = previewCall
     ? redactSecrets(traceToolArgSummary(previewCall.call?.input, { formatText }) || (previewCall.result ? traceEventSummary(previewCall.result, { formatText }) : ""))
@@ -559,7 +559,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
   const summary = call
     ? toolSummary || row.tool
     : grouped ? toolSummary ? `${row.tool} · ${toolSummary}` : row.tool
-    : row.kind === "text" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || t(($) => $.inline_run.message)
+    : row.kind === "text" || row.kind === "notice" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || t(($) => $.inline_run.message)
     : row.kind === "thinking" ? thinkingPreview(row.item.content, formatText) || t(($) => $.inline_run.thinking)
     : retry ? redactSecrets(traceEventSummary({ ...row.item, content: formatText(row.item.content ?? "") })) || t(($) => $.inline_run.waiting_response)
     : t(($) => $.inline_run.error);

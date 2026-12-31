@@ -167,8 +167,8 @@ func (h *Handler) passwordLogin(w http.ResponseWriter, r *http.Request, svc *pas
 			writeErrorCode(w, http.StatusUnauthorized, passwordCodeInvalidCredentials, "invalid email or password")
 			return
 		}
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
-			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		if errors.Is(err, auth.ErrAccountSuspended) {
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
 			return
 		}
 		slog.Warn("password login failed", append(logger.RequestAttrs(r), "error", err, "user_id", uuidToString(user.ID))...)

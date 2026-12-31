@@ -18,12 +18,12 @@ import (
 func cancellingAccountStates(t *testing.T, cancelRequest bool, cancel context.CancelFunc, ctx context.Context) {
 	t.Helper()
 	prev := auth.ActiveAccountStates()
-	auth.SetAccountStates(auth.NewAccountStates(nil, func(context.Context, string) (bool, error) {
+	auth.SetAccountStates(auth.NewAccountStates(nil, func(context.Context, string) (auth.AccountState, error) {
 		if cancelRequest {
 			cancel()
-			return false, ctx.Err()
+			return "", ctx.Err()
 		}
-		return false, errors.New("database unreachable")
+		return "", errors.New("database unreachable")
 	}))
 	t.Cleanup(func() { auth.SetAccountStates(prev) })
 }

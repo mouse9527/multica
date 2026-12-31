@@ -102,7 +102,7 @@ func (h *Handler) oidcStart(w http.ResponseWriter, r *http.Request, provider *oi
 // signed in before (same issuer and subject) gets the account it is bound
 // to, whatever email it carries now; see oidcBoundAccount. A new identity is
 // matched by its verified email through findOrCreateUser, with its signup,
-// access and disabled account rules, and bound to that account, unless the
+// access and suspended account rules, and bound to that account, unless the
 // account is already bound to another subject of the issuer
 // (oidcauth.ErrIdentityConflict).
 func (h *Handler) oidcAccount(ctx context.Context, identity oidcauth.Identity) (db.User, bool, error) {
@@ -140,7 +140,7 @@ func (h *Handler) oidcAccount(ctx context.Context, identity oidcauth.Identity) (
 
 // oidcBoundAccount loads the account a binding points to by its id and
 // applies the checks findOrCreateUser applies to an existing account
-// (disabled accounts, ACCESS_ALLOWED_EMAILS), under the account's own email.
+// (suspended accounts, ACCESS_ALLOWED_EMAILS), under the account's own email.
 // It never looks an account up by email or creates one. A deleted account,
 // including one whose deletion cleanup has not removed the binding yet, is
 // auth.ErrAccountDeleted.
@@ -155,8 +155,8 @@ func (h *Handler) oidcBoundAccount(ctx context.Context, userID pgtype.UUID) (db.
 	if user.DeletedAt.Valid {
 		return db.User{}, auth.ErrAccountDeleted
 	}
-	if auth.IsTemporarilyDisabledUserEmail(user.Email) || auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
-		return db.User{}, auth.ErrTemporarilyDisabledUser
+	if user.SuspendedAt.Valid {
+		return db.User{}, auth.ErrAccountSuspended
 	}
 	if !auth.IsEmailAccessAllowed(user.Email) {
 		return db.User{}, ErrEmailNotAllowed

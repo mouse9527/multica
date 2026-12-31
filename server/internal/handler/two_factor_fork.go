@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -18,14 +17,14 @@ import (
 // password sign-in. Call it right before issueJWT; true means the response is
 // written and the caller must return.
 //
-// Deleted and disabled accounts are left to issueJWT, which refuses them with
+// Deleted and suspended accounts are left to issueJWT, which refuses them with
 // the answer the sign-in already gives.
 //
 // auth_login_challenge.first_factor only accepts upstream's two values, and
 // nothing decides on it, so the challenge is stored as an email one instead of
 // changing upstream's constraint. The log line below has the real factor.
 func (h *Handler) requireSecondFactorForPasswordLogin(w http.ResponseWriter, r *http.Request, user db.User) bool {
-	if user.DeletedAt.Valid || auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
+	if user.DeletedAt.Valid || user.SuspendedAt.Valid {
 		return false
 	}
 	if !h.requireSecondFactorForLogin(w, r, user, firstFactorEmail) {

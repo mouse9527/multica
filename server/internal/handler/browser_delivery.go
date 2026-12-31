@@ -141,7 +141,7 @@ func (h *Handler) deliverBrowserAlert(ctx context.Context, a browserAlert) {
 		slog.Warn("browser delivery lookup failed")
 		return
 	}
-	if len(devices) == 0 || auth.IsTemporarilyDisabledUser(a.user, devices[0].Email) || auth.CheckUserAccess(ctx, a.user, devices[0].Email) != nil {
+	if len(devices) == 0 || auth.CheckAccountAccess(ctx, a.user, devices[0].Email) != nil {
 		return
 	}
 	msg := pushMessage{Tag: a.id}
