@@ -940,23 +940,25 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 | `evolution/apply.go` | 补：提案 issue 上的评论 |
 | `evolution/proposal_store.go` | 补：提案 issue 的标题和描述 |
 | `evolution/effect_store.go` | 补：收件箱的标题和正文；评论走 `apply.go` 的同一个函数 |
-| `evolution/notice.go` | 不需要：只有固定文案 |
+| `evolution/condense.go` | 补：月度精简评审里复制的智能体名字 |
+| `evolution/notice.go`、`job.go` | 不需要：只有固定文案 |
 | `service/router_chat_notice.go` | 补：消息入口，存下来的和通知里的预览都是打码后的 |
 | `service/router_chat_run.go` | 补：批次消息 |
 | `service/chat_iteration_handoff_fork.go` | 补：交接消息 |
-| `chatiterate/iterate.go`、`handoff.go`、`auto.go` | 补：交接文档、决定卡和带到新会话的历史 |
+| `chatiterate/iterate.go`、`handoff.go`、`auto.go`、`carryover.go` | 补：交接文档、决定卡、带到新会话的历史、新会话的标题和旧会话里的通知；旧会话自己的标题和消息不改 |
 | `agentrouter/notice.go` | 补：收件箱通知 |
 | `agentrouter/exclusion.go` | 补：排除的理由 |
+| `agentrouter/hold.go` | 补：`router_hold` 里收件箱项副本的标题和正文 |
 | `agentrouter/owner_todo.go` | 补：待办卡的标题、正文、选项和撤回理由；键、issue 和 HEAD 不动 |
 
 不打码的：
 
 - Owner 自己写的待办备注和答复（`router_owner_todo_note`、`owner_words`）：人写的文字，和上游一致。
-- 进化提案里要逐字应用的配置值：提案入库前由 `evolution.Redact` 检查，带凭据的直接拒绝。
-- `router_event`、`router_hold`：只有 id 和状态。
+- 进化提案里要逐字应用的配置值：提案入库前由 `evolution.Redact` 检查，带凭据的直接拒绝。它在 fork 自己的规则之后再跑一遍上游的 `redact.Comment`，上游新增的格式不用另外抄。
+- `router_event`：事件的 id 和字段变化，不含正文。
 - 智能体的订阅状态：智能体自己的工作数据，进批次消息时打码。
 
-`TestOwnerTodoMasksCredentials`、`TestOwnerNoticeMasksCredentials`、`TestExclusionReasonMasksCredentials`、`TestIterateMasksCredentialsInItsCopies`、`TestEvolutionProposalMasksCredentials`、`TestEvolutionEffectMasksCredentials`、`TestRouterChatWritesMaskCredentials` 检查。以后 fork 新增写正文的路径，也要在写库前打码。
+`TestOwnerTodoMasksCredentials`、`TestOwnerNoticeMasksCredentials`、`TestExclusionReasonMasksCredentials`、`TestHoldShadowMasksCredentials`、`TestNextTitle`、`TestIterateMasksCredentialsInItsCopies`、`TestEvolutionProposalMasksCredentials`、`TestEvolutionEffectMasksCredentials`、`TestEvolutionCondenseReviewMasksCredentials`、`TestEvolutionProposalRejections`、`TestIterateChatSessionMasksCredentialsInEvents`、`TestRouterChatWritesMaskCredentials` 检查。以后 fork 新增写正文的路径，也要在写库前打码。
 
 **行为变化**：
 
