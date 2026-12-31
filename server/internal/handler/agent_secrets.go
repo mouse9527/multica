@@ -12,7 +12,8 @@ import (
 
 // This file is the only place in the handler package that reads or writes the
 // raw secret-bearing columns: agent.custom_env / custom_args / mcp_config and
-// workspace_mcp_server.config, plus their *_sealed siblings. Everything else
+// workspace_mcp_server.config, plus their *_sealed siblings, and the invite code
+// of a share link (workspace_share_link.code / code_sealed). Everything else
 // goes through these helpers so a sealed value is never mistaken for the
 // plaintext one (TestAgentSecretColumnsOnlyAccessedThroughCodec enforces it).
 
@@ -164,4 +165,20 @@ func (h *Handler) workspaceMcpServerEntry(server db.WorkspaceMcpServer) (json.Ra
 // agentMcpServerEntry returns the config of a workspace entry bound to an agent.
 func (h *Handler) agentMcpServerEntry(row db.ListAgentMcpServersRow) (json.RawMessage, error) {
 	return h.workspaceMcpServerConfig(row.WorkspaceID, row.ID, row.Config, row.ConfigSealed)
+}
+
+// sealShareLinkCode returns the (code, code_sealed) pair to store.
+func (h *Handler) sealShareLinkCode(workspaceID pgtype.UUID, code string) (pgtype.Text, []byte, error) {
+	plain, sealed, err := h.AgentSecrets.Write(agentsecret.FieldShareLinkCode, workspaceID, []byte(code), nil)
+	return pgtype.Text{String: string(plain), Valid: plain != nil}, sealed, err
+}
+
+// shareLinkCode returns the invite code of a listed share link.
+func (h *Handler) shareLinkCode(link db.ListShareLinksByWorkspaceRow) (string, error) {
+	raw, err := h.AgentSecrets.Read(agentsecret.FieldShareLinkCode, link.WorkspaceID, []byte(link.Code.String), link.CodeSealed)
+	if err != nil {
+		logAgentSecretReadFailure(agentsecret.FieldShareLinkCode, link.ID, err)
+		return "", err
+	}
+	return string(raw), nil
 }

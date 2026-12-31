@@ -78,6 +78,8 @@ export function traceEventLabel(event: TraceEvent): string {
       return event.tool && event.tool.length > 0 ? event.tool : "Result";
     case "error":
       return isAPIRetryEvent(event) ? "Retrying" : "Error";
+    case "notice":
+      return "Notice";
     default:
       return event.type && event.type.length > 0 ? event.type : "Event";
   }

@@ -989,6 +989,7 @@
     "kind_thinking": "Рассуждение",
     "kind_error": "Ошибка",
     "kind_retry": "Повтор",
+    "kind_notice": "Предупреждение",
     "group_calls_one": "{{count}} вызов",
     "group_calls_other": "Вызовов: {{count}}",
     "step_running": "Всё ещё выполняется",

@@ -549,6 +549,7 @@ export default function ChatTab() {
         ) : null}
         <RouterPendingBar sessionId={activeSessionId} />{/* mouse9527/multica fork (M-659) */}
         <ChatComposer
+          sessionId={activeSession?.id ?? null}
           value={draft}
           onChangeText={(next) => setDraft(draftKey, next)}
           onSend={handleSend}
