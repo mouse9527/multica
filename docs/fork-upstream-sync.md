@@ -1012,6 +1012,112 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 
 脚本中断后可以直接重跑，也可以改为 `migrate up` 继续升级。CI 的 `migrations-roundtrip` 执行它（`scripts/fork-rollback-v0180.sh`）。
 
+## 2026-12-31 同步：v0.19.0
+
+合并基 `6fa2e2ea9`（v0.18.0），上游 tag `v0.19.0`（`f1decae6d`），98 个提交，不带 tag 之后的提交。合并提交 `90befd351` 只解决文本冲突；语义修复、回滚脚本是之后的单独提交，所以合并提交自己编译不过。
+
+**文本冲突 29 个文件、31 处**，没有舍弃 fork 功能，也没有改上游行为：
+
+| 文件 | 处数 | 解法 |
+|---|---|---|
+| `CLI_AND_DAEMON.md`、`server/internal/daemon/config.go` | 各 1 | fork 的设置和上游的 `MULTICA_ENV_PUBLIC_HOST` 都留 |
+| `apps/mobile/components/chat/chat-timeline.tsx`、`apps/mobile/components/issue/run-transcript.tsx` | 各 1 | fork 的重试行和上游的提示行（`notice`）都留 |
+| `apps/mobile/locales/{en,zh-Hans,zh-Hant}/issues.json` | 各 1 | 两条文案都留 |
+| `packages/views/chat/components/chat-thinking-stream.tsx`、`packages/views/common/task-transcript/trace-event-presenter.ts` | 各 1 | 重试行和提示行都留 |
+| `packages/views/issues/components/inline-comment-run.tsx` | 2 | 同上 |
+| `packages/views/locales/*/agents.json`（9 种语言） | 各 1 | 两条文案都留 |
+| `packages/views/settings/components/mcp-tab.test.tsx` | 1 | 两边的 mock 都留 |
+| `server/internal/daemon/diskusage.go` | 1 | 用上游可取消的并行扫描，仍把 fork 的暂存克隆计入总量 |
+| `server/internal/daemon/repocache/cache.go` | 2 | 保留 fork 可取消的 clone 和 fetch，上游「不写 bitmap」的设置移进去（`rebuild.go`） |
+| `server/internal/handler/agent_secrets.go` | 1 | 两边的函数都留 |
+| `server/internal/handler/auth.go` | 1 | 保留 fork 的 `findOrCreateUserIn`；编译进去的停用名单跟上游一起删 |
+| `server/internal/handler/comment.go` | 1 | fork 的函数名，上游的新注释 |
+| `server/internal/handler/project_access.go` | 1 | fork 的跨工作区拒绝，放在上游前移的项目聊天检查之后 |
+| `server/internal/middleware/auth.go` | 1 | 用上游的 switch，fork 对已取消请求返回 499 的处理放进 default 分支 |
+| `server/pkg/db/queries/chat_cancel.sql` 和它的生成文件 | 各 1 | 两个条件都要：提示行和重试行都不算有输出 |
+
+**文本合并不报、需要单独修的**：
+
+- **清理附件会误删**：上游的存储清理（#14198）现在也永久删除「没有任何地方引用」的旧附件，但它只查上游的表。只在 fork 表里被引用的文件会被当成没人用：待办卡和选项、待办备注和答复、暂缓的通知、Owner 通知、订阅状态、进化提案和可以回滚的配置快照。`storage_cleanup_fork.go` 补查这些表，查不了就一个都不删。不能写进上游的 sqlc 查询：fork 的表是在 `DO` 块里建的，sqlc 看不见。**以后 fork 加存正文的列，要加进这个查询**，否则 `TestStorageCleanupCoversEveryContentColumn` 会红。
+- **密码和 OIDC 登录**用的内置停用名单没有了，见下。
+- **恢复会话被拒后重开**：上游改成按「没有旧会话」重新生成整段提示，fork 在 `prompt.go` 的条件（`forFreshFallback`）不再需要，已删。
+- 跟上改了签名的函数：`enqueueMentionTask`、`routeAssigneeFallback`、`dispatchIssueRun`、`NewAccountStates`。
+- 上游的新 lint 规则要求日期和数字按界面语言显示，进化设置页的运行列表改了一处。
+
+**账号停用（#14194）**：编译进代码的停用名单换成 `"user".suspended_at`，由运维用 `/app/maintenance account suspend` 操作，见 `docs/account-suspension.md`。
+
+- 密码登录：密码正确但账号停用时返回 403 `account disabled`，不给令牌、cookie，也不给两步验证的挑战；密码错误时回答和以前一样，不透露账号已停用。
+- OIDC 登录：返回 `account_disabled`。首次登录（按邮箱匹配）和已绑定的都拒绝，首次登录被拒时不新建绑定。
+- 解除停用后都能重新登录。
+- `TestPasswordLoginRefusesSuspendedAccount`、`TestPasswordLoginSuspendedAccountGetsNoChallenge`、`TestOIDCSignInSignupPolicy`、`TestOIDCSignInBoundAccountStillChecked` 检查。
+
+**MCP 登录地址发现（#13550）**：fork 的 MCP OAuth 用得到。`mcpoauth/server.go` 调用的 `DiscoverOAuthServer`、`DiscoverOAuthForIssuer` 都经过 `authorizationMetadataURLs`，issuer 带路径时多试一个 `<issuer>/.well-known/openid-configuration`。fork 仍要求文档里的 issuer 完全一致。
+
+**运行没读到的回复（#14119）**：会变成智能体的下一次运行。「一次操作只起一次运行」不会把它折叠掉：回复晚于认领，不满足折叠条件。`TestForkRunDedup_MissedSteerKeepsItsRun` 检查。
+
+**行为变化**：
+
+- 新邀请链接默认 7 天、100 人，最多 30 天、1000 人；移除成员时，工作区的邀请链接全部停用。
+- 存储清理也删没人引用的旧附件。仍然只在管理员手动执行时才删。
+- 维护端口 `MAINTENANCE_PORT` 要令牌：服务端每次启动生成，写在自己的临时目录里。`/app/maintenance` 会自己读；直接调端口的脚本要改。
+- 把 issue 从小队改派出去，小队还没开始的运行会取消。
+- 智能体发起的运行算在启动它的人头上，不再算 issue 创建者。
+- 阻塞中的 issue 上，被中断的评论运行会自动重试。
+- 上传碰到存储上限时，所有者和管理员收到收件箱通知。
+- 收件箱去掉悬停按钮，「标记完成」移进菜单。
+- 项目聊天不再自动换新的模型会话。
+
+**升级 daemon 才有的**（先升服务端，再升 daemon；旧 daemon 能继续用）：
+
+- 运行环境的提示显示成系统提示，不再像智能体说的话；fork 的 MCP 未登录提示也是。Claude 连不上的 MCP 会点名。
+- 子模块里的改动会进智能体的分支。
+- 可选变量 `MULTICA_ENV_PUBLIC_HOST`：让 issue 上的预览链接用局域网地址。
+
+**迁移 1063–1072（上游，10 个）**：与 fork 的 9000 段不冲突，不改 fork 的表，不删外键。**不是只加表**：
+
+| 迁移 | 内容 | 存量数据 |
+|---|---|---|
+| 1063–1066、1070、1072 | 索引，`CONCURRENTLY` | 不改数据 |
+| 1067 | `entitlement_limit_overage` 加列：已通知过哪些上限 | 默认空 |
+| 1068 | `"user"` 加 `suspended_at`、`suspended_by`、`suspended_reason` | 默认空 |
+| 1069 | `workspace_share_link` 加 `code_hash`、`code_sealed`，`code` 改为可空 | **改存量**，见下 |
+| 1071 | `storage_cleanup_preview_attachment` 加列 | 默认 false |
+
+**1069 对正在生效的邀请链接**：
+
+- **2026-11-29 00:00 UTC（北京时间 08:00）之前创建的，全部停用**，要用就重新建。
+- 其余的：没有有效期的改成 7 天；有效期最长不超过迁移后 30 天；没有人数上限的，改成已用次数加 100。
+
+上线前可以先看会停用哪些：
+
+```sql
+SELECT workspace_id, created_at, expires_at, max_uses, use_count
+FROM workspace_share_link WHERE is_active AND created_at < '2026-11-29 00:00:00+00';
+```
+
+**退不回原状的**：结构都能退回，数据不能：
+
+- 1069 停用的链接、补上的有效期和人数上限都不恢复。
+- 1068 的停用状态会丢，**停用的账号又能登录**。
+- 1067 的通知记录会丢，最多重复通知一次。
+
+配了 `MULTICA_DATA_KEY_KMS_KEY_ID` 的部署，新链接只存密文，旧镜像读不了。回退（包括只换镜像）前要用新镜像执行 `./agent_secrets decrypt`，否则 down 和回滚脚本都会拒绝。没配就没有密文，不用做。
+
+**回滚**：
+
+1. **只换回 v0.18.0 镜像，数据库留在新版**：没有密文链接时可以，不用跑脚本。但旧镜像不认停用，停用的账号又能登录。
+2. **数据库也退到 1062**：停掉全部新版实例，等请求结束，确认不会被自动拉起，再执行
+
+   ```sh
+   psql "$DATABASE_URL" -X -f server/rollback/v0190_1063_1072.sql
+   ```
+
+   看到最后一行 `rolled back 1063-1072: …` 再启动旧镜像。
+3. 有停用的账号时，脚本列出个数并拒绝，什么都不改。确认可以让它们重新登录，加 `-v accept_data_loss=1`。有密文链接时总是拒绝，先解密。
+4. 再往前退：接着按上一节执行 `v0180_1055_1062.sql` 等。
+
+脚本中断后可以直接重跑，也可以改为 `migrate up` 继续升级。CI 的 `migrations-roundtrip` 执行它（`scripts/fork-rollback-v0190.sh`）。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：

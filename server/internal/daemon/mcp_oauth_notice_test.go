@@ -27,7 +27,7 @@ func TestReportMCPOAuthNotices(t *testing.T) {
 		t.Fatalf("rows = %+v, want 3", rows)
 	}
 	for i, notice := range append(append([]string(nil), task.Agent.MCPOAuthNotices...), local...) {
-		if rows[i].Type != "text" || rows[i].Content != notice+"\n\n" || rows[i].Seq != i+2 {
+		if rows[i].Type != taskMessageNotice || rows[i].Content != notice+"\n\n" || rows[i].Seq != i+2 {
 			t.Fatalf("row %d = %+v", i, rows[i])
 		}
 	}
