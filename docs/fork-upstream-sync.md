@@ -902,6 +902,114 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 
 脚本中断后可以直接重跑，也可以改为 `migrate up` 继续升级。CI 的 `migrations-roundtrip` 执行它（`scripts/fork-rollback-v0174.sh`）。
 
+## 2026-12-31 同步：v0.18.0
+
+合并基 `62f74502c`（v0.17.4），上游 tag `v0.18.0`（`6fa2e2ea9`），99 个提交，不带 tag 之后的提交。合并提交 `c6fcf4db6` 只解决文本冲突；语义修复、打码、回滚脚本是之后的单独提交，所以合并提交自己编译不过。
+
+**文本冲突 11 个文件、13 处**，没有舍弃 fork 功能，也没有改上游行为：
+
+| 文件 | 处数 | 解法 |
+|---|---|---|
+| `CLI_AND_DAEMON.md` | 1 | fork 的仓库缓存几行保留，工作区根目录一行用上游新版 |
+| `apps/web/app/(auth)/login/page.tsx` | 1 | 上游的新结构（在桌面打开的提示）加 fork 的 `oidc` |
+| `packages/core/package.json` | 1 | 两边的 export 都留 |
+| `packages/views/chat/components/chat-conversation-body.tsx` | 2 | 导入都留；fork 的「已迭代」横幅与上游的 `pendingFocusRequest` 都留 |
+| `packages/views/chat/components/chat-session-header.tsx` | 1 | 上游的「在桌面打开」在前，fork 的菜单项在后 |
+| `packages/views/search/root-view.tsx` | 1 | 用上游的 `useProjectWorkbenchEnabled`，保留 `landingPathFor` |
+| `packages/views/settings/components/preferences-tab.tsx` | 2 | 默认落地页与新标签页两行、「启动」与「桌面应用」两节都留 |
+| `packages/views/settings/components/use-settings-search-index.ts` | 1 | 两边的条目都留 |
+| `server/go.sum` | 1 | 取并集 |
+| `server/internal/daemon/daemon.go` | 1 | 两个变量都留 |
+| `server/internal/handler/config.go` | 1 | 上游的 `PasskeySignInAvailable` 与 fork 的密码、OIDC 配置都留 |
+
+**文本合并不报、需要单独修的**：
+
+- **密码和 OIDC 登录的会话**：上游把会话分成浏览器 cookie（`client=login`）和响应体里的令牌（`client=login_token`），浏览器推送只认前者。`passwordauth.go`、`oidcauth.go` 改用 `issueLoginSessions`。可信代理的类型也改成了 `netip.Prefix`。
+- **恢复放弃的聊天草稿**：上游把失败原因分成原文 `diagnostic`（只用来判断）和打码后的文本（用来存）。fork 加在 `service/task.go` 的调用改传 `diagnostic`，否则判断读到的是打码后的文字。
+- **Super Agent 的系统消息不推送到浏览器**：订阅了推送的浏览器不再显示本地横幅，而 fork 的 `PostRouterChatNotice` 不发 `chat:done`，上游的推送看不到它。`browser_delivery.go` 多接一个事件。
+- **精简版运行说明**：原来写 `in_review` 不会唤醒父任务，现在父任务可以设成「子任务交付即唤醒」，`runtime_config_lean.go` 跟上上游的说法。
+
+**两步验证（#13879）**：上游删掉了开关 `two_factor_auth`，对所有人开放。设了第二步的账号，邮箱验证码、Google 和**密码登录都要第二步**；**OIDC 登录不要**，由 IdP 负责。环境里残留的 `FF_TWO_FACTOR_AUTH=false` 不起作用。`TestPasswordLoginRequiresSecondFactor`（含残留开关为关的情况）、`TestOIDCSignInSkipsSecondFactor` 检查。
+
+**OAuth 撤销（#14019）**：只改 Multica 自己作为授权方的 `/oauth/revoke`：现在校验客户端身份，撤销失败会报错而不是返回成功。fork 的自动续期（`mcpoauth/keepalive.go`）和聊天里的「重新登录」按钮是 Multica 作为客户端去连别人的 MCP，两者没有共用的代码路径，不用改。
+
+**凭据打码（#13862）**：上游在评论、提问和运行结果写库前打码。fork 自己写正文的路径不经过那些函数，逐个核对如下。规则和上游一样：智能体写的正文用 `redact.Comment`，写库前做；人写的文字不改。
+
+| 位置 | 结论 |
+|---|---|
+| `evolution/apply.go` | 补：提案 issue 上的评论 |
+| `evolution/proposal_store.go` | 补：提案 issue 的标题和描述 |
+| `evolution/effect_store.go` | 补：收件箱的标题和正文；评论走 `apply.go` 的同一个函数 |
+| `evolution/notice.go` | 不需要：只有固定文案 |
+| `service/router_chat_notice.go` | 补：消息入口，存下来的和通知里的预览都是打码后的 |
+| `service/router_chat_run.go` | 补：批次消息 |
+| `service/chat_iteration_handoff_fork.go` | 补：交接消息 |
+| `chatiterate/iterate.go`、`handoff.go`、`auto.go` | 补：交接文档、决定卡和带到新会话的历史 |
+| `agentrouter/notice.go` | 补：收件箱通知 |
+| `agentrouter/exclusion.go` | 补：排除的理由 |
+| `agentrouter/owner_todo.go` | 补：待办卡的标题、正文、选项和撤回理由；键、issue 和 HEAD 不动 |
+
+不打码的：
+
+- Owner 自己写的待办备注和答复（`router_owner_todo_note`、`owner_words`）：人写的文字，和上游一致。
+- 进化提案里要逐字应用的配置值：提案入库前由 `evolution.Redact` 检查，带凭据的直接拒绝。
+- `router_event`、`router_hold`：只有 id 和状态。
+- 智能体的订阅状态：智能体自己的工作数据，进批次消息时打码。
+
+`TestOwnerTodoMasksCredentials`、`TestOwnerNoticeMasksCredentials`、`TestExclusionReasonMasksCredentials`、`TestIterateMasksCredentialsInItsCopies`、`TestEvolutionProposalMasksCredentials`、`TestEvolutionEffectMasksCredentials`、`TestRouterChatWritesMaskCredentials` 检查。以后 fork 新增写正文的路径，也要在写库前打码。
+
+**行为变化**：
+
+- **评论列表默认只返回最近 200 条**，`--limit` 最大 2000，更早的用 `X-Multica-Next-Before` 游标取。靠一次调用拿到全部评论的脚本和智能体说明要改。
+- 访问令牌读很大的评论列表另有限流（每人每个 issue 每小时 30 次），跟随 API 限流的动作，没开 API 限流就不生效。
+- 父任务可以设成「子任务交付即唤醒」。新建的工作区默认是这样，已有的工作区不变，仍等子任务关闭。
+- 停在 blocked 的 issue，按处理人路由的评论现在会起运行。
+- 指派给小队时，负责人的运行环境离线也会排队，不再拒绝。
+- `task:progress` 不再经 WebSocket 发给客户端。
+- `/oauth/revoke` 校验客户端并报告失败。
+- 技能附件上限提高到 2 MiB。
+- 新的项目工作台有单独的开关 `new_project`，默认关。
+
+**升级 daemon 才有的**（先升服务端，再升 daemon；旧 daemon 能继续用）：
+
+- Codex 首轮没有输出时最多等 6 分钟，不再过早判失败。
+- 运行时写进 worktree 的文件不会进智能体的提交；环境还在使用的 worktree 不清理。
+- 一次 WebSocket 请求检查全部运行中的任务；本地 PR 有变化时才同步。
+
+**变量**：
+
+- **`MULTICA_TRUSTED_PROXIES` 现在管所有取客户端地址的地方**（限流、webhook、请求日志、审计）。`RATE_LIMIT_TRUSTED_PROXIES` 是弃用的旧名，仍然有效，两个都设时取并集。只设了旧名的部署不用马上改；两个设得不一样的，上线前确认并集里的地址段都可信。
+- 新的可选变量：`WEB_PUSH_PRIVATE_KEY`、`WEB_PUSH_CONTACT`（两个都设才开浏览器推送）、`RATE_LIMIT_API_PAT_UNIT_BYTES`、`RATE_LIMIT_API_PAT_HEAVY_COMMENT*`。
+- 身份验证器应用要配 `MULTICA_TWO_FACTOR_SECRET_KEY`，没配就只能用 passkey。
+
+**迁移 1055–1062（上游，8 个）**：与 fork 的 9000 段不冲突，不改 fork 的表，不删外键。**不是只加表**：
+
+| 迁移 | 内容 | 存量数据 |
+|---|---|---|
+| 1055 | **改现有约束**：`issue_child_event.kind` 的 CHECK 多 `changed`、`ran` 两种；加列 `previous_status`；加触发器，子任务的运行结束时记事件 | 旧约束是新约束的子集，存量数据必然满足。新约束先不校验（`NOT VALID`），只短暂独占这张表，`lock_timeout` 2 秒，拿不到就失败，下次启动重试 |
+| 1056 | 校验 1055 的约束 | 扫描全表，不挡读写 |
+| 1057 | `issue.status_changed_at` 列和触发器 | 存量行取迁移那一刻，不重写表 |
+| 1058 | 替换视图 `effective_issue_blocker` | 结果不变，只是更快 |
+| 1059、1061、1062 | 索引，`CONCURRENTLY` | 不改数据 |
+| 1060 | 新表 `browser_push` | 新表 |
+
+**退不回原状的**：结构都能退回；1055 自己的 down 把旧约束留在未校验状态，回滚脚本补上校验。数据会丢：浏览器推送的订阅（1060），issue 状态最近一次变化的时间（1057），子任务事件的 `previous_status` 和还没处理的 `changed`、`ran` 事件（1055）。
+
+**回滚**：
+
+1. **只换回 v0.17.4 镜像，数据库留在新版**：可以，不用跑脚本。但旧镜像的两步验证默认关：不设 `FF_TWO_FACTOR_AUTH=true` 就不问第二步。
+2. **数据库也退到 1054**：停掉全部新版实例，等请求结束，确认不会被自动拉起，再执行
+
+   ```sh
+   psql "$DATABASE_URL" -X -f server/rollback/v0180_1055_1062.sql
+   ```
+
+   看到最后一行 `rolled back 1055-1062: …` 再启动旧镜像。
+3. 库里有浏览器推送的订阅时，脚本列出条数并拒绝，什么都不改。确认可以丢，加 `-v accept_data_loss=1`；各人要在各自的浏览器里重新打开。1055 和 1057 的数据不计数，直接丢。
+4. 再往前退：接着按上一节执行 `v0174_1046_1054.sql` 等。
+
+脚本中断后可以直接重跑，也可以改为 `migrate up` 继续升级。CI 的 `migrations-roundtrip` 执行它（`scripts/fork-rollback-v0180.sh`）。
+
 ## 一次操作只起一次运行（M-280）
 
 逻辑在 fork 自己的文件里（见 `docs/fork-run-dedup.md`），上游文件只各加一行钩子，同步时确认它们还在原位、上下文语义没变：
