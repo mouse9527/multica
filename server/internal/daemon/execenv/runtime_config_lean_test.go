@@ -479,7 +479,7 @@ func TestLeanBriefFollowsUpstreamSync1203(t *testing.T) {
 
 	// in_review does not advance stage barriers (MUL-10465).
 	builtin := buildMetaSkillContentLean("claude", contexts["issue-builtin-statuses"])
-	if !strings.Contains(builtin, "`in_review` neither starts a later stage nor wakes the parent") {
+	if !strings.Contains(builtin, "`in_review` does not start a later stage, which waits until the sub-issue is done or closed; the parent's wakeup waits for that too, unless the parent wakes once its sub-issues are delivered") {
 		t.Error("built-in status lean brief lacks the in_review stage rule")
 	}
 	if strings.Contains(builtin, "stage barriers depend on it") {

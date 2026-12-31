@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -58,7 +58,7 @@ type PasswordStatusResponse struct {
 // argon2id settings (including parameters that do not fit the hashing memory
 // budget) leave the feature off rather than store weak hashes or overrun
 // memory.
-func (h *Handler) MountPasswordAuth(r chi.Router, requireAuth func(http.Handler) http.Handler, trustedProxies []*net.IPNet) {
+func (h *Handler) MountPasswordAuth(r chi.Router, requireAuth func(http.Handler) http.Handler, trustedProxies []netip.Prefix) {
 	if !passwordauth.Enabled(os.Getenv) {
 		return
 	}
@@ -77,7 +77,7 @@ func (h *Handler) MountPasswordAuth(r chi.Router, requireAuth func(http.Handler)
 
 // mountPasswordAuth registers the routes on svc. The routes use svc itself;
 // h.PasswordAuth only tells /api/config that they exist.
-func (h *Handler) mountPasswordAuth(r chi.Router, svc *passwordauth.Service, requireAuth func(http.Handler) http.Handler, trustedProxies []*net.IPNet) {
+func (h *Handler) mountPasswordAuth(r chi.Router, svc *passwordauth.Service, requireAuth func(http.Handler) http.Handler, trustedProxies []netip.Prefix) {
 	h.PasswordAuth = svc
 	r.Post("/auth/password-login", func(w http.ResponseWriter, r *http.Request) {
 		h.passwordLogin(w, r, svc, middleware.ClientIP(r, trustedProxies))
@@ -159,7 +159,7 @@ func (h *Handler) passwordLogin(w http.ResponseWriter, r *http.Request, svc *pas
 		return
 	}
 
-	tokenString, err := h.issueJWT(user)
+	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
 		// A deleted account (M-644) answers like an unknown email; its
 		// password is removed by the account deletion cleanup.
@@ -175,7 +175,7 @@ func (h *Handler) passwordLogin(w http.ResponseWriter, r *http.Request, svc *pas
 		writeError(w, http.StatusInternalServerError, "failed to generate token")
 		return
 	}
-	if err := auth.SetAuthCookies(w, tokenString); err != nil {
+	if err := auth.SetAuthCookies(w, cookieToken); err != nil {
 		slog.Warn("failed to set auth cookies", "error", err)
 	}
 	if h.CFSigner != nil {

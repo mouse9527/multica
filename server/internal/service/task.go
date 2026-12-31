@@ -6469,7 +6469,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// the worst case is the member keeping the sent message, which is the
 	// behaviour before M-312.
 	if task.ChatSessionID.Valid && retried == nil {
-		payload, rerr := s.restoreGaveUpChatDraft(ctx, task, errMsg)
+		payload, rerr := s.restoreGaveUpChatDraft(ctx, task, diagnostic)
 		if rerr != nil {
 			slog.Warn("fail task: restore chat draft after model API give-up failed",
 				"task_id", util.UUIDToString(taskID),

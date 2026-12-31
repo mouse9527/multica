@@ -242,7 +242,7 @@ func (h *Handler) oidcExchange(w http.ResponseWriter, r *http.Request, provider 
 	// its answer is trusted as is. amr and acr are not checked, so a provider
 	// that does not enforce multi-factor lets an account in without its own
 	// second factor.
-	tokenString, err := h.issueJWT(user)
+	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
 		if errors.Is(err, auth.ErrAccountDeleted) {
 			writeOIDCAccountDeleted(w)
@@ -255,7 +255,7 @@ func (h *Handler) oidcExchange(w http.ResponseWriter, r *http.Request, provider 
 		writeError(w, http.StatusInternalServerError, "failed to generate token")
 		return
 	}
-	if err := auth.SetAuthCookies(w, tokenString); err != nil {
+	if err := auth.SetAuthCookies(w, cookieToken); err != nil {
 		slog.Warn("failed to set auth cookies", "error", err)
 	}
 	if h.CFSigner != nil {

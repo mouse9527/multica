@@ -45,7 +45,7 @@ func pwSession(t *testing.T, userID string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := testHandler.issueJWT(user)
+	token, err := testHandler.issueJWT(user, auth.SessionClientLogin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +524,7 @@ func TestSetMyPassword(t *testing.T) {
 func TestSetMyPasswordNeedsExistingUser(t *testing.T) {
 	s := newPasswordTestServer(t)
 	ghost := "00000000-0000-4000-8000-00000000abcd"
-	session, err := testHandler.issueJWT(db.User{ID: parseUUID(ghost), Email: "pw-ghost@example.test"})
+	session, err := testHandler.issueJWT(db.User{ID: parseUUID(ghost), Email: "pw-ghost@example.test"}, auth.SessionClientLogin)
 	if err != nil {
 		t.Fatal(err)
 	}

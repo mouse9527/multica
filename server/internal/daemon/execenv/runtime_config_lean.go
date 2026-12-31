@@ -342,7 +342,7 @@ func writeWorkflowIssueLean(b *strings.Builder, ctx TaskContextForEnv) {
 
 	b.WriteString("**Issue status — write the state the issue is in, whenever it changes** (skip any status call your Agent Identity forbids)\n\n")
 	b.WriteString("Status is the ISSUE's state, not your run's: write a new value the moment your work changes it, mid-turn included, and only when it differs from the current one:\n\n")
-	b.WriteString("- You delivered what the issue asks for and it awaits acceptance → `in_review` (a sub-issue in a stage too). `done` stays human: `in_review` neither starts a later stage nor wakes the parent; both wait until the sub-issue is done or closed.\n")
+	b.WriteString("- You delivered what the issue asks for and it awaits acceptance → `in_review` (a sub-issue in a stage too). `done` stays human: `in_review` does not start a later stage, which waits until the sub-issue is done or closed; the parent's wakeup waits for that too, unless the parent wakes once its sub-issues are delivered.\n")
 	b.WriteString("- The work continues beyond this turn — you dispatched sub-issues, or delivered one part with more underway → `in_progress`.\n")
 	b.WriteString("- You cannot proceed without something you are missing → `blocked`, and post a comment explaining the blocker unless your Agent Identity forbids issue comments.\n")
 	if ctx.IsSquadLeader {

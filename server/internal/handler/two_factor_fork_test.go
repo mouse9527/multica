@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/oidcauth/oidctest"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/twofactor"
@@ -35,13 +35,30 @@ func newPasswordTwoFactorUser(t *testing.T) (s *passwordTestServer, userID, emai
 	return s, userID, email, secret, recoveryCodes, signIn
 }
 
-// wantSessionFor checks that resp signed userID in: a token and the cookie.
+// wantSessionFor checks that resp signed userID in: a token and the cookie,
+// each a session of its own kind. Only the cookie counts as a browser session
+// (browser push asks for one), and the token goes to Desktop or the CLI.
 func wantSessionFor(t *testing.T, resp *testutil.Response, userID string) {
 	t.Helper()
 	var login LoginResponse
 	resp.Want(http.StatusOK).JSON(&login)
 	if login.Token == "" || login.User.ID != userID || !hasAuthCookie(resp) {
 		t.Fatalf("token present %t, cookie %t, user %+v", login.Token != "", hasAuthCookie(resp), login.User)
+	}
+	client := func(token string) any {
+		claims, err := auth.ParseSessionToken(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return claims[auth.SessionClientClaim]
+	}
+	if got := client(login.Token); got != auth.SessionClientLoginToken {
+		t.Errorf("response token is a %v session", got)
+	}
+	for _, c := range resp.Result().Cookies() {
+		if c.Name == auth.AuthCookieName && client(c.Value) != auth.SessionClientLogin {
+			t.Errorf("cookie is a %v session", client(c.Value))
+		}
 	}
 }
 
@@ -59,9 +76,11 @@ func TestPasswordLoginRequiresSecondFactor(t *testing.T) {
 	wantSessionFor(t, completeSignIn(t, challenge, twoFactorMethodTOTP, freshTOTP(t, userID, secret)), userID)
 	wantSessionFor(t, completeSignIn(t, wantSecondFactorChallenge(t, signIn()), twoFactorMethodRecoveryCode, recoveryCodes[0]), userID)
 
-	t.Run("switched off", func(t *testing.T) {
-		withFeatureFlag(t, testHandler, featureflags.TwoFactorAuth, false)
-		wantSessionFor(t, signIn(), userID)
+	// The flag upstream had until v0.18.0. A deployment may still set it off;
+	// that must not take the second step away.
+	t.Run("the removed flag switched off", func(t *testing.T) {
+		withFeatureFlag(t, testHandler, "two_factor_auth", false)
+		wantSecondFactorChallenge(t, signIn())
 	})
 	if _, err := twofactor.Remove(context.Background(), testHandler.Queries, parseUUID(userID)); err != nil {
 		t.Fatal(err)

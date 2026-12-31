@@ -39,7 +39,7 @@ func (h *Handler) StartBrowserPush(ctx context.Context, bus *events.Bus) {
 			slog.Warn("browser push capacity reached")
 		}
 	}
-	for _, t := range []string{protocol.EventInboxNew, protocol.EventChatDone, protocol.EventProjectChatActivity} {
+	for _, t := range []string{protocol.EventInboxNew, protocol.EventChatDone, protocol.EventChatReplyNotification, protocol.EventProjectChatActivity} {
 		bus.Subscribe(t, enqueue)
 	}
 	for range 8 {
@@ -94,6 +94,14 @@ func browserAlertFor(e events.Event) (browserAlert, bool) {
 	case protocol.EventChatDone:
 		p, ok := e.Payload.(protocol.ChatDonePayload)
 		if !ok || p.Notification == nil || p.Notification.WorkspaceID != a.workspace || a.chat == "" || p.ChatSessionID != a.chat {
+			return a, false
+		}
+		a.id = p.MessageID
+	case protocol.EventChatReplyNotification:
+		// Fork: router chat notices publish the personal alert on its own,
+		// without a chat:done. A subscribed browser shows only pushed alerts.
+		p, ok := e.Payload.(protocol.ChatReplyNotificationPayload)
+		if !ok || p.WorkspaceID != a.workspace || a.chat == "" || p.ChatSessionID != a.chat {
 			return a, false
 		}
 		a.id = p.MessageID

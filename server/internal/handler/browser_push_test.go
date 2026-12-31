@@ -70,6 +70,16 @@ func TestBrowserPushChatAudience(t *testing.T) {
 	if a, ok := browserAlertFor(e); !ok || a.user != "owner" || a.id != "m" || a.chat != "s" {
 		t.Fatal(a)
 	}
+	// Fork: a router chat notice carries its alert without a chat:done.
+	e.Type = protocol.EventChatReplyNotification
+	e.Payload = protocol.ChatReplyNotificationPayload{WorkspaceID: "w", ChatSessionID: "s", MessageID: "n"}
+	if a, ok := browserAlertFor(e); !ok || a.user != "owner" || a.id != "n" || a.chat != "s" || a.project {
+		t.Fatal(a)
+	}
+	e.Payload = protocol.ChatReplyNotificationPayload{WorkspaceID: "w", ChatSessionID: "other", MessageID: "n"}
+	if _, ok := browserAlertFor(e); ok {
+		t.Fatal("mixed chats")
+	}
 	e.Type = protocol.EventProjectChatActivity
 	e.Payload = protocol.ProjectChatActivityPayload{WorkspaceID: "w", ChatSessionID: "s", MessageID: "m"}
 	if a, ok := browserAlertFor(e); !ok || !a.project {
