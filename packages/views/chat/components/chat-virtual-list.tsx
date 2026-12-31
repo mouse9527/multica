@@ -78,7 +78,22 @@ export function ChatVirtualList<T extends Row>({
   // re-apply that correction. Unmounted rows are released automatically.
   const pendingHistory = useMemo(() => new WeakSet<Element>(), []);
   const prepend = useMemo(() => new PrependAnchor(), []); // mouse9527/multica fork (M-360)
+  const reportedHeight = useRef<number | undefined>(undefined);
+  const reportHeight = (height: number) => {
+    if (height === reportedHeight.current) return;
+    reportedHeight.current = height;
+    onHeightChange();
+  };
   const list = useVirtualizer({
+    // A resized row, the rows below it and the scroll extent must be painted
+    // together. A React render would land a frame later, with rows overlapping
+    // and the scroll position clamped to the old extent in between.
+    directDomUpdates: true,
+    directDomUpdatesMode: "position",
+    onChange: (instance) => {
+      reportHeight(instance.getTotalSize());
+      prepend.refresh(instance, data[0]?.key, first); // mouse9527/multica fork (M-360)
+    },
     count,
     getItemKey,
     getScrollElement: () => scroller,
@@ -147,7 +162,7 @@ export function ChatVirtualList<T extends Row>({
 
   const rows = list.getVirtualItems();
   const height = list.getTotalSize();
-  useLayoutEffect(onHeightChange, [height, onHeightChange]);
+  useLayoutEffect(() => reportHeight(list.getTotalSize()));
   const nearStart = rows.length > 0 && (list.scrollOffset ?? Infinity) < 300 &&
     (!following || height <= (list.scrollRect?.height ?? 0));
   const firstKey = data[0]?.key;
@@ -166,7 +181,7 @@ export function ChatVirtualList<T extends Row>({
   }, [nearStart, firstKey, startReached]);
 
   return (
-    <div className="relative" style={{ height }}>
+    <div ref={list.containerRef} className="relative">
       {rows.map((row) => {
         const index = row.index - first;
         const item = data[index];
@@ -176,7 +191,6 @@ export function ChatVirtualList<T extends Row>({
             ref={list.measureElement}
             data-index={row.index}
             className="absolute inset-x-0"
-            style={{ top: row.start }}
           >
             {item ? itemContent(index, item) : index < 0 ? header : footer}
           </div>

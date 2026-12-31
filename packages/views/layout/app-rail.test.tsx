@@ -23,9 +23,9 @@ const state = vi.hoisted(() => ({
   inboxItems: undefined as InboxItem[] | undefined,
   appForeground: true,
   inboxUnread: 0,
-  chatSessions: [] as { id: string; unread_count?: number }[],
+  chatSessions: [] as { id: string; unread_count?: number; owner_todo_open?: number }[],
   chat: { activeSessionId: null as string | null, isOpen: false },
-  stuck: [] as unknown[],
+  offlineRuns: null as { count: number } | null,
   desktop: false,
   markAllInboxRead: vi.fn(),
   markAllChatsRead: vi.fn(),
@@ -33,7 +33,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
-  useIsGuest: () => state.guest,
+  useCurrentMember: () => ({ role: state.guest ? "guest" : "member", isLoading: false }),
 }));
 vi.mock("../navigation", () => ({
   AppLink: ({
@@ -95,7 +95,7 @@ vi.mock("../common/use-app-foreground", () => ({
   useAppForeground: () => state.appForeground,
 }));
 vi.mock("./panels/team-status", () => ({
-  useTeamAgentStatus: () => ({ stuck: state.stuck }),
+  useOwnOfflineRunsAlert: () => state.offlineRuns,
 }));
 vi.mock("./rail-workspaces", () => ({ RailWorkspaces: () => null }));
 vi.mock("./help-launcher", () => ({ HelpLauncher: () => null }));
@@ -157,7 +157,7 @@ beforeEach(() => {
   state.inboxUnread = 0;
   state.chatSessions = [];
   state.chat = { activeSessionId: null, isOpen: false };
-  state.stuck = [];
+  state.offlineRuns = null;
   state.desktop = false;
   state.markAllInboxRead.mockReset();
   state.markAllChatsRead.mockReset();
@@ -467,8 +467,8 @@ describe("AppRail badges", () => {
     expect(link("/acme/agents")?.querySelector(".bg-warning")).toBeNull();
   });
 
-  it("flags Team when an agent is stuck", () => {
-    state.stuck = [{ id: "agent-1" }];
+  it("flags Team when runs wait on the viewer's offline machine", () => {
+    state.offlineRuns = { count: 1 };
     renderRail();
     expect(link("/acme/agents")?.querySelector(".bg-warning")).not.toBeNull();
   });
@@ -526,6 +526,19 @@ describe("AppRail chat badge", () => {
     state.appForeground = false;
     renderRail();
     expect(chatBadge()).toHaveAttribute("aria-label", "5");
+  });
+
+  // Fork: open owner to-do cards count too, even in the chat being read.
+  it("counts open owner to-dos, in the chat being read as well", () => {
+    state.chatSessions = [
+      { id: "a", unread_count: 2, owner_todo_open: 1 },
+      { id: "b", unread_count: 3, owner_todo_open: 0 },
+      { id: "c", unread_count: 4 },
+    ];
+    state.pathname = "/acme/chat";
+    state.chat = { activeSessionId: "a", isOpen: false };
+    renderRail();
+    expect(chatBadge()).toHaveAttribute("aria-label", "8");
   });
 });
 

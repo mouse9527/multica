@@ -27,6 +27,16 @@ export class PrependAnchor {
   }
 
   /**
+   * Call when the list changed without a commit: rows that only change size are
+   * moved in the DOM directly. Does nothing between inserting rows above and
+   * the write that follows, when `key` is already the new first row and what is
+   * remembered is still needed.
+   */
+  refresh(list: PrependGeometry, key: string | undefined, index: number) {
+    if (this.key !== undefined && this.key === key) this.remember(list, key, index);
+  }
+
+  /**
    * The offset that keeps the page as it was at scrollTop, now that rows were
    * inserted before the remembered first row; `estimated` when none were.
    */

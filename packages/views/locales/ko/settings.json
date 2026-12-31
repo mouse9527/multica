@@ -200,6 +200,9 @@
       "chat": "채팅",
       "hint": "로그인하거나 워크스페이스를 열 때 표시되는 페이지입니다. 데스크톱 앱은 이전에 열어 둔 탭을 그대로 복원합니다."
     },
+    "layout_title": "레이아웃",
+    "classic_layout": "이전 레이아웃 사용",
+    "classic_layout_description": "이 기기에만 적용됩니다. 프로젝트는 새 레이아웃을 유지합니다. 이전 레이아웃은 추후 삭제됩니다.",
     "region_title": "언어 및 시간",
     "issue_fields_title": "태스크 생성 시 표시할 필드",
     "issue_fields": {

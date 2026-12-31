@@ -49,6 +49,7 @@ import { setCurrentWorkspace } from "@multica/core/platform";
 import type { Workspace } from "@multica/core/types";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useNavigation } from "../../navigation";
+import { privateProjectOverviewOptions } from "@multica/core/projects/queries";
 import { PrivateProjectsSection } from "./private-projects-section";
 import { ChatIterateThresholdSection } from "../../chat-iterate/chat-iterate-threshold-section";
 import { useT } from "../../i18n";
@@ -168,6 +169,12 @@ export function WorkspaceTab() {
   const currentMember = members.find((m) => m.user_id === user?.id) ?? null;
   const canManageWorkspace = currentMember?.role === "owner" || currentMember?.role === "admin";
   const isOwner = currentMember?.role === "owner";
+  // The optional owner-only section sits immediately above destructive
+  // actions. Keep those targets out of the way until its presence is known.
+  const { isLoading: privateProjectsLoading } = useQuery({
+    ...privateProjectOverviewOptions(wsId ?? ""),
+    enabled: !!wsId && membersFetched && isOwner,
+  });
   // Mirror the backend invariant (server/internal/handler/workspace.go:569):
   // a workspace must always have at least one owner, so the sole owner can't
   // leave. Pre-flight here instead of letting the 400 round-trip become a
@@ -536,7 +543,7 @@ export function WorkspaceTab() {
       {/* Modified by the mouse9527/multica fork: chat iteration thresholds (M-425). */}
       {membersFetched ? <ChatIterateThresholdSection canManage={canManageWorkspace} /> : null}
 
-      {membersFetched && (
+      {membersFetched && !privateProjectsLoading && (
         <SettingsSection title={t(($) => $.workspace.danger_zone)}>
           <SettingsCard>
             <SettingsRow
