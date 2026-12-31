@@ -26,7 +26,9 @@
 #  10. so can the upstream v0.18.0 migrations (1055-1062), alone and followed by
 #      1046-1054 (scripts/fork-rollback-v0180.sh);
 #  11. so can the upstream v0.19.0 migrations (1063-1072), alone and followed by
-#      1055-1062 (scripts/fork-rollback-v0190.sh).
+#      1055-1062 (scripts/fork-rollback-v0190.sh);
+#  12. so can upstream migration 1079, alone and followed by 1063-1072, and
+#      filling the gap below it later works (scripts/fork-rollback-1079.sh).
 #
 # Fork migrations are the versions numbered FORK_MIGRATION_FLOOR and above.
 # Upstream ships forward-only migrations whose down files raise on purpose, so
@@ -241,6 +243,10 @@ check_rollback_v0180
 # shellcheck source=scripts/fork-rollback-v0190.sh
 source "$head_repo/scripts/fork-rollback-v0190.sh"
 check_rollback_v0190
+
+# shellcheck source=scripts/fork-rollback-1079.sh
+source "$head_repo/scripts/fork-rollback-1079.sh"
+check_rollback_1079
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures comparison(s) failed"
