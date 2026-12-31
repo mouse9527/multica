@@ -185,7 +185,7 @@ SQL
   compare v0190-refused-schema-unchanged v0190-upgraded v0190-refused
   m1010_query v0190-refused-data-unchanged "$db" 1 'SELECT count(*) FROM "user" WHERE suspended_at IS NOT NULL;'
 
-  echo "UPDATE workspace_share_link SET code = NULL, code_sealed = '\\x01' WHERE code = 'open';" | m1011_psql "$db"
+  echo "UPDATE workspace_share_link SET code = NULL, code_sealed = decode('01', 'hex') WHERE code = 'open';" | m1011_psql "$db"
   m1010_fails v0190-sealed-code-stops-rollback v0190_rollback_accepting_loss "$db" \
     '1 share link code(s) are sealed'
   # What agent_secrets decrypt leaves.
