@@ -1122,8 +1122,8 @@ FROM workspace_share_link WHERE is_active AND created_at < '2026-11-29 00:00:00+
 
 上游 [#14293](https://github.com/multica-ai/multica/pull/14293)（`bc80d22ec`），在 v0.19.0 之后、还没进发版。只挑这一个提交，没有冲突，内容和上游逐行一致；不依赖 v0.19.0 之后的其他提交。**以后同步到包含它的版本时**，这些文件两边相同，保留一份即可。
 
-- **上限**：同一邮箱、同一用途（登录、注销账号、开启两步验证各算各的），从第一次发码起 24 小时内发满 10 次后，每小时最多再发一次；24 小时过后重新计数。两次之间至少隔 60 秒，和以前一样。`name+tag@` 和 `name@` 合并计数。用掉一个验证码，这个用途的计数清零。
-- **和按邮箱锁定的关系**：两者各记各的表，同时生效。锁定（`verification_code_lockout`）管输错次数，上限（`verification_code_send`）管发码次数；输错、锁定、锁定到期都不影响发码计数，换新码也不解除锁定。只有验证码登录成功才同时清掉两者。`verification_code_limits_fork_test.go` 检查。
+- **上限**：同一邮箱、同一用途（登录、注销账号、开启两步验证各算各的），从第一次发码起 24 小时内发满 10 次后，每小时最多再发一次；满 24 小时、并且到了允许再发的时间，才重新计数：例如第 10 次在第 23 小时 50 分发出，要等到第 24 小时 50 分。两次之间至少隔 60 秒，和以前一样。`name+tag@` 和 `name@` 合并计数。用掉一个验证码，这个用途的计数清零。
+- **和按邮箱锁定的关系**：两者各记各的表，同时生效。锁定（`verification_code_lockout`）管输错次数，上限（`verification_code_send`）管发码次数；输错、锁定、锁定到期都不影响发码计数，换新码也不解除锁定。只有输对验证码才同时清掉两者；开了两步验证的账号，此时还没完成登录。`verification_code_limits_fork_test.go` 检查。
 - **密码和 OIDC 登录**不看也不清这两张表，到了上限照常能登录，同一个测试文件检查。
 - **解除某个邮箱的上限**：`DELETE FROM verification_code_send WHERE email = '<去掉 +tag 的小写邮箱>';`
 
@@ -1135,7 +1135,7 @@ FROM workspace_share_link WHERE is_active AND created_at < '2026-11-29 00:00:00+
 psql "$DATABASE_URL" -X -f server/rollback/1079_verification_code_send.sql
 ```
 
-看到 `rolled back 1079: …` 再继续。只丢最近 24 小时的发码计数。
+看到 `rolled back 1079: …` 再继续。只丢最近 24 小时的发码计数。已经执行了 1080 或更新的上游迁移时，脚本会列出它们并拒绝，先退掉那些；补进来的 1073–1078 不挡。
 
 ## 一次操作只起一次运行（M-280）
 

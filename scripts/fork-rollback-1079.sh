@@ -10,7 +10,9 @@
 #      already undone;
 #   3. 1063-1072 can be rolled back only after 1079;
 #   4. a migration numbered in the gap that arrives later is applied, and 1079
-#      is not applied again.
+#      is not applied again; that migration does not stop the script;
+#   5. a later upstream migration does: refused, with the table, its counts and
+#      schema_migrations unchanged.
 
 # shellcheck disable=SC2154 # set by fork-migrations-roundtrip.sh
 
@@ -112,7 +114,33 @@ check_rollback_1079() {
       m1011_fail "v1079-gap-filled-later: want 1073 applied and 1079 skipped"
     fi
     m1010_query v1079-gap-keeps-counts "$db" 3 'SELECT sent_count FROM verification_code_send;'
+    if v1079_succeeds "$db"; then
+      m1010_query v1079-gap-does-not-stop-rollback "$db" '1073_gap_probe' \
+        "SELECT string_agg(version, ' ') FROM schema_migrations WHERE version ~ '^107[3-9]_' AND to_regclass('verification_code_send') IS NULL;"
+    else
+      m1011_fail "v1079-gap-does-not-stop-rollback"
+    fi
   else
     m1011_fail "v1079-gap-filled-later"
+  fi
+
+  # 5. A later migration changed the table.
+  cp -R "$work_dir/v1079-full" "$work_dir/v1079-later"
+  echo 'ALTER TABLE verification_code_send ADD COLUMN later_probe INTEGER;' \
+    >"$work_dir/v1079-later/migrations/1080_later_probe.up.sql"
+  m1011_clone v1079_upgraded "$db"
+  echo "INSERT INTO verification_code_send VALUES ('later@example.test', 'login', now(), 4, now());" | m1011_psql "$db"
+  if m1011_quiet migrate "$work_dir/migrate-head" "$work_dir/v1079-later" "$db" up; then
+    dump_schema "$db" v1079-later-before
+    m1011_recorded "$db" v1079-later-before
+    m1010_fails v1079-later-migration-refused v1079_rollback "$db" \
+      'later upstream migrations are applied (1080_later_probe); undo them before 1079'
+    dump_schema "$db" v1079-later-after
+    m1011_recorded "$db" v1079-later-after
+    compare v1079-refused-schema-unchanged v1079-later-before v1079-later-after
+    compare v1079-refused-recorded-unchanged v1079-later-before-recorded v1079-later-after-recorded
+    m1010_query v1079-refused-keeps-counts "$db" 4 'SELECT sent_count FROM verification_code_send;'
+  else
+    m1011_fail "v1079-later-migration-refused"
   fi
 }
