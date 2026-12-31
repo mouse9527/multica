@@ -11,6 +11,8 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/evolution"
+	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -72,6 +74,63 @@ func TestEvolutionEffectMasksCredentials(t *testing.T) {
 	wantForkMasked(t, "rollback suggestion", comment)
 	wantForkMasked(t, "inbox title", title)
 	wantForkMasked(t, "inbox body", body)
+}
+
+func TestEvolutionCondenseReviewMasksCredentials(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	visibleAgent(t, "condense "+forkMaskToken, longInstructions(30))
+	f := newCondenseFixture(t)
+	var candidates, description string
+	dbfx.QueryRow(t, `SELECT candidates::text FROM evolution_review WHERE id = $1`, f.reviewID).Scan(&candidates)
+	dbfx.QueryRow(t, `SELECT description FROM issue WHERE id = $1`, f.reviewIssueID).Scan(&description)
+	wantForkMasked(t, "review candidates", candidates)
+	wantForkMasked(t, "review description", description)
+}
+
+func TestIterateChatSessionMasksCredentialsInEvents(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	agentID := createHandlerTestAgent(t, "ChatIterateMaskAgent", []byte("[]"))
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM chat_message WHERE chat_session_id IN (SELECT id FROM chat_session WHERE agent_id = $1)`, agentID)
+		dbfx.Exec(t, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
+		dbfx.Exec(t, testutil.DeleteChatSessionsWhere(`agent_id = $1`), agentID)
+	})
+	sessionID := createHandlerTestChatSession(t, agentID)
+	title := "deploy " + forkMaskToken
+	dbfx.Exec(t, `UPDATE chat_session SET title = $2 WHERE id = $1`, sessionID, title)
+	withFeatureFlag(t, testHandler, featureflags.ChatIterateV1, true)
+
+	var mu sync.Mutex
+	titles, messages := map[string]string{}, map[string]string{}
+	testHandler.Bus.Subscribe(protocol.EventChatSessionCreated, func(e events.Event) {
+		if p, ok := e.Payload.(protocol.ChatSessionCreatedPayload); ok {
+			mu.Lock()
+			titles[p.ChatSessionID] = p.Title
+			mu.Unlock()
+		}
+	})
+	testHandler.Bus.Subscribe(protocol.EventChatMessage, func(e events.Event) {
+		if p, ok := e.Payload.(protocol.ChatMessagePayload); ok {
+			mu.Lock()
+			messages[p.ChatSessionID] = p.Content
+			mu.Unlock()
+		}
+	})
+	var got IterateChatSessionResponse
+	testutil.Call(t, testHandler.IterateChatSession, iterateRequest(t, sessionID)).Want(http.StatusOK).JSON(&got)
+	mu.Lock()
+	defer mu.Unlock()
+	wantForkMasked(t, "response title", got.NewSession.Title)
+	wantForkMasked(t, "created event", titles[got.NewSession.ID])
+	wantForkMasked(t, "notice event", messages[sessionID])
+	wantForkMasked(t, "carryover event", messages[got.NewSession.ID])
+	if got.OldSession.Title != title {
+		t.Errorf("the old chat's title changed: %q", got.OldSession.Title)
+	}
 }
 
 func TestRouterChatWritesMaskCredentials(t *testing.T) {

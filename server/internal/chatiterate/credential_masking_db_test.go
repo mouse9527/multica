@@ -6,15 +6,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
+// Split so that secret scanners do not read a real credential here.
+const maskedToken = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789AB"
+
 func TestIterateMasksCredentialsInItsCopies(t *testing.T) {
 	e := newEnv(t)
-	// Split so that secret scanners do not read a real credential here.
-	token := "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789AB"
+	const token = maskedToken
 	const plain = "run `token := r.Header.Get(\"X-Token\")`, then TOKEN=$(gh auth token)"
-	old := e.chat()
+	title := "deploy " + token
+	old := e.chat(testutil.Cols{"title": title})
 	e.superAgent(old)
 	e.message(old, "user", "deploy with "+token)
 	// The cut at maxMessageBytes falls into this credential: what is left of
@@ -30,8 +34,16 @@ func TestIterateMasksCredentialsInItsCopies(t *testing.T) {
 	var stored string
 	e.fx.QueryRow(t, `SELECT string_agg(content, E'\n') FROM chat_message WHERE chat_session_id = $1`, newID).Scan(&stored)
 	_, handoff := e.handoffOf(newID)
+	var newTitle, oldTitle, notice string
+	e.fx.QueryRow(t, `SELECT title FROM chat_session WHERE id = $1`, newID).Scan(&newTitle)
+	e.fx.QueryRow(t, `SELECT title FROM chat_session WHERE id = $1`, old).Scan(&oldTitle)
+	e.fx.QueryRow(t, `SELECT content FROM chat_message WHERE chat_session_id = $1 AND message_kind = $2`, old, KindNotice).Scan(&notice)
+	if oldTitle != title {
+		t.Errorf("the old chat's title changed: %q", oldTitle)
+	}
 	for name, text := range map[string]string{
 		"stored messages": stored, "carryover": res.Carryover.Content, "handoff": res.Handoff, "stored handoff": handoff,
+		"new title": newTitle, "notice in the old chat": notice,
 	} {
 		if strings.Contains(text, token[:8]) {
 			t.Errorf("%s holds a credential or a part of it:\n%s", name, text)

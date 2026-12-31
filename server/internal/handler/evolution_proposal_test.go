@@ -285,6 +285,10 @@ func TestEvolutionProposalRejections(t *testing.T) {
 		}, http.StatusUnprocessableEntity, evolution.RejectQuote},
 		{"member name", func(p map[string]any) { p["problem"] = "Zelda Quartz keeps reopening these issues." }, http.StatusUnprocessableEntity, evolution.RejectSensitive},
 		{"secret", func(p map[string]any) { p["rollback"] = "Use token mul_abcdefghijklmnop1234 to revert." }, http.StatusUnprocessableEntity, evolution.RejectSensitive},
+		{"daemon token in the change", func(p map[string]any) {
+			change := p["change"].(map[string]any)
+			change["after"] = change["after"].(string) + " Use mdt_" + strings.Repeat("0a", 20) + "."
+		}, http.StatusUnprocessableEntity, evolution.RejectSensitive},
 		{"stale before", func(p map[string]any) {
 			p["change"] = map[string]any{"before": "Text the agent does not have.", "after": "New text."}
 		}, http.StatusUnprocessableEntity, evolution.RejectStaleBefore},
@@ -299,6 +303,9 @@ func TestEvolutionProposalRejections(t *testing.T) {
 	}
 	if n := countProposals(t); n != 0 {
 		t.Fatalf("rejected proposals opened %d issues", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM evolution_proposal WHERE workspace_id = $1 AND target_id = $2`, testWorkspaceID, f.target); n != 0 {
+		t.Fatalf("rejected proposals left %d records to apply", n)
 	}
 }
 

@@ -6,6 +6,12 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 // Split so that secret scanners do not read a real credential here.
@@ -124,4 +130,32 @@ func TestExclusionReasonMasksCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantMasked(t, "stored exclusion", e.storedRows(`SELECT * FROM router_subscription_exclusion WHERE subscription_id = $1::uuid`, sub.ID))
+}
+
+// The hold keeps a copy of an inbox item, which may quote an issue's title.
+func TestHoldShadowMasksCredentials(t *testing.T) {
+	e := newEnv(t)
+	t.Cleanup(func() { e.fx.Exec(t, `DELETE FROM router_hold WHERE workspace_id = $1`, e.ws) })
+	issue := e.issue("masking hold")
+	sub := e.subscribe(e.agentA, ScopeIssueTree, issue)
+	record := func(title, body string) string {
+		t.Helper()
+		id := dbid.NewV7()
+		if err := NewHoldShadow(e.store).recordShadow(e.ctx, holdSub{scopeSub: scopeSub{ID: sub.ID, AgentID: e.agentA}, OwnerUserID: e.user}, db.CreateInboxItemParams{
+			ID: id, WorkspaceID: util.MustParseUUID(e.ws), RecipientType: "member", RecipientID: util.MustParseUUID(e.user),
+			Type: "mentioned", Severity: "info", IssueID: util.MustParseUUID(issue), Title: title,
+			Body: pgtype.Text{String: body, Valid: true},
+		}, nil, 0); err != nil {
+			t.Fatal(err)
+		}
+		return util.UUIDToString(id)
+	}
+	const sql = `SELECT title, item->>'title' AS item_title, item->>'body' AS body FROM router_hold WHERE inbox_item_id = $1::uuid`
+	wantMasked(t, "held title", e.storedRows(sql, record("Rotate "+maskedToken, "plain")))
+	wantMasked(t, "held body", e.storedRows(sql, record("plain", "leaked "+maskedToken)))
+	var body string
+	e.fx.QueryRow(t, `SELECT item->>'body' FROM router_hold WHERE inbox_item_id = $1::uuid`, record("plain", plainText)).Scan(&body)
+	if body != plainText {
+		t.Errorf("ordinary text changed: %q", body)
+	}
 }
