@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // An exclusion takes an issue and all of its descendants out of one
