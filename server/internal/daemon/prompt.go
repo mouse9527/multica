@@ -1123,9 +1123,7 @@ func buildChatPromptWithOptions(task Task, opts promptOpts) string {
 	}
 	if !opts.omitChatMessage {
 		message := task.ChatMessage
-		// A prompt for a new thread after a refused resume needs the whole input
-		// (forFreshFallback). mouse9527/multica fork (M-1113)
-		if task.PriorSessionID != "" && task.ChatResumeMessage != nil && !opts.forFreshFallback {
+		if task.PriorSessionID != "" && task.ChatResumeMessage != nil {
 			message = *task.ChatResumeMessage
 		}
 		fmt.Fprintf(&b, "User message:\n%s\n", message)

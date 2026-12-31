@@ -45,7 +45,7 @@ func (h *Handler) addHandoffReplyWake(ctx context.Context, issue db.Issue, conte
 	if err != nil || !handoff {
 		return triggers
 	}
-	assignee, ok := h.routeAssigneeFallback(ctx, issue, actorType, actorID, opts)
+	assignee, ok, _ := h.routeAssigneeFallback(ctx, issue, actorType, actorID, opts)
 	if !ok {
 		return triggers
 	}

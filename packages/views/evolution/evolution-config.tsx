@@ -45,7 +45,7 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { Loader2 } from "@multica/ui/icons";
 import { AppLink } from "../navigation";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
 
 type NumberField = "max_items_per_window" | "max_window_days" | "max_runs_per_day";
 
@@ -437,6 +437,7 @@ function RunIssueLink({ issueId, children }: { issueId: string; children: React.
 
 function RecentRuns({ runs }: { runs: EvolutionConfigState["runs"] }) {
   const { t } = useT("evolution");
+  const locale = useLocale();
   if (runs.length === 0) return null;
   const statusLabel = (status: string) =>
     status === "open"
@@ -451,7 +452,7 @@ function RecentRuns({ runs }: { runs: EvolutionConfigState["runs"] }) {
       <p className="text-caption text-muted-foreground">{t(($) => $.runs_title)}</p>
       <ul className="flex flex-col gap-1 text-body">
         {runs.map((run) => {
-          const label = `${new Date(run.created_at).toLocaleString()} · ${statusLabel(run.status)}${
+          const label = `${new Date(run.created_at).toLocaleString(locale)} · ${statusLabel(run.status)}${
             run.kind === "catch_up" ? ` · ${t(($) => $.run_catch_up)}` : ""
           }`;
           return (

@@ -70,11 +70,11 @@ func TestRefusedResumeGetsTheWholeBatch(t *testing.T) {
 	if p := buildChatPrompt(task); !strings.Contains(p, "SHORT batch") || strings.Contains(p, "WHOLE batch") {
 		t.Errorf("resumed prompt:\n%s", p)
 	}
-	if p := BuildPrompt(task, "codex", WithFreshFallbackContext()); !strings.Contains(p, "WHOLE batch") || strings.Contains(p, "SHORT batch") {
-		t.Errorf("fallback prompt for a new thread:\n%s", p)
-	}
+	// Both the fallback and the retry render the task without its session.
 	task.PriorSessionID = ""
-	if p := BuildPrompt(task, "claude"); !strings.Contains(p, "WHOLE batch") || strings.Contains(p, "SHORT batch") {
-		t.Errorf("fresh retry prompt:\n%s", p)
+	for _, provider := range []string{"codex", "claude"} {
+		if p := BuildPrompt(task, provider); !strings.Contains(p, "WHOLE batch") || strings.Contains(p, "SHORT batch") {
+			t.Errorf("%s prompt for a new session:\n%s", provider, p)
+		}
 	}
 }

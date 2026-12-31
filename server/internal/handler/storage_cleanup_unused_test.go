@@ -379,6 +379,8 @@ var storageCleanupIgnoredColumns = map[string]string{
 	"chat_session.rolling_summary":                   "summary of chat_message, which is read",
 	"client_usage_daily.provider_summary":            "usage figures",
 	"comment_delivery_obligation.comment_content":    "copy of comment.content, which is read",
+	"comment_external.avatar_url":                    "GitHub address (mouse9527/multica fork)",
+	"cross_workspace_read_grant.note":                "plain text (mouse9527/multica fork)",
 	"doc_revision.content":                           "merge base of a live edit, not shown",
 	"github_installation.account_avatar_url":         "GitHub address",
 	"github_pending_installation.account_avatar_url": "GitHub address",
@@ -450,7 +452,7 @@ func TestStorageCleanupReadsEachSourceByWorkspace(t *testing.T) {
 // ListReferencedAttachments or listed above.
 func TestStorageCleanupCoversEveryContentColumn(t *testing.T) {
 	scanned := map[string]bool{}
-	for _, line := range storageCleanupSourceLine.FindAllStringSubmatch(storageCleanupScanQuery(t), -1) {
+	for _, line := range storageCleanupSourceLine.FindAllStringSubmatch(storageCleanupScanQuery(t)+forkReferencedAttachmentsQuery, -1) {
 		for _, column := range storageCleanupColumnName.FindAllStringSubmatch(line[1], -1) {
 			scanned[column[1]+"."+column[2]] = true
 		}

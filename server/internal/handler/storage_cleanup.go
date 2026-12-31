@@ -186,6 +186,10 @@ func (h *Handler) referencedAttachments(ctx context.Context, workspaceID pgtype.
 	for _, id := range referenced {
 		used[id] = true
 	}
+	// mouse9527/multica fork: its own tables link files too.
+	if err := h.forkReferencedAttachments(ctx, workspaceID, ids, used); err != nil {
+		return nil, err
+	}
 	return used, nil
 }
 

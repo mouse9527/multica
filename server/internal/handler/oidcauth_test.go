@@ -202,14 +202,19 @@ func TestOIDCSignInSignupPolicy(t *testing.T) {
 		}
 	})
 
-	t.Run("disabled account", func(t *testing.T) {
+	t.Run("suspended account", func(t *testing.T) {
+		email := oidcTestEmail("suspended")
+		userID := dbfx.User(t, "Suspended OIDC", email)
 		r, idp := oidcRoutes(t, Config{AllowSignup: true})
-		idp.Set(func(s *oidctest.Server) { s.Email = "pdzzer68@embassybase.com" })
+		idp.Set(func(s *oidctest.Server) { s.Email = email })
+		forkSuspend(t, userID)
 
-		resp := oidcSignIn(t, r, idp, "").Want(http.StatusForbidden)
-		if got := resp.Map()["code"]; got != googleLoginCodeAccountDisabled {
-			t.Fatalf("code = %v", got)
+		wantOIDCSuspended(t, oidcSignIn(t, r, idp, ""))
+		if got := oidcBoundUser(t, idp); got != "" {
+			t.Fatalf("the refused sign-in bound the identity to %s", got)
 		}
+		forkUnsuspend(t, userID)
+		wantSessionFor(t, oidcSignIn(t, r, idp, ""), userID)
 	})
 }
 
@@ -327,38 +332,38 @@ func TestOIDCSignInRejectsSecondSubjectForBoundAccount(t *testing.T) {
 	}
 }
 
-// A bound account goes through the same access rules as before: a disabled
-// account stays refused.
+// A bound account goes through the same access rules as before: a suspended
+// account is refused until the suspension is lifted, and keeps its binding.
 func TestOIDCSignInBoundAccountStillChecked(t *testing.T) {
+	email := oidcTestEmail("bound-suspended")
+	userID := dbfx.User(t, "Bound Suspended OIDC", email)
 	r, idp := oidcRoutes(t, Config{AllowSignup: true})
-	disabled := dbfx.User(t, "Disabled OIDC", oidcTestEmail("disabled"))
-	idp.Set(func(s *oidctest.Server) { s.Email = oidcTestEmail("fresh") })
-	var subject string
-	idp.Set(func(s *oidctest.Server) { subject = s.Subject })
-	dbfx.Exec(t, `INSERT INTO user_oidc_identity (issuer, subject, user_id) VALUES ($1, $2, $3)`, idp.URL, subject, disabled)
-	dbfx.Exec(t, `UPDATE "user" SET email = 'pdzzer68@embassybase.com' WHERE id = $1`, disabled)
+	idp.Set(func(s *oidctest.Server) { s.Email = email })
+	wantSessionFor(t, oidcSignIn(t, r, idp, ""), userID)
 
-	resp := oidcSignIn(t, r, idp, "").Want(http.StatusForbidden)
-	if got := resp.Map()["code"]; got != googleLoginCodeAccountDisabled {
-		t.Fatalf("code = %v", got)
-	}
+	forkSuspend(t, userID)
+	wantOIDCSuspended(t, oidcSignIn(t, r, idp, ""))
+	// An address changed at the provider is no way around it.
+	idp.Set(func(s *oidctest.Server) { s.Email = oidcTestEmail("bound-renamed") })
+	wantOIDCSuspended(t, oidcSignIn(t, r, idp, ""))
+
+	forkUnsuspend(t, userID)
+	wantSessionFor(t, oidcSignIn(t, r, idp, ""), userID)
 }
 
-// A bound account signs in even when the email the provider sends now is on
-// the disabled list: the disabled check applies to the account that signs in.
-func TestOIDCSignInBoundAccountIgnoresProviderEmailOnDisabledList(t *testing.T) {
+// A bound account signs in even when the email the provider sends now is a
+// suspended account's: the check applies to the account that signs in.
+func TestOIDCSignInBoundAccountIgnoresSuspendedProviderEmail(t *testing.T) {
 	email := oidcTestEmail("bound-live")
 	userID := dbfx.User(t, "Bound Live OIDC", email)
+	suspendedEmail := oidcTestEmail("suspended-other")
+	forkSuspend(t, dbfx.User(t, "Suspended Other OIDC", suspendedEmail))
 	r, idp := oidcRoutes(t, Config{AllowSignup: false})
 	idp.Set(func(s *oidctest.Server) { s.Email = email })
 	oidcSignIn(t, r, idp, "").Want(http.StatusOK)
 
-	idp.Set(func(s *oidctest.Server) { s.Email = "pdzzer68@embassybase.com" })
-	var out LoginResponse
-	oidcSignIn(t, r, idp, "").Want(http.StatusOK).JSON(&out)
-	if out.User.ID != userID {
-		t.Fatalf("signed in as %s, want %s", out.User.ID, userID)
-	}
+	idp.Set(func(s *oidctest.Server) { s.Email = suspendedEmail })
+	wantSessionFor(t, oidcSignIn(t, r, idp, ""), userID)
 }
 
 // A new account and its binding commit together: when the binding cannot be

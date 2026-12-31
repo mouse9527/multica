@@ -1094,7 +1094,7 @@ CI 的 `migrations-roundtrip` 执行这些脚本（`scripts/fork-rollback-m1010.
 
 逻辑在 fork 文件里：`server/internal/crossread/`、`server/internal/middleware/cross_ws_read_fork.go`、`server/internal/handler/cross_ws_read_fork.go`、`server/internal/featureflags/cross_workspace_read_fork.go`、`server/cmd/multica/cmd_workspace_read_grant_fork.go`、`server/cmd/migrate/crossread_migrations.go`，迁移 `9028`–`9030`，说明见 `docs/cross-workspace-read.md`。上游文件里的钩子，都标着 `Modified for the mouse9527/multica fork (M-307)`：
 
-- `server/internal/middleware/auth.go`：`mat_` 分支里，`rejectTemporarilyDisabledUser` 之后、`checkTaskTokenWorkspaceTarget` 之前调用 `serveCrossWorkspaceRead`。它必须在 `checkTaskTokenWorkspaceTarget` 之前（那里会拒绝别的工作区），也必须在把 `X-Workspace-ID` 改写成绑定工作区之前（否则看不到请求指向哪里）。返回 false 时一切照旧。
+- `server/internal/middleware/auth.go`：`mat_` 分支里，`rejectDeniedUser` 之后、`checkTaskTokenWorkspaceTarget` 之前调用 `serveCrossWorkspaceRead`。它必须在 `checkTaskTokenWorkspaceTarget` 之前（那里会拒绝别的工作区），也必须在把 `X-Workspace-ID` 改写成绑定工作区之前（否则看不到请求指向哪里）。返回 false 时一切照旧。
 - `server/internal/middleware/workspace.go`：`buildMiddleware` 解析出工作区之后、任务令牌兜底检查之前调用 `serveCrossWorkspaceReaderMember`。
 - `server/internal/handler/actor_guards.go`：`isMachineCredentialActor` 多一个 `middleware.ActorSourceCrossWorkspaceReader`。上游注释写明「未登记的来源按人类对待」，漏掉这一行，只读身份就能通过 `RequireHumanActor`。
 - `server/internal/handler/handler.go`：`getWorkspaceMember` 开头先问 `middleware.CrossWorkspaceReaderMember`。只读身份没有 member 行，按用户查成员的读接口（状态、workflow、squad 等）靠它拿到合成成员。

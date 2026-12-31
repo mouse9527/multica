@@ -120,7 +120,7 @@ func forkDedupHandoff(t *testing.T, issueID string) {
 		AgentID:         issue.AssigneeID,
 		AssigneeType:    "agent",
 		WorkflowHandoff: true,
-	}, "member", testUserID, "")
+	}, "member", testUserID, service.RunActor{UserID: parseUUID(testUserID)}, "")
 }
 
 // Scenario 2: the issue moves into the agent's step (its run is claimed at
@@ -786,5 +786,39 @@ func TestForkRunDedup_UpdateIssueHandoffFlagOffKeepsRun(t *testing.T) {
 				t.Fatalf("flag off: expected the handoff to queue its own run, got %d", n)
 			}
 		})
+	}
+}
+
+// A reply steered into a run that ends without reading it becomes the input of
+// the agent's next run (upstream's HandOffMissedSteers, in the transaction
+// that completes the run). It was posted after the claim, so the fold leaves
+// that run alone.
+func TestForkRunDedup_MissedSteerKeepsItsRun(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.RunDedupV1, true)
+	f, c := newMemberSteer(t, "pi")
+	// A run the fold considers: claimed for its trigger comment a while ago.
+	dbfx.Exec(t, `
+		UPDATE agent_task_queue
+		SET trigger_evidence_kind = 'comment', trigger_evidence_ref_id = trigger_comment_id,
+		    created_at = now() - interval '6 seconds', dispatched_at = now() - interval '5 seconds'
+		WHERE id = $1`, f.taskID)
+	// The next run is queued before this one ends, so that the fold sees it.
+	queued := dbfx.Task(t, f.agentID, testutil.Cols{
+		"runtime_id":              f.runtimeID,
+		"issue_id":                f.issueID,
+		"status":                  "queued",
+		"trigger_comment_id":      c.ID,
+		"trigger_evidence_kind":   "comment",
+		"trigger_evidence_ref_id": c.ID,
+	})
+
+	completeTaskViaDaemon(t, f.taskID)
+	drainSteerHandOff(t, f.issueID)
+
+	if status, reason := forkDedupTaskState(t, queued); status != "queued" {
+		t.Fatalf("the missed reply's run is %s (%s), want queued", status, reason)
+	}
+	if n := runsCovering(t, f.agentID, c.ID); n != 1 {
+		t.Fatalf("runs carrying the missed reply = %d, want 1", n)
 	}
 }
