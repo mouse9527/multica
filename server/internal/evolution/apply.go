@@ -23,6 +23,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // ApplyFields is the field whitelist apply and rollback write, per target
@@ -380,6 +381,9 @@ func AddProposalNote(ctx context.Context, queries *db.Queries, n ProposalNote, k
 	return addComment(ctx, queries, n.WorkspaceID, n.IssueID, "member", n.ActorID, n.render(kind))
 }
 
+// addComment stores every comment this package writes. Credentials are masked
+// before the row exists, as upstream does for the comments an agent posts
+// itself; a proposal quotes text the agent read.
 func addComment(ctx context.Context, queries *db.Queries, workspaceID, issueID, authorType, authorID, content string) (db.CreateCommentRow, error) {
 	return queries.CreateComment(ctx, db.CreateCommentParams{
 		ID:          dbid.NewV7(),
@@ -387,7 +391,7 @@ func addComment(ctx context.Context, queries *db.Queries, workspaceID, issueID, 
 		WorkspaceID: util.MustParseUUID(workspaceID),
 		AuthorType:  authorType,
 		AuthorID:    util.MustParseUUID(authorID),
-		Content:     content,
+		Content:     redact.Comment(content),
 		Type:        "comment",
 	})
 }

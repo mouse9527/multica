@@ -29,9 +29,12 @@ const (
 
 // Budgets for the carried-over material, in bytes of UTF-8.
 const (
-	RecentBudget       = 30 * 1024
-	maxMessageBytes    = 4000
-	maxBatchBytes      = 1500
+	RecentBudget    = 30 * 1024
+	maxMessageBytes = 4000
+	maxBatchBytes   = 1500
+	// redactMargin is read past maxMessageBytes so that a credential the cut
+	// falls into is still recognized and masked before the cut is made.
+	redactMargin       = 4096
 	maxReplyBytes      = 2000
 	maxCarriedReplies  = 5
 	maxCarriedBatches  = 3

@@ -134,7 +134,7 @@ func (s *Store) AddExclusion(ctx context.Context, sub Subscription, p AddExclusi
 		INSERT INTO router_subscription_exclusion (subscription_id, issue_id, workspace_id, reason, created_by_type, created_by_id)
 		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, NULLIF($6, '')::uuid)
 		ON CONFLICT (subscription_id, issue_id) DO NOTHING`,
-		sub.ID, p.IssueID, sub.WorkspaceID, reason, createdByType, createdByID)
+		sub.ID, p.IssueID, sub.WorkspaceID, redact.Comment(reason), createdByType, createdByID)
 	if err != nil {
 		return Exclusion{}, false, fmt.Errorf("insert exclusion: %w", err)
 	}

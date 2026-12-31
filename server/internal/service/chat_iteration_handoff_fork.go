@@ -15,6 +15,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // PreparedChatIterationHandoff is what queueing a continued chat's first turn
@@ -96,7 +97,7 @@ func (s *TaskService) EnqueueChatIterationHandoffTx(ctx context.Context, tx pgx.
 		ID:            dbid.NewV7(),
 		ChatSessionID: chat.ID,
 		Role:          "user",
-		Content:       handoff,
+		Content:       redact.Comment(handoff),
 		TaskID:        task.ID,
 		MessageKind:   pgtype.Text{String: protocol.ChatMessageKindChatIterationHandoff, Valid: true},
 	}); err != nil {

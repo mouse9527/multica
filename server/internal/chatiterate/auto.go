@@ -163,7 +163,7 @@ func (s *Service) fresh(ctx context.Context, chat db.ChatSession, trigger string
 	}
 	material.Trigger, material.EstimatedTokens, material.Threshold = trigger, estimate, threshold
 	material.Fresh = true
-	return ClaimDecision{Outcome: ClaimFresh, Carryover: BuildCarryover(material)}, nil
+	return ClaimDecision{Outcome: ClaimFresh, Carryover: redact.Comment(BuildCarryover(material))}, nil
 }
 
 func isRefusal(err error) bool {

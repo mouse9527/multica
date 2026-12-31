@@ -16,6 +16,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // The owner's to-do book: the decisions an agent asks of the owner in one
@@ -237,6 +239,28 @@ type OwnerTodoInput struct {
 	Head *string `json:"head"`
 }
 
+// masked returns in with the credentials in the text an agent wrote replaced,
+// so neither the row nor any copy of the card holds them. Option keys, the
+// kind, the issue and the HEAD are identifiers and stay as they are; what the
+// owner writes (a note, their words) is never changed.
+func (in OwnerTodoInput) masked() OwnerTodoInput {
+	for _, field := range []**string{&in.Title, &in.Why, &in.Recommendation, &in.NotCovered, &in.Scope} {
+		if *field != nil {
+			text := redact.Comment(**field)
+			*field = &text
+		}
+	}
+	if in.Options != nil {
+		options := make([]OwnerTodoOption, len(in.Options))
+		for i, o := range in.Options {
+			o.Label, o.Consequence = redact.Comment(o.Label), redact.Comment(o.Consequence)
+			options[i] = o
+		}
+		in.Options = options
+	}
+	return in
+}
+
 // OwnerTodoChat is who a chat's book belongs to.
 type OwnerTodoChat struct {
 	WorkspaceID   string
@@ -372,6 +396,7 @@ func (s *Store) OwnerTodoCounts(ctx context.Context, workspaceID, chatSessionID 
 // is no longer shown (OwnerTodo.Number is the card's place among the open
 // ones, M-746).
 func (s *Store) AddOwnerTodo(ctx context.Context, chat OwnerTodoChat, taskID string, in OwnerTodoInput) (OwnerTodo, error) {
+	in = in.masked()
 	title, options, err := validateNewTodo(in)
 	if err != nil {
 		return OwnerTodo{}, err
@@ -434,6 +459,7 @@ func (s *Store) AddOwnerTodo(ctx context.Context, chat OwnerTodoChat, taskID str
 // revision, so a choice the owner makes on the card they saw before is
 // refused. expectedRevision 0 skips the agent's own revision check.
 func (s *Store) UpdateOwnerTodo(ctx context.Context, chat OwnerTodoChat, id string, expectedRevision int, in OwnerTodoInput) (OwnerTodo, error) {
+	in = in.masked()
 	if err := validateTodoPatch(in); err != nil {
 		return OwnerTodo{}, err
 	}
@@ -512,7 +538,7 @@ func (s *Store) UpdateOwnerTodo(ctx context.Context, chat OwnerTodoChat, id stri
 // WithdrawOwnerTodo closes an open item of the agent's chat without a
 // decision: the question went away, or was answered elsewhere.
 func (s *Store) WithdrawOwnerTodo(ctx context.Context, chat OwnerTodoChat, id, reason string) (OwnerTodo, error) {
-	reason = strings.TrimSpace(reason)
+	reason = redact.Comment(strings.TrimSpace(reason))
 	if len(reason) > maxTodoTextBytes {
 		return OwnerTodo{}, fmt.Errorf("%w: reason is longer than %d bytes", ErrTodoInvalid, maxTodoTextBytes)
 	}

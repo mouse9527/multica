@@ -16,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // RegressionInboxType is the inbox item each workspace owner gets when an
@@ -321,8 +322,8 @@ func inboxParams(v Version, agentID, ownerID string, notice EffectNotice, detail
 	return db.CreateInboxItemParams{
 		ID: dbid.NewV7(), WorkspaceID: util.MustParseUUID(v.WorkspaceID), RecipientType: "member",
 		RecipientID: util.MustParseUUID(ownerID), Type: RegressionInboxType, Severity: "attention",
-		IssueID: util.MustParseUUID(v.ProposalIssueID), Title: notice.Title(),
-		Body:      pgtype.Text{String: notice.Body(), Valid: true},
+		IssueID: util.MustParseUUID(v.ProposalIssueID), Title: redact.Comment(notice.Title()),
+		Body:      pgtype.Text{String: redact.Comment(notice.Body()), Valid: true},
 		ActorType: pgtype.Text{String: "agent", Valid: true}, ActorID: util.MustParseUUID(agentID), Details: details,
 	}
 }

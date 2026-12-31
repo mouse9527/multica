@@ -16,6 +16,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // The owner learns that a chat moved from the agent itself: the first turn of
@@ -215,7 +216,7 @@ func loadOwnerAsks(ctx context.Context, q Querier, chatID pgtype.UUID) (string, 
 	}
 	for _, reply := range replies {
 		if section := OwnerAsksSection(reply); section != "" {
-			return section, nil
+			return redact.Comment(section), nil
 		}
 	}
 	return "", nil
@@ -246,7 +247,7 @@ func loadOpenItemCards(ctx context.Context, q Querier, items []OpenItem) error {
 		if err := rows.Scan(&id, &content); err != nil {
 			return fmt.Errorf("load decision cards: %w", err)
 		}
-		latest[id] = content
+		latest[id] = redact.Comment(content)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("load decision cards: %w", err)

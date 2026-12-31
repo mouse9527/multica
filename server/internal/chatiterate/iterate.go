@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 var (
@@ -258,7 +259,9 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 	if err := loadOpenItemCards(ctx, tx, material.OpenItems); err != nil {
 		return Result{}, err
 	}
-	res.Handoff = BuildHandoff(material)
+	// The long texts were masked as they were read, before any cut; this also
+	// covers the titles.
+	res.Handoff = redact.Comment(BuildHandoff(material))
 
 	if _, err := qtx.LockWorkspaceForChatSessionCreate(ctx, old.WorkspaceID); err != nil {
 		return Result{}, fmt.Errorf("lock workspace: %w", err)
@@ -310,7 +313,7 @@ func (s *Service) Iterate(ctx context.Context, in Input) (Result, error) {
 		ID:            dbid.NewV7(),
 		ChatSessionID: created.ID,
 		Role:          "assistant",
-		Content:       BuildCarryover(material),
+		Content:       redact.Comment(BuildCarryover(material)),
 		MessageKind:   pgtype.Text{String: KindCarryover, Valid: true},
 	}); err != nil {
 		return Result{}, fmt.Errorf("write carryover: %w", err)
@@ -575,7 +578,7 @@ func (s *Service) loadMaterial(ctx context.Context, q Querier, old db.ChatSessio
 		  AND message_kind NOT IN ('no_response', 'channel_command', 'onboarding_kickoff', $4, $5, $7)
 		  AND NOT (role = 'user' AND task_id IS NOT NULL AND task_id = ANY(COALESCE($6::uuid[], '{}'::uuid[])))
 		ORDER BY created_at DESC, id DESC
-		LIMIT $2`, old.ID, historyLimit, maxMessageBytes, KindCarryover, KindNotice, inputOwners, KindHandoff, maxBatchRead)
+		LIMIT $2`, old.ID, historyLimit, maxMessageBytes+redactMargin, KindCarryover, KindNotice, inputOwners, KindHandoff, maxBatchRead)
 	if err != nil {
 		return Material{}, fmt.Errorf("load chat history: %w", err)
 	}
@@ -583,6 +586,7 @@ func (s *Service) loadMaterial(ctx context.Context, q Querier, old db.ChatSessio
 		var h HistoryMessage
 		var at time.Time
 		err := r.Scan(&h.Role, &h.Content, &h.Kind, &h.FailureReason, &at)
+		h.Content = redact.Comment(h.Content)
 		h.CreatedAt = at
 		return h, err
 	})
